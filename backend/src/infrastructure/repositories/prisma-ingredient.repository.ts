@@ -101,6 +101,7 @@ export class PrismaIngredientRepository implements IngredientRepository {
     tagIds?: string[],
     options?: {
       afterSaveInTx?: (tx: any) => Promise<void>;
+      skipNutritionProfileWrite?: boolean;
     },
   ): Promise<Ingredient> {
     const normalizedName = normalizeIngredientName(ingredient.name);
@@ -109,7 +110,7 @@ export class PrismaIngredientRepository implements IngredientRepository {
       ingredient.productModel,
     );
 
-    const data = {
+    const baseData = {
       name: normalizedName || ingredient.name,
       type: ingredient.type as any,
       procurementStrategy: ingredient.procurementStrategy as any,
@@ -137,10 +138,14 @@ export class PrismaIngredientRepository implements IngredientRepository {
       reorderPoint: ingredient.reorderPoint,
       targetStock: ingredient.targetStock,
       properties: ingredient.properties as any,
+    };
+    const data = {
+      ...baseData,
       nutritionProfile: denormalizeNutritionProfileForPersistence(
         ingredient.nutritionProfile as any,
       ) as any,
     };
+    const updateData = options?.skipNutritionProfileWrite ? baseData : data;
 
     this.logger.debug(`Saving ingredient ${ingredient.id}: ${data.name}`);
 
@@ -184,7 +189,7 @@ export class PrismaIngredientRepository implements IngredientRepository {
       try {
         savedRecord = await client.ingredient.upsert({
           where: { id: ingredient.id },
-          update: data,
+          update: updateData,
           create: { id: ingredient.id, ...data },
         });
       } catch (error) {

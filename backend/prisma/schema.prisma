@@ -6966,6 +6966,7 @@ model IngredientProposal {
   @@index([status, createdAt])
   @@index([ingredientType, status])
   @@index([targetIngredientId, status])
+  @@index([resultIngredientId, action, status])
   @@index([batchKey, status])
   @@index([createdBy, status])
   @@map("ingredient_proposal")

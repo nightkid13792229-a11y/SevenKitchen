@@ -206,4 +206,79 @@ describe('IngredientProposalPreviewService (de-shackled gating)', () => {
       'CONCURRENCY_CONFLICT',
     );
   });
+
+  it('FOOD CREATE 禁止手填单价；UPDATE 跨原料 SKU 返回 SKU_NOT_OWNED；safeForBatchApprove 排除下游影响', async () => {
+    const svc = new IngredientProposalPreviewService(makePrisma() as any);
+    const manualPrice = await svc.evaluate({
+      action: 'CREATE',
+      ingredientType: 'FOOD',
+      payload: {
+        name: '新品蔬菜',
+        baseUnit: 'G',
+        purchaseToBaseRatio: 1,
+        procurementEnabled: false,
+        currentPricePerPurchaseUnit: 0.05,
+        nutritionProfileOps: {
+          upsert: [
+            { isPrimary: true, nutritionData: { macros: { crudeProtein: 2, crudeFat: 0.5, energyKcal: 20 } } },
+          ],
+        },
+      },
+    });
+    expect(manualPrice.blockers.map((b) => b.code)).toContain(
+      'FOOD_MANUAL_PRICE_FORBIDDEN',
+    );
+
+    const livePkg = {
+      id: 'pkg-1',
+      name: '箱子',
+      type: 'PACKAGING',
+      baseUnit: 'PCS',
+      purchaseToBaseRatio: 1,
+      currentPricePerPurchaseUnit: 2,
+      procurementEnabled: true,
+      inventoryTracked: true,
+      safetyStock: 10,
+      properties: { is_consumable: true },
+      weightG: 100,
+      tags: [],
+      allergenTags: [],
+      nutritionFoodMappings: [],
+      procurementSkus: [{ id: 'sku-own', isActive: true, isDefault: true, currentPurchasePrice: 2 }],
+      recommendedProducts: [],
+      equivalenceGroup: null,
+    };
+    const pkgSvc = new IngredientProposalPreviewService(
+      makePrisma({
+        ingredient: { findUnique: jest.fn().mockResolvedValue(livePkg) },
+        globalConfig: {
+          findFirst: jest.fn().mockResolvedValue({
+            defaultProductLabelId: 'pkg-1',
+            defaultIcePackId: null,
+            packagingDeductionConfig: null,
+          }),
+        },
+      }) as any,
+    );
+    const idorRes = await pkgSvc.evaluate({
+      action: 'UPDATE',
+      ingredientType: 'PACKAGING',
+      targetIngredientId: 'pkg-1',
+      payload: {
+        procurementSkuOps: {
+          upsert: [{ id: 'sku-other', purchaseUnit: '个', purchaseToBaseRatio: 1, currentPurchasePrice: 3 }],
+        },
+      },
+    });
+    expect(idorRes.blockers.map((b) => b.code)).toContain('SKU_NOT_OWNED');
+
+    const impactRes = await pkgSvc.evaluate({
+      action: 'UPDATE',
+      ingredientType: 'PACKAGING',
+      targetIngredientId: 'pkg-1',
+      payload: { notes: '调整备注' },
+    });
+    expect(impactRes.impacts.map((i) => i.code)).toContain('PACKAGING_CONFIG_REFERENCES');
+    expect(impactRes.safeForBatchApprove).toBe(false);
+  });
 });

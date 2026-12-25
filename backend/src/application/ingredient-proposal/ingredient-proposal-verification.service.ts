@@ -8,7 +8,9 @@ import {
   type SupplementIssueEquivalenceGroup,
   type SupplementIssuePhysicalForm,
 } from '../supplement-shop/supplement-catalog-issues';
+import { requiresIngredientSafetyStock } from '../ingredient/ingredient.service';
 import { findPackagingReferences } from '../ingredient/packaging-config-references';
+import { areNutritionProfilesSemanticallyEqual } from '../../domain/ingredient/nutrition-profile.utils';
 import type {
   ProposalVerificationCheck,
   ProposalVerificationReport,
@@ -87,6 +89,28 @@ export class IngredientProposalVerificationService {
             : `存在 ${dupCount} 条相同名称/品牌/规格的档案`,
       });
 
+      // 安全库存底线检查
+      if (
+        requiresIngredientSafetyStock({
+          type: ingredient.type,
+          procurementEnabled: ingredient.procurementEnabled,
+          supplementRetailEnabled: ingredient.supplementRetailEnabled,
+          inventoryTracked: ingredient.inventoryTracked,
+        })
+      ) {
+        const hasSafetyStock =
+          ingredient.safetyStock !== null && ingredient.safetyStock !== undefined;
+        checks.push({
+          code: 'SAFETY_STOCK_SET',
+          label: '安全库存完整性',
+          ok: hasSafetyStock,
+          severity: hasSafetyStock ? 'INFO' : 'ERROR',
+          detail: hasSafetyStock
+            ? `已设置安全库存：${ingredient.safetyStock}`
+            : '已启用采购或商城上架且需入库，但安全库存为空',
+        });
+      }
+
       const price = Number(ingredient.currentPricePerPurchaseUnit ?? 0);
 
       // 营养同步检查（FOOD / SUPPLEMENT）
@@ -101,16 +125,17 @@ export class IngredientProposalVerificationService {
             detail: '缺少主营养档案映射（isPrimary）',
           });
         } else {
-          const synced =
-            JSON.stringify(ingredient.nutritionProfile ?? null) ===
-            JSON.stringify(primary.nutritionFood?.nutritionData ?? null);
+          const synced = areNutritionProfilesSemanticallyEqual(
+            ingredient.nutritionProfile as any,
+            primary.nutritionFood?.nutritionData as any,
+          );
           checks.push({
             code: 'PRIMARY_NUTRITION_SYNCED',
             label: '主营养档案同步',
             ok: synced,
             severity: synced ? 'INFO' : 'ERROR',
             detail: synced
-              ? `已与主档案「${primary.nutritionFood?.name ?? primary.nutritionFoodId}」一致`
+              ? `已与主档案「${primary.nutritionFood?.name ?? primary.nutritionFoodId}」语义一致`
               : '原料营养档案与主 NutritionFood 数值不一致',
           });
         }
@@ -124,7 +149,7 @@ export class IngredientProposalVerificationService {
             code: 'FOOD_SKU_ACTIVE',
             label: '采购 SKU 可用性',
             ok: activeSkus.length > 0 && price > 0,
-            severity: activeSkus.length > 0 && price > 0 ? 'INFO' : 'WARN',
+            severity: activeSkus.length > 0 && price > 0 ? 'INFO' : 'ERROR',
             detail:
               activeSkus.length > 0 && price > 0
                 ? `已挂载 ${activeSkus.length} 个启用中采购 SKU，当前单价 ${price}`
@@ -135,6 +160,9 @@ export class IngredientProposalVerificationService {
 
       // 补剂专属回查
       if (ingredient.type === 'SUPPLEMENT') {
+        const sameNameCount = await this.prisma.ingredient.count({
+          where: { type: 'SUPPLEMENT', name: ingredient.name },
+        });
         const { displayUnit, propertiesDisplayUnit } = resolveSupplementDisplayUnit({
           unitDisplayLabel: ingredient.unitDisplayLabel,
           purchaseUnit: ingredient.purchaseUnit,
@@ -181,22 +209,51 @@ export class IngredientProposalVerificationService {
           propertiesDisplayUnit,
           shelfLifeMonths: ingredient.shelfLifeMonths,
           storageCondition: ingredient.storageCondition,
-          sameNameCount: dupCount,
+          sameNameCount: sameNameCount || 1,
           equivalenceGroup: eqInfo,
           concentration,
         });
         const retailBlockers = issues.filter((i) => i.level === 'ERROR');
         if (ingredient.supplementRetailEnabled) {
+          const storageMissing =
+            !ingredient.storageCondition || !ingredient.storageCondition.trim();
+          const allMessages = retailBlockers.map((i) => i.message);
+          if (storageMissing) {
+            allMessages.push('未填写储存条件');
+          }
           checks.push({
             code: 'SUPPLEMENT_RETAIL_READY',
             label: '补剂商城上架体检',
-            ok: retailBlockers.length === 0,
-            severity: retailBlockers.length === 0 ? 'INFO' : 'ERROR',
+            ok: allMessages.length === 0,
+            severity: allMessages.length === 0 ? 'INFO' : 'ERROR',
             detail:
-              retailBlockers.length === 0
+              allMessages.length === 0
                 ? '商城上架硬性条件全部通过'
-                : retailBlockers.map((i) => i.message).join('；'),
+                : allMessages.join('；'),
           });
+        } else if (ingredient.procurementEnabled) {
+          const purchaseOk =
+            Boolean(ingredient.purchaseUnit?.trim()) &&
+            Number(ingredient.purchaseToBaseRatio) > 0 &&
+            price > 0;
+          checks.push({
+            code: 'SUPPLEMENT_PROCUREMENT_READY',
+            label: '补剂采购参数完整性',
+            ok: purchaseOk,
+            severity: purchaseOk ? 'INFO' : 'ERROR',
+            detail: purchaseOk
+              ? `采购参数完整（${ingredient.purchaseUnit}，倍数 ${ingredient.purchaseToBaseRatio}，单价 ${price}）`
+              : `启用采购但参数缺失：purchaseUnit=${ingredient.purchaseUnit || '空'}，ratio=${ingredient.purchaseToBaseRatio}，price=${price}`,
+          });
+          if (retailBlockers.length > 0) {
+            checks.push({
+              code: 'SUPPLEMENT_CATALOG_HINTS',
+              label: '补剂上架前提示',
+              ok: false,
+              severity: 'WARN',
+              detail: retailBlockers.map((i) => i.message).join('；'),
+            });
+          }
         }
         checks.push({
           code: 'SUPPLEMENT_EQUIVALENCE',
@@ -207,6 +264,21 @@ export class IngredientProposalVerificationService {
             ? '暂未归入等价组'
             : `已归入「${group.name}」（状态：${group.status}）`,
         });
+        if (group && ingredient.procurementEnabled) {
+          const groupProcCount = await this.prisma.ingredient.count({
+            where: {
+              equivalenceGroupId: group.id,
+              procurementEnabled: true,
+            },
+          });
+          checks.push({
+            code: 'SUPPLEMENT_EQUIV_PROCUREMENT_LIMIT',
+            label: '等价组生产池上限',
+            ok: groupProcCount <= 2,
+            severity: groupProcCount <= 2 ? 'INFO' : 'ERROR',
+            detail: `当前同组启用生产/采购 ${groupProcCount} 个（上限 2 个）`,
+          });
+        }
         checks.push({
           code: 'SUPPLEMENT_PACKAGING_RULE',
           label: '包材规则匹配',

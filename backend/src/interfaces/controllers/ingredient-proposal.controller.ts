@@ -35,6 +35,52 @@ const ALLOWED_IMAGE_MIMES = new Set([
 ]);
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 
+function detectImageExtension(
+  buffer: Buffer,
+): '.jpg' | '.png' | '.webp' | '.gif' | null {
+  if (!buffer || buffer.length < 12) return null;
+  // JPEG: FF D8 FF
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return '.jpg';
+  }
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47 &&
+    buffer[4] === 0x0d &&
+    buffer[5] === 0x0a &&
+    buffer[6] === 0x1a &&
+    buffer[7] === 0x0a
+  ) {
+    return '.png';
+  }
+  // GIF: GIF8
+  if (
+    buffer[0] === 0x47 &&
+    buffer[1] === 0x49 &&
+    buffer[2] === 0x46 &&
+    buffer[3] === 0x38
+  ) {
+    return '.gif';
+  }
+  // WebP: RIFF....WEBP
+  if (
+    buffer[0] === 0x52 &&
+    buffer[1] === 0x49 &&
+    buffer[2] === 0x46 &&
+    buffer[3] === 0x46 &&
+    buffer[8] === 0x57 &&
+    buffer[9] === 0x45 &&
+    buffer[10] === 0x42 &&
+    buffer[11] === 0x50
+  ) {
+    return '.webp';
+  }
+  return null;
+}
+
 @ApiTags('Admin Ingredient Proposals')
 @ApiBearerAuth()
 @Controller('api/v1/admin/ingredient-proposals')
@@ -69,7 +115,9 @@ export class IngredientProposalController {
 
   // ⚠️ 静态路由 upload-image 和 batch-approve 必须放在 :id 之前
   @Post('upload-image')
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(
+    FileInterceptor('file', { limits: { fileSize: MAX_UPLOAD_BYTES } }),
+  )
   @ApiOperation({ summary: '无头上传提案图片（正面图/营养标签/DIY图/采购截图）' })
   async uploadImage(
     @UploadedFile() file?: Express.Multer.File,
@@ -85,10 +133,17 @@ export class IngredientProposalController {
     if (file.size > MAX_UPLOAD_BYTES) {
       throw new BadRequestException('图片大小不能超过 10MB');
     }
+    const verifiedExt = detectImageExtension(file.buffer);
+    if (!verifiedExt) {
+      throw new BadRequestException(
+        '文件内容不是有效的 JPG/PNG/WebP/GIF 图片',
+      );
+    }
+    const safeFilename = `proposal-image${verifiedExt}`;
 
     const uploaded = await this.cosService.uploadImage(
       file,
-      file.originalname,
+      safeFilename,
       'ingredient-proposals',
     );
     return ApiResponseDto.success({ url: uploaded.url, key: uploaded.key });

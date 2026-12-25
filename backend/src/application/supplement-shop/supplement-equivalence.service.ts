@@ -1333,6 +1333,249 @@ export class SupplementEquivalenceService {
     };
   }
 
+  /**
+   * 成员营养变更后同事务重新审核等价组（若不满足审批条件则抛 400 回滚整个事务）。
+   */
+  async reapproveAfterMemberNutritionChangeInTx(
+    tx: Prisma.TransactionClient,
+    ingredientId: string,
+    operator: EquivalenceOperator,
+    reason: string,
+  ): Promise<{
+    action: 'NONE' | 'REAPPROVED';
+    groupId?: string;
+    groupName?: string;
+    previousStatus?: string;
+  }> {
+    const ingredient = await tx.ingredient.findUnique({
+      where: { id: ingredientId },
+      select: {
+        id: true,
+        name: true,
+        equivalenceGroupId: true,
+      },
+    });
+    if (!ingredient?.equivalenceGroupId) {
+      return { action: 'NONE' };
+    }
+    const group = await tx.supplementEquivalenceGroup.findUnique({
+      where: { id: ingredient.equivalenceGroupId },
+    });
+    if (!group) {
+      return { action: 'NONE' };
+    }
+    const members = await tx.ingredient.findMany({
+      where: { equivalenceGroupId: group.id },
+      select: GROUP_MEMBER_SELECT,
+    });
+    const approvalErrors = buildApprovalErrors({
+      group,
+      members,
+      resolve: (member) => this.resolveMember(member, group),
+    });
+    if (approvalErrors.length > 0) {
+      throw new BadRequestException(
+        `等价组重新审核未通过：${approvalErrors.join('；')}`,
+      );
+    }
+
+    await tx.supplementEquivalenceGroup.update({
+      where: { id: group.id },
+      data: {
+        status: 'APPROVED',
+        isActive: true,
+        reviewedBy: operator.name ?? operator.id,
+        reviewedAt: new Date(),
+        reviewNote: null,
+      },
+    });
+    if (typeof tx.supplementEquivalenceGroupAudit?.create === 'function') {
+      await tx.supplementEquivalenceGroupAudit.create({
+        data: {
+          groupId: group.id,
+          action: 'STATUS_CHANGE',
+          changes: {
+            from: group.status,
+            to: 'APPROVED',
+            reason,
+            ingredientId,
+            ingredientName: ingredient.name,
+          } as Prisma.InputJsonValue,
+          operatorId: operator.id,
+          operatorName: operator.name ?? operator.id,
+        },
+      });
+    }
+
+    return {
+      action: 'REAPPROVED',
+      groupId: group.id,
+      groupName: group.name,
+      previousStatus: group.status,
+    };
+  }
+
+  /**
+   * 事务内将补剂移出等价组：
+   * 若原组处于 APPROVED / PENDING_REVIEW，自动退回 DRAFT 并记录 STATUS_CHANGE + MEMBER_REMOVE 审计。
+   */
+  async unassignInTransaction(
+    tx: Prisma.TransactionClient,
+    ingredientId: string,
+    operator: EquivalenceOperator,
+    reason: string,
+  ): Promise<{
+    unassigned: boolean;
+    oldGroupId?: string;
+    oldGroupName?: string;
+    demoted?: boolean;
+  }> {
+    const ingredient = await tx.ingredient.findUnique({
+      where: { id: ingredientId },
+      select: {
+        id: true,
+        name: true,
+        equivalenceGroupId: true,
+        equivalenceGroup: {
+          select: {
+            id: true,
+            name: true,
+            status: true,
+            isActive: true,
+          },
+        },
+      },
+    });
+    if (!ingredient?.equivalenceGroupId) {
+      return { unassigned: false };
+    }
+
+    const oldGroup = ingredient.equivalenceGroup;
+    await tx.ingredient.update({
+      where: { id: ingredient.id },
+      data: { equivalenceGroupId: null, equivalencePriority: 0 },
+    });
+
+    let demoted = false;
+    if (
+      oldGroup &&
+      (oldGroup.status === 'APPROVED' || oldGroup.status === 'PENDING_REVIEW')
+    ) {
+      await tx.supplementEquivalenceGroup.update({
+        where: { id: oldGroup.id },
+        data: {
+          status: 'DRAFT',
+          reviewedBy: null,
+          reviewedAt: null,
+          reviewNote: null,
+          isActive: true,
+        },
+      });
+      demoted = true;
+      if (typeof tx.supplementEquivalenceGroupAudit?.create === 'function') {
+        await tx.supplementEquivalenceGroupAudit.create({
+          data: {
+            groupId: oldGroup.id,
+            action: 'STATUS_CHANGE',
+            changes: {
+              before: { status: oldGroup.status },
+              after: { status: 'DRAFT' },
+              reason,
+              ingredientId: ingredient.id,
+              ingredientName: ingredient.name,
+            } as Prisma.InputJsonValue,
+            operatorId: operator.id,
+            operatorName: operator.name ?? operator.id,
+          },
+        });
+      }
+    }
+
+    if (typeof tx.supplementEquivalenceGroupAudit?.create === 'function') {
+      await tx.supplementEquivalenceGroupAudit.create({
+        data: {
+          groupId: ingredient.equivalenceGroupId,
+          action: 'MEMBER_REMOVE',
+          changes: {
+            ingredientIds: [ingredient.id],
+            names: [ingredient.name],
+            reason,
+          } as Prisma.InputJsonValue,
+          operatorId: operator.id,
+          operatorName: operator.name ?? operator.id,
+        },
+      });
+    }
+
+    return {
+      unassigned: true,
+      oldGroupId: ingredient.equivalenceGroupId,
+      oldGroupName: oldGroup?.name,
+      demoted,
+    };
+  }
+
+  /**
+   * 事务内调整等价组内成员优先级（冲突时将其余同组 >= priority 成员顺延 +1）。
+   */
+  async updateMemberPriorityInTransaction(
+    tx: Prisma.TransactionClient,
+    ingredientId: string,
+    groupId: string,
+    priority: number,
+    operator: EquivalenceOperator,
+  ): Promise<void> {
+    if (!Number.isInteger(priority) || priority < 0) {
+      throw new BadRequestException('等价组优先级必须是非负整数');
+    }
+
+    const members = await tx.ingredient.findMany({
+      where: { equivalenceGroupId: groupId },
+      select: { id: true, equivalencePriority: true },
+    });
+    const toShift = members
+      .filter(
+        (member) =>
+          member.id !== ingredientId &&
+          (member.equivalencePriority ?? 0) >= priority,
+      )
+      .sort(
+        (left, right) =>
+          (right.equivalencePriority ?? 0) - (left.equivalencePriority ?? 0),
+      );
+    const shiftedPriorities: Array<{ id: string; from: number; to: number }> = [];
+    for (const member of toShift) {
+      const from = member.equivalencePriority ?? 0;
+      await tx.ingredient.update({
+        where: { id: member.id },
+        data: { equivalencePriority: from + 1 },
+      });
+      shiftedPriorities.push({ id: member.id, from, to: from + 1 });
+    }
+
+    await tx.ingredient.update({
+      where: { id: ingredientId },
+      data: { equivalencePriority: priority },
+    });
+
+    if (typeof tx.supplementEquivalenceGroupAudit?.create === 'function') {
+      await tx.supplementEquivalenceGroupAudit.create({
+        data: {
+          groupId,
+          action: 'MEMBER_PRIORITY',
+          changes: {
+            reason: 'PROPOSAL_PRIORITY_UPDATE',
+            ingredientId,
+            priority,
+            shiftedPriorities,
+          } as Prisma.InputJsonValue,
+          operatorId: operator.id,
+          operatorName: operator.name ?? operator.id,
+        },
+      });
+    }
+  }
+
   private pickAuditFields(group: any) {
     return {
       code: group.code,

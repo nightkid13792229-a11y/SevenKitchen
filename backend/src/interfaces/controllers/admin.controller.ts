@@ -3875,6 +3875,7 @@ export class AdminController {
   }
 
   @Post('ingredient-tags')
+  @UseGuards(AdminGuard)
   @ApiOperation({ summary: 'Create new tag' })
   @ApiResponse({ status: 201, description: 'Tag created' })
   @ApiResponse({ status: 400, description: 'Invalid input' })
@@ -3893,6 +3894,7 @@ export class AdminController {
   }
 
   @Put('ingredient-tags/:id')
+  @UseGuards(AdminGuard)
   @ApiOperation({ summary: 'Update tag' })
   @ApiResponse({ status: 200, description: 'Tag updated' })
   @ApiResponse({ status: 404, description: 'Tag not found' })
@@ -3912,6 +3914,7 @@ export class AdminController {
   }
 
   @Delete('ingredient-tags/:id')
+  @UseGuards(AdminGuard)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Delete tag' })
   @ApiResponse({ status: 200, description: 'Tag deleted' })
@@ -5726,6 +5729,7 @@ export class AdminController {
   }
 
   @Post('ingredients/:ingredientId/recommended-products')
+  @UseGuards(AdminGuard)
   @ApiOperation({ summary: 'Create a recommended product for an ingredient' })
   async createRecommendedProduct(
     @Param('ingredientId') ingredientId: string,
@@ -5737,6 +5741,7 @@ export class AdminController {
   }
 
   @Put('ingredients/:ingredientId/recommended-products/:id')
+  @UseGuards(AdminGuard)
   @ApiOperation({ summary: 'Update a recommended product' })
   async updateRecommendedProduct(
     @Param('id') id: string,
@@ -5747,6 +5752,7 @@ export class AdminController {
   }
 
   @Delete('ingredients/:ingredientId/recommended-products/:id')
+  @UseGuards(AdminGuard)
   @ApiOperation({ summary: 'Delete a recommended product' })
   @HttpCode(HttpStatus.NO_CONTENT)
   async deleteRecommendedProduct(

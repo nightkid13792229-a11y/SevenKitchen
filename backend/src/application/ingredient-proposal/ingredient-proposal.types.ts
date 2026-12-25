@@ -61,7 +61,7 @@ export interface ProposalNutritionProfileUpsert {
   yieldRate?: number;
   notes?: string | null;
   nutritionData?: Record<string, any>;
-  /** 局部 patch 营养字段（按顶级对象合并，例如 { macros: { protein_g: 23 } }） */
+  /** 局部 patch 营养字段（按顶级对象合并，例如 { macros: { crudeProtein: 23 } }） */
   nutrientPatch?: Record<string, any>;
   defaultSupplementTargets?: any;
 }
@@ -146,6 +146,18 @@ export interface IngredientBaseSnapshot {
   }>;
   procurementSkuIds: string[];
   recommendedProductIds: string[];
+  procurementSkus?: Array<{
+    id: string;
+    updatedAt: string;
+    currentPurchasePrice: number;
+    isActive: boolean;
+    isDefault: boolean;
+  }>;
+  recommendedProducts?: Array<{
+    id: string;
+    updatedAt: string;
+    isActive: boolean;
+  }>;
   updatedAt: string;
 }
 
@@ -203,6 +215,7 @@ export interface ApproveProposalOptions {
   confirmForce?: boolean;
   reapproveGroup?: boolean;
   overrideConflict?: boolean;
+  requireSafeForBatchApprove?: boolean;
 }
 
 export interface CreateIngredientProposalDto {

@@ -119,6 +119,7 @@ describe('AllergenVocabularyService admin methods', () => {
     });
     expect(prisma.ingredientAllergenTag.createMany).toHaveBeenCalledWith({
       data: [{ ingredientId: 'ing-1', allergenTagId: 't2', source: 'MANUAL' }],
+      skipDuplicates: true,
     });
     expect(invalidateSpy).toHaveBeenCalledTimes(1);
     expect(res[0].code).toBe('beef');

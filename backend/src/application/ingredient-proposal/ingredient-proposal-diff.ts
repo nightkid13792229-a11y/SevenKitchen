@@ -1,3 +1,4 @@
+import { areNutritionProfilesSemanticallyEqual } from '../../domain/ingredient/nutrition-profile.utils';
 import type {
   IngredientBaseSnapshot,
   IngredientProposalPayload,
@@ -54,6 +55,9 @@ export function buildProposalDiff(params: {
   currentIngredient?: Record<string, any> | null;
   currentTagIds?: string[];
   currentAllergenTagIds?: string[];
+  currentSkus?: any[];
+  currentRecommendedProducts?: any[];
+  currentNutritionMappings?: any[];
 }): ProposalDiffItem[] {
   const diff: ProposalDiffItem[] = [];
   const payload = params.payload ?? {};
@@ -108,7 +112,8 @@ export function buildProposalDiff(params: {
     diff.push({
       field: 'procurementSkuOps',
       label: '采购 SKU 变更',
-      before: null,
+      before:
+        params.action === 'UPDATE' ? (params.currentSkus ?? null) : null,
       after: payload.procurementSkuOps,
       kind: 'COLLECTION',
     });
@@ -118,7 +123,10 @@ export function buildProposalDiff(params: {
     diff.push({
       field: 'recommendedProductOps',
       label: 'DIY 推荐商品变更',
-      before: null,
+      before:
+        params.action === 'UPDATE'
+          ? (params.currentRecommendedProducts ?? null)
+          : null,
       after: payload.recommendedProductOps,
       kind: 'COLLECTION',
     });
@@ -128,7 +136,10 @@ export function buildProposalDiff(params: {
     diff.push({
       field: 'nutritionProfileOps',
       label: '营养档案变更',
-      before: null,
+      before:
+        params.action === 'UPDATE'
+          ? (params.currentNutritionMappings ?? null)
+          : null,
       after: payload.nutritionProfileOps,
       kind: 'NUTRITION',
     });
@@ -138,7 +149,8 @@ export function buildProposalDiff(params: {
 }
 
 /**
- * 仅对本次 UPDATE 提案真正触及的字段，检测 baseSnapshot 与当前库状态是否发生并发漂移。
+ * 仅对本次 UPDATE 提案真正触及的字段（含标量/扩展属性/标签/过敏原/营养档案/SKU/推荐商品），
+ * 检测 baseSnapshot 与当前库状态是否发生并发漂移。
  */
 export function detectTouchedFieldConflicts(params: {
   payload: IngredientProposalPayload;
@@ -146,6 +158,24 @@ export function detectTouchedFieldConflicts(params: {
   liveIngredient: Record<string, any> | null | undefined;
   liveTagIds?: string[];
   liveAllergenTagIds?: string[];
+  liveNutritionMappings?: Array<{
+    id: string;
+    nutritionFoodId: string;
+    isPrimary: boolean;
+    updatedAt?: string;
+  }>;
+  liveSkus?: Array<{
+    id: string;
+    updatedAt?: string;
+    currentPurchasePrice?: number;
+    isActive?: boolean;
+    isDefault?: boolean;
+  }>;
+  liveRecommendedProducts?: Array<{
+    id: string;
+    updatedAt?: string;
+    isActive?: boolean;
+  }>;
 }): string[] {
   if (!params.baseSnapshot || !params.liveIngredient) {
     return [];
@@ -186,6 +216,96 @@ export function detectTouchedFieldConflicts(params: {
     const b = [...params.liveAllergenTagIds].sort();
     if (!valuesEqual(a, b)) {
       conflicts.push('allergenTagOps');
+    }
+  }
+
+  if (payload.nutritionProfileOps) {
+    const snapMappings = (params.baseSnapshot.nutritionFoodMappings ?? [])
+      .map((m) => ({
+        id: m.id,
+        nutritionFoodId: m.nutritionFoodId,
+        isPrimary: m.isPrimary,
+        updatedAt: m.updatedAt ?? '',
+      }))
+      .sort((x, y) => x.id.localeCompare(y.id));
+    const liveMappings = (params.liveNutritionMappings ?? [])
+      .map((m) => ({
+        id: m.id,
+        nutritionFoodId: m.nutritionFoodId,
+        isPrimary: m.isPrimary,
+        updatedAt: m.updatedAt ?? '',
+      }))
+      .sort((x, y) => x.id.localeCompare(y.id));
+
+    const mappingsChanged =
+      params.liveNutritionMappings !== undefined &&
+      JSON.stringify(snapMappings) !== JSON.stringify(liveMappings);
+    const profileChanged = !areNutritionProfilesSemanticallyEqual(
+      snapIng.nutritionProfile,
+      liveIng.nutritionProfile,
+    );
+    if (mappingsChanged || profileChanged) {
+      conflicts.push('nutritionProfileOps');
+    }
+  }
+
+  if (payload.procurementSkuOps && params.liveSkus) {
+    if (params.baseSnapshot.procurementSkus) {
+      const snapSkus = [...params.baseSnapshot.procurementSkus]
+        .map((s) => ({
+          id: s.id,
+          updatedAt: s.updatedAt ?? '',
+          currentPurchasePrice: Number(s.currentPurchasePrice ?? 0),
+          isActive: Boolean(s.isActive),
+          isDefault: Boolean(s.isDefault),
+        }))
+        .sort((x, y) => x.id.localeCompare(y.id));
+      const liveSkus = [...params.liveSkus]
+        .map((s) => ({
+          id: s.id,
+          updatedAt: s.updatedAt ?? '',
+          currentPurchasePrice: Number(s.currentPurchasePrice ?? 0),
+          isActive: Boolean(s.isActive),
+          isDefault: Boolean(s.isDefault),
+        }))
+        .sort((x, y) => x.id.localeCompare(y.id));
+      if (!valuesEqual(snapSkus, liveSkus)) {
+        conflicts.push('procurementSkuOps');
+      }
+    } else {
+      const a = [...(params.baseSnapshot.procurementSkuIds ?? [])].sort();
+      const b = params.liveSkus.map((s) => s.id).sort();
+      if (!valuesEqual(a, b)) {
+        conflicts.push('procurementSkuOps');
+      }
+    }
+  }
+
+  if (payload.recommendedProductOps && params.liveRecommendedProducts) {
+    if (params.baseSnapshot.recommendedProducts) {
+      const snapProds = [...params.baseSnapshot.recommendedProducts]
+        .map((p) => ({
+          id: p.id,
+          updatedAt: p.updatedAt ?? '',
+          isActive: Boolean(p.isActive),
+        }))
+        .sort((x, y) => x.id.localeCompare(y.id));
+      const liveProds = [...params.liveRecommendedProducts]
+        .map((p) => ({
+          id: p.id,
+          updatedAt: p.updatedAt ?? '',
+          isActive: Boolean(p.isActive),
+        }))
+        .sort((x, y) => x.id.localeCompare(y.id));
+      if (!valuesEqual(snapProds, liveProds)) {
+        conflicts.push('recommendedProductOps');
+      }
+    } else {
+      const a = [...(params.baseSnapshot.recommendedProductIds ?? [])].sort();
+      const b = params.liveRecommendedProducts.map((p) => p.id).sort();
+      if (!valuesEqual(a, b)) {
+        conflicts.push('recommendedProductOps');
+      }
     }
   }
 

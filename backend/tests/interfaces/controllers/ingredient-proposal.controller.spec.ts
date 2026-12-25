@@ -52,16 +52,32 @@ describe('IngredientProposalController RBAC & upload-image', () => {
     expect(cosService.uploadImage).not.toHaveBeenCalled();
   });
 
-  it('upload-image 合法图片调用 COS 并返回 { url, key }', async () => {
+  it('upload-image 伪造 MIME 的假图片返回 400', async () => {
+    await expect(
+      controller.uploadImage({
+        buffer: Buffer.from('not-a-real-png-file'),
+        originalname: 'evil.pdf',
+        mimetype: 'image/png',
+        size: 19,
+      } as any),
+    ).rejects.toThrow(BadRequestException);
+    expect(cosService.uploadImage).not.toHaveBeenCalled();
+  });
+
+  it('upload-image 合法图片调用 COS 并返回 { url, key }（使用魔数校验后的安全扩展名）', async () => {
+    const validPng = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      Buffer.from('0000IHDR'),
+    ]);
     const res = await controller.uploadImage({
-      buffer: Buffer.from('pngbytes'),
+      buffer: validPng,
       originalname: 'front.png',
       mimetype: 'image/png',
-      size: 8,
+      size: validPng.length,
     } as any);
     expect(cosService.uploadImage).toHaveBeenCalledWith(
       expect.anything(),
-      'front.png',
+      'proposal-image.png',
       'ingredient-proposals',
     );
     expect(res.data).toEqual({

@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { NutritionFoodService } from '../../../src/application/nutrition-food/nutrition-food.service';
 
 describe('NutritionFoodService bidirectional sync & COW fork', () => {
@@ -157,6 +158,7 @@ describe('NutritionFoodService bidirectional sync & COW fork', () => {
           dataSource: 'USDA',
           version: 3,
           status: 'VERIFIED',
+          defaultSupplementTargets: Prisma.DbNull,
         }),
       }),
     );
@@ -191,7 +193,7 @@ describe('NutritionFoodService bidirectional sync & COW fork', () => {
       nutritionFood: {
         findUnique: jest.fn().mockResolvedValue({
           id: 'nf-supp',
-          nutritionData: { vitamins: { d3_iu: 400 } },
+          nutritionData: { vitamins: { vitaminD: 400 } },
         }),
         update: jest.fn().mockResolvedValue({
           id: 'nf-supp',
@@ -200,7 +202,7 @@ describe('NutritionFoodService bidirectional sync & COW fork', () => {
           dataSource: 'MANUAL',
           version: 1,
           status: 'VERIFIED',
-          nutritionData: { vitamins: { d3_iu: 800 } },
+          nutritionData: { vitamins: { vitaminD: 800 } },
           createdAt: new Date(),
           updatedAt: new Date(),
           mappings: [
@@ -232,13 +234,13 @@ describe('NutritionFoodService bidirectional sync & COW fork', () => {
 
     await service.update(
       'nf-supp',
-      { nutritionData: { vitamins: { d3_iu: 800 } } } as any,
+      { nutritionData: { vitamins: { vitaminD: 800 } } } as any,
       'admin-1',
     );
 
     expect(prisma.ingredient.updateMany).toHaveBeenCalledWith({
       where: { id: { in: ['supp-1'] } },
-      data: { nutritionProfile: { vitamins: { d3_iu: 800 } } },
+      data: { nutritionProfile: { vitamins: { vitaminD: 800 } } },
     });
     expect(demoteSpy).toHaveBeenCalledWith(
       prisma,
@@ -246,5 +248,70 @@ describe('NutritionFoodService bidirectional sync & COW fork', () => {
       { id: 'admin-1' },
       '主营养档案数据变更',
     );
+  });
+
+  it('NutritionFoodService.update 仅修改非计算 meta 字段时不误退回等价组', async () => {
+    const demoteSpy = jest.fn().mockResolvedValue({ demoted: true });
+    const prisma: any = {
+      nutritionFood: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'nf-supp',
+          nutritionData: {
+            meta: { rawBasisType: 'PER_SERVING', versionNote: 'old note' },
+            vitamins: { vitaminD: 400 },
+          },
+        }),
+        update: jest.fn().mockResolvedValue({
+          id: 'nf-supp',
+          name: 'VD3',
+          category: 'SUPPLEMENT',
+          dataSource: 'MANUAL',
+          version: 1,
+          status: 'VERIFIED',
+          nutritionData: {
+            vitamins: { vitaminD: 400 },
+            meta: { rawBasisType: 'PER_SERVING', versionNote: 'new note', sourceVersion: 'v2' },
+          },
+          createdAt: new Date(),
+          updatedAt: new Date(),
+          mappings: [
+            {
+              id: 'm1',
+              nutritionFoodId: 'nf-supp',
+              ingredientId: 'supp-1',
+              yieldRate: 1,
+              isPrimary: true,
+              ingredient: {
+                id: 'supp-1',
+                name: 'VD3 胶囊',
+                type: 'SUPPLEMENT',
+                purchaseUnit: '瓶',
+              },
+            },
+          ],
+        }),
+      },
+      ingredient: {
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+    };
+    prisma.$transaction = jest.fn(async (cb: any) => cb(prisma));
+
+    const service = new NutritionFoodService(prisma, undefined, {
+      demoteForMemberNutritionChangeInTx: demoteSpy,
+    } as any);
+
+    await service.update(
+      'nf-supp',
+      {
+        nutritionData: {
+          vitamins: { vitaminD: 400 },
+          meta: { rawBasisType: 'PER_SERVING', versionNote: 'new note' },
+        },
+      } as any,
+      'admin-1',
+    );
+
+    expect(demoteSpy).not.toHaveBeenCalled();
   });
 });

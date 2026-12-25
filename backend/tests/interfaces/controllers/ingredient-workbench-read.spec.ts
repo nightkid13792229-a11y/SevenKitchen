@@ -37,6 +37,12 @@ describe('Stage 1 RBAC, route ordering, health-audit & full-profile', () => {
       'updateIngredient',
       'updateIngredientPrice',
       'deleteIngredient',
+      'createIngredientTag',
+      'updateIngredientTag',
+      'deleteIngredientTag',
+      'createRecommendedProduct',
+      'updateRecommendedProduct',
+      'deleteRecommendedProduct',
     ] as const) {
       const guards = Reflect.getMetadata(
         GUARDS_METADATA,
@@ -253,5 +259,99 @@ describe('Stage 1 RBAC, route ordering, health-audit & full-profile', () => {
       ]),
     );
     expect(res.inventorySummary.currentOnHandG).toBe(50);
+  });
+
+  it('health-audit 语义比对忽略 meta 差异，正确检出 macros.crudeProtein Atwater 偏差与 label_names', async () => {
+    const prisma: any = {
+      ingredient: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: 'food-atwater',
+            name: '异常能量肉',
+            type: 'FOOD',
+            brand: null,
+            productModel: null,
+            baseUnit: 'G',
+            unitDisplayLabel: 'g',
+            purchaseUnit: 'g',
+            purchaseToBaseRatio: 1,
+            currentPricePerPurchaseUnit: 0.05,
+            procurementEnabled: true,
+            diyEnabled: false,
+            supplementRetailEnabled: false,
+            inventoryTracked: true,
+            weightG: null,
+            maxCapacityG: null,
+            safetyStock: 500,
+            physicalForm: null,
+            isOilBased: false,
+            shelfLifeMonths: null,
+            storageCondition: null,
+            openedShelfLifeDays: null,
+            properties: { label_names: ['神秘不存在目录名'] },
+            nutritionProfile: {
+              meta: { rawBasisType: 'PER_100_G', versionNote: 'edited' },
+              macros: { crudeProtein: 20, crudeFat: 5, carbohydrate: null, energyKcal: 300 },
+            },
+            equivalenceGroupId: null,
+            equivalenceGroup: null,
+            procurementSkus: [{ id: 's1', isActive: true }],
+            recommendedProducts: [],
+            allergenTags: [],
+            nutritionFoodMappings: [
+              {
+                id: 'm1',
+                isPrimary: true,
+                nutritionFood: {
+                  id: 'nf-1',
+                  status: 'VERIFIED',
+                  preparationState: 'RAW',
+                  nutritionData: {
+                    macros: { energyKcal: 300, crudeFat: 5, crudeProtein: 20 },
+                    meta: { rawBasisType: 'PER_100_G', sourceVersion: 'usda-v1' },
+                  },
+                  defaultSupplementTargets: null,
+                },
+              },
+            ],
+          },
+        ]),
+      },
+      globalConfig: { findFirst: jest.fn().mockResolvedValue(null) },
+      supplementPackagingRule: { findMany: jest.fn().mockResolvedValue([]) },
+      supplementLabelEvidence: { findMany: jest.fn().mockResolvedValue([]) },
+    };
+    const fakeCatalog = { lookup: jest.fn().mockReturnValue([]) };
+    const auditSvc = new IngredientHealthAuditService(
+      prisma,
+      undefined,
+      undefined,
+      undefined,
+      fakeCatalog as any,
+      fakeCatalog as any,
+    );
+    const res = await auditSvc.auditAll({ pageSize: 20 });
+    const codes = res.items[0].issues.map((i) => i.code);
+    expect(codes).not.toContain('NUTRITION_SYNC_DRIFT');
+    expect(codes).toContain('ENERGY_ATWATER_DEVIATION');
+    expect(codes).toContain('COMPLIANCE_NAME_NOT_IN_CATALOG');
+  });
+
+  it('IngredientToolsController 校验非法 mode / library / merge 参数返回 400', async () => {
+    const toolsCtrl = new IngredientToolsController(
+      {} as any,
+      { searchRawByLanguage: jest.fn() } as any,
+      {} as any,
+      { mergeStateless: jest.fn() } as any,
+    );
+    await expect(
+      toolsCtrl.search({ mode: 'invalid' as any, name: '鸡肉' }),
+    ).rejects.toThrow();
+    await expect(
+      toolsCtrl.search({ mode: 'library', library: 'NOT_A_LIBRARY', terms: ['鸡'] }),
+    ).rejects.toThrow();
+    await expect(
+      toolsCtrl.merge({} as any),
+    ).rejects.toThrow();
   });
 });

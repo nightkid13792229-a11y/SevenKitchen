@@ -33,10 +33,20 @@ export class InMemoryIngredientRepository implements IngredientRepository {
     );
   }
 
-  async save(ingredient: Ingredient, tagIds?: string[]): Promise<Ingredient> {
+  async save(
+    ingredient: Ingredient,
+    tagIds?: string[],
+    options?: {
+      afterSaveInTx?: (tx: any) => Promise<void>;
+      skipNutritionProfileWrite?: boolean;
+    },
+  ): Promise<Ingredient> {
     this.ingredients.set(ingredient.id, ingredient);
     if (tagIds !== undefined) {
       this.ingredientTags.set(ingredient.id, tagIds);
+    }
+    if (options?.afterSaveInTx) {
+      await options.afterSaveInTx({});
     }
     return ingredient;
   }

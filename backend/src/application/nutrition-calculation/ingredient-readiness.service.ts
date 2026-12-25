@@ -114,6 +114,41 @@ export class IngredientReadinessService {
     };
   }
 
+  /**
+   * 仅评估单条原料的 FEDIAF 2025 就绪度（避免全库扫描）。
+   * 若标准版本尚未导入，返回 null。
+   */
+  async evaluateSingleIngredientReadiness(
+    ingredient: IngredientLike,
+  ): Promise<IngredientReadinessItem | null> {
+    if (!ingredient || (ingredient.type !== 'FOOD' && ingredient.type !== 'SUPPLEMENT')) {
+      return null;
+    }
+    const version = await this.prisma.nutritionStandardVersion.findUnique({
+      where: { code: FEDIAF_2025_DOG_CODE },
+      include: {
+        entries: {
+          include: {
+            nutrient: true,
+          },
+          orderBy: [
+            { sourceTable: 'asc' },
+            { sortOrder: 'asc' },
+            { id: 'asc' },
+          ],
+        },
+      },
+    });
+    if (!version) {
+      return null;
+    }
+    const requiredNutrients = this.getRequiredNutrients(
+      version.entries as EntryLike[],
+    );
+    const missingCounts = new Map<string, number>();
+    return this.evaluateIngredient(ingredient, requiredNutrients, missingCounts);
+  }
+
   private getRequiredNutrients(entries: EntryLike[]): RequiredNutrient[] {
     const nutrientsByCode = new Map<string, RequiredNutrient>();
 

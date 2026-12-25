@@ -23,7 +23,10 @@ import {
   BaseUnit,
   IngredientProcurementStrategy,
 } from '../../domain/ingredient/enums';
-import { normalizeNutritionProfileForWrite } from '../../domain/ingredient/nutrition-profile.utils';
+import {
+  areNutritionProfilesSemanticallyEqual,
+  normalizeNutritionProfileForWrite,
+} from '../../domain/ingredient/nutrition-profile.utils';
 import type { NutritionProfile, SupplementProperties } from '../../domain/ingredient/types';
 import {
   evaluateSupplementIssues,
@@ -559,11 +562,23 @@ export class IngredientService {
       });
     }
 
-    // 补剂商城上架开启前：在写入前跑纯函数体检（严禁调用非事务的 updateCatalogItem）。
+    // 补剂商城上架开启或修改上架门槛字段时：在写入前跑纯函数体检（严禁调用非事务的 updateCatalogItem）。
+    // 注意：仅局部更新 nutritionProfile 时不拦截存量缺物理形态/保质期的旧补剂（保持既有契约）。
+    const retailRelevantFieldTouched =
+      existing.supplementRetailEnabled !== true ||
+      dto.physicalForm !== undefined ||
+      dto.shelfLifeMonths !== undefined ||
+      dto.storageCondition !== undefined ||
+      dto.currentPricePerPurchaseUnit !== undefined ||
+      dto.purchaseToBaseRatio !== undefined ||
+      dto.baseUnit !== undefined ||
+      dto.unitDisplayLabel !== undefined ||
+      dto.purchaseUnit !== undefined ||
+      dto.properties !== undefined;
     if (
       nextType === IngredientType.SUPPLEMENT &&
-      existing.supplementRetailEnabled !== true &&
-      nextSupplementRetailEnabled === true
+      nextSupplementRetailEnabled === true &&
+      retailRelevantFieldTouched
     ) {
       await this.assertSupplementRetailReadyForEnable({
         ingredientId: existing.id,
@@ -668,23 +683,58 @@ export class IngredientService {
       Boolean(this.nutritionFoodService);
     const nutritionChanged =
       dto.nutritionProfile !== undefined &&
-      JSON.stringify(existing.nutritionProfile ?? null) !==
-        JSON.stringify(nextNutritionProfile ?? null);
+      !areNutritionProfilesSemanticallyEqual(
+        existing.nutritionProfile,
+        nextNutritionProfile,
+      );
     const shouldDemoteEquivalence =
       nextType === IngredientType.SUPPLEMENT &&
       nutritionChanged &&
       Boolean(this.supplementEquivalenceService);
     const tagIdsArg = dto.tagIds !== undefined ? dto.tagIds : undefined;
+    const enablingProcurement =
+      !existing.procurementEnabled && nextProcurementEnabled;
 
     const hasAfterSaveHook =
+      enablingProcurement ||
       (becameUntracked && Boolean(options?.onBecameUntrackedInTx)) ||
       unitCostChanged ||
       shouldSyncNutrition ||
       shouldDemoteEquivalence;
+    const skipNutritionProfileWrite = dto.nutritionProfile === undefined;
 
     if (hasAfterSaveHook) {
       return this.ingredientRepository.save(updated, tagIdsArg, {
+        skipNutritionProfileWrite,
         afterSaveInTx: async (tx) => {
+          if (
+            enablingProcurement &&
+            typeof tx?.ingredient?.findUnique === 'function' &&
+            typeof tx?.ingredient?.count === 'function'
+          ) {
+            const current = await tx.ingredient.findUnique({
+              where: { id: updated.id },
+              select: {
+                equivalenceGroupId: true,
+                equivalenceGroup: { select: { name: true } },
+              },
+            });
+            if (current?.equivalenceGroupId) {
+              const otherCount = await tx.ingredient.count({
+                where: {
+                  equivalenceGroupId: current.equivalenceGroupId,
+                  procurementEnabled: true,
+                  id: { not: updated.id },
+                },
+              });
+              if (otherCount >= 2) {
+                throw new BadRequestException(
+                  `等价组「${current.equivalenceGroup?.name ?? ''}」已有 2 个启用中的生产原料，请先停用其中一个`,
+                );
+              }
+            }
+          }
+
           if (unitCostChanged && Math.abs(nextUnitCost - prevUnitCost) > 1e-9) {
             await this.costHistory.record({
               tx,
@@ -726,7 +776,9 @@ export class IngredientService {
       });
     }
 
-    return this.ingredientRepository.save(updated, tagIdsArg);
+    return this.ingredientRepository.save(updated, tagIdsArg, {
+      skipNutritionProfileWrite,
+    });
   }
 
   /**
@@ -762,10 +814,21 @@ export class IngredientService {
       );
     }
 
+    const rawNextPrice = dto.currentPricePerPurchaseUnit;
+    if (
+      rawNextPrice === undefined ||
+      rawNextPrice === null ||
+      !Number.isFinite(Number(rawNextPrice)) ||
+      Number(rawNextPrice) < 0
+    ) {
+      throw new BadRequestException('采购单价必须是大于等于 0 的有效数字');
+    }
+    const nextPrice = Number(rawNextPrice);
+
     this.assertPriceNotWipedToZero({
       ingredientName: existing.name,
       previousPrice: existing.currentPricePerPurchaseUnit,
-      nextPrice: dto.currentPricePerPurchaseUnit,
+      nextPrice,
     });
 
     // 修复现网单位 Bug：价格历史表与 5 倍跳变闸门统一按「元/基准单位」计算。
@@ -775,10 +838,7 @@ export class IngredientService {
         existing.purchaseToBaseRatio,
       ) ?? 0;
     const newUnitCost =
-      perBaseUnitCost(
-        dto.currentPricePerPurchaseUnit,
-        existing.purchaseToBaseRatio,
-      ) ?? 0;
+      perBaseUnitCost(nextPrice, existing.purchaseToBaseRatio) ?? 0;
 
     if (!dto.forcePriceChange) {
       this.assertPriceChangeNotAbsurd({
@@ -793,18 +853,20 @@ export class IngredientService {
         const record = await tx.ingredient.update({
           where: { id },
           data: {
-            currentPricePerPurchaseUnit: dto.currentPricePerPurchaseUnit,
+            currentPricePerPurchaseUnit: nextPrice,
           },
         });
-        await this.costHistory.record({
-          tx,
-          ingredientId: id,
-          oldCost: oldUnitCost,
-          newCost: newUnitCost,
-          source: 'MANUAL',
-          operatorId: operatorId ?? null,
-          note: '后台手工改价',
-        });
+        if (Math.abs(newUnitCost - oldUnitCost) > 1e-9) {
+          await this.costHistory.record({
+            tx,
+            ingredientId: id,
+            oldCost: oldUnitCost,
+            newCost: newUnitCost,
+            source: 'MANUAL',
+            operatorId: operatorId ?? null,
+            note: '后台手工改价',
+          });
+        }
         return record;
       });
       return new Ingredient(
@@ -850,21 +912,23 @@ export class IngredientService {
 
     const ingredient = await this.ingredientRepository.updatePrice(
       id,
-      dto.currentPricePerPurchaseUnit,
+      nextPrice,
     );
     if (!ingredient) {
       throw new NotFoundException(`Ingredient not found: ${id}`);
     }
 
     // 手工改价必须留痕：库存页是唯一绕开采购报销直接写成本的入口
-    await this.costHistory.record({
-      ingredientId: id,
-      oldCost: oldUnitCost,
-      newCost: newUnitCost,
-      source: 'MANUAL',
-      operatorId: operatorId ?? null,
-      note: '后台手工改价',
-    });
+    if (Math.abs(newUnitCost - oldUnitCost) > 1e-9) {
+      await this.costHistory.record({
+        ingredientId: id,
+        oldCost: oldUnitCost,
+        newCost: newUnitCost,
+        source: 'MANUAL',
+        operatorId: operatorId ?? null,
+        note: '后台手工改价',
+      });
+    }
 
     // 2026-11-06：生效价已并入当前价，只写一次
     return ingredient;
@@ -910,8 +974,8 @@ export class IngredientService {
     }
 
     throw new BadRequestException(
-      `「${params.ingredientName}」这次改价是原价的 ${multiple.toFixed(2)} 倍，` +
-        `疑似单位或数量录错（食材成本是「元/克」）。确认无误请分两步改，或走采购报销`,
+      `「${params.ingredientName}」这次改价折合基准单位成本是原价的 ${multiple.toFixed(2)} 倍，` +
+        `疑似单位或数量录错。确认无误请传 forcePriceChange=true 放行，或走采购报销`,
     );
   }
 
@@ -967,10 +1031,24 @@ export class IngredientService {
     }
 
     await this.assertNoBusinessReferences(id, ingredient.name);
-    await this.releaseAutoNutritionProfile(id);
 
     try {
-      await this.ingredientRepository.delete(id);
+      if (
+        this.prisma &&
+        typeof this.prisma.$transaction === 'function'
+      ) {
+        await this.prisma.$transaction(async (tx) => {
+          await this.releaseAutoNutritionProfileInTx(tx, id);
+          if (typeof tx.ingredient?.delete === 'function') {
+            await tx.ingredient.delete({ where: { id } });
+          } else {
+            await this.ingredientRepository.delete(id);
+          }
+        });
+      } else {
+        await this.releaseAutoNutritionProfile(id);
+        await this.ingredientRepository.delete(id);
+      }
     } catch (error) {
       // 上面已经逐张表查过；这里兜底，避免再把裸的外键错误抛给前端。
       if (isForeignKeyViolation(error)) {
@@ -1092,9 +1170,13 @@ export class IngredientService {
     });
 
     const blockers = issues.filter((issue) => issue.level === 'ERROR');
-    if (blockers.length > 0) {
+    const blockerMessages = blockers.map((issue) => issue.message);
+    if (!params.storageCondition || !String(params.storageCondition).trim()) {
+      blockerMessages.push('补剂开启商城上架必须填写储存条件');
+    }
+    if (blockerMessages.length > 0) {
       throw new BadRequestException(
-        `无法开启补剂商城上架：${blockers.map((issue) => issue.message).join('；')}`,
+        `无法开启补剂商城上架：${blockerMessages.join('；')}`,
       );
     }
   }
@@ -1307,7 +1389,24 @@ export class IngredientService {
       return;
     }
 
-    const mappings = await this.prisma.nutritionFoodMapping.findMany({
+    if (typeof this.prisma.$transaction === 'function') {
+      await this.prisma.$transaction((tx) =>
+        this.releaseAutoNutritionProfileInTx(tx, id),
+      );
+      return;
+    }
+    await this.releaseAutoNutritionProfileInTx(this.prisma, id);
+  }
+
+  private async releaseAutoNutritionProfileInTx(
+    tx: any,
+    id: string,
+  ): Promise<void> {
+    if (typeof tx?.nutritionFoodMapping?.findMany !== 'function') {
+      return;
+    }
+
+    const mappings = await tx.nutritionFoodMapping.findMany({
       where: { ingredientId: id },
       select: { nutritionFoodId: true },
     });
@@ -1316,29 +1415,27 @@ export class IngredientService {
     }
 
     const nutritionFoodIds = Array.from(
-      new Set(mappings.map((mapping) => mapping.nutritionFoodId)),
+      new Set(mappings.map((mapping: any) => mapping.nutritionFoodId)),
     );
 
-    await this.prisma.$transaction(async (tx) => {
-      await tx.nutritionFoodMapping.deleteMany({ where: { ingredientId: id } });
+    await tx.nutritionFoodMapping.deleteMany({ where: { ingredientId: id } });
 
-      const orphanProfiles = await tx.nutritionFood.findMany({
-        where: {
-          id: { in: nutritionFoodIds },
-          name: `Supplement label profile ${id}`,
-          mappings: { none: {} },
-          recipeItems: { none: {} },
-          designRecipeItems: { none: {} },
-        },
-        select: { id: true },
-      });
-
-      if (orphanProfiles.length > 0) {
-        await tx.nutritionFood.deleteMany({
-          where: { id: { in: orphanProfiles.map((profile) => profile.id) } },
-        });
-      }
+    const orphanProfiles = await tx.nutritionFood.findMany({
+      where: {
+        id: { in: nutritionFoodIds },
+        name: `Supplement label profile ${id}`,
+        mappings: { none: {} },
+        recipeItems: { none: {} },
+        designRecipeItems: { none: {} },
+      },
+      select: { id: true },
     });
+
+    if (orphanProfiles.length > 0) {
+      await tx.nutritionFood.deleteMany({
+        where: { id: { in: orphanProfiles.map((profile: any) => profile.id) } },
+      });
+    }
   }
 
   /**

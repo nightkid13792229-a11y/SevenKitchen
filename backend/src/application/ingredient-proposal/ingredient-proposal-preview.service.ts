@@ -1,4 +1,8 @@
 import { Injectable, Optional } from '@nestjs/common';
+import {
+  IngredientPhysicalForm,
+  IngredientProcurementStrategy,
+} from '@prisma/client';
 import { PrismaService } from '../../infrastructure/prisma.service';
 import { AllergenVocabularyService } from '../health/allergen-vocabulary.service';
 import { SupplementDosageService } from '../supplement-shop/supplement-dosage.service';
@@ -17,20 +21,31 @@ import {
   normalizeIngredientName,
   normalizeOptionalIdentityText,
 } from '../../domain/ingredient/ingredient-name-lock';
+import { getNutritionProfileFieldValue } from '../../domain/ingredient/nutrition-field-catalog';
 import {
-  getNutritionProfileFieldValue,
-} from '../../domain/ingredient/nutrition-field-catalog';
-import { normalizeNutritionProfile } from '../../domain/ingredient/nutrition-profile.utils';
-import { detectTouchedFieldConflicts } from './ingredient-proposal-diff';
+  areNutritionProfilesSemanticallyEqual,
+  normalizeNutritionProfile,
+} from '../../domain/ingredient/nutrition-profile.utils';
+import {
+  detectTouchedFieldConflicts,
+  mergeNutritionDataPatch,
+} from './ingredient-proposal-diff';
 import type {
   ApproveProposalOptions,
   IngredientBaseSnapshot,
   IngredientProposalPayload,
   ProposalCheckItem,
+  ProposalNutritionProfileUpsert,
   ProposalPreviewResult,
 } from './ingredient-proposal.types';
 
 const VALID_BASE_UNITS = new Set(['G', 'ML', 'PCS']);
+const VALID_STRATEGIES = new Set<string>(
+  Object.values(IngredientProcurementStrategy),
+);
+const VALID_PHYSICAL_FORMS = new Set<string>(
+  Object.values(IngredientPhysicalForm),
+);
 
 export interface ProposalPreviewInput {
   id?: string;
@@ -92,12 +107,24 @@ export class IngredientProposalPreviewService {
                     status: true,
                     preparationState: true,
                     nutritionData: true,
+                    updatedAt: true,
                     _count: { select: { mappings: true } },
                   },
                 },
               },
             },
-            procurementSkus: { select: { id: true, isActive: true } },
+            procurementSkus: {
+              select: {
+                id: true,
+                isActive: true,
+                isDefault: true,
+                currentPurchasePrice: true,
+                updatedAt: true,
+              },
+            },
+            recommendedProducts: {
+              select: { id: true, isActive: true, updatedAt: true },
+            },
             equivalenceGroup: {
               select: {
                 id: true,
@@ -136,6 +163,29 @@ export class IngredientProposalPreviewService {
       }
     }
 
+    const liveNutritionMappings = (liveIngredient?.nutritionFoodMappings ?? []).map(
+      (m: any) => ({
+        id: m.id,
+        nutritionFoodId: m.nutritionFoodId,
+        isPrimary: Boolean(m.isPrimary),
+        updatedAt: m.nutritionFood?.updatedAt?.toISOString?.() ?? '',
+      }),
+    );
+    const liveSkus = (liveIngredient?.procurementSkus ?? []).map((s: any) => ({
+      id: s.id,
+      updatedAt: s.updatedAt?.toISOString?.() ?? '',
+      currentPurchasePrice: Number(s.currentPurchasePrice ?? 0),
+      isActive: Boolean(s.isActive),
+      isDefault: Boolean(s.isDefault),
+    }));
+    const liveRecommendedProducts = (
+      liveIngredient?.recommendedProducts ?? []
+    ).map((r: any) => ({
+      id: r.id,
+      updatedAt: r.updatedAt?.toISOString?.() ?? '',
+      isActive: Boolean(r.isActive),
+    }));
+
     // 1. 并发冲突检查（仅 UPDATE）
     const conflictFields =
       isUpdate && liveIngredient
@@ -150,6 +200,9 @@ export class IngredientProposalPreviewService {
             },
             liveTagIds,
             liveAllergenTagIds,
+            liveNutritionMappings,
+            liveSkus,
+            liveRecommendedProducts,
           })
         : [];
     const hasConcurrencyConflict = conflictFields.length > 0;
@@ -234,6 +287,109 @@ export class IngredientProposalPreviewService {
       payload.unitDisplayLabel !== undefined
         ? payload.unitDisplayLabel
         : liveIngredient?.unitDisplayLabel ?? null;
+
+    // 枚举与基础数值边界校验
+    if (
+      payload.procurementStrategy !== undefined &&
+      !VALID_STRATEGIES.has(String(payload.procurementStrategy))
+    ) {
+      blockers.push({
+        level: 'BLOCKER',
+        code: 'PROCUREMENT_STRATEGY_INVALID',
+        field: 'procurementStrategy',
+        message: `不支持的采购策略：${String(payload.procurementStrategy)}`,
+      });
+    }
+    if (
+      payload.physicalForm !== undefined &&
+      payload.physicalForm !== null &&
+      payload.physicalForm !== '' &&
+      !VALID_PHYSICAL_FORMS.has(String(payload.physicalForm))
+    ) {
+      blockers.push({
+        level: 'BLOCKER',
+        code: 'PHYSICAL_FORM_INVALID',
+        field: 'physicalForm',
+        message: `不支持的物理形态：${String(payload.physicalForm)}`,
+      });
+    }
+    if (
+      payload.currentPricePerPurchaseUnit !== undefined &&
+      payload.currentPricePerPurchaseUnit !== null &&
+      (!Number.isFinite(Number(payload.currentPricePerPurchaseUnit)) ||
+        Number(payload.currentPricePerPurchaseUnit) < 0)
+    ) {
+      blockers.push({
+        level: 'BLOCKER',
+        code: 'PRICE_INVALID',
+        field: 'currentPricePerPurchaseUnit',
+        message: '采购单价必须是大于等于 0 的有效数字',
+      });
+    }
+    if (
+      payload.safetyStock !== undefined &&
+      payload.safetyStock !== null &&
+      (!Number.isFinite(Number(payload.safetyStock)) ||
+        Number(payload.safetyStock) < 0)
+    ) {
+      blockers.push({
+        level: 'BLOCKER',
+        code: 'SAFETY_STOCK_INVALID',
+        field: 'safetyStock',
+        message: '安全库存必须是大于等于 0 的有效数字',
+      });
+    }
+    if (
+      payload.weightG !== undefined &&
+      payload.weightG !== null &&
+      (!Number.isFinite(Number(payload.weightG)) || Number(payload.weightG) <= 0)
+    ) {
+      blockers.push({
+        level: 'BLOCKER',
+        code: 'WEIGHT_INVALID',
+        field: 'weightG',
+        message: '单件自重（weightG）必须大于 0',
+      });
+    }
+    if (
+      payload.maxCapacityG !== undefined &&
+      payload.maxCapacityG !== null &&
+      (!Number.isFinite(Number(payload.maxCapacityG)) ||
+        Number(payload.maxCapacityG) <= 0)
+    ) {
+      blockers.push({
+        level: 'BLOCKER',
+        code: 'MAX_CAPACITY_INVALID',
+        field: 'maxCapacityG',
+        message: '最大承重（maxCapacityG）必须大于 0',
+      });
+    }
+    if (
+      payload.shelfLifeMonths !== undefined &&
+      payload.shelfLifeMonths !== null &&
+      (!Number.isFinite(Number(payload.shelfLifeMonths)) ||
+        Number(payload.shelfLifeMonths) <= 0)
+    ) {
+      blockers.push({
+        level: 'BLOCKER',
+        code: 'SHELF_LIFE_INVALID',
+        field: 'shelfLifeMonths',
+        message: '原厂保质期（月）必须大于 0',
+      });
+    }
+    if (
+      payload.openedShelfLifeDays !== undefined &&
+      payload.openedShelfLifeDays !== null &&
+      (!Number.isFinite(Number(payload.openedShelfLifeDays)) ||
+        Number(payload.openedShelfLifeDays) <= 0)
+    ) {
+      blockers.push({
+        level: 'BLOCKER',
+        code: 'OPENED_SHELF_LIFE_INVALID',
+        field: 'openedShelfLifeDays',
+        message: '开封效期（天）必须大于 0',
+      });
+    }
 
     // 2. 身份必填与重名检查
     if (isCreate && !nextName) {
@@ -336,6 +492,20 @@ export class IngredientProposalPreviewService {
     // 4. 价格底线检查
     if (
       input.ingredientType === 'FOOD' &&
+      isCreate &&
+      payload.currentPricePerPurchaseUnit !== undefined &&
+      payload.currentPricePerPurchaseUnit !== null &&
+      Number(payload.currentPricePerPurchaseUnit) > 0
+    ) {
+      blockers.push({
+        level: 'BLOCKER',
+        code: 'FOOD_MANUAL_PRICE_FORBIDDEN',
+        field: 'currentPricePerPurchaseUnit',
+        message: '新增食材禁止手填成本价，请通过采购 SKU 自动初始化',
+      });
+    }
+    if (
+      input.ingredientType === 'FOOD' &&
       isUpdate &&
       payload.currentPricePerPurchaseUnit !== undefined &&
       Math.abs(nextPrice - prevPrice) > 1e-6
@@ -405,9 +575,152 @@ export class IngredientProposalPreviewService {
       });
     }
 
+    // 5.5 全类型外键与集合归属校验（SKU / DIY 推荐商品 / 标签 / 过敏原）
+    const skuUpserts = payload.procurementSkuOps?.upsert ?? [];
+    for (let i = 0; i < skuUpserts.length; i += 1) {
+      const sku = skuUpserts[i];
+      const ratio =
+        sku.purchaseToBaseRatio !== undefined && sku.purchaseToBaseRatio !== null
+          ? Number(sku.purchaseToBaseRatio)
+          : Number(sku.packCount ?? 1) * Number(sku.netContentPerPack ?? 1);
+      const skuPrice = Number(sku.currentPurchasePrice);
+      if (!sku.purchaseUnit?.trim()) {
+        blockers.push({
+          level: 'BLOCKER',
+          code: 'SKU_INVALID',
+          field: `procurementSkuOps.upsert[${i}].purchaseUnit`,
+          message: `第 ${i + 1} 条采购 SKU 缺少采购单位（purchaseUnit）`,
+        });
+      }
+      if (!Number.isFinite(ratio) || ratio <= 0) {
+        blockers.push({
+          level: 'BLOCKER',
+          code: 'SKU_INVALID',
+          field: `procurementSkuOps.upsert[${i}].purchaseToBaseRatio`,
+          message: `第 ${i + 1} 条采购 SKU 的换算倍数必须大于 0`,
+        });
+      }
+      if (!Number.isFinite(skuPrice) || skuPrice < 0) {
+        blockers.push({
+          level: 'BLOCKER',
+          code: 'SKU_INVALID',
+          field: `procurementSkuOps.upsert[${i}].currentPurchasePrice`,
+          message: `第 ${i + 1} 条采购 SKU 的价格必须是大于等于 0 的有效数字`,
+        });
+      }
+      if (isCreate && sku.id) {
+        blockers.push({
+          level: 'BLOCKER',
+          code: 'SKU_NOT_OWNED',
+          field: `procurementSkuOps.upsert[${i}].id`,
+          message: `新增提案中不应引用已有 SKU id：${sku.id}`,
+        });
+      } else if (
+        isUpdate &&
+        sku.id &&
+        liveIngredient &&
+        !liveSkus.some((s: any) => s.id === sku.id)
+      ) {
+        blockers.push({
+          level: 'BLOCKER',
+          code: 'SKU_NOT_OWNED',
+          field: `procurementSkuOps.upsert[${i}].id`,
+          message: `采购 SKU ${sku.id} 不存在或不属于当前原料`,
+        });
+      }
+    }
+
+    const prodUpserts = payload.recommendedProductOps?.upsert ?? [];
+    for (let i = 0; i < prodUpserts.length; i += 1) {
+      const prod = prodUpserts[i];
+      if (isCreate && prod.id) {
+        blockers.push({
+          level: 'BLOCKER',
+          code: 'RECOMMENDED_PRODUCT_NOT_OWNED',
+          field: `recommendedProductOps.upsert[${i}].id`,
+          message: `新增提案中不应引用已有 DIY 推荐商品 id：${prod.id}`,
+        });
+      } else if (
+        isUpdate &&
+        prod.id &&
+        liveIngredient &&
+        !liveRecommendedProducts.some((p: any) => p.id === prod.id)
+      ) {
+        blockers.push({
+          level: 'BLOCKER',
+          code: 'RECOMMENDED_PRODUCT_NOT_OWNED',
+          field: `recommendedProductOps.upsert[${i}].id`,
+          message: `DIY 推荐商品 ${prod.id} 不存在或不属于当前原料`,
+        });
+      }
+    }
+
+    if (
+      payload.tagOps &&
+      typeof (this.prisma as any).ingredientTag?.findMany === 'function'
+    ) {
+      const requestedTagIds = Array.from(
+        new Set([...(payload.tagOps.set ?? []), ...(payload.tagOps.add ?? [])]),
+      ).filter(Boolean);
+      if (requestedTagIds.length > 0) {
+        const found = await (this.prisma as any).ingredientTag.findMany({
+          where: { id: { in: requestedTagIds } },
+          select: { id: true },
+        });
+        const validSet = new Set(found.map((t: any) => t.id));
+        const missing = requestedTagIds.filter((id) => !validSet.has(id));
+        if (missing.length > 0) {
+          blockers.push({
+            level: 'BLOCKER',
+            code: 'TAG_NOT_FOUND',
+            field: 'tagOps',
+            message: `以下原料标签不存在：${missing.join('、')}`,
+          });
+        }
+      }
+    }
+
+    if (
+      payload.allergenTagOps &&
+      typeof (this.prisma as any).allergenTag?.findMany === 'function'
+    ) {
+      const requestedAllergenIds = Array.from(
+        new Set([
+          ...(payload.allergenTagOps.set ?? []),
+          ...(payload.allergenTagOps.add ?? []),
+        ]),
+      ).filter(Boolean);
+      if (requestedAllergenIds.length > 0) {
+        const found = await (this.prisma as any).allergenTag.findMany({
+          where: { id: { in: requestedAllergenIds }, enabled: true },
+          select: { id: true },
+        });
+        const validSet = new Set(found.map((t: any) => t.id));
+        const invalid = requestedAllergenIds.filter((id) => !validSet.has(id));
+        if (invalid.length > 0) {
+          blockers.push({
+            level: 'BLOCKER',
+            code: 'ALLERGEN_TAG_INVALID',
+            field: 'allergenTagOps',
+            message: `以下过敏原标签不存在或已停用：${invalid.join('、')}`,
+          });
+        }
+      }
+    }
+
     // 6. 食材专属门禁（去枷锁：仅当 procurementEnabled === true 时强制 SKU）
     if (input.ingredientType === 'FOOD') {
-      const skuUpserts = payload.procurementSkuOps?.upsert ?? [];
+      const deactivateSkuSet = new Set(
+        payload.procurementSkuOps?.deactivateIds ?? [],
+      );
+      const remainingExistingActiveSkus = liveSkus.filter(
+        (s: any) => s.isActive && !deactivateSkuSet.has(s.id),
+      ).length;
+      const addedActiveSkus = skuUpserts.filter(
+        (s) => s.isActive !== false && !s.id,
+      ).length;
+      const totalActiveSkusAfter = remainingExistingActiveSkus + addedActiveSkus;
+
       if (isCreate && nextProcurementEnabled) {
         if (skuUpserts.length === 0) {
           blockers.push({
@@ -417,25 +730,30 @@ export class IngredientProposalPreviewService {
             message: '启用采购的新增食材至少需要 1 条有效采购 SKU 用于初始化成本',
           });
         } else {
-          const validSku = skuUpserts.some((sku) => {
-            const hasRatio =
-              (Number(sku.purchaseToBaseRatio) > 0) ||
-              (Number(sku.packCount) > 0 && Number(sku.netContentPerPack) > 0);
-            return (
-              Boolean(sku.purchaseUnit?.trim()) &&
-              hasRatio &&
-              Number(sku.currentPurchasePrice) > 0
-            );
-          });
-          if (!validSku) {
+          const defaultSku =
+            skuUpserts.find((s) => s.isDefault) ?? skuUpserts[0];
+          if (!(Number(defaultSku?.currentPurchasePrice) > 0)) {
             blockers.push({
               level: 'BLOCKER',
               code: 'FOOD_SKU_INVALID',
               field: 'procurementSkuOps',
-              message: '启用采购的新增食材缺少完整的 SKU（需包含采购单位、件数/净含量或换算倍数、大于 0 的价格）',
+              message: '启用采购的新增食材，默认/首个采购 SKU 的价格必须大于 0',
             });
           }
         }
+      } else if (
+        isUpdate &&
+        liveIngredient &&
+        liveIngredient.procurementEnabled !== true &&
+        nextProcurementEnabled &&
+        totalActiveSkusAfter === 0
+      ) {
+        blockers.push({
+          level: 'BLOCKER',
+          code: 'FOOD_SKU_REQUIRED_FOR_PROCUREMENT',
+          field: 'procurementSkuOps',
+          message: '启用采购的食材至少需要 1 条启用中的采购 SKU',
+        });
       } else if (isCreate && !nextProcurementEnabled && skuUpserts.length === 0) {
         warnings.push({
           level: 'WARNING',
@@ -472,9 +790,14 @@ export class IngredientProposalPreviewService {
     }
 
     // 7. 营养档案校验（PACKAGING 永不要求营养档案）
+    let projectedNutritionProfile: any = liveIngredient?.nutritionProfile ?? null;
     if (input.ingredientType !== 'PACKAGING') {
-      const upserts = payload.nutritionProfileOps?.upsert ?? [];
-      if (input.ingredientType === 'FOOD' && isCreate && upserts.length === 0) {
+      const nOps = payload.nutritionProfileOps;
+      const upserts = nOps?.upsert ?? [];
+      const hasUsableUpsert = upserts.some(
+        (u) => Boolean(u.nutritionFoodId || u.nutritionData || u.nutrientPatch),
+      );
+      if (input.ingredientType === 'FOOD' && isCreate && !hasUsableUpsert) {
         blockers.push({
           level: 'BLOCKER',
           code: 'FOOD_NUTRITION_REQUIRED',
@@ -483,8 +806,84 @@ export class IngredientProposalPreviewService {
         });
       }
 
+      // 校验 setPrimaryProfileId 与 removeMappingIds
+      if (
+        nOps?.setPrimaryProfileId &&
+        typeof this.prisma.nutritionFood?.findUnique === 'function'
+      ) {
+        const targetNf = await this.prisma.nutritionFood.findUnique({
+          where: { id: nOps.setPrimaryProfileId },
+          select: { id: true, nutritionData: true },
+        });
+        if (!targetNf) {
+          blockers.push({
+            level: 'BLOCKER',
+            code: 'PRIMARY_NUTRITION_NOT_FOUND',
+            field: 'nutritionProfileOps.setPrimaryProfileId',
+            message: `要设为主档的营养档案 ${nOps.setPrimaryProfileId} 不存在`,
+          });
+        } else {
+          const alreadyMapped = liveNutritionMappings.some(
+            (m: any) => m.nutritionFoodId === nOps.setPrimaryProfileId,
+          );
+          const beingUpserted = upserts.some(
+            (u) => u.nutritionFoodId === nOps.setPrimaryProfileId,
+          );
+          if (isUpdate && !alreadyMapped && !beingUpserted) {
+            blockers.push({
+              level: 'BLOCKER',
+              code: 'PRIMARY_NUTRITION_NOT_MAPPED',
+              field: 'nutritionProfileOps.setPrimaryProfileId',
+              message: `营养档案 ${nOps.setPrimaryProfileId} 尚未映射到当前原料`,
+            });
+          } else {
+            projectedNutritionProfile = targetNf.nutritionData;
+          }
+        }
+      }
+
+      if (isUpdate && liveIngredient && nOps?.removeMappingIds?.length) {
+        for (const mappingId of nOps.removeMappingIds) {
+          const matched = (liveIngredient.nutritionFoodMappings ?? []).find(
+            (m: any) => m.id === mappingId,
+          );
+          if (matched?.isPrimary) {
+            blockers.push({
+              level: 'BLOCKER',
+              code: 'CANNOT_REMOVE_PRIMARY_MAPPING',
+              field: 'nutritionProfileOps.removeMappingIds',
+              message: `不能直接移除主营养档案映射（${mappingId}）`,
+            });
+          } else if (
+            matched &&
+            typeof (this.prisma as any).recipeItem?.count === 'function'
+          ) {
+            const recipeUseCount = await (this.prisma as any).recipeItem.count({
+              where: {
+                ingredientId: liveIngredient.id,
+                nutritionFoodId: matched.nutritionFoodId,
+              },
+            });
+            if (recipeUseCount > 0) {
+              blockers.push({
+                level: 'BLOCKER',
+                code: 'MAPPING_REFERENCED_BY_RECIPE',
+                field: 'nutritionProfileOps.removeMappingIds',
+                message: `营养档案映射（${mappingId}）已被 ${recipeUseCount} 条正式食谱引用，禁止移除`,
+              });
+            }
+          }
+        }
+      }
+
+      const touchedSharedMappings: string[] = [];
+      let touchedPrimaryNutrition = Boolean(nOps?.setPrimaryProfileId);
+
       for (const item of upserts) {
-        if (item.sourceRecordId && typeof this.prisma.nutritionSourceRecord?.findUnique === 'function') {
+        if (
+          item.sourceRecordId &&
+          typeof this.prisma.nutritionSourceRecord?.findUnique === 'function'
+        ) {
           const rec = await this.prisma.nutritionSourceRecord.findUnique({
             where: { id: item.sourceRecordId },
             select: { id: true, status: true },
@@ -499,117 +898,229 @@ export class IngredientProposalPreviewService {
           }
         }
 
-        const profileObj = item.nutritionData ?? item.nutrientPatch;
-        if (profileObj) {
-          const normalized = normalizeNutritionProfile(profileObj as any);
-          const protein = Number(
-            normalized
-              ? (getNutritionProfileFieldValue(normalized, 'macros.protein_g') ?? NaN)
-              : NaN,
+        let resolvedExistingFood: any = null;
+        let resolvedMapping: any = null;
+        if (item.nutritionFoodId) {
+          resolvedMapping = (liveIngredient?.nutritionFoodMappings ?? []).find(
+            (m: any) => m.nutritionFoodId === item.nutritionFoodId,
           );
-          const fat = Number(
-            normalized
-              ? (getNutritionProfileFieldValue(normalized, 'macros.fat_g') ?? NaN)
-              : NaN,
-          );
-          const carbs = Number(
-            normalized
-              ? (getNutritionProfileFieldValue(normalized, 'macros.carbs_g') ?? NaN)
-              : NaN,
-          );
-          const energy = Number(
-            normalized
-              ? (getNutritionProfileFieldValue(normalized, 'macros.energy_kcal') ?? NaN)
-              : NaN,
-          );
-          if (
-            input.ingredientType === 'FOOD' &&
-            Number.isFinite(protein) &&
-            Number.isFinite(fat) &&
-            Number.isFinite(carbs) &&
-            protein + fat + carbs > 105
-          ) {
+          if (typeof this.prisma.nutritionFood?.findUnique === 'function') {
+            resolvedExistingFood = await this.prisma.nutritionFood.findUnique({
+              where: { id: item.nutritionFoodId },
+              select: {
+                id: true,
+                name: true,
+                nutritionData: true,
+                _count: { select: { mappings: true } },
+              },
+            });
+            if (!resolvedExistingFood) {
+              blockers.push({
+                level: 'BLOCKER',
+                code: 'NUTRITION_FOOD_NOT_FOUND',
+                field: 'nutritionProfileOps',
+                message: `引用的营养档案 ${item.nutritionFoodId} 不存在`,
+              });
+            }
+          }
+        } else if (isUpdate && liveIngredient) {
+          const mappings: any[] = liveIngredient.nutritionFoodMappings ?? [];
+          if (item.preparationState) {
+            resolvedMapping = mappings.find(
+              (m) =>
+                m.nutritionFood?.preparationState === item.preparationState,
+            );
+          }
+          if (!resolvedMapping && (item.isPrimary === true || upserts.length === 1)) {
+            resolvedMapping = mappings.find((m) => m.isPrimary);
+          }
+          resolvedExistingFood = resolvedMapping?.nutritionFood ?? null;
+        }
+
+        const isModifyingData = Boolean(item.nutritionData || item.nutrientPatch);
+        if (
+          isModifyingData &&
+          resolvedExistingFood &&
+          (resolvedExistingFood._count?.mappings ?? 1) > 1
+        ) {
+          touchedSharedMappings.push(resolvedExistingFood.name || resolvedExistingFood.id);
+        }
+        if (
+          item.isPrimary === true ||
+          resolvedMapping?.isPrimary === true ||
+          (upserts.length === 1 && !item.nutritionFoodId)
+        ) {
+          touchedPrimaryNutrition = true;
+        }
+
+        let effectiveProfileObj: Record<string, any> | null = null;
+        if (item.nutritionData) {
+          effectiveProfileObj = item.nutritionData;
+        } else if (item.nutrientPatch) {
+          if (resolvedExistingFood?.nutritionData) {
+            effectiveProfileObj = mergeNutritionDataPatch(
+              resolvedExistingFood.nutritionData as Record<string, any>,
+              item.nutrientPatch,
+            );
+          } else if (isUpdate) {
             blockers.push({
               level: 'BLOCKER',
-              code: 'NUTRITION_MACROS_IMPOSSIBLE',
+              code: 'NUTRITION_PATCH_TARGET_MISSING',
               field: 'nutritionProfileOps',
-              message: `宏量营养素之和（${(protein + fat + carbs).toFixed(1)}g/100g）超过物理上限`,
+              message: '使用 nutrientPatch 局部更新时必须匹配已有营养档案（指定 nutritionFoodId 或 preparationState）',
             });
+          } else {
+            effectiveProfileObj = item.nutrientPatch;
           }
-          if (
-            input.ingredientType === 'FOOD' &&
-            Number.isFinite(protein) &&
-            Number.isFinite(fat) &&
-            Number.isFinite(carbs) &&
-            Number.isFinite(energy) &&
-            energy > 0
-          ) {
-            const expected = protein * 4 + fat * 9 + carbs * 4;
-            if (expected > 20 && Math.abs(energy - expected) / expected > 0.25) {
-              warnings.push({
-                level: 'WARNING',
-                code: 'ENERGY_ATWATER_DEVIATION',
+        } else if (resolvedExistingFood?.nutritionData) {
+          effectiveProfileObj = resolvedExistingFood.nutritionData;
+        }
+
+        if (
+          effectiveProfileObj &&
+          (item.isPrimary === true ||
+            resolvedMapping?.isPrimary === true ||
+            upserts.length === 1 ||
+            !projectedNutritionProfile)
+        ) {
+          projectedNutritionProfile = effectiveProfileObj;
+        }
+
+        if (effectiveProfileObj) {
+          const normalized = normalizeNutritionProfile(effectiveProfileObj as any);
+          if (normalized) {
+            const protein = Number(
+              getNutritionProfileFieldValue(normalized, 'macros.crudeProtein') ??
+                NaN,
+            );
+            const fat = Number(
+              getNutritionProfileFieldValue(normalized, 'macros.crudeFat') ?? NaN,
+            );
+            const rawCarbs = getNutritionProfileFieldValue(
+              normalized,
+              'macros.carbohydrate',
+            );
+            const carbs = rawCarbs === undefined ? 0 : Number(rawCarbs);
+            const energy = Number(
+              getNutritionProfileFieldValue(normalized, 'macros.energyKcal') ??
+                NaN,
+            );
+
+            if (
+              (Number.isFinite(protein) && protein < 0) ||
+              (Number.isFinite(fat) && fat < 0) ||
+              (Number.isFinite(carbs) && carbs < 0) ||
+              (Number.isFinite(energy) && energy < 0)
+            ) {
+              blockers.push({
+                level: 'BLOCKER',
+                code: 'NUTRITION_VALUE_NEGATIVE',
                 field: 'nutritionProfileOps',
-                message: `能量标称 ${energy.toFixed(1)} kcal 与 4/9/4 反算 ${expected.toFixed(1)} kcal 偏差超过 25%`,
+                message: '宏量营养素或能量不能为负数',
               });
+            }
+
+            if (
+              input.ingredientType === 'FOOD' &&
+              Number.isFinite(protein) &&
+              Number.isFinite(fat) &&
+              protein + fat + carbs > 105
+            ) {
+              blockers.push({
+                level: 'BLOCKER',
+                code: 'NUTRITION_MACROS_IMPOSSIBLE',
+                field: 'nutritionProfileOps',
+                message: `宏量营养素之和（${(protein + fat + carbs).toFixed(1)}g/100g）超过物理上限`,
+              });
+            }
+            if (
+              input.ingredientType === 'FOOD' &&
+              Number.isFinite(protein) &&
+              Number.isFinite(fat) &&
+              Number.isFinite(energy) &&
+              energy > 0
+            ) {
+              const expected = protein * 4 + fat * 9 + carbs * 4;
+              if (expected > 20 && Math.abs(energy - expected) / expected > 0.25) {
+                warnings.push({
+                  level: 'WARNING',
+                  code: 'ENERGY_ATWATER_DEVIATION',
+                  field: 'nutritionProfileOps',
+                  message: `能量标称 ${energy.toFixed(1)} kcal 与 4/9/4 反算 ${expected.toFixed(1)} kcal 偏差超过 25%`,
+                });
+              }
             }
           }
         }
       }
 
-      // 共享档案 COW 拆分与等价组退回草稿影响面
-      if (isUpdate && liveIngredient && upserts.length > 0) {
-        const primary = (liveIngredient.nutritionFoodMappings ?? []).find(
-          (m: any) => m.isPrimary,
-        );
-        if (primary && (primary.nutritionFood?._count?.mappings ?? 1) > 1) {
-          willForkSharedNutritionFood = true;
-          impacts.push({
-            level: 'IMPACT',
-            code: 'SHARED_NUTRITION_FOOD_FORK',
-            field: 'nutritionProfileOps',
-            message: `当前主营养档案「${primary.nutritionFood.name}」被 ${primary.nutritionFood._count.mappings} 条原料共享，通过后将自动拆分为专属新档案（旧映射降为非主留存，不破坏已发布食谱）`,
-          });
-        }
+      if (isUpdate && liveIngredient && touchedSharedMappings.length > 0) {
+        willForkSharedNutritionFood = true;
+        impacts.push({
+          level: 'IMPACT',
+          code: 'SHARED_NUTRITION_FOOD_FORK',
+          field: 'nutritionProfileOps',
+          message: `营养档案「${touchedSharedMappings.join('、')}」被多条原料共享，通过后将自动拆分为专属新档案（旧映射降为非主留存，不破坏已发布食谱）`,
+        });
+      }
 
-        if (
-          input.ingredientType === 'SUPPLEMENT' &&
-          liveIngredient.equivalenceGroup &&
-          (liveIngredient.equivalenceGroup.status === 'APPROVED' ||
-            liveIngredient.equivalenceGroup.status === 'PENDING_REVIEW')
-        ) {
-          willDemoteEquivalenceGroup = {
-            groupId: liveIngredient.equivalenceGroup.id,
-            groupName: liveIngredient.equivalenceGroup.name,
-            previousStatus: liveIngredient.equivalenceGroup.status,
-          };
-          impacts.push({
-            level: 'IMPACT',
-            code: 'EQUIVALENCE_GROUP_DEMOTION',
-            message: `修改补剂营养后，等价组「${liveIngredient.equivalenceGroup.name}」将从 ${liveIngredient.equivalenceGroup.status} 退回草稿（审核时可勾选 reapproveGroup 同事务重新审核）`,
-          });
-        }
+      const willChangePrimarySemantically =
+        isUpdate &&
+        touchedPrimaryNutrition &&
+        !areNutritionProfilesSemanticallyEqual(
+          liveIngredient?.nutritionProfile,
+          projectedNutritionProfile,
+        );
+      const clearingGroup =
+        payload.equivalenceGroupId === null || payload.equivalenceGroupId === '';
+      if (
+        isUpdate &&
+        liveIngredient &&
+        input.ingredientType === 'SUPPLEMENT' &&
+        willChangePrimarySemantically &&
+        !clearingGroup &&
+        liveIngredient.equivalenceGroup &&
+        (liveIngredient.equivalenceGroup.status === 'APPROVED' ||
+          liveIngredient.equivalenceGroup.status === 'PENDING_REVIEW')
+      ) {
+        willDemoteEquivalenceGroup = {
+          groupId: liveIngredient.equivalenceGroup.id,
+          groupName: liveIngredient.equivalenceGroup.name,
+          previousStatus: liveIngredient.equivalenceGroup.status,
+        };
+        impacts.push({
+          level: 'IMPACT',
+          code: 'EQUIVALENCE_GROUP_DEMOTION',
+          message: `修改补剂营养后，等价组「${liveIngredient.equivalenceGroup.name}」将从 ${liveIngredient.equivalenceGroup.status} 退回草稿（审核时可勾选 reapproveGroup 同事务重新审核）`,
+        });
       }
     }
 
     // 8. 补剂专属门禁（去枷锁：非采购且非商城不强制采购价/单位/倍数；无等价组仅为 WARNING）
     if (input.ingredientType === 'SUPPLEMENT') {
       const needPurchaseInfo = nextProcurementEnabled || nextRetailEnabled;
+      const purchaseGateActive =
+        isCreate ||
+        payload.procurementEnabled === true ||
+        payload.supplementRetailEnabled === true ||
+        payload.purchaseUnit !== undefined ||
+        payload.purchaseToBaseRatio !== undefined ||
+        payload.currentPricePerPurchaseUnit !== undefined;
       if (
-        isCreate &&
+        purchaseGateActive &&
         needPurchaseInfo &&
         (!nextPurchaseUnit || !(nextRatio > 0) || !(nextPrice > 0))
       ) {
         blockers.push({
           level: 'BLOCKER',
           code: 'SUPPLEMENT_PURCHASE_INFO_REQUIRED',
-          message: '启用采购或商城上架的新增补剂，必须填写采购单位、换算倍数与大于 0 的采购价',
+          message: '启用采购或商城上架的补剂，必须填写采购单位、换算倍数与大于 0 的采购价',
         });
       }
 
       const nextGroupId =
         payload.equivalenceGroupId !== undefined
-          ? payload.equivalenceGroupId
+          ? payload.equivalenceGroupId || null
           : liveIngredient?.equivalenceGroupId ?? null;
       if (!nextGroupId && (isCreate || payload.equivalenceGroupId !== undefined)) {
         warnings.push({
@@ -620,15 +1131,49 @@ export class IngredientProposalPreviewService {
         });
       }
 
+      let group: any = null;
+      if (
+        nextGroupId &&
+        typeof this.prisma.supplementEquivalenceGroup?.findUnique === 'function'
+      ) {
+        group = await this.prisma.supplementEquivalenceGroup.findUnique({
+          where: { id: nextGroupId },
+          select: {
+            id: true,
+            name: true,
+            status: true,
+            isActive: true,
+            nutrientKey: true,
+            nutrientLabel: true,
+            nutrientUnit: true,
+            _count: { select: { ingredients: true } },
+          },
+        });
+        if (!group) {
+          blockers.push({
+            level: 'BLOCKER',
+            code: 'EQUIVALENCE_GROUP_NOT_FOUND',
+            field: 'equivalenceGroupId',
+            message: `等价组 ${nextGroupId} 不存在`,
+          });
+        }
+      }
+
       const checkRetailGate =
         nextRetailEnabled &&
         (isCreate ||
           payload.supplementRetailEnabled === true ||
           payload.physicalForm !== undefined ||
           payload.shelfLifeMonths !== undefined ||
+          payload.storageCondition !== undefined ||
           payload.currentPricePerPurchaseUnit !== undefined ||
+          payload.purchaseUnit !== undefined ||
+          payload.purchaseToBaseRatio !== undefined ||
           payload.baseUnit !== undefined ||
-          payload.unitDisplayLabel !== undefined);
+          payload.unitDisplayLabel !== undefined ||
+          payload.properties !== undefined ||
+          payload.equivalenceGroupId !== undefined ||
+          payload.nutritionProfileOps !== undefined);
       if (checkRetailGate) {
         const { displayUnit, propertiesDisplayUnit } = resolveSupplementDisplayUnit({
           unitDisplayLabel: nextUnitDisplayLabel,
@@ -636,54 +1181,38 @@ export class IngredientProposalPreviewService {
           baseUnit: nextBaseUnit,
           properties: nextProperties,
         });
-        let eqInfo: SupplementIssueEquivalenceGroup | null = null;
-        let concentration: SupplementIssueConcentration | null = null;
-        if (nextGroupId && typeof this.prisma.supplementEquivalenceGroup?.findUnique === 'function') {
-          const group = await this.prisma.supplementEquivalenceGroup.findUnique({
-            where: { id: nextGroupId },
-            select: {
-              id: true,
-              name: true,
-              status: true,
-              isActive: true,
-              nutrientKey: true,
-              nutrientLabel: true,
-              nutrientUnit: true,
-              _count: { select: { ingredients: true } },
-            },
-          });
-          if (group) {
-            eqInfo = {
+        const eqInfo: SupplementIssueEquivalenceGroup | null = group
+          ? {
               name: group.name,
               status: group.status,
               isActive: group.isActive,
               memberCount: group._count?.ingredients ?? 1,
               nutrientLabel: group.nutrientLabel,
               nutrientUnit: group.nutrientUnit,
-            };
-            if (this.supplementDosageService && liveIngredient) {
-              const res = this.supplementDosageService.resolveConcentration(
-                {
-                  baseUnit: nextBaseUnit,
-                  unitDisplayLabel: nextUnitDisplayLabel,
-                  properties: nextProperties,
-                  nutritionProfile: liveIngredient.nutritionProfile,
-                },
-                {
-                  fieldPath: group.nutrientKey,
-                  label: group.nutrientLabel,
-                  unit: group.nutrientUnit,
-                  targetValuePerKg: 1,
-                },
-              );
-              concentration =
-                res.status === 'OK'
-                  ? { status: 'OK' }
-                  : res.status === 'UNIT_MISMATCH'
-                    ? { status: 'UNIT_MISMATCH', actualUnit: res.actualUnit }
-                    : { status: 'MISSING' };
             }
-          }
+          : null;
+        let concentration: SupplementIssueConcentration | null = null;
+        if (group && this.supplementDosageService) {
+          const res = this.supplementDosageService.resolveConcentration(
+            {
+              baseUnit: nextBaseUnit,
+              unitDisplayLabel: nextUnitDisplayLabel,
+              properties: nextProperties,
+              nutritionProfile: projectedNutritionProfile,
+            },
+            {
+              fieldPath: group.nutrientKey,
+              label: group.nutrientLabel,
+              unit: group.nutrientUnit,
+              targetValuePerKg: 1,
+            },
+          );
+          concentration =
+            res.status === 'OK'
+              ? { status: 'OK' }
+              : res.status === 'UNIT_MISMATCH'
+                ? { status: 'UNIT_MISMATCH', actualUnit: res.actualUnit }
+                : { status: 'MISSING' };
         }
         const catalogIssues = evaluateSupplementIssues({
           price: nextPrice,
@@ -713,6 +1242,14 @@ export class IngredientProposalPreviewService {
               message: issue.message,
             });
           }
+        }
+        if (!nextStorageCondition || !String(nextStorageCondition).trim()) {
+          blockers.push({
+            level: 'BLOCKER',
+            code: 'SUPPLEMENT_STORAGE_MISSING',
+            field: 'storageCondition',
+            message: '补剂开启商城上架必须填写储存条件',
+          });
         }
       }
 
@@ -770,52 +1307,68 @@ export class IngredientProposalPreviewService {
     // 10. 下游影响面（已发布食谱 / 包材规则 / 关停采购或商城）
     if (isUpdate && liveIngredient) {
       const p = this.prisma as any;
-      const [publishedRecipes, draftRecipes, globalConfig, pkgRules] =
-        await Promise.all([
-          typeof p.recipeItem?.findMany === 'function'
-            ? p.recipeItem.findMany({
-                where: { ingredientId: liveIngredient.id },
-                select: {
-                  recipe: { select: { recipeId: true, name: true, status: true } },
-                },
-                take: 30,
-              })
-            : Promise.resolve([]),
-          typeof p.designRecipeItem?.findMany === 'function'
-            ? p.designRecipeItem.findMany({
-                where: { ingredientId: liveIngredient.id },
-                select: {
-                  designRecipe: { select: { id: true, name: true, status: true } },
-                },
-                take: 30,
-              })
-            : Promise.resolve([]),
-          liveIngredient.type === 'PACKAGING' &&
-          typeof p.globalConfig?.findFirst === 'function'
-            ? p.globalConfig.findFirst({
-                select: {
-                  defaultProductLabelId: true,
-                  defaultIcePackId: true,
-                  packagingDeductionConfig: true,
-                },
-              })
-            : Promise.resolve(null),
-          liveIngredient.type === 'PACKAGING' &&
-          typeof p.supplementPackagingRule?.findMany === 'function'
-            ? p.supplementPackagingRule.findMany({
-                where: { ingredientId: liveIngredient.id },
-                select: { id: true, role: true, ingredientId: true, enabled: true },
-              })
-            : Promise.resolve([]),
-        ]);
+      const [
+        publishedRecipes,
+        publishedRecipeTotal,
+        draftRecipes,
+        draftRecipeTotal,
+        globalConfig,
+        pkgRules,
+      ] = await Promise.all([
+        typeof p.recipeItem?.findMany === 'function'
+          ? p.recipeItem.findMany({
+              where: { ingredientId: liveIngredient.id },
+              select: {
+                recipe: { select: { recipeId: true, name: true, status: true } },
+              },
+              take: 30,
+            })
+          : Promise.resolve([]),
+        typeof p.recipeItem?.count === 'function'
+          ? p.recipeItem.count({ where: { ingredientId: liveIngredient.id } })
+          : Promise.resolve(0),
+        typeof p.designRecipeItem?.findMany === 'function'
+          ? p.designRecipeItem.findMany({
+              where: { ingredientId: liveIngredient.id },
+              select: {
+                designRecipe: { select: { id: true, name: true, status: true } },
+              },
+              take: 30,
+            })
+          : Promise.resolve([]),
+        typeof p.designRecipeItem?.count === 'function'
+          ? p.designRecipeItem.count({ where: { ingredientId: liveIngredient.id } })
+          : Promise.resolve(0),
+        liveIngredient.type === 'PACKAGING' &&
+        typeof p.globalConfig?.findFirst === 'function'
+          ? p.globalConfig.findFirst({
+              select: {
+                defaultProductLabelId: true,
+                defaultIcePackId: true,
+                packagingDeductionConfig: true,
+              },
+            })
+          : Promise.resolve(null),
+        liveIngredient.type === 'PACKAGING' &&
+        typeof p.supplementPackagingRule?.findMany === 'function'
+          ? p.supplementPackagingRule.findMany({
+              where: { ingredientId: liveIngredient.id },
+              select: { id: true, role: true, ingredientId: true, enabled: true },
+            })
+          : Promise.resolve([]),
+      ]);
 
-      recipeImpactCount = publishedRecipes.length + draftRecipes.length;
+      const pubTotal = Math.max(publishedRecipeTotal || 0, publishedRecipes.length);
+      const drfTotal = Math.max(draftRecipeTotal || 0, draftRecipes.length);
+      recipeImpactCount = pubTotal + drfTotal;
       if (recipeImpactCount > 0) {
         impacts.push({
           level: 'IMPACT',
           code: 'AFFECTED_RECIPES',
-          message: `影响 ${publishedRecipes.length} 条正式食谱行、${draftRecipes.length} 条设计草稿行`,
+          message: `影响 ${pubTotal} 条正式食谱行、${drfTotal} 条设计草稿行`,
           details: {
+            publishedTotalCount: pubTotal,
+            draftTotalCount: drfTotal,
             publishedRecipes: publishedRecipes.map((r: any) => r.recipe),
             draftRecipes: draftRecipes.map((r: any) => r.designRecipe),
           },
@@ -835,11 +1388,38 @@ export class IngredientProposalPreviewService {
               })
             : { _sum: { deltaG: 0 } };
         const currentStock = Number(stockAgg?._sum?.deltaG ?? 0);
-        if ((recipeImpactCount > 0 || Math.abs(currentStock) > 1e-6) && !options.confirmForce) {
+
+        let isLastActiveInGroup = false;
+        if (
+          disablingRetail &&
+          liveIngredient.equivalenceGroupId &&
+          liveIngredient.equivalenceGroup?.status === 'APPROVED' &&
+          typeof p.ingredient?.count === 'function'
+        ) {
+          const siblingRetailCount = await p.ingredient.count({
+            where: {
+              equivalenceGroupId: liveIngredient.equivalenceGroupId,
+              id: { not: liveIngredient.id },
+              supplementRetailEnabled: true,
+            },
+          });
+          isLastActiveInGroup = siblingRetailCount === 0;
+        }
+
+        if (
+          (recipeImpactCount > 0 ||
+            Math.abs(currentStock) > 1e-6 ||
+            isLastActiveInGroup) &&
+          !options.confirmForce
+        ) {
+          const reasons: string[] = [];
+          if (recipeImpactCount > 0) reasons.push(`食谱引用（${recipeImpactCount}）`);
+          if (Math.abs(currentStock) > 1e-6) reasons.push(`库存余额（${currentStock}）`);
+          if (isLastActiveInGroup) reasons.push('已审等价组内最后在售成员');
           blockers.push({
             level: 'BLOCKER',
             code: 'CONFIRM_FORCE_REQUIRED',
-            message: `关停采购或商城时仍有食谱引用（${recipeImpactCount}）或库存余额（${currentStock}），请审核人勾选 confirmForce 确认`,
+            message: `关停采购或商城时仍有${reasons.join('、')}，请审核人勾选 confirmForce 确认`,
           });
         }
       }
@@ -864,8 +1444,11 @@ export class IngredientProposalPreviewService {
     const safeForBatchApprove =
       blockers.length === 0 &&
       warnings.length === 0 &&
+      impacts.length === 0 &&
       recipeImpactCount === 0 &&
-      !hasConcurrencyConflict;
+      !hasConcurrencyConflict &&
+      !willForkSharedNutritionFood &&
+      !willDemoteEquivalenceGroup;
 
     return {
       blockers,

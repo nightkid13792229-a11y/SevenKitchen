@@ -166,6 +166,7 @@ describe('IngredientService nutrition profile compatibility', () => {
         nutritionProfile: updatedLegacyProfile,
       }),
       undefined,
+      { skipNutritionProfileWrite: false },
     );
   });
 
@@ -182,6 +183,7 @@ describe('IngredientService nutrition profile compatibility', () => {
         nutritionProfile: existingLegacyProfile,
       }),
       undefined,
+      { skipNutritionProfileWrite: true },
     );
   });
 });

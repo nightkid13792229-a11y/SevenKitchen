@@ -155,14 +155,24 @@ describe('IngredientProposalService', () => {
     expect(res.submittedBy).toBe('staff-1');
   });
 
-  it('update 检查 expectedUpdatedAt 乐观锁', async () => {
+  it('update 检查 createdBy 归属与 expectedUpdatedAt 乐观锁，且允许 ADMIN 直接微调 PENDING_REVIEW', async () => {
     const { service, prisma } = makeMocks();
     prisma.ingredientProposal.findUnique.mockResolvedValue({
       id: 'prop-1',
       status: 'DRAFT',
+      createdBy: 'other-user',
       updatedAt: new Date('2026-12-25T01:00:00.000Z'),
     });
+    await expect(
+      service.update('prop-1', { title: '越权修改' }, staffActor),
+    ).rejects.toThrow(ForbiddenException);
 
+    prisma.ingredientProposal.findUnique.mockResolvedValue({
+      id: 'prop-1',
+      status: 'DRAFT',
+      createdBy: 'staff-1',
+      updatedAt: new Date('2026-12-25T01:00:00.000Z'),
+    });
     await expect(
       service.update(
         'prop-1',
@@ -173,6 +183,17 @@ describe('IngredientProposalService', () => {
         staffActor,
       ),
     ).rejects.toThrow(ConflictException);
+
+    prisma.ingredientProposal.findUnique.mockResolvedValue({
+      id: 'prop-pending',
+      status: 'PENDING_REVIEW',
+      createdBy: 'staff-1',
+      updatedAt: new Date('2026-12-25T01:00:00.000Z'),
+    });
+    prisma.ingredientProposal.updateMany.mockResolvedValue({ count: 1 });
+    await expect(
+      service.update('prop-pending', { title: '管理员微调' }, adminActor),
+    ).resolves.toBeDefined();
   });
 
   it('approve 原子抢占失败（并发双击）抛 409', async () => {
@@ -408,14 +429,6 @@ describe('IngredientProposalService', () => {
       })
       .mockResolvedValueOnce({
         blockers: [],
-        warnings: [],
-        impacts: [],
-        recipeImpactCount: 0,
-        hasConcurrencyConflict: false,
-        safeForBatchApprove: true,
-      })
-      .mockResolvedValueOnce({
-        blockers: [],
         warnings: [{ level: 'WARNING', code: 'W', message: 'remind' }],
         impacts: [],
         recipeImpactCount: 0,
@@ -445,5 +458,163 @@ describe('IngredientProposalService', () => {
     await expect(service.discard('p1', staffActor)).rejects.toThrow(
       ForbiddenException,
     );
+  });
+
+  it('reject 并发原子抢占失败（已被通过）抛 409', async () => {
+    const { service, prisma } = makeMocks();
+    prisma.ingredientProposal.findUnique.mockResolvedValue({
+      id: 'p-race',
+      status: 'PENDING_REVIEW',
+    });
+    prisma.ingredientProposal.updateMany.mockResolvedValue({ count: 0 });
+    await expect(service.reject('p-race', '退回理由', adminActor)).rejects.toThrow(
+      ConflictException,
+    );
+  });
+
+  it('approve 更新他人的 SKU 时阻止跨原料 IDOR 篡改', async () => {
+    const { service, prisma } = makeMocks();
+    prisma.ingredientProposal.findUnique.mockResolvedValue({
+      id: 'prop-idor',
+      action: 'UPDATE',
+      ingredientType: 'FOOD',
+      targetIngredientId: 'food-a',
+      status: 'PENDING_REVIEW',
+      payload: {
+        procurementSkuOps: {
+          upsert: [
+            {
+              id: 'sku-belongs-to-b',
+              purchaseUnit: '盒',
+              currentPurchasePrice: 1,
+            },
+          ],
+        },
+      },
+    });
+    prisma.ingredient.findUnique.mockResolvedValue({
+      id: 'food-a',
+      name: '食材A',
+      type: 'FOOD',
+      brand: null,
+      productModel: null,
+      properties: {},
+      tags: [],
+      allergenTags: [],
+      nutritionFoodMappings: [],
+      procurementSkus: [],
+      recommendedProducts: [],
+    });
+    prisma.ingredient.update.mockResolvedValue({ id: 'food-a', name: '食材A' });
+    prisma.procurementSku.findUnique.mockResolvedValue({
+      id: 'sku-belongs-to-b',
+      ingredientId: 'food-b',
+      currentPurchasePrice: 50,
+    });
+
+    await expect(service.approve('prop-idor', {}, adminActor)).rejects.toThrow(
+      BadRequestException,
+    );
+    expect(prisma.procurementSku.update).not.toHaveBeenCalled();
+  });
+
+  it('SUPPLEMENT 移出等价组调用 unassignInTransaction；营养变更勾选 reapproveGroup 调用重审', async () => {
+    const { service, prisma, supplementEquivalenceService } = makeMocks();
+    supplementEquivalenceService.unassignInTransaction = jest
+      .fn()
+      .mockResolvedValue({ unassigned: true, demoted: true });
+    supplementEquivalenceService.reapproveAfterMemberNutritionChangeInTx = jest
+      .fn()
+      .mockResolvedValue({ action: 'REAPPROVED' });
+
+    prisma.ingredientProposal.findUnique.mockResolvedValueOnce({
+      id: 'prop-unassign',
+      action: 'UPDATE',
+      ingredientType: 'SUPPLEMENT',
+      targetIngredientId: 'supp-1',
+      status: 'PENDING_REVIEW',
+      payload: { equivalenceGroupId: null },
+    });
+    prisma.ingredient.findUnique.mockResolvedValueOnce({
+      id: 'supp-1',
+      name: '钙粉',
+      type: 'SUPPLEMENT',
+      equivalenceGroupId: 'grp-1',
+      properties: {},
+      tags: [],
+      allergenTags: [],
+      nutritionFoodMappings: [],
+      procurementSkus: [],
+      recommendedProducts: [],
+    });
+    prisma.ingredient.update.mockResolvedValue({ id: 'supp-1', name: '钙粉' });
+    prisma.ingredientProposal.update.mockResolvedValue({ id: 'prop-unassign', status: 'APPROVED' });
+
+    const r1 = await service.approve('prop-unassign', {}, adminActor);
+    expect(supplementEquivalenceService.unassignInTransaction).toHaveBeenCalled();
+    expect(r1.resultSummary.equivalenceAction).toBe('UNASSIGNED_AND_DEMOTED');
+
+    prisma.ingredientProposal.findUnique.mockResolvedValueOnce({
+      id: 'prop-reapp',
+      action: 'UPDATE',
+      ingredientType: 'SUPPLEMENT',
+      targetIngredientId: 'supp-1',
+      status: 'PENDING_REVIEW',
+      payload: {
+        nutritionProfileOps: {
+          upsert: [
+            {
+              nutritionFoodId: 'nf-1',
+              isPrimary: true,
+              nutrientPatch: { vitamins: { vitaminD: 1000 } },
+            },
+          ],
+        },
+      },
+    });
+    prisma.ingredient.findUnique.mockResolvedValueOnce({
+      id: 'supp-1',
+      name: 'VD3',
+      type: 'SUPPLEMENT',
+      equivalenceGroupId: 'grp-1',
+      nutritionProfile: { vitamins: { vitaminD: 400, vitaminE: 10 } },
+      properties: {},
+      tags: [],
+      allergenTags: [],
+      nutritionFoodMappings: [],
+      procurementSkus: [],
+      recommendedProducts: [],
+    });
+    prisma.nutritionFood.findUnique.mockResolvedValueOnce({
+      id: 'nf-1',
+      nutritionData: { vitamins: { vitaminD: 400, vitaminE: 10 } },
+    });
+    prisma.nutritionFoodMapping.findMany = jest.fn().mockResolvedValue([
+      { id: 'map-1', nutritionFoodId: 'nf-1', isPrimary: true },
+    ]);
+    prisma.nutritionFoodMapping.count = jest.fn().mockResolvedValue(1);
+    prisma.nutritionFoodMapping.findFirst = jest.fn().mockResolvedValue({
+      id: 'map-1',
+      nutritionFoodId: 'nf-1',
+      isPrimary: true,
+    });
+    prisma.nutritionFoodMapping.update = jest.fn().mockResolvedValue({ id: 'map-1' });
+    prisma.ingredientProposal.update.mockResolvedValue({ id: 'prop-reapp', status: 'APPROVED' });
+
+    const r2 = await service.approve('prop-reapp', { reapproveGroup: true }, adminActor);
+    expect(prisma.nutritionFood.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'nf-1' },
+        data: {
+          nutritionData: expect.objectContaining({
+            vitamins: expect.objectContaining({ vitaminD: 1000, vitaminE: 10 }),
+          }),
+        },
+      }),
+    );
+    expect(
+      supplementEquivalenceService.reapproveAfterMemberNutritionChangeInTx,
+    ).toHaveBeenCalled();
+    expect(r2.resultSummary.equivalenceAction).toBe('REAPPROVED');
   });
 });

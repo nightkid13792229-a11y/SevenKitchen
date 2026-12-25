@@ -16,6 +16,7 @@ export interface IngredientRepository {
     tagIds?: string[],
     options?: {
       afterSaveInTx?: (tx: any) => Promise<void>;
+      skipNutritionProfileWrite?: boolean;
     },
   ): Promise<Ingredient>;
   update(id: string, data: Partial<any>): Promise<Ingredient>;

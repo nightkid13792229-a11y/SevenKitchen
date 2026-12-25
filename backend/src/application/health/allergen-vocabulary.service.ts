@@ -61,6 +61,7 @@ const CACHE_TTL_MS = 5 * 60 * 1000;
 export class AllergenVocabularyService {
   private cached: AllergenVocabulary | null = null;
   private cachedAt = 0;
+  private cacheGeneration = 0;
   private loading: Promise<AllergenVocabulary> | null = null;
 
   constructor(private readonly prisma: PrismaService) {}
@@ -72,16 +73,21 @@ export class AllergenVocabularyService {
       return this.cached;
     }
 
-    // 并发请求只查一次库
+    // 并发请求只查一次库；用 cacheGeneration 防止 invalidate 后在途请求写回陈旧缓存
     if (!this.loading) {
+      const gen = this.cacheGeneration;
       this.loading = this.load()
         .then((vocabulary) => {
-          this.cached = vocabulary;
-          this.cachedAt = Date.now();
+          if (gen === this.cacheGeneration) {
+            this.cached = vocabulary;
+            this.cachedAt = Date.now();
+          }
           return vocabulary;
         })
         .finally(() => {
-          this.loading = null;
+          if (gen === this.cacheGeneration) {
+            this.loading = null;
+          }
         });
     }
 
@@ -90,8 +96,10 @@ export class AllergenVocabularyService {
 
   /** 词表更新后调用，让下一次读取重新加载 */
   invalidate(): void {
+    this.cacheGeneration += 1;
     this.cached = null;
     this.cachedAt = 0;
+    this.loading = null;
   }
 
   /**
@@ -273,6 +281,7 @@ export class AllergenVocabularyService {
             allergenTagId,
             source,
           })),
+          skipDuplicates: true,
         });
       }
 

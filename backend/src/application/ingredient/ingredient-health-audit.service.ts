@@ -15,12 +15,12 @@ import { FeedMaterialCatalogService } from '../../domain/ingredient/feed-materia
 import {
   getNutritionProfileFieldValue,
 } from '../../domain/ingredient/nutrition-field-catalog';
-import { normalizeNutritionProfile } from '../../domain/ingredient/nutrition-profile.utils';
-import { requiresIngredientSafetyStock } from './ingredient.service';
 import {
-  collectGlobalConfigPackagingIngredientIds,
-  findPackagingReferences,
-} from './packaging-config-references';
+  areNutritionProfilesSemanticallyEqual,
+  normalizeNutritionProfile,
+} from '../../domain/ingredient/nutrition-profile.utils';
+import { requiresIngredientSafetyStock } from './ingredient.service';
+import { findPackagingReferences } from './packaging-config-references';
 
 export type HealthAuditSeverity = 'ERROR' | 'WARN' | 'INFO';
 export type HealthAuditDomain =
@@ -76,6 +76,32 @@ export interface HealthAuditSummary {
 
 const VALID_BASE_UNITS = new Set(['G', 'ML', 'PCS']);
 
+function hasPurchaseLinkUrl(purchaseLink: unknown): boolean {
+  if (typeof purchaseLink === 'string') {
+    return purchaseLink.trim().length > 0;
+  }
+  if (!purchaseLink || typeof purchaseLink !== 'object') {
+    return false;
+  }
+  const obj = purchaseLink as Record<string, unknown>;
+  for (const key of ['url', 'link', 'taobao', 'jd', 'pdd', 'tmall', 'href']) {
+    const val = obj[key];
+    if (typeof val === 'string' && val.trim().length > 0) {
+      return true;
+    }
+  }
+  return Object.values(obj).some(
+    (val) => typeof val === 'string' && /^https?:\/\//i.test(val.trim()),
+  );
+}
+
+export interface HealthAuditPreloaded {
+  ingredient?: any;
+  globalConfig?: any;
+  enabledAllergens?: any[];
+  sameNameCount?: number;
+}
+
 @Injectable()
 export class IngredientHealthAuditService {
   constructor(
@@ -92,8 +118,11 @@ export class IngredientHealthAuditService {
     private readonly feedMaterialCatalog?: FeedMaterialCatalogService,
   ) {}
 
-  async auditSingle(ingredientId: string): Promise<HealthAuditItem> {
-    const context = await this.loadContext(ingredientId);
+  async auditSingle(
+    ingredientId: string,
+    preloaded?: HealthAuditPreloaded,
+  ): Promise<HealthAuditItem> {
+    const context = await this.loadContext(ingredientId, preloaded);
     const ingredient = context.ingredients[0];
     if (!ingredient) {
       throw new NotFoundException(`Ingredient not found: ${ingredientId}`);
@@ -169,8 +198,148 @@ export class IngredientHealthAuditService {
     return { summary, items, total, page, pageSize };
   }
 
-  private async loadContext(singleIngredientId?: string) {
+  private async loadContext(
+    singleIngredientId?: string,
+    preloaded?: HealthAuditPreloaded,
+  ) {
     const where = singleIngredientId ? { id: singleIngredientId } : undefined;
+    const ingredientsPromise = preloaded?.ingredient
+      ? Promise.resolve([preloaded.ingredient])
+      : this.prisma.ingredient.findMany({
+          where,
+          select: {
+            id: true,
+            name: true,
+            type: true,
+            brand: true,
+            productModel: true,
+            baseUnit: true,
+            unitDisplayLabel: true,
+            purchaseUnit: true,
+            purchaseToBaseRatio: true,
+            currentPricePerPurchaseUnit: true,
+            procurementEnabled: true,
+            diyEnabled: true,
+            supplementRetailEnabled: true,
+            inventoryTracked: true,
+            weightG: true,
+            maxCapacityG: true,
+            safetyStock: true,
+            physicalForm: true,
+            isOilBased: true,
+            shelfLifeMonths: true,
+            storageCondition: true,
+            openedShelfLifeDays: true,
+            properties: true,
+            nutritionProfile: true,
+            equivalenceGroupId: true,
+            equivalenceGroup: {
+              select: {
+                id: true,
+                name: true,
+                status: true,
+                isActive: true,
+                nutrientKey: true,
+                nutrientLabel: true,
+                nutrientUnit: true,
+                _count: { select: { ingredients: true } },
+              },
+            },
+            procurementSkus: {
+              select: { id: true, isActive: true },
+            },
+            recommendedProducts: {
+              select: { id: true, isActive: true, imageUrl: true, purchaseLink: true },
+            },
+            allergenTags: {
+              select: {
+                allergenTagId: true,
+                allergenTag: { select: { code: true, name: true } },
+              },
+            },
+            nutritionFoodMappings: {
+              select: {
+                id: true,
+                isPrimary: true,
+                nutritionFood: {
+                  select: {
+                    id: true,
+                    status: true,
+                    preparationState: true,
+                    nutritionData: true,
+                    defaultSupplementTargets: true,
+                  },
+                },
+              },
+            },
+          },
+          orderBy: [{ name: 'asc' }, { id: 'asc' }],
+        });
+
+    const globalConfigPromise =
+      preloaded && 'globalConfig' in preloaded
+        ? Promise.resolve(preloaded.globalConfig ?? null)
+        : typeof this.prisma.globalConfig?.findFirst === 'function'
+          ? this.prisma.globalConfig.findFirst({
+              select: {
+                defaultProductLabelId: true,
+                defaultIcePackId: true,
+                packagingDeductionConfig: true,
+              },
+            })
+          : Promise.resolve(null);
+
+    const packagingRulesPromise =
+      singleIngredientId && preloaded?.ingredient?.supplementPackagingRules
+        ? Promise.resolve(preloaded.ingredient.supplementPackagingRules)
+        : typeof this.prisma.supplementPackagingRule?.findMany === 'function'
+          ? this.prisma.supplementPackagingRule.findMany({
+              ...(singleIngredientId
+                ? { where: { ingredientId: singleIngredientId } }
+                : {}),
+              select: {
+                id: true,
+                role: true,
+                ingredientId: true,
+                physicalForm: true,
+                unitPattern: true,
+                enabled: true,
+              },
+            })
+          : Promise.resolve([]);
+
+    const enabledAllergensPromise =
+      preloaded?.enabledAllergens
+        ? Promise.resolve(preloaded.enabledAllergens)
+        : this.allergenVocabularyService
+          ? this.allergenVocabularyService.listEnabledTags().catch(() => [])
+          : Promise.resolve([]);
+
+    const evidencePromise =
+      singleIngredientId &&
+      preloaded?.ingredient &&
+      preloaded.ingredient.type !== 'SUPPLEMENT'
+        ? Promise.resolve([])
+        : typeof this.prisma.supplementLabelEvidence?.findMany === 'function'
+          ? this.prisma.supplementLabelEvidence.findMany({
+              where: singleIngredientId
+                ? { ingredientId: singleIngredientId }
+                : { ingredientId: { not: null } },
+              select: {
+                ingredientId: true,
+                frontImageUrl: true,
+                labelImageUrl: true,
+              },
+              orderBy: { createdAt: 'desc' },
+            })
+          : Promise.resolve([]);
+
+    const readinessPromise = !singleIngredientId
+      ? this.readinessService
+        ? this.readinessService.listIngredientReadiness().catch(() => null)
+        : Promise.resolve(null)
+      : Promise.resolve(null);
+
     const [
       ingredients,
       globalConfig,
@@ -179,120 +348,21 @@ export class IngredientHealthAuditService {
       evidenceRows,
       readinessResult,
     ] = await Promise.all([
-      this.prisma.ingredient.findMany({
-        where,
-        select: {
-          id: true,
-          name: true,
-          type: true,
-          brand: true,
-          productModel: true,
-          baseUnit: true,
-          unitDisplayLabel: true,
-          purchaseUnit: true,
-          purchaseToBaseRatio: true,
-          currentPricePerPurchaseUnit: true,
-          procurementEnabled: true,
-          diyEnabled: true,
-          supplementRetailEnabled: true,
-          inventoryTracked: true,
-          weightG: true,
-          maxCapacityG: true,
-          safetyStock: true,
-          physicalForm: true,
-          isOilBased: true,
-          shelfLifeMonths: true,
-          storageCondition: true,
-          openedShelfLifeDays: true,
-          properties: true,
-          nutritionProfile: true,
-          equivalenceGroupId: true,
-          equivalenceGroup: {
-            select: {
-              id: true,
-              name: true,
-              status: true,
-              isActive: true,
-              nutrientKey: true,
-              nutrientLabel: true,
-              nutrientUnit: true,
-              _count: { select: { ingredients: true } },
-            },
-          },
-          procurementSkus: {
-            select: { id: true, isActive: true },
-          },
-          recommendedProducts: {
-            select: { id: true, isActive: true, imageUrl: true, purchaseLink: true },
-          },
-          allergenTags: {
-            select: {
-              allergenTagId: true,
-              allergenTag: { select: { code: true, name: true } },
-            },
-          },
-          nutritionFoodMappings: {
-            select: {
-              id: true,
-              isPrimary: true,
-              nutritionFood: {
-                select: {
-                  id: true,
-                  status: true,
-                  preparationState: true,
-                  nutritionData: true,
-                  defaultSupplementTargets: true,
-                },
-              },
-            },
-          },
-        },
-        orderBy: [{ name: 'asc' }, { id: 'asc' }],
-      }),
-      typeof this.prisma.globalConfig?.findFirst === 'function'
-        ? this.prisma.globalConfig.findFirst({
-            select: {
-              defaultProductLabelId: true,
-              defaultIcePackId: true,
-              packagingDeductionConfig: true,
-            },
-          })
-        : Promise.resolve(null),
-      typeof this.prisma.supplementPackagingRule?.findMany === 'function'
-        ? this.prisma.supplementPackagingRule.findMany({
-            select: {
-              id: true,
-              role: true,
-              ingredientId: true,
-              physicalForm: true,
-              unitPattern: true,
-              enabled: true,
-            },
-          })
-        : Promise.resolve([]),
-      this.allergenVocabularyService
-        ? this.allergenVocabularyService.listEnabledTags().catch(() => [])
-        : Promise.resolve([]),
-      typeof this.prisma.supplementLabelEvidence?.findMany === 'function'
-        ? this.prisma.supplementLabelEvidence.findMany({
-            where: singleIngredientId
-              ? { ingredientId: singleIngredientId }
-              : { ingredientId: { not: null } },
-            select: {
-              ingredientId: true,
-              frontImageUrl: true,
-              labelImageUrl: true,
-            },
-            orderBy: { createdAt: 'desc' },
-          })
-        : Promise.resolve([]),
-      this.readinessService
-        ? this.readinessService.listIngredientReadiness().catch(() => null)
-        : Promise.resolve(null),
+      ingredientsPromise,
+      globalConfigPromise,
+      packagingRulesPromise,
+      enabledAllergensPromise,
+      evidencePromise,
+      readinessPromise,
     ]);
 
     const nameCountMap = new Map<string, number>();
     const groupProcurementCountMap = new Map<string, number>();
+    const readinessMap = new Map<string, any>();
+    for (const item of readinessResult?.items ?? []) {
+      readinessMap.set(item.ingredientId, item);
+    }
+
     if (!singleIngredientId) {
       for (const ing of ingredients) {
         const key = `${ing.type}::${ing.name.trim().toLowerCase()}`;
@@ -306,13 +376,18 @@ export class IngredientHealthAuditService {
       }
     } else if (ingredients[0]) {
       const target = ingredients[0];
-      const sameTypeNameCount = await this.prisma.ingredient.count({
-        where: { type: target.type, name: target.name },
-      });
-      nameCountMap.set(
-        `${target.type}::${target.name.trim().toLowerCase()}`,
-        sameTypeNameCount || 1,
-      );
+      const normalizedKey = `${target.type}::${target.name.trim().toLowerCase()}`;
+      if (preloaded?.sameNameCount !== undefined) {
+        nameCountMap.set(normalizedKey, preloaded.sameNameCount || 1);
+      } else {
+        const sameTypeNameCount = await this.prisma.ingredient.count({
+          where: {
+            type: target.type,
+            name: { equals: target.name.trim(), mode: 'insensitive' },
+          },
+        });
+        nameCountMap.set(normalizedKey, sameTypeNameCount || 1);
+      }
       if (target.equivalenceGroupId) {
         const groupCount = await this.prisma.ingredient.count({
           where: {
@@ -321,6 +396,18 @@ export class IngredientHealthAuditService {
           },
         });
         groupProcurementCountMap.set(target.equivalenceGroupId, groupCount);
+      }
+      if (target.type === 'FOOD' && this.readinessService) {
+        const singleReadiness =
+          typeof this.readinessService.evaluateSingleIngredientReadiness ===
+          'function'
+            ? await this.readinessService
+                .evaluateSingleIngredientReadiness(target)
+                .catch(() => null)
+            : null;
+        if (singleReadiness) {
+          readinessMap.set(target.id, singleReadiness);
+        }
       }
     }
 
@@ -339,13 +426,6 @@ export class IngredientHealthAuditService {
       evidenceByIngredient.set(row.ingredientId, cur);
     }
 
-    const readinessMap = new Map<string, any>();
-    for (const item of readinessResult?.items ?? []) {
-      readinessMap.set(item.ingredientId, item);
-    }
-
-    const globalPackagingIds =
-      collectGlobalConfigPackagingIngredientIds(globalConfig);
     const rulesByIngredient = new Map<string, any[]>();
     for (const rule of packagingRules) {
       const list = rulesByIngredient.get(rule.ingredientId) ?? [];
@@ -353,12 +433,30 @@ export class IngredientHealthAuditService {
       rulesByIngredient.set(rule.ingredientId, list);
     }
 
+    // 预先计算每条原料的过敏原名称匹配建议（复用 AllergenVocabularyService 的 NFKC 归一化规则）
+    const suggestedAllergensByIngredient = new Map<
+      string,
+      Array<{ id: string; code: string; name: string; matchedTerm: string }>
+    >();
+    if (this.allergenVocabularyService && enabledAllergens.length > 0) {
+      await Promise.all(
+        ingredients
+          .filter((ing: any) => ing.type === 'FOOD')
+          .map(async (ing: any) => {
+            const hits = await this.allergenVocabularyService!
+              .suggestAllergensForName(ing.name, enabledAllergens)
+              .catch(() => []);
+            suggestedAllergensByIngredient.set(ing.id, hits);
+          }),
+      );
+    }
+
     return {
       ingredients,
       globalConfig,
-      globalPackagingIds,
       rulesByIngredient,
       enabledAllergens,
+      suggestedAllergensByIngredient,
       nameCountMap,
       groupProcurementCountMap,
       evidenceByIngredient,
@@ -417,26 +515,39 @@ export class IngredientHealthAuditService {
     }
 
     if (ing.type === 'FOOD' || ing.type === 'SUPPLEMENT') {
-      const complianceName = String(
+      const labelNames: string[] = [];
+      if (Array.isArray(properties.label_names)) {
+        for (const item of properties.label_names) {
+          const clean = String(item ?? '').trim();
+          if (clean) labelNames.push(clean);
+        }
+      }
+      const legacyCatalogName = String(
         properties.catalog_name ||
           properties.feed_catalog_name ||
           properties.standard_name ||
           '',
       ).trim();
-      if (complianceName) {
-        const hitAdditive =
-          this.feedAdditiveCatalog?.lookup(complianceName, 1)?.[0]?.exact ??
-          false;
-        const hitMaterial =
-          this.feedMaterialCatalog?.lookup(complianceName, 1)?.[0]?.exact ??
-          false;
-        if (!hitAdditive && !hitMaterial) {
+      if (legacyCatalogName && !labelNames.includes(legacyCatalogName)) {
+        labelNames.push(legacyCatalogName);
+      }
+      if (labelNames.length > 0) {
+        const missed = labelNames.filter((name) => {
+          const hitAdditive =
+            this.feedAdditiveCatalog?.lookup(name, 1)?.[0]?.exact ?? false;
+          const hitMaterial =
+            this.feedMaterialCatalog?.lookup(name, 1)?.[0]?.exact ?? false;
+          return !hitAdditive && !hitMaterial;
+        });
+        if (missed.length > 0) {
           issues.push({
             code: 'COMPLIANCE_NAME_NOT_IN_CATALOG',
             severity: 'WARN',
             domain: 'COMMON',
-            field: 'properties.catalog_name',
-            message: `合规目录名「${complianceName}」未精确命中饲料原料或饲料添加剂目录`,
+            field: Array.isArray(properties.label_names)
+              ? 'properties.label_names'
+              : 'properties.catalog_name',
+            message: `合规目录名「${missed.join('、')}」未精确命中饲料原料或饲料添加剂目录`,
           });
         }
       }
@@ -479,11 +590,12 @@ export class IngredientHealthAuditService {
           });
         }
 
-        const ingProfileJson = JSON.stringify(ing.nutritionProfile ?? null);
-        const foodProfileJson = JSON.stringify(
-          primaryFood?.nutritionData ?? null,
-        );
-        if (ingProfileJson !== foodProfileJson) {
+        if (
+          !areNutritionProfilesSemanticallyEqual(
+            ing.nutritionProfile,
+            primaryFood?.nutritionData,
+          )
+        ) {
           issues.push({
             code: 'NUTRITION_SYNC_DRIFT',
             severity: 'ERROR',
@@ -510,20 +622,21 @@ export class IngredientHealthAuditService {
         const normalizedProfile = normalizeNutritionProfile(ing.nutritionProfile);
         if (normalizedProfile) {
           const protein = Number(
-            getNutritionProfileFieldValue(normalizedProfile, 'macros.protein_g') ??
+            getNutritionProfileFieldValue(normalizedProfile, 'macros.crudeProtein') ??
               NaN,
           );
           const fat = Number(
-            getNutritionProfileFieldValue(normalizedProfile, 'macros.fat_g') ?? NaN,
+            getNutritionProfileFieldValue(normalizedProfile, 'macros.crudeFat') ?? NaN,
           );
-          const carbs = Number(
-            getNutritionProfileFieldValue(normalizedProfile, 'macros.carbs_g') ??
-              NaN,
+          const rawCarbs = getNutritionProfileFieldValue(
+            normalizedProfile,
+            'macros.carbohydrate',
           );
+          const carbs = rawCarbs === undefined ? 0 : Number(rawCarbs);
           const energy = Number(
             getNutritionProfileFieldValue(
               normalizedProfile,
-              'macros.energy_kcal',
+              'macros.energyKcal',
             ) ?? NaN,
           );
           if (
@@ -598,22 +711,15 @@ export class IngredientHealthAuditService {
         const linkedIds = new Set(
           (ing.allergenTags ?? []).map((t: any) => t.allergenTagId),
         );
-        const normalizedName = ing.name.trim().toLowerCase();
-        const missingHits = ctx.enabledAllergens.filter((tag: any) => {
-          if (linkedIds.has(tag.id)) return false;
-          const terms = [tag.name, ...(tag.aliases ?? [])];
-          return terms.some((term: string) => {
-            const clean = String(term ?? '').trim().toLowerCase();
-            return clean.length > 0 && normalizedName.includes(clean);
-          });
-        });
+        const suggestedHits = ctx.suggestedAllergensByIngredient.get(ing.id) ?? [];
+        const missingHits = suggestedHits.filter((tag) => !linkedIds.has(tag.id));
         if (missingHits.length > 0) {
           issues.push({
             code: 'ALLERGEN_SUSPECTED_MISSING',
             severity: 'WARN',
             domain: 'FOOD',
             field: 'allergenTags',
-            message: `名称疑似命中过敏原「${missingHits.map((t: any) => t.name).join('、')}」，但尚未显式标注`,
+            message: `名称疑似命中过敏原「${missingHits.map((t) => t.name).join('、')}」，但尚未显式标注`,
           });
         }
       }
@@ -677,25 +783,37 @@ export class IngredientHealthAuditService {
         concentration,
       });
 
+      const retailRelevant =
+        ing.supplementRetailEnabled || ing.procurementEnabled;
       for (const issue of catalogIssues) {
         // 避免与通用维度重复报 DUPLICATE_NAME
         if (issue.code === 'DUPLICATE_NAME') continue;
-        // 非商城在售且未启用采购的补剂，商城级 ERROR 降级为 WARN，避免误扰
-        const retailRelevant =
-          ing.supplementRetailEnabled || ing.procurementEnabled;
-        const severity: HealthAuditSeverity =
-          issue.level === 'ERROR'
+        // 非商城在售且未启用采购的补剂，ERROR 与 WARN 均降级为 INFO，避免倒挂与误扰
+        const severity: HealthAuditSeverity = !retailRelevant
+          ? 'INFO'
+          : issue.level === 'ERROR'
             ? ing.supplementRetailEnabled
               ? 'ERROR'
-              : retailRelevant
-                ? 'WARN'
-                : 'INFO'
+              : 'WARN'
             : 'WARN';
         issues.push({
           code: `SUPPLEMENT_${issue.code}`,
           severity,
           domain: 'SUPPLEMENT',
           message: issue.message,
+        });
+      }
+
+      if (
+        ing.supplementRetailEnabled &&
+        (!ing.storageCondition || !String(ing.storageCondition).trim())
+      ) {
+        issues.push({
+          code: 'SUPPLEMENT_STORAGE_MISSING',
+          severity: 'ERROR',
+          domain: 'SUPPLEMENT',
+          field: 'storageCondition',
+          message: '商城在售补剂未填写储存条件',
         });
       }
 
@@ -725,11 +843,11 @@ export class IngredientHealthAuditService {
       }
 
       if (ing.diyEnabled) {
-        const purchaseLink = properties.purchase_link;
         const hasUrl =
-          typeof purchaseLink === 'string'
-            ? purchaseLink.trim().length > 0
-            : Boolean(purchaseLink?.url?.trim?.());
+          hasPurchaseLinkUrl(properties.purchase_link) ||
+          (ing.recommendedProducts ?? []).some(
+            (p: any) => p.isActive && hasPurchaseLinkUrl(p.purchaseLink),
+          );
         const hasImage = Boolean(
           properties.image_url ||
             (ing.recommendedProducts ?? []).some(

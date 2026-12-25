@@ -290,3 +290,129 @@ export function denormalizeNutritionProfileForPersistence(
 ): NutritionProfile | null {
   return normalizeNutritionProfileForWrite(input);
 }
+
+const SEMANTIC_META_STRING_KEYS = [
+  'rawBasisType',
+  'servingUnitLabel',
+  'amountUnitLabel',
+  'usageUnit',
+] as const;
+
+const SEMANTIC_META_NUMBER_KEYS = [
+  'servingWeightG',
+  'densityGPerMl',
+  'ediblePortionRate',
+] as const;
+
+const SEMANTIC_META_BOOL_KEYS = ['isEdiblePortionBasis'] as const;
+
+function semanticNumberEqual(a: unknown, b: unknown, eps = 1e-6): boolean {
+  const aEmpty = a === undefined || a === null || a === '';
+  const bEmpty = b === undefined || b === null || b === '';
+  if (aEmpty && bEmpty) return true;
+  if (aEmpty || bEmpty) return false;
+  const na = Number(a);
+  const nb = Number(b);
+  if (Number.isFinite(na) && Number.isFinite(nb)) {
+    return Math.abs(na - nb) <= eps;
+  }
+  return a === b;
+}
+
+function semanticStringEqual(a: unknown, b: unknown): boolean {
+  const sa = a === undefined || a === null ? '' : String(a).trim();
+  const sb = b === undefined || b === null ? '' : String(b).trim();
+  return sa === sb;
+}
+
+function semanticBoolEqual(a: unknown, b: unknown): boolean {
+  if (a === undefined || a === null) {
+    return b === undefined || b === null;
+  }
+  if (b === undefined || b === null) return false;
+  return Boolean(a) === Boolean(b);
+}
+
+function canonicalCustomItems(
+  items: unknown,
+): Array<{ name: string; unit: string; rawBasisType: string; value: number }> {
+  if (!Array.isArray(items)) return [];
+  return items
+    .map((item: any) => ({
+      name: String(item?.name ?? '').trim(),
+      unit: String(item?.unit ?? '').trim(),
+      rawBasisType: String(item?.rawBasisType ?? 'PER_100_G').trim() || 'PER_100_G',
+      value: Number(item?.value ?? NaN),
+    }))
+    .sort((x, y) => {
+      const kx = `${x.name}|${x.unit}|${x.rawBasisType}`;
+      const ky = `${y.name}|${y.unit}|${y.rawBasisType}`;
+      return kx.localeCompare(ky);
+    });
+}
+
+/**
+ * 语义级营养档案比较器：
+ * - 忽略 JSON 键顺序、null 与 undefined、以及非计算元信息（sourceForms/fieldSources/sourceVersion/versionNote/attachments 等）
+ * - 仅比较影响营养计算的核心 meta 字段、5 个 tab 全部标准营养素数值（误差 1e-6）、及归一化后的 customItems
+ */
+export function areNutritionProfilesSemanticallyEqual(
+  a: NutritionProfile | null | undefined,
+  b: NutritionProfile | null | undefined,
+): boolean {
+  const aNull = a === undefined || a === null;
+  const bNull = b === undefined || b === null;
+  if (aNull && bNull) return true;
+  if (aNull || bNull) return false;
+
+  const na = normalizeNutritionProfile(a);
+  const nb = normalizeNutritionProfile(b);
+  if (!na && !nb) return true;
+  if (!na || !nb) return false;
+
+  const metaA = (na.meta ?? {}) as unknown as Record<string, unknown>;
+  const metaB = (nb.meta ?? {}) as unknown as Record<string, unknown>;
+  for (const key of SEMANTIC_META_STRING_KEYS) {
+    if (!semanticStringEqual(metaA[key], metaB[key])) return false;
+  }
+  for (const key of SEMANTIC_META_NUMBER_KEYS) {
+    if (!semanticNumberEqual(metaA[key], metaB[key])) return false;
+  }
+  for (const key of SEMANTIC_META_BOOL_KEYS) {
+    if (!semanticBoolEqual(metaA[key], metaB[key])) return false;
+  }
+
+  const tabs: Array<[Record<string, unknown>, Record<string, unknown>, readonly string[]]> = [
+    [na.macros as any, nb.macros as any, MACRO_NUTRIENT_KEYS],
+    [na.minerals as any, nb.minerals as any, MINERAL_NUTRIENT_KEYS],
+    [na.vitamins as any, nb.vitamins as any, VITAMIN_NUTRIENT_KEYS],
+    [na.fattyAcids as any, nb.fattyAcids as any, FATTY_ACID_NUTRIENT_KEYS],
+    [na.aminoAcids as any, nb.aminoAcids as any, AMINO_ACID_NUTRIENT_KEYS],
+  ];
+  for (const [tabA, tabB, keys] of tabs) {
+    for (const key of keys) {
+      if (!semanticNumberEqual(tabA?.[key], tabB?.[key])) return false;
+    }
+  }
+
+  const customA = canonicalCustomItems(na.customItems);
+  const customB = canonicalCustomItems(nb.customItems);
+  if (customA.length !== customB.length) return false;
+  for (let i = 0; i < customA.length; i += 1) {
+    const ca = customA[i];
+    const cb = customB[i];
+    if (
+      ca.name !== cb.name ||
+      ca.unit !== cb.unit ||
+      ca.rawBasisType !== cb.rawBasisType ||
+      !semanticNumberEqual(
+        Number.isFinite(ca.value) ? ca.value : null,
+        Number.isFinite(cb.value) ? cb.value : null,
+      )
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+}

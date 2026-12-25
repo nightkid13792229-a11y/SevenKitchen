@@ -10,6 +10,7 @@ import {
   type SupplementIssuePhysicalForm,
 } from '../supplement-shop/supplement-catalog-issues';
 import { perBaseUnitCost } from '../../domain/ingredient/unit-price';
+import { areNutritionProfilesSemanticallyEqual } from '../../domain/ingredient/nutrition-profile.utils';
 import { IngredientHealthAuditService } from './ingredient-health-audit.service';
 import { findPackagingReferences } from './packaging-config-references';
 
@@ -95,11 +96,12 @@ export class IngredientFullProfileService {
       ledgerCount,
       creationAudit,
       recipeItems,
+      publishedTotalCount,
       designRecipeItems,
+      draftTotalCount,
       latestEvidence,
       globalConfig,
-      suggestedAllergens,
-      healthAudit,
+      enabledAllergens,
       sameNameCount,
       pendingProposals,
     ] = await Promise.all([
@@ -126,9 +128,13 @@ export class IngredientFullProfileService {
               ratioPercent: true,
               recipe: { select: { recipeId: true, name: true, status: true } },
             },
+            orderBy: { id: 'asc' },
             take: 50,
           })
         : Promise.resolve([]),
+      typeof this.prisma.recipeItem?.count === 'function'
+        ? this.prisma.recipeItem.count({ where: { ingredientId } })
+        : Promise.resolve(0),
       typeof this.prisma.designRecipeItem?.findMany === 'function'
         ? this.prisma.designRecipeItem.findMany({
             where: { ingredientId },
@@ -137,9 +143,13 @@ export class IngredientFullProfileService {
               weightG: true,
               designRecipe: { select: { id: true, name: true, status: true } },
             },
+            orderBy: { id: 'asc' },
             take: 50,
           })
         : Promise.resolve([]),
+      typeof this.prisma.designRecipeItem?.count === 'function'
+        ? this.prisma.designRecipeItem.count({ where: { ingredientId } })
+        : Promise.resolve(0),
       ingredient.type === 'SUPPLEMENT' &&
       typeof this.prisma.supplementLabelEvidence?.findFirst === 'function'
         ? this.prisma.supplementLabelEvidence.findFirst({
@@ -158,16 +168,14 @@ export class IngredientFullProfileService {
           })
         : Promise.resolve(null),
       this.allergenVocabularyService
-        ? this.allergenVocabularyService
-            .suggestAllergensForName(ingredient.name)
-            .catch(() => [])
+        ? this.allergenVocabularyService.listEnabledTags().catch(() => [])
         : Promise.resolve([]),
-      this.healthAuditService.auditSingle(ingredientId),
-      ingredient.type === 'SUPPLEMENT'
-        ? this.prisma.ingredient.count({
-            where: { type: 'SUPPLEMENT', name: ingredient.name },
-          })
-        : Promise.resolve(1),
+      this.prisma.ingredient.count({
+        where: {
+          type: ingredient.type,
+          name: { equals: ingredient.name.trim(), mode: 'insensitive' },
+        },
+      }),
       typeof (this.prisma as any).ingredientProposal?.findMany === 'function'
         ? (this.prisma as any).ingredientProposal.findMany({
             where: {
@@ -189,6 +197,20 @@ export class IngredientFullProfileService {
         : Promise.resolve([]),
     ]);
 
+    const [suggestedAllergens, healthAudit] = await Promise.all([
+      this.allergenVocabularyService
+        ? this.allergenVocabularyService
+            .suggestAllergensForName(ingredient.name, enabledAllergens)
+            .catch(() => [])
+        : Promise.resolve([]),
+      this.healthAuditService.auditSingle(ingredientId, {
+        ingredient,
+        globalConfig,
+        enabledAllergens,
+        sameNameCount: sameNameCount || 1,
+      }),
+    ]);
+
     const price = Number(ingredient.currentPricePerPurchaseUnit ?? 0);
     const primaryMapping = ingredient.nutritionFoodMappings.find(
       (m) => m.isPrimary,
@@ -199,9 +221,10 @@ export class IngredientFullProfileService {
       if (!primaryMapping) {
         primarySyncStatus = 'MISSING';
       } else {
-        const same =
-          JSON.stringify(ingredient.nutritionProfile ?? null) ===
-          JSON.stringify(primaryMapping.nutritionFood?.nutritionData ?? null);
+        const same = areNutritionProfilesSemanticallyEqual(
+          ingredient.nutritionProfile as any,
+          primaryMapping.nutritionFood?.nutritionData as any,
+        );
         primarySyncStatus = same ? 'SYNCED' : 'DRIFTED';
       }
     }
@@ -354,7 +377,6 @@ export class IngredientFullProfileService {
                   }
                 : null,
               catalogIssues,
-              supplementPackagingRules: ingredient.supplementPackagingRules,
             }
           : {}),
         ...(ingredient.type === 'PACKAGING'
@@ -369,6 +391,8 @@ export class IngredientFullProfileService {
       },
       creationAudit,
       recipeUsages: {
+        publishedTotalCount: publishedTotalCount || recipeItems.length,
+        draftTotalCount: draftTotalCount || designRecipeItems.length,
         publishedRecipes: recipeItems.map((item) => ({
           recipeItemId: item.id,
           recipeId: item.recipe.recipeId,

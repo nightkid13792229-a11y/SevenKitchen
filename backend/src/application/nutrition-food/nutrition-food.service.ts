@@ -36,6 +36,7 @@ import {
 import { SearchGovernanceService } from '../search-governance/search-governance.service';
 import { SupplementEquivalenceService } from '../supplement-shop/supplement-equivalence.service';
 import { acquireIngredientNameLock } from '../../domain/ingredient/ingredient-name-lock';
+import { areNutritionProfilesSemanticallyEqual } from '../../domain/ingredient/nutrition-profile.utils';
 
 const MANUAL_DISPLAY_NAME_SOURCE = 'MANUAL';
 const MAX_SEARCH_EXPANSION_TERMS = 8;
@@ -258,7 +259,10 @@ export class NutritionFoodService {
         processingLabel: dto.processingLabel,
         nutritionData: dto.nutritionData as any,
         ...(dto.defaultSupplementTargets !== undefined && {
-          defaultSupplementTargets: dto.defaultSupplementTargets as any,
+          defaultSupplementTargets:
+            dto.defaultSupplementTargets == null
+              ? Prisma.DbNull
+              : (dto.defaultSupplementTargets as unknown as Prisma.InputJsonValue),
         }),
         notes: dto.notes,
         createdBy: userId,
@@ -311,7 +315,10 @@ export class NutritionFoodService {
             nutritionData: dto.nutritionData as any,
           }),
           ...(dto.defaultSupplementTargets !== undefined && {
-            defaultSupplementTargets: dto.defaultSupplementTargets as any,
+            defaultSupplementTargets:
+              dto.defaultSupplementTargets == null
+                ? Prisma.DbNull
+                : (dto.defaultSupplementTargets as unknown as Prisma.InputJsonValue),
           }),
           ...(dto.notes !== undefined && { notes: dto.notes }),
         },
@@ -345,9 +352,10 @@ export class NutritionFoodService {
             data: { nutritionProfile: updated.nutritionData as any },
           });
 
-          const nutritionChanged =
-            JSON.stringify(existing.nutritionData ?? null) !==
-            JSON.stringify(updated.nutritionData ?? null);
+          const nutritionChanged = !areNutritionProfilesSemanticallyEqual(
+            existing.nutritionData as any,
+            updated.nutritionData as any,
+          );
 
           if (nutritionChanged && this.supplementEquivalenceService) {
             for (const mapping of primaryMappings) {
@@ -502,7 +510,9 @@ export class NutritionFoodService {
         ediblePortionLabel: sourceFood.ediblePortionLabel,
         processingLabel: sourceFood.processingLabel,
         defaultSupplementTargets:
-          sourceFood.defaultSupplementTargets as Prisma.InputJsonValue,
+          sourceFood.defaultSupplementTargets == null
+            ? Prisma.DbNull
+            : (sourceFood.defaultSupplementTargets as Prisma.InputJsonValue),
         notes: sourceFood.notes,
         nutritionData: params.nutritionProfile as Prisma.InputJsonValue,
       },
@@ -689,40 +699,66 @@ export class NutritionFoodService {
       throw new BadRequestException('该映射关系已存在');
     }
 
-    // 如果设置为主要映射，先取消其他主要映射
-    if (dto.isPrimary) {
-      await this.prisma.nutritionFoodMapping.updateMany({
-        where: { ingredientId: dto.ingredientId, isPrimary: true },
-        data: { isPrimary: false },
-      });
-    }
+    const runCreateMapping = async (tx: Prisma.TransactionClient) => {
+      // 如果设置为主要映射，先取消其他主要映射
+      if (dto.isPrimary) {
+        await tx.nutritionFoodMapping.updateMany({
+          where: { ingredientId: dto.ingredientId, isPrimary: true },
+          data: { isPrimary: false },
+        });
+      }
 
-    const mapping = await this.prisma.nutritionFoodMapping.create({
-      data: {
-        nutritionFoodId,
-        ingredientId: dto.ingredientId,
-        yieldRate: dto.yieldRate || 1.0,
-        isPrimary: dto.isPrimary || false,
-        notes: dto.notes,
-      },
-      include: {
-        ingredient: {
-          select: {
-            id: true,
-            name: true,
-            type: true,
-            purchaseUnit: true,
+      const mapping = await tx.nutritionFoodMapping.create({
+        data: {
+          nutritionFoodId,
+          ingredientId: dto.ingredientId,
+          yieldRate: dto.yieldRate || 1.0,
+          isPrimary: dto.isPrimary || false,
+          notes: dto.notes,
+        },
+        include: {
+          ingredient: {
+            select: {
+              id: true,
+              name: true,
+              type: true,
+              purchaseUnit: true,
+            },
           },
         },
-      },
-    });
-
-    if (dto.isPrimary) {
-      await this.prisma.ingredient.update({
-        where: { id: dto.ingredientId },
-        data: { nutritionProfile: nutritionFood.nutritionData as any },
       });
-    }
+
+      if (dto.isPrimary) {
+        await tx.ingredient.update({
+          where: { id: dto.ingredientId },
+          data: { nutritionProfile: nutritionFood.nutritionData as any },
+        });
+
+        const nutritionChanged = !areNutritionProfilesSemanticallyEqual(
+          ingredient.nutritionProfile as any,
+          nutritionFood.nutritionData as any,
+        );
+        if (
+          nutritionChanged &&
+          ingredient.type === 'SUPPLEMENT' &&
+          this.supplementEquivalenceService
+        ) {
+          await this.supplementEquivalenceService.demoteForMemberNutritionChangeInTx(
+            tx,
+            dto.ingredientId,
+            { id: 'system' },
+            '绑定新主营养档案',
+          );
+        }
+      }
+
+      return mapping;
+    };
+
+    const mapping =
+      typeof this.prisma.$transaction === 'function'
+        ? await this.prisma.$transaction((tx) => runCreateMapping(tx))
+        : await runCreateMapping(this.prisma as unknown as Prisma.TransactionClient);
 
     return {
       id: mapping.id,
@@ -794,6 +830,13 @@ export class NutritionFoodService {
       });
 
       if (fallbackMapping) {
+        const currentIngredient =
+          typeof tx.ingredient?.findUnique === 'function'
+            ? await tx.ingredient.findUnique({
+                where: { id: ingredientId },
+                select: { type: true, nutritionProfile: true },
+              })
+            : null;
         await tx.nutritionFoodMapping.update({
           where: { id: fallbackMapping.id },
           data: { isPrimary: true },
@@ -805,6 +848,22 @@ export class NutritionFoodService {
               .nutritionData as any,
           },
         });
+        const nutritionChanged = !areNutritionProfilesSemanticallyEqual(
+          currentIngredient?.nutritionProfile as any,
+          fallbackMapping.nutritionFood.nutritionData as any,
+        );
+        if (
+          nutritionChanged &&
+          currentIngredient?.type === 'SUPPLEMENT' &&
+          this.supplementEquivalenceService
+        ) {
+          await this.supplementEquivalenceService.demoteForMemberNutritionChangeInTx(
+            tx,
+            ingredientId,
+            { id: 'system' },
+            '移除主营养档案后自动切换主档案',
+          );
+        }
       }
     });
   }
@@ -875,6 +934,13 @@ export class NutritionFoodService {
       });
 
       if (dto.isPrimary) {
+        const currentIngredient =
+          typeof tx.ingredient?.findUnique === 'function'
+            ? await tx.ingredient.findUnique({
+                where: { id: ingredientId },
+                select: { type: true, nutritionProfile: true },
+              })
+            : null;
         await tx.ingredient.update({
           where: { id: ingredientId },
           data: {
@@ -882,6 +948,23 @@ export class NutritionFoodService {
               .nutritionData as any,
           },
         });
+        const nutritionChanged = !areNutritionProfilesSemanticallyEqual(
+          currentIngredient?.nutritionProfile as any,
+          existingMapping.nutritionFood.nutritionData as any,
+        );
+        if (
+          nutritionChanged &&
+          (currentIngredient?.type ?? existingMapping.ingredient?.type) ===
+            'SUPPLEMENT' &&
+          this.supplementEquivalenceService
+        ) {
+          await this.supplementEquivalenceService.demoteForMemberNutritionChangeInTx(
+            tx,
+            ingredientId,
+            { id: 'system' },
+            '切换主营养档案映射',
+          );
+        }
       }
 
       return {

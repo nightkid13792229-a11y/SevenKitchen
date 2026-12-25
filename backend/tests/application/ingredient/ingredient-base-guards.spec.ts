@@ -169,7 +169,11 @@ describe('IngredientService Stage 1 guards & price-history bug fix', () => {
       supplementRetailEnabled: false,
       procurementEnabled: false,
       safetyStock: null,
-      supplementMeta: { physicalForm: 'CAPSULE', shelfLifeMonths: 24 },
+      supplementMeta: {
+        physicalForm: 'CAPSULE',
+        shelfLifeMonths: 24,
+        storageCondition: '阴凉干燥处保存',
+      },
     });
     repo.findById.mockResolvedValue(capsuleNoStock);
 
@@ -178,6 +182,51 @@ describe('IngredientService Stage 1 guards & price-history bug fix', () => {
         supplementRetailEnabled: true,
       }),
     ).rejects.toThrow(/安全库存/);
+
+    const alreadyRetail = makeIngredient({
+      id: 'supp-live',
+      supplementRetailEnabled: true,
+      procurementEnabled: true,
+      safetyStock: 5,
+      supplementMeta: {
+        physicalForm: 'CAPSULE',
+        shelfLifeMonths: 24,
+        storageCondition: '阴凉干燥处保存',
+      },
+    });
+    repo.findById.mockResolvedValue(alreadyRetail);
+    await expect(
+      service.updateIngredient('supp-live', {
+        physicalForm: 'LIQUID' as any,
+      }),
+    ).rejects.toThrow(/液体补剂暂不支持分装/);
+  });
+
+  it('updateIngredientPrice 在事务前拒绝负数与 NaN 价格', async () => {
+    const zeroSupp = makeIngredient({
+      id: 'supp-zero',
+      currentPricePerPurchaseUnit: 0,
+    });
+    const repo: any = {
+      findById: jest.fn().mockResolvedValue(zeroSupp),
+      updatePrice: jest.fn(),
+    };
+    const prisma: any = {
+      $transaction: jest.fn(),
+    };
+    const service = new IngredientService(
+      repo,
+      { record: jest.fn() } as any,
+      prisma,
+    );
+
+    await expect(
+      service.updateIngredientPrice('supp-zero', {
+        currentPricePerPurchaseUnit: -10,
+      }),
+    ).rejects.toThrow(/大于等于 0/);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(repo.updatePrice).not.toHaveBeenCalled();
   });
 
   it('关闭采购/商城时若仍有食谱或库存且未传 confirmForce，抛结构化 409 CONFIRM_FORCE_REQUIRED', async () => {

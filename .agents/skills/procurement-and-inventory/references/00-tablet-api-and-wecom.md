@@ -97,7 +97,8 @@
 | :--- | :--- | :--- |
 | 已有原料新建采购商品 | `GET /staff/purchasing/ingredients/:ingredientId/procurement-skus`、`GET /staff/purchasing/procurement-sku-form-options?ingredientId=...`、`POST /staff/purchasing/ingredients/:ingredientId/procurement-skus` | 换品牌/规格/渠道时自动建品 |
 | 补剂标准建档与等价组 | 生产管理后台 `https://sevenkitchen.cloud/ingredients/supplement-drafts` 与 `/supplement-shop/equivalence-groups` | 走官方 AI 识图草稿 + 等价组同事务审核 |
-| 食材标准原料建档 | `POST /admin/ingredient-creation/foods/*`（或管理后台原料建档页） | 全新标准食材/包材走官方创建校验落库 |
+| 食材标准原料建档 | `POST /admin/ingredient-creation/foods/*`（或管理后台食材建档向导） | 全新标准食材强制连带营养档案与至少 1 条采购商品落库；建完后须二次开启采购开关并补安全库存与过敏原 |
+| 原料健康体检（全局收口） | `GET /admin/ingredients/health-audit?keyword=<原料名>` | 建档与补齐设置后必跑一次，统一排查安全库存缺失、过敏原疑似漏标、合规目录名、包材自重与未挂载等隐藏漏项 |
 | 补剂批量替换 | `GET/POST /admin/ingredients/:id/batch-replace/*` | 切换新主力补剂时先预览受影响食谱再执行 |
 
 ### 3.5 财务记账、固定费用与支出类别（仅 ADMIN）

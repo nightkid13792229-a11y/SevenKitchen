@@ -41,6 +41,7 @@ export type MenuBadgeKey =
   | 'inventory'
   | 'purchasing'
   | 'reimbursement'
+  | 'ingredientProposals'
 
 /** 角标文案：展开后每个入口的角标、以及分组角标的悬停提示都用它 */
 export const menuBadgeLabels: Record<MenuBadgeKey, string> = {
@@ -50,6 +51,7 @@ export const menuBadgeLabels: Record<MenuBadgeKey, string> = {
   inventory: '库存待盘点',
   purchasing: '采购单待处理',
   reimbursement: '报销待审核',
+  ingredientProposals: '原料待审核',
 }
 
 export interface AdminMenuItem {
@@ -180,6 +182,7 @@ export const adminMenuGroups: AdminMenuGroup[] = [
     key: 'recipes',
     label: '食谱与原料',
     icon: Food,
+    badgeKeys: ['ingredientProposals'],
     items: [
       {
         key: 'recipe-designer',
@@ -194,7 +197,8 @@ export const adminMenuGroups: AdminMenuGroup[] = [
         label: '原料库',
         path: '/ingredients',
         icon: Goods,
-        keywords: ['原料', '食材', '营养治理', '标签', '食材标准建档', '补剂标准建档'],
+        keywords: ['原料', '食材', '补剂', '包材', '原料审核', '审核工作台', '提案', '健康巡检', '营养源入库', '标签'],
+        badgeKeys: ['ingredientProposals'],
         aliases: [
           '/ingredients/',
           '/nutrition-governance',

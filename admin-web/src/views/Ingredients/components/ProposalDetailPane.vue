@@ -1,0 +1,1051 @@
+<template>
+  <div v-loading="loading" class="proposal-detail-pane">
+    <el-empty v-if="!detail" description="请在左侧选择一条提案查看详情" />
+
+    <template v-else>
+      <!-- 头部 -->
+      <div class="detail-header">
+        <div class="detail-header-main">
+          <div class="detail-tags">
+            <el-tag :type="PROPOSAL_STATUS_TAG_TYPES[detail.status]" size="small">
+              {{ PROPOSAL_STATUS_LABELS[detail.status] }}
+            </el-tag>
+            <el-tag size="small" effect="plain">
+              {{ PROPOSAL_ACTION_LABELS[detail.action] }}
+            </el-tag>
+            <el-tag :type="PROPOSAL_TYPE_TAG_TYPES[detail.ingredientType]" size="small" effect="plain">
+              {{ PROPOSAL_TYPE_LABELS[detail.ingredientType] }}
+            </el-tag>
+            <el-tag size="small" type="info" effect="plain">
+              来源：{{ PROPOSAL_SOURCE_LABELS[detail.source] }}
+            </el-tag>
+            <el-tag v-if="detail.batchTitle || detail.batchKey" size="small" type="info" effect="light">
+              批次：{{ detail.batchTitle || detail.batchKey }}
+            </el-tag>
+          </div>
+          <h3 class="detail-title">{{ detail.title }}</h3>
+          <div class="detail-meta">
+            <span>创建：{{ formatProposalDateTime(detail.createdAt) }}</span>
+            <span v-if="detail.submittedAt">提交：{{ formatProposalDateTime(detail.submittedAt) }}</span>
+            <span v-if="detail.reviewedAt">审核：{{ formatProposalDateTime(detail.reviewedAt) }}</span>
+            <el-button
+              v-if="linkedIngredientId"
+              type="primary"
+              link
+              size="small"
+              @click="goToIngredients(linkedIngredientId)"
+            >
+              查看关联原料
+            </el-button>
+          </div>
+        </div>
+      </div>
+
+      <el-alert
+        v-if="detail.status === 'REJECTED' && detail.reviewNote"
+        type="error"
+        :closable="false"
+        show-icon
+        class="section-gap"
+        title="已退回修改"
+        :description="detail.reviewNote"
+      />
+
+      <!-- 在线微调模式 -->
+      <el-card v-if="editing" shadow="never" class="section-gap edit-card">
+        <template #header>
+          <div class="card-header">
+            <span>微调提案内容</span>
+            <div class="card-header-actions">
+              <el-button size="small" @click="cancelEdit">取消微调</el-button>
+              <el-button size="small" type="primary" :loading="savingEdit" @click="saveEdit">
+                保存微调
+              </el-button>
+            </div>
+          </div>
+        </template>
+
+        <el-form label-width="120px" size="small">
+          <el-form-item label="提案标题">
+            <el-input v-model="editForm.title" maxlength="200" />
+          </el-form-item>
+          <el-form-item label="说明/依据">
+            <el-input v-model="editForm.rationale" type="textarea" :rows="2" />
+          </el-form-item>
+          <el-row :gutter="12">
+            <el-col :span="12">
+              <el-form-item label="名称">
+                <el-input v-model="editScalar.name" placeholder="不修改可留空" />
+              </el-form-item>
+            </el-col>
+            <el-col :span="12">
+              <el-form-item label="品牌">
+                <el-input v-model="editScalar.brand" placeholder="不修改可留空" />
+              </el-form-item>
+            </el-col>
+          </el-row>
+          <el-row :gutter="12">
+            <el-col :span="12">
+              <el-form-item label="规格">
+                <el-input v-model="editScalar.productModel" placeholder="不修改可留空" />
+              </el-form-item>
+            </el-col>
+            <el-col :span="12">
+              <el-form-item label="安全库存">
+                <el-input-number
+                  v-model="editScalar.safetyStock"
+                  :min="0"
+                  :precision="2"
+                  style="width: 100%"
+                />
+              </el-form-item>
+            </el-col>
+          </el-row>
+          <template v-if="detail.ingredientType === 'SUPPLEMENT'">
+            <el-row :gutter="12">
+              <el-col :span="12">
+                <el-form-item label="物理形态">
+                  <el-select v-model="editScalar.physicalForm" clearable style="width: 100%">
+                    <el-option
+                      v-for="(label, code) in PHYSICAL_FORM_LABELS"
+                      :key="code"
+                      :label="label"
+                      :value="code"
+                    />
+                  </el-select>
+                </el-form-item>
+              </el-col>
+              <el-col :span="12">
+                <el-form-item label="原厂保质期(月)">
+                  <el-input-number v-model="editScalar.shelfLifeMonths" :min="1" :max="120" style="width: 100%" />
+                </el-form-item>
+              </el-col>
+            </el-row>
+            <el-form-item label="储存条件">
+              <el-input v-model="editScalar.storageCondition" maxlength="200" />
+            </el-form-item>
+          </template>
+          <el-form-item v-if="detail.ingredientType !== 'PACKAGING'" label="合规标签名称">
+            <el-select
+              v-model="editScalar.labelNames"
+              multiple
+              filterable
+              allow-create
+              default-first-option
+              :reserve-keyword="false"
+              style="width: 100%"
+            />
+          </el-form-item>
+          <el-form-item label="补传证据图">
+            <div class="inline-upload-row">
+              <label class="inline-file-btn">
+                上传正面图
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/gif"
+                  hidden
+                  @change="(e) => handleInlineImageUpload(e, 'frontImageUrl')"
+                />
+              </label>
+              <label class="inline-file-btn">
+                上传标签图
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/gif"
+                  hidden
+                  @change="(e) => handleInlineImageUpload(e, 'labelImageUrl')"
+                />
+              </label>
+              <span v-if="uploadingImage" class="muted-text">上传中...</span>
+            </div>
+          </el-form-item>
+          <el-collapse>
+            <el-collapse-item title="高级：直接编辑完整提案 JSON（仅需改集合/营养时展开）" name="json">
+              <el-input
+                v-model="editPayloadJson"
+                type="textarea"
+                :rows="10"
+                class="mono-textarea"
+              />
+            </el-collapse-item>
+          </el-collapse>
+        </el-form>
+      </el-card>
+
+      <!-- 实时体检与下游影响面 -->
+      <el-card v-if="detail.preview" shadow="never" class="section-gap">
+        <template #header>
+          <div class="card-header">
+            <span>实时体检与下游影响面</span>
+            <div class="card-header-actions">
+              <el-tag v-if="detail.preview.safeForBatchApprove" type="success" size="small">
+                可安全批量通过
+              </el-tag>
+              <el-button size="small" :loading="refreshingPreview" @click="emit('refresh-preview')">
+                刷新体检
+              </el-button>
+            </div>
+          </div>
+        </template>
+
+        <div
+          v-if="
+            detail.preview.blockers.length === 0 &&
+            detail.preview.warnings.length === 0 &&
+            detail.preview.impacts.length === 0
+          "
+          class="all-clear-tip"
+        >
+          <el-tag type="success" size="small">0 阻断 · 0 提醒 · 0 影响</el-tag>
+          <span>体检全部通过，可直接放行落库。</span>
+        </div>
+
+        <el-alert
+          v-if="detail.preview.hasConcurrencyConflict"
+          type="error"
+          :closable="false"
+          show-icon
+          class="check-banner"
+        >
+          <template #title>
+            检测到并发修改冲突：{{ detail.preview.conflictFields.join('、') }}
+          </template>
+          自本提案创建以来，线上原料以上字段已被修改，请先核对最新线上数据。
+        </el-alert>
+
+        <el-alert
+          v-if="detail.preview.willForkSharedNutritionFood"
+          type="warning"
+          :closable="false"
+          show-icon
+          class="check-banner"
+          title="本次修改将自动复制拆分共享营养档案，不影响共用该档案的其他原料。"
+        />
+
+        <el-alert
+          v-if="detail.preview.willDemoteEquivalenceGroup"
+          type="warning"
+          :closable="false"
+          show-icon
+          class="check-banner"
+          :title="`本次营养变动将使等价组「${detail.preview.willDemoteEquivalenceGroup.groupName}」退回草稿`"
+        />
+
+        <el-alert
+          v-if="detail.preview.recipeImpactCount > 0"
+          type="info"
+          :closable="false"
+          show-icon
+          class="check-banner"
+          :title="`涉及 ${detail.preview.recipeImpactCount} 个食谱引用，请重点确认营养与单位变更。`"
+        />
+
+        <div v-if="detail.preview.blockers.length" class="check-group">
+          <div class="check-group-title is-blocker">
+            硬阻断（{{ detail.preview.blockers.length }}）
+          </div>
+          <div
+            v-for="(item, idx) in detail.preview.blockers"
+            :key="`b-${idx}`"
+            class="check-item is-blocker"
+          >
+            <el-tag size="small" type="danger">{{ item.code }}</el-tag>
+            <span>{{ item.message }}</span>
+          </div>
+        </div>
+
+        <div v-if="detail.preview.warnings.length" class="check-group">
+          <div class="check-group-title is-warning">
+            提醒（{{ detail.preview.warnings.length }}）
+          </div>
+          <div
+            v-for="(item, idx) in detail.preview.warnings"
+            :key="`w-${idx}`"
+            class="check-item is-warning"
+          >
+            <el-tag size="small" type="warning">{{ item.code }}</el-tag>
+            <span>{{ item.message }}</span>
+          </div>
+        </div>
+
+        <div v-if="detail.preview.impacts.length" class="check-group">
+          <div class="check-group-title is-impact">
+            下游影响面（{{ detail.preview.impacts.length }}）
+          </div>
+          <div
+            v-for="(item, idx) in detail.preview.impacts"
+            :key="`i-${idx}`"
+            class="check-item is-impact"
+          >
+            <el-tag size="small" effect="plain">{{ item.code }}</el-tag>
+            <span>{{ item.message }}</span>
+          </div>
+        </div>
+
+        <!-- 审核放行显式确认选项 -->
+        <div
+          v-if="
+            detail.status === 'PENDING_REVIEW' &&
+            isAdmin &&
+            (showForcePriceOption ||
+              showConfirmForceOption ||
+              Boolean(detail.preview.willDemoteEquivalenceGroup) ||
+              detail.preview.hasConcurrencyConflict)
+          "
+          class="override-options-box"
+        >
+          <div class="override-title">显式放行确认项</div>
+          <el-checkbox v-if="showForcePriceOption" v-model="approveOptions.forcePriceChange">
+            确认价格大幅波动无误（forcePriceChange）
+          </el-checkbox>
+          <el-checkbox v-if="showConfirmForceOption" v-model="approveOptions.confirmForce">
+            确认强制执行关闭/变更风险操作（confirmForce）
+          </el-checkbox>
+          <el-checkbox
+            v-if="detail.preview.willDemoteEquivalenceGroup"
+            v-model="approveOptions.reapproveGroup"
+          >
+            审核通过后同事务重新审核通过等价组「{{ detail.preview.willDemoteEquivalenceGroup.groupName }}」
+          </el-checkbox>
+          <el-checkbox
+            v-if="detail.preview.hasConcurrencyConflict"
+            v-model="approveOptions.overrideConflict"
+          >
+            我已核对最新线上数据，确认覆盖冲突
+          </el-checkbox>
+        </div>
+      </el-card>
+
+      <!-- 字段差异 / 新增内容 -->
+      <el-card shadow="never" class="section-gap">
+        <template #header>
+          <div class="card-header">
+            <span>{{ detail.action === 'UPDATE' ? '改前 / 改后对比' : '新增档案内容' }}</span>
+          </div>
+        </template>
+
+        <template v-if="detail.diff && detail.diff.length > 0">
+          <el-table :data="detail.diff" border size="small" style="width: 100%">
+            <el-table-column prop="label" label="字段" width="160" />
+            <el-table-column label="类型" width="90" align="center">
+              <template #default="{ row }">
+                <el-tag size="small" type="info" effect="plain">
+                  {{ DIFF_KIND_LABELS[row.kind as keyof typeof DIFF_KIND_LABELS] || row.kind }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column v-if="detail.action === 'UPDATE'" label="改前" min-width="200">
+              <template #default="{ row }">
+                <pre v-if="isLongDiffValue(formatDiffValue(row.before))" class="diff-pre is-before">{{ formatDiffValue(row.before) }}</pre>
+                <span v-else class="diff-cell is-before">{{ formatDiffValue(row.before) }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column :label="detail.action === 'UPDATE' ? '改后' : '拟写入内容'" min-width="220">
+              <template #default="{ row }">
+                <pre v-if="isLongDiffValue(formatDiffValue(row.after))" class="diff-pre is-after">{{ formatDiffValue(row.after) }}</pre>
+                <span v-else class="diff-cell is-after">{{ formatDiffValue(row.after) }}</span>
+              </template>
+            </el-table-column>
+          </el-table>
+        </template>
+        <el-empty v-else description="暂无可展示的字段变更" :image-size="60" />
+      </el-card>
+
+      <!-- 依据与原始证据 -->
+      <el-card shadow="never" class="section-gap">
+        <template #header>
+          <div class="card-header"><span>依据与证据</span></div>
+        </template>
+
+        <div class="evidence-body">
+          <div class="evidence-row">
+            <span class="evidence-label">说明/依据：</span>
+            <span>{{ detail.rationale || '未填写' }}</span>
+          </div>
+          <div v-if="detail.evidence?.productName" class="evidence-row">
+            <span class="evidence-label">商品名称：</span>
+            <span>{{ detail.evidence.productName }}</span>
+          </div>
+          <div v-if="detail.evidence?.servingUnitsPerDose" class="evidence-row">
+            <span class="evidence-label">每份单位数：</span>
+            <span>{{ detail.evidence.servingUnitsPerDose }}</span>
+          </div>
+          <div v-if="detail.evidence?.productUrl" class="evidence-row">
+            <span class="evidence-label">来源链接：</span>
+            <a
+              v-if="isSafeHttpUrl(detail.evidence.productUrl)"
+              :href="detail.evidence.productUrl"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="evidence-link"
+            >
+              {{ detail.evidence.productUrl }}
+            </a>
+            <span v-else>{{ detail.evidence.productUrl }}</span>
+          </div>
+          <div v-if="detail.evidence?.notes" class="evidence-row">
+            <span class="evidence-label">证据备注：</span>
+            <span>{{ detail.evidence.notes }}</span>
+          </div>
+          <div v-if="detail.evidence?.sourceRecordIds?.length" class="evidence-row">
+            <span class="evidence-label">营养源记录：</span>
+            <span>{{ detail.evidence.sourceRecordIds.join('、') }}</span>
+          </div>
+
+          <div v-if="evidenceImages.length" class="evidence-images">
+            <div v-for="img in evidenceImages" :key="img.url" class="evidence-image-card">
+              <el-image
+                :src="img.url"
+                :preview-src-list="evidenceImages.map((i) => i.url)"
+                fit="cover"
+                preview-teleported
+                class="evidence-image"
+              />
+              <span class="evidence-image-label">{{ img.label }}</span>
+            </div>
+          </div>
+        </div>
+      </el-card>
+
+      <!-- 落库后全链路回查报告 -->
+      <el-card v-if="detail.status === 'APPROVED'" shadow="never" class="section-gap">
+        <template #header>
+          <div class="card-header">
+            <span>落库后全链路回查报告</span>
+            <div class="card-header-actions">
+              <el-tag
+                v-if="detail.resultSummary"
+                :type="detail.resultSummary.ok ? 'success' : 'warning'"
+                size="small"
+              >
+                {{ detail.resultSummary.ok ? '全部通过' : '存在提醒项' }}
+              </el-tag>
+              <el-button size="small" :loading="reverifying" @click="emit('reverify')">
+                重新回查
+              </el-button>
+            </div>
+          </div>
+        </template>
+
+        <template v-if="detail.resultSummary">
+          <div class="muted-text" style="margin-bottom: 8px">
+            最近回查时间：{{ formatProposalDateTime(detail.resultSummary.checkedAt) }}
+          </div>
+          <el-table :data="detail.resultSummary.checks || []" border size="small">
+            <el-table-column prop="label" label="检查项" width="180" />
+            <el-table-column label="结果" width="90" align="center">
+              <template #default="{ row }">
+                <el-tag :type="row.ok ? 'success' : row.severity === 'ERROR' ? 'danger' : 'warning'" size="small">
+                  {{ row.ok ? '通过' : row.severity === 'ERROR' ? '异常' : '提醒' }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column prop="detail" label="详情" min-width="240" />
+          </el-table>
+        </template>
+        <el-empty v-else description="暂无回查结果，点击右上角「重新回查」生成" :image-size="50" />
+      </el-card>
+
+      <!-- 底部操作栏 -->
+      <div class="detail-action-bar">
+        <div class="action-bar-left">
+          <el-tooltip
+            v-if="canShowDiscard"
+            :disabled="discardAllowed"
+            content="仅管理员可作废他人提案"
+            placement="top"
+          >
+            <span>
+              <el-button
+                type="danger"
+                plain
+                :disabled="!discardAllowed"
+                :loading="actionBusy"
+                @click="emit('discard')"
+              >
+                作废
+              </el-button>
+            </span>
+          </el-tooltip>
+        </div>
+
+        <div class="action-bar-right">
+          <el-button
+            v-if="inlineEditAllowed && !editing"
+            @click="startEdit"
+          >
+            微调提案
+          </el-button>
+
+          <el-button
+            v-if="detail.status === 'DRAFT' || detail.status === 'REJECTED'"
+            type="primary"
+            :loading="actionBusy"
+            @click="emit('submit')"
+          >
+            提交待审核
+          </el-button>
+
+          <template v-if="detail.status === 'PENDING_REVIEW'">
+            <el-tooltip :disabled="isAdmin" content="需管理员审批" placement="top">
+              <span>
+                <el-button
+                  type="warning"
+                  plain
+                  :disabled="!isAdmin"
+                  :loading="actionBusy"
+                  @click="emit('reject')"
+                >
+                  退回修改
+                </el-button>
+              </span>
+            </el-tooltip>
+
+            <el-tooltip :disabled="isAdmin" content="需管理员审批" placement="top">
+              <span>
+                <el-button
+                  type="primary"
+                  :disabled="!isAdmin"
+                  :loading="actionBusy"
+                  @click="handleApproveClick"
+                >
+                  通过并看下一条
+                </el-button>
+              </span>
+            </el-tooltip>
+          </template>
+        </div>
+      </div>
+    </template>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, reactive, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import {
+  ingredientProposalApi,
+  type ApproveProposalOptions,
+  type IngredientProposalDetail,
+  type IngredientProposalPayload,
+} from '@/api/ingredientProposals'
+import { PHYSICAL_FORM_LABELS } from '@/api/supplementShop'
+import { getApiErrorMessage } from '@/utils/apiError'
+import {
+  DIFF_KIND_LABELS,
+  PROPOSAL_ACTION_LABELS,
+  PROPOSAL_SOURCE_LABELS,
+  PROPOSAL_STATUS_LABELS,
+  PROPOSAL_STATUS_TAG_TYPES,
+  PROPOSAL_TYPE_LABELS,
+  PROPOSAL_TYPE_TAG_TYPES,
+  canDiscardProposal,
+  canInlineEditProposal,
+  formatDiffValue,
+  formatProposalDateTime,
+  isAdminRole,
+  isLongDiffValue,
+  isSafeHttpUrl,
+  needsConfirmForceOption,
+  needsPriceForceOption,
+} from './proposalDisplayHelpers'
+
+interface Props {
+  detail: IngredientProposalDetail | null
+  loading: boolean
+  actionBusy: boolean
+  refreshingPreview: boolean
+  reverifying: boolean
+  userRole?: string | null
+  currentUserId?: string | null
+}
+
+const props = defineProps<Props>()
+const emit = defineEmits<{
+  (e: 'approve', options: ApproveProposalOptions): void
+  (e: 'reject'): void
+  (e: 'submit'): void
+  (e: 'discard'): void
+  (e: 'reverify'): void
+  (e: 'refresh-preview'): void
+  (e: 'saved-edit'): void
+}>()
+
+const router = useRouter()
+const editing = ref(false)
+const savingEdit = ref(false)
+const uploadingImage = ref(false)
+const editPayloadJson = ref('{}')
+const editEvidence = reactive({
+  frontImageUrl: '',
+  labelImageUrl: '',
+})
+const editForm = reactive({
+  title: '',
+  rationale: '',
+})
+const editScalar = reactive({
+  name: '',
+  brand: '',
+  productModel: '',
+  safetyStock: undefined as number | undefined,
+  physicalForm: '',
+  shelfLifeMonths: undefined as number | undefined,
+  storageCondition: '',
+  labelNames: [] as string[],
+})
+
+const approveOptions = reactive<ApproveProposalOptions>({
+  forcePriceChange: false,
+  confirmForce: false,
+  reapproveGroup: false,
+  overrideConflict: false,
+})
+
+watch(
+  () => props.detail?.id,
+  () => {
+    editing.value = false
+    approveOptions.forcePriceChange = false
+    approveOptions.confirmForce = false
+    approveOptions.reapproveGroup = false
+    approveOptions.overrideConflict = false
+  },
+)
+
+const isAdmin = computed(() => isAdminRole(props.userRole))
+const inlineEditAllowed = computed(() =>
+  canInlineEditProposal(props.detail, props.userRole, props.currentUserId),
+)
+const discardAllowed = computed(() =>
+  canDiscardProposal(props.detail, props.userRole, props.currentUserId),
+)
+const canShowDiscard = computed(
+  () =>
+    Boolean(props.detail) &&
+    props.detail?.status !== 'APPROVED' &&
+    props.detail?.status !== 'DISCARDED',
+)
+const showForcePriceOption = computed(() => needsPriceForceOption(props.detail?.preview))
+const showConfirmForceOption = computed(() => needsConfirmForceOption(props.detail?.preview))
+
+const linkedIngredientId = computed(
+  () => props.detail?.resultIngredientId || props.detail?.targetIngredientId || null,
+)
+
+const evidenceImages = computed(() => {
+  const list: Array<{ label: string; url: string }> = []
+  const ev = props.detail?.evidence
+  if (!ev) return list
+  if (ev.frontImageUrl) list.push({ label: '正面图', url: ev.frontImageUrl })
+  if (ev.labelImageUrl) list.push({ label: '营养标签图', url: ev.labelImageUrl })
+  for (const att of ev.attachments || []) {
+    if (att?.url && /\.(png|jpe?g|webp|gif)(\?|$)/i.test(att.url)) {
+      list.push({ label: att.label || '附件图片', url: att.url })
+    }
+  }
+  return list
+})
+
+function startEdit() {
+  if (!props.detail) return
+  const payload = (props.detail.payload || {}) as IngredientProposalPayload
+  editForm.title = props.detail.title || ''
+  editForm.rationale = props.detail.rationale || ''
+  editScalar.name = payload.name ?? ''
+  editScalar.brand = payload.brand ?? ''
+  editScalar.productModel = payload.productModel ?? ''
+  editScalar.safetyStock =
+    payload.safetyStock !== null && payload.safetyStock !== undefined
+      ? Number(payload.safetyStock)
+      : undefined
+  editScalar.physicalForm = payload.physicalForm ?? ''
+  editScalar.shelfLifeMonths =
+    payload.shelfLifeMonths !== null && payload.shelfLifeMonths !== undefined
+      ? Number(payload.shelfLifeMonths)
+      : undefined
+  editScalar.storageCondition = payload.storageCondition ?? ''
+  editScalar.labelNames = Array.isArray(payload.properties?.label_names)
+    ? [...payload.properties.label_names]
+    : []
+  editEvidence.frontImageUrl = props.detail.evidence?.frontImageUrl ?? ''
+  editEvidence.labelImageUrl = props.detail.evidence?.labelImageUrl ?? ''
+  editPayloadJson.value = JSON.stringify(payload, null, 2)
+  editing.value = true
+}
+
+function cancelEdit() {
+  editing.value = false
+}
+
+async function handleInlineImageUpload(
+  event: Event,
+  field: 'frontImageUrl' | 'labelImageUrl',
+) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  uploadingImage.value = true
+  try {
+    const res = await ingredientProposalApi.uploadImage(file)
+    editEvidence[field] = res.url
+    ElMessage.success('图片已上传，点击「保存微调」后生效')
+  } catch (error) {
+    ElMessage.error(getApiErrorMessage(error, '图片上传失败'))
+  } finally {
+    uploadingImage.value = false
+    input.value = ''
+  }
+}
+
+async function saveEdit() {
+  if (!props.detail) return
+  let parsedPayload: IngredientProposalPayload
+  try {
+    parsedPayload = JSON.parse(editPayloadJson.value || '{}')
+    if (!parsedPayload || typeof parsedPayload !== 'object' || Array.isArray(parsedPayload)) {
+      throw new Error('提案 JSON 必须是对象')
+    }
+  } catch (error: any) {
+    ElMessage.error(`提案 JSON 格式无效：${error?.message || ''}`)
+    return
+  }
+
+  const orig = (props.detail.payload || {}) as IngredientProposalPayload
+  const merged: IngredientProposalPayload = { ...parsedPayload }
+
+  if (editScalar.name.trim() && editScalar.name.trim() !== (orig.name ?? '')) {
+    merged.name = editScalar.name.trim()
+  }
+  if ((editScalar.brand.trim() || null) !== (orig.brand ?? null) && editScalar.brand !== '') {
+    merged.brand = editScalar.brand.trim()
+  }
+  if (
+    (editScalar.productModel.trim() || null) !== (orig.productModel ?? null) &&
+    editScalar.productModel !== ''
+  ) {
+    merged.productModel = editScalar.productModel.trim()
+  }
+  if (editScalar.safetyStock !== undefined && editScalar.safetyStock !== orig.safetyStock) {
+    merged.safetyStock = editScalar.safetyStock
+  }
+  if (props.detail.ingredientType === 'SUPPLEMENT') {
+    if (editScalar.physicalForm && editScalar.physicalForm !== (orig.physicalForm ?? '')) {
+      merged.physicalForm = editScalar.physicalForm
+    }
+    if (
+      editScalar.shelfLifeMonths !== undefined &&
+      editScalar.shelfLifeMonths !== orig.shelfLifeMonths
+    ) {
+      merged.shelfLifeMonths = editScalar.shelfLifeMonths
+    }
+    if (
+      editScalar.storageCondition.trim() &&
+      editScalar.storageCondition.trim() !== (orig.storageCondition ?? '')
+    ) {
+      merged.storageCondition = editScalar.storageCondition.trim()
+    }
+  }
+  if (
+    props.detail.ingredientType !== 'PACKAGING' &&
+    JSON.stringify(editScalar.labelNames) !== JSON.stringify(orig.properties?.label_names ?? []) &&
+    editScalar.labelNames.length > 0
+  ) {
+    merged.properties = {
+      ...(merged.properties || {}),
+      label_names: [...editScalar.labelNames],
+    }
+  }
+
+  const nextEvidence = {
+    ...(props.detail.evidence || {}),
+    ...(editEvidence.frontImageUrl ? { frontImageUrl: editEvidence.frontImageUrl } : {}),
+    ...(editEvidence.labelImageUrl ? { labelImageUrl: editEvidence.labelImageUrl } : {}),
+  }
+
+  savingEdit.value = true
+  try {
+    await ingredientProposalApi.update(props.detail.id, {
+      title: editForm.title.trim() || props.detail.title,
+      rationale: editForm.rationale.trim() || null,
+      payload: merged,
+      evidence: Object.keys(nextEvidence).length ? nextEvidence : null,
+      expectedUpdatedAt: props.detail.updatedAt,
+    })
+    ElMessage.success('微调已保存')
+    editing.value = false
+    emit('saved-edit')
+  } catch (error) {
+    ElMessage.error(getApiErrorMessage(error, '保存微调失败'))
+  } finally {
+    savingEdit.value = false
+  }
+}
+
+function handleApproveClick() {
+  emit('approve', {
+    forcePriceChange: approveOptions.forcePriceChange || undefined,
+    confirmForce: approveOptions.confirmForce || undefined,
+    reapproveGroup: approveOptions.reapproveGroup || undefined,
+    overrideConflict: approveOptions.overrideConflict || undefined,
+  })
+}
+
+function goToIngredients(ingredientId: string) {
+  void router.push({ path: '/ingredients', query: { keyword: ingredientId } })
+}
+</script>
+
+<style scoped>
+.proposal-detail-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 480px;
+}
+
+.detail-header {
+  padding-bottom: 12px;
+  border-bottom: 1px solid #ebeef5;
+}
+
+.detail-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.detail-title {
+  margin: 0;
+  font-size: 18px;
+  color: #303133;
+}
+
+.detail-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: #909399;
+}
+
+.section-gap {
+  margin-top: 14px;
+}
+
+.card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 600;
+}
+
+.card-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.all-clear-tip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: #67c23a;
+}
+
+.check-banner {
+  margin-bottom: 10px;
+}
+
+.check-group {
+  margin-top: 10px;
+}
+
+.check-group-title {
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.check-group-title.is-blocker {
+  color: #f56c6c;
+}
+
+.check-group-title.is-warning {
+  color: #e6a23c;
+}
+
+.check-group-title.is-impact {
+  color: #409eff;
+}
+
+.check-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  margin-bottom: 6px;
+  font-size: 13px;
+}
+
+.check-item.is-blocker {
+  background: #fef0f0;
+}
+
+.check-item.is-warning {
+  background: #fdf6ec;
+}
+
+.check-item.is-impact {
+  background: #ecf5ff;
+}
+
+.override-options-box {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: #fff8e6;
+  border: 1px solid #f3d19e;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.override-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #b88230;
+}
+
+.diff-cell.is-before {
+  color: #c45656;
+}
+
+.diff-cell.is-after {
+  color: #529b2e;
+  font-weight: 500;
+}
+
+.diff-pre {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 220px;
+  overflow: auto;
+}
+
+.diff-pre.is-before {
+  background: #fef0f0;
+  color: #c45656;
+}
+
+.diff-pre.is-after {
+  background: #f0f9eb;
+  color: #529b2e;
+}
+
+.evidence-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.evidence-row {
+  display: flex;
+  gap: 6px;
+  word-break: break-word;
+}
+
+.evidence-label {
+  flex: none;
+  color: #909399;
+}
+
+.evidence-link {
+  color: #409eff;
+  text-decoration: underline;
+}
+
+.evidence-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 6px;
+}
+
+.evidence-image-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.evidence-image {
+  width: 112px;
+  height: 112px;
+  border-radius: 6px;
+  border: 1px solid #ebeef5;
+}
+
+.evidence-image-label {
+  font-size: 12px;
+  color: #606266;
+}
+
+.detail-action-bar {
+  position: sticky;
+  bottom: 0;
+  margin-top: 16px;
+  padding: 12px 16px;
+  background: #fff;
+  border-top: 1px solid #ebeef5;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  z-index: 10;
+}
+
+.action-bar-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.inline-upload-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.inline-file-btn {
+  display: inline-block;
+  padding: 4px 10px;
+  border: 1px solid #dcdfe6;
+  border-radius: 4px;
+  font-size: 12px;
+  cursor: pointer;
+  color: #409eff;
+}
+
+.muted-text {
+  font-size: 12px;
+  color: #909399;
+}
+
+.mono-textarea :deep(textarea) {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+</style>

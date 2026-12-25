@@ -111,6 +111,17 @@
             >
               新建待配
             </el-tag>
+            <el-tag
+              v-if="pendingProposalMap[row.id]"
+              type="warning"
+              size="small"
+              effect="plain"
+              class="issue-tag"
+              style="cursor: pointer"
+              @click="goToPendingProposals(row.id)"
+            >
+              有 {{ pendingProposalMap[row.id] }} 条待审提案
+            </el-tag>
             <div class="cell-sub">{{ row.brand || '无品牌' }} · {{ row.productModel || '无规格' }}</div>
           </template>
         </el-table-column>
@@ -308,6 +319,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
+import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import {
   isNotLaunched,
@@ -322,6 +334,8 @@ import {
   type UpdateSupplementCatalogItemDto,
 } from '@/api/supplementShop';
 import { ingredientApi } from '@/api/ingredients';
+import { ingredientProposalApi } from '@/api/ingredientProposals';
+import { updateIngredientWithGuards } from '@/utils/ingredientUpdateGuard';
 import type { Ingredient, IngredientForm } from '@/types/ingredient';
 import IngredientFormComponent from '@/views/Ingredients/IngredientForm.vue';
 import { canToggleListing, showListingBlockedHint } from './catalog-listing';
@@ -352,11 +366,39 @@ const filter = ref<
 >(
   'ALL',
 );
+const router = useRouter();
 const savingIds = ref(new Set<string>());
+const pendingProposalMap = ref<Record<string, number>>({});
 const ingredientDialogVisible = ref(false);
 const ingredientDialogLoading = ref(false);
 const ingredientSaving = ref(false);
 const editingIngredient = ref<Ingredient | IngredientForm>();
+
+function goToPendingProposals(ingredientId: string) {
+  void router.push({
+    name: 'IngredientProposals',
+    query: { targetIngredientId: ingredientId, status: 'PENDING_REVIEW' },
+  });
+}
+
+async function loadPendingProposals() {
+  try {
+    const res = await ingredientProposalApi.list({
+      status: 'PENDING_REVIEW',
+      ingredientType: 'SUPPLEMENT',
+      pageSize: 100,
+    });
+    const counts: Record<string, number> = {};
+    for (const item of res.items || []) {
+      if (item.targetIngredientId) {
+        counts[item.targetIngredientId] = (counts[item.targetIngredientId] || 0) + 1;
+      }
+    }
+    pendingProposalMap.value = counts;
+  } catch {
+    pendingProposalMap.value = {};
+  }
+}
 
 async function openIngredientEditor(row: SupplementCatalogItem) {
   ingredientDialogLoading.value = true;
@@ -380,12 +422,13 @@ async function handleIngredientSubmit(data: IngredientForm) {
   if (!data.id) return;
   ingredientSaving.value = true;
   try {
-    await ingredientApi.update(data.id, data);
+    const updated = await updateIngredientWithGuards(data.id, data);
+    if (!updated) return;
     ElMessage.success('标准原料已更新');
     closeIngredientEditor();
     await load();
-  } catch (error: any) {
-    ElMessage.error(error?.message || '保存标准原料失败');
+  } catch {
+    // updateIngredientWithGuards 已提示具体错误原因
   } finally {
     ingredientSaving.value = false;
   }
@@ -439,6 +482,7 @@ async function load() {
     const res = await supplementShopApi.catalog();
     items.value = res.items;
     summary.value = res.summary;
+    void loadPendingProposals();
   } finally {
     loading.value = false;
   }

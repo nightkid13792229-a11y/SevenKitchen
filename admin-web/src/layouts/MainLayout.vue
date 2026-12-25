@@ -307,6 +307,7 @@ const badgeCounts = reactive<Record<MenuBadgeKey, number>>({
   inventory: 0,
   purchasing: 0,
   reimbursement: 0,
+  ingredientProposals: 0,
 })
 
 let badgeTimer: ReturnType<typeof setInterval> | undefined
@@ -346,6 +347,7 @@ async function loadBadges() {
     badgeCounts.inventory = badges?.inventory || 0
     badgeCounts.purchasing = badges?.purchasing || 0
     badgeCounts.reimbursement = badges?.reimbursement || 0
+    badgeCounts.ingredientProposals = badges?.ingredientProposals || 0
   } catch {
     // 角标只是锦上添花，接口不可用时不打扰用户
   }
@@ -405,6 +407,7 @@ function onDocumentClick(event: MouseEvent) {
 
 onMounted(() => {
   window.addEventListener('keydown', onGlobalKeydown)
+  window.addEventListener('ingredient-proposals-updated', loadBadges)
   document.addEventListener('click', onDocumentClick)
   loadBadges()
   badgeTimer = setInterval(loadBadges, 60_000)
@@ -412,6 +415,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onGlobalKeydown)
+  window.removeEventListener('ingredient-proposals-updated', loadBadges)
   document.removeEventListener('click', onDocumentClick)
   if (badgeTimer) clearInterval(badgeTimer)
 })

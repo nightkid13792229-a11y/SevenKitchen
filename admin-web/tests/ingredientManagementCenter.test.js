@@ -6,30 +6,40 @@ import test from 'node:test'
 const root = resolve(import.meta.dirname, '../..')
 const read = (relativePath) => readFileSync(resolve(root, relativePath), 'utf8')
 
-test('ingredient management center owns nutrition governance and tag management tabs', () => {
+test('ingredient management center exposes 4 unified tabs without legacy AI entry buttons', () => {
   const ingredientsPage = read('admin-web/src/views/Ingredients/index.vue')
 
-  assert.match(ingredientsPage, /IngredientNutritionGovernancePanel/)
+  assert.match(ingredientsPage, /IngredientHealthAuditPanel/)
+  assert.match(ingredientsPage, /NutritionSourcesPanel/)
   assert.match(ingredientsPage, /IngredientTagsPanel/)
   assert.match(ingredientsPage, /activeCenterTab/)
   assert.match(ingredientsPage, /name="standard"/)
-  assert.match(ingredientsPage, /name="nutrition"/)
+  assert.match(ingredientsPage, /name="health-audit"/)
   assert.match(ingredientsPage, /name="tags"/)
+  assert.match(ingredientsPage, /name="nutrition-sources"/)
+  assert.match(ingredientsPage, /原料审核台/)
+  assert.match(ingredientsPage, /IngredientProposals/)
+  assert.match(ingredientsPage, /pendingProposalCount/)
+  assert.doesNotMatch(ingredientsPage, /IngredientNutritionGovernancePanel/)
+  assert.doesNotMatch(ingredientsPage, /SupplementOptionForm/)
+  assert.doesNotMatch(ingredientsPage, /FoodStructuredCreation/)
+  assert.doesNotMatch(ingredientsPage, /SupplementDraftCreation/)
   assert.doesNotMatch(ingredientsPage, /name="agent"/)
-  assert.doesNotMatch(ingredientsPage, /agent-tab-note/)
 })
 
-test('nutrition tab owns source import and Agent operations', () => {
-  const nutritionPanel = read('admin-web/src/views/Ingredients/components/IngredientNutritionGovernancePanel.vue')
+test('nutrition sources tab owns CFCT import and manual USDA import with zero Agent buttons', () => {
+  const nutritionSourcesPanel = read('admin-web/src/views/Ingredients/components/NutritionSourcesPanel.vue')
   const cfctPanel = read('admin-web/src/views/Ingredients/components/CfctSourceReviewPanel.vue')
   const nutritionApi = read('admin-web/src/api/nutritionGovernance.ts')
 
-  assert.match(nutritionPanel, /Agent 设置/)
-  assert.match(nutritionPanel, /AgentBatchReviewPanel/)
-  assert.match(nutritionPanel, /CfctSourceReviewPanel/)
-  assert.match(nutritionPanel, /生成候选/)
-  assert.match(nutritionPanel, /导入 USDA/)
-  assert.match(nutritionPanel, /批量确认/)
+  assert.match(nutritionSourcesPanel, /CfctSourceReviewPanel/)
+  assert.match(nutritionSourcesPanel, /导入 USDA 营养源/)
+  assert.match(nutritionSourcesPanel, /importUsdaSource/)
+  assert.match(nutritionSourcesPanel, /searchNutritionSources/)
+  assert.doesNotMatch(nutritionSourcesPanel, /Agent 设置/)
+  assert.doesNotMatch(nutritionSourcesPanel, /AgentBatchReviewPanel/)
+  assert.doesNotMatch(nutritionSourcesPanel, /批量确认/)
+
   assert.match(cfctPanel, /CFCT OCR 审核入库/)
   assert.match(cfctPanel, /载入本地中间库/)
   assert.match(cfctPanel, /handleLoadLocalLibrary/)
@@ -77,47 +87,50 @@ test('CFCT source review groups mapped and extra nutrients for readable review',
   assert.match(nutritionTypes, /unmappedNutrients\?: Record<string, number \| null \| undefined>/)
 })
 
-test('nutrition tab surfaces searched ingredients that only have confirmed profiles', () => {
-  const nutritionPanel = read('admin-web/src/views/Ingredients/components/IngredientNutritionGovernancePanel.vue')
-  const types = read('admin-web/src/types/nutritionGovernance.ts')
-  const dto = read('backend/src/interfaces/dto/nutrition-governance/nutrition-governance.dto.ts')
-
-  assert.match(nutritionPanel, /matchedIngredientsWithoutVisibleCandidates/)
-  assert.match(nutritionPanel, /没有待确认候选，但找到标准原料/)
-  assert.match(nutritionPanel, /打开营养档案/)
-  assert.match(nutritionPanel, /handleOpenIngredientWorkbenchByIngredient/)
-  assert.match(nutritionPanel, /reloadIngredientWorkbenchCandidates\([\s\S]*includeAllStatuses:\s*true/)
-  assert.match(types, /ingredientId\?: string/)
-  assert.match(dto, /ingredientId\?: string/)
-})
-
-test('legacy nutrition and tag routes redirect into ingredient management center', () => {
+test('router defines proposals workbench and redirects legacy ingredient AI and governance routes', () => {
   const router = read('admin-web/src/router/index.ts')
 
+  assert.match(router, /path:\s*["']ingredients\/proposals["']/)
+  assert.match(router, /ProposalsWorkbench\.vue/)
   assert.match(
     router,
-    /path:\s*["']nutrition-governance["'][\s\S]*redirect:\s*\{ path:\s*["']\/ingredients["'], query:\s*\{ tab:\s*["']nutrition["'] \} \}/
+    /path:\s*["']nutrition-governance["'][\s\S]*redirect:\s*\{ path:\s*["']\/ingredients["'], query:\s*\{ tab:\s*["']nutrition-sources["'] \} \}/
   )
   assert.match(
     router,
     /path:\s*["']ingredient-tags["'][\s\S]*redirect:\s*\{ path:\s*["']\/ingredients["'], query:\s*\{ tab:\s*["']tags["'] \} \}/
   )
+  assert.match(router, /path:\s*["']ingredients\/food-create["'][\s\S]*redirectTo\(["']\/ingredients\/proposals["']\)/)
+  assert.match(router, /path:\s*["']ingredients\/supplement-drafts["'][\s\S]*redirectTo\(["']\/ingredients\/proposals["']\)/)
+  assert.match(router, /path:\s*["']ingredients\/ai-create["'][\s\S]*redirectTo\(["']\/ingredients\/proposals["']\)/)
+  assert.match(router, /path:\s*["']ingredients\/ai-agent["'][\s\S]*redirectTo\(["']\/ingredients\/proposals["']\)/)
 })
 
-test('sidebar exposes one ingredient management entry', () => {
+test('sidebar menu and layout wire ingredientProposals badge on a single /ingredients entry', () => {
+  const menu = read('admin-web/src/constants/adminMenu.ts')
   const layout = read('admin-web/src/layouts/MainLayout.vue')
+  const workbench = read('admin-web/src/api/workbench.ts')
 
-  assert.match(layout, /index="\/ingredients"/)
-  assert.match(layout, />原料管理</)
-  assert.doesNotMatch(layout, /index="\/nutrition-governance"/)
-  assert.doesNotMatch(layout, /index="\/ingredient-tags"/)
-  assert.doesNotMatch(layout, />原料营养治理</)
-  assert.doesNotMatch(layout, />原料标签管理</)
+  assert.match(menu, /path:\s*['"]\/ingredients['"]/)
+  assert.match(menu, /ingredientProposals/)
+  assert.doesNotMatch(menu, /path:\s*['"]\/nutrition-governance['"]/)
+  assert.doesNotMatch(menu, /path:\s*['"]\/ingredient-tags['"]/)
+  assert.match(layout, /ingredientProposals/)
+  assert.match(layout, /ingredient-proposals-updated/)
+  assert.match(workbench, /ingredientProposals\?: number/)
 })
 
-test('ingredient management panels are extracted for reuse', () => {
+test('unified workbench panels exist for reuse', () => {
   assert.equal(
-    existsSync(resolve(root, 'admin-web/src/views/Ingredients/components/IngredientNutritionGovernancePanel.vue')),
+    existsSync(resolve(root, 'admin-web/src/views/Ingredients/ProposalsWorkbench.vue')),
+    true
+  )
+  assert.equal(
+    existsSync(resolve(root, 'admin-web/src/views/Ingredients/components/IngredientHealthAuditPanel.vue')),
+    true
+  )
+  assert.equal(
+    existsSync(resolve(root, 'admin-web/src/views/Ingredients/components/NutritionSourcesPanel.vue')),
     true
   )
   assert.equal(
@@ -126,7 +139,7 @@ test('ingredient management panels are extracted for reuse', () => {
   )
 })
 
-test('ingredient nutrition dialog manages mapped nutrition profiles instead of a single legacy profile', () => {
+test('ingredient nutrition dialog manages mapped nutrition profiles with zero Agent AI buttons', () => {
   const dialog = read('admin-web/src/views/Ingredients/components/IngredientNutritionDialog.vue')
   const ingredientApi = read('admin-web/src/api/ingredients.ts')
   const ingredientTypes = read('admin-web/src/types/ingredient.ts')
@@ -151,6 +164,11 @@ test('ingredient nutrition dialog manages mapped nutrition profiles instead of a
   assert.match(dialog, /nutritionFoodApi\.updateMapping/)
   assert.match(dialog, /nutritionFoodApi\.update/)
   assert.doesNotMatch(dialog, /仅维护该标准原料的营养数据/)
+
+  // 彻底移除隐藏的内置 AI 按钮与抽屉
+  assert.doesNotMatch(dialog, /Agent 添加档案/)
+  assert.doesNotMatch(dialog, /IngredientNutritionWorkbenchDrawer/)
+  assert.doesNotMatch(dialog, /nutritionGovernanceApi/)
 
   assert.match(ingredientApi, /nutritionFoodApi/)
   assert.match(ingredientApi, /patch\(`\/nutrition-foods\/\$\{id\}`/)
@@ -179,20 +197,4 @@ test('mapped food nutrition profiles do not duplicate sample state in the nutrie
   assert.match(editor, /showSampleState\?: boolean/)
   assert.match(editor, /v-if="showSampleState"/)
   assert.match(editor, /maxlength="1000"/)
-})
-
-test('ingredient nutrition dialog can ask Agent to draft a food nutrition profile', () => {
-  const dialog = read('admin-web/src/views/Ingredients/components/IngredientNutritionDialog.vue')
-
-  assert.match(dialog, /Agent 添加档案/)
-  assert.match(dialog, /IngredientNutritionWorkbenchDrawer/)
-  assert.match(dialog, /openAgentProfileDraftDrawer/)
-  assert.match(dialog, /agentProfileDraftCandidates/)
-  assert.match(dialog, /nutritionGovernanceApi\.listCandidates/)
-  assert.match(dialog, /nutritionGovernanceApi\.rankFoodCandidatesWithAgent/)
-  assert.match(dialog, /nutritionGovernanceApi\.validateCandidateNutritionWithAgent/)
-  assert.match(dialog, /nutritionGovernanceApi\.applyIngredientCandidateConfiguration/)
-  assert.match(dialog, /nutritionGovernanceApi\.rejectCandidate/)
-  assert.match(dialog, /nutritionGovernanceApi\.importUsdaSource/)
-  assert.match(dialog, /emit\("saved"\)/)
 })

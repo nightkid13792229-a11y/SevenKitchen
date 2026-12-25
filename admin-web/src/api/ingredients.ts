@@ -1,7 +1,7 @@
 /**
  * 原料管理 API
  */
-import api from './index'
+import api, { type RequestConfig } from './index'
 import type {
   Ingredient,
   IngredientForm,
@@ -77,8 +77,8 @@ export const ingredientApi = {
   /**
    * 更新原料
    */
-  update: (id: string, data: Partial<IngredientForm>): Promise<Ingredient> =>
-    api.put(`/admin/ingredients/${id}`, data),
+  update: (id: string, data: Partial<IngredientForm>, config?: RequestConfig): Promise<Ingredient> =>
+    api.put(`/admin/ingredients/${id}`, data, config),
 
   /**
    * 更新原料价格

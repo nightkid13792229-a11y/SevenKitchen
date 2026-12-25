@@ -10,13 +10,20 @@
     <div class="page-header">
       <h2>原料管理</h2>
       <div class="header-actions">
-        <el-button :icon="Plus" @click="goToSupplementDrafts">补剂标准建档</el-button>
-        <el-button :icon="Plus" @click="openSupplementDialog">快捷新增补剂</el-button>
-        <el-button type="primary" @click="handleCreate" :icon="Plus">
-          新增标准原料
+        <el-button @click="goToProposals">
+          原料审核台
+          <el-tag
+            v-if="pendingProposalTotal > 0"
+            type="danger"
+            size="small"
+            effect="dark"
+            style="margin-left: 6px"
+          >
+            待审 {{ pendingProposalTotal }} 条
+          </el-tag>
         </el-button>
-        <el-button :icon="Plus" @click="goToFoodStructuredCreation">
-          食材标准建档
+        <el-button type="primary" :icon="Plus" @click="handleCreate">
+          新增原料
         </el-button>
         <el-button :icon="List" @click="goToStaffCreatedSkus">
           员工新增的采购商品
@@ -157,7 +164,23 @@
         @selection-change="handleSelectionChange"
       >
         <el-table-column type="selection" width="55" />
-        <el-table-column prop="name" label="原料名称" width="180" />
+        <el-table-column prop="name" label="原料名称" min-width="200">
+          <template #default="{ row }">
+            <div class="ingredient-name-cell">
+              <span>{{ row.name }}</span>
+              <el-tag
+                v-if="(row.pendingProposalCount || 0) > 0"
+                type="warning"
+                size="small"
+                effect="plain"
+                class="pending-proposal-tag"
+                @click="goToIngredientProposals(row.id)"
+              >
+                有 {{ row.pendingProposalCount }} 条待审提案
+              </el-tag>
+            </div>
+          </template>
+        </el-table-column>
 
         <el-table-column label="品牌" width="130">
           <template #default="{ row }">
@@ -523,17 +546,18 @@
     />
       </el-tab-pane>
 
-      <el-tab-pane label="营养档案" name="nutrition" lazy>
-        <IngredientNutritionGovernancePanel />
+      <el-tab-pane label="健康巡检" name="health-audit" lazy>
+        <IngredientHealthAuditPanel @edit-ingredient="handleEditById" />
       </el-tab-pane>
 
       <el-tab-pane label="标签体系" name="tags" lazy>
         <IngredientTagsPanel />
       </el-tab-pane>
-    </el-tabs>
 
-    <!-- 新增补剂（含拍照识别标签；补剂数据与食谱设计器共用） -->
-    <SupplementOptionForm v-model="supplementDialogVisible" @saved="handleSupplementSaved" />
+      <el-tab-pane label="营养源入库" name="nutrition-sources" lazy>
+        <NutritionSourcesPanel />
+      </el-tab-pane>
+    </el-tabs>
   </div>
 </template>
 
@@ -544,7 +568,9 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import type { ElTable } from 'element-plus'
 import { Plus, Search, Refresh, List } from '@element-plus/icons-vue'
 import { ingredientApi } from '@/api/ingredients'
+import { ingredientProposalApi } from '@/api/ingredientProposals'
 import { supplementShopApi } from '@/api/supplementShop'
+import { updateIngredientWithGuards } from '@/utils/ingredientUpdateGuard'
 import { isNotLaunched } from '@/views/SupplementShop/catalog-listing'
 import {
   IngredientType,
@@ -557,9 +583,9 @@ import {
 } from '@/types/ingredient'
 import IngredientFormComponent from './IngredientForm.vue'
 import IngredientNutritionDialog from './components/IngredientNutritionDialog.vue'
-import IngredientNutritionGovernancePanel from './components/IngredientNutritionGovernancePanel.vue'
+import IngredientHealthAuditPanel from './components/IngredientHealthAuditPanel.vue'
+import NutritionSourcesPanel from './components/NutritionSourcesPanel.vue'
 import IngredientTagsPanel from './components/IngredientTagsPanel.vue'
-import SupplementOptionForm from './components/SupplementOptionForm.vue'
 import IngredientBatchReplaceDialog from './components/IngredientBatchReplaceDialog.vue'
 import {
   getIngredientTypeCapabilities,
@@ -568,16 +594,17 @@ import {
 } from '@/utils/ingredientTypeCapabilities'
 
 // Data
-type IngredientCenterTab = 'standard' | 'nutrition' | 'tags'
+type IngredientCenterTab = 'standard' | 'health-audit' | 'tags' | 'nutrition-sources'
 
 const route = useRoute()
 const router = useRouter()
 const goToStaffCreatedSkus = () => {
   router.push({ name: 'StaffProcurementSkus' })
 }
-const centerTabs: IngredientCenterTab[] = ['standard', 'nutrition', 'tags']
+const centerTabs: IngredientCenterTab[] = ['standard', 'health-audit', 'tags', 'nutrition-sources']
 const loading = ref(false)
 const ingredients = ref<Ingredient[]>([])
+const pendingProposalTotal = ref(0)
 const searchText = ref('')
 const filterTypes = ref<string[]>([])
 /**
@@ -615,8 +642,8 @@ const dialogTitle = computed(() => {
 })
 
 const normalizeCenterTab = (value: unknown): IngredientCenterTab => {
-  if (value === 'agent') {
-    return 'nutrition'
+  if (value === 'agent' || value === 'nutrition') {
+    return 'nutrition-sources'
   }
 
   return typeof value === 'string' && centerTabs.includes(value as IngredientCenterTab)
@@ -766,11 +793,21 @@ async function loadSupplementAttention() {
   }
 }
 
+async function loadPendingProposalTotal() {
+  try {
+    const res = await ingredientProposalApi.list({ status: 'PENDING_REVIEW', pageSize: 1 })
+    pendingProposalTotal.value = res.pendingCount ?? res.total ?? 0
+  } catch {
+    pendingProposalTotal.value = 0
+  }
+}
+
 const loadData = async () => {
   loading.value = true
   try {
     ingredients.value = await ingredientApi.list()
     void loadSupplementAttention()
+    void loadPendingProposalTotal()
   } catch (error: any) {
     ElMessage.error(error.message || '加载失败')
   } finally {
@@ -811,34 +848,33 @@ const resetFilters = () => {
 }
 
 const handleCreate = () => {
-  copySourceName.value = ''
-  currentIngredient.value = undefined
-  dialogVisible.value = true
+  void router.push({ name: 'IngredientProposals', query: { create: '1' } })
 }
 
-/** 「补剂标准建档」：进入独立的 8 分区补剂草稿与 7 项入库体检流程。 */
-const goToSupplementDrafts = () => {
-  void router.push({ name: 'SupplementDraftCreation' })
+const goToProposals = () => {
+  void router.push({ name: 'IngredientProposals' })
 }
 
-/** 「食材标准建档」：进入纯食材结构化建档草稿与核验入库页。 */
-const goToFoodStructuredCreation = () => {
-  void router.push({ name: 'FoodStructuredCreation' })
+const goToIngredientProposals = (ingredientId: string) => {
+  void router.push({
+    name: 'IngredientProposals',
+    query: { targetIngredientId: ingredientId, status: 'PENDING_REVIEW' },
+  })
 }
 
-// 新增补剂（合并自食谱设计器补剂库，数据与设计器共用）
-const supplementDialogVisible = ref(false)
-
-const openSupplementDialog = () => {
-  supplementDialogVisible.value = true
-}
-
-const handleSupplementSaved = () => {
-  // 补剂也是原料（type=SUPPLEMENT），保存后刷新标准原料列表
-  if (filterTypes.value.length > 0 && !filterTypes.value.includes(IngredientType.SUPPLEMENT)) {
-    filterTypes.value = [...filterTypes.value, IngredientType.SUPPLEMENT]
+const handleEditById = async (ingredientId: string) => {
+  try {
+    loading.value = true
+    copySourceName.value = ''
+    const fullIngredient = await ingredientApi.getDetail(ingredientId)
+    dialogVisible.value = true
+    await nextTick()
+    currentIngredient.value = fullIngredient
+  } catch (error: any) {
+    ElMessage.error(error.message || '获取原料详情失败')
+  } finally {
+    loading.value = false
   }
-  handleFilter()
 }
 
 const handleDialogClose = () => {
@@ -880,82 +916,14 @@ const handleEditNutrition = async (ingredient: Ingredient) => {
   }
 }
 
-const buildDuplicateName = (sourceName: string) => {
-  const suffix = '（副本）'
-  const maxLength = 50
-  const existingNames = new Set(ingredients.value.map(item => item.name))
-
-  const trimBaseName = (name: string, currentSuffix: string) => {
-    const allowedLength = Math.max(maxLength - currentSuffix.length, 1)
-    return name.slice(0, allowedLength)
-  }
-
-  let candidate = `${trimBaseName(sourceName, suffix)}${suffix}`
-  if (!existingNames.has(candidate)) {
-    return candidate
-  }
-
-  let index = 2
-  while (index < 1000) {
-    const indexedSuffix = `（副本${index}）`
-    candidate = `${trimBaseName(sourceName, indexedSuffix)}${indexedSuffix}`
-    if (!existingNames.has(candidate)) {
-      return candidate
-    }
-    index += 1
-  }
-
-  return `${trimBaseName(sourceName, '（复制）')}（复制）`
-}
-
-const cloneIngredientValue = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T
-
-const buildDuplicateDraft = (ingredient: Ingredient): IngredientForm => ({
-  name: buildDuplicateName(ingredient.name),
-  type: ingredient.type,
-  procurementStrategy: ingredient.procurementStrategy,
-  brand: ingredient.brand || '',
-  productModel: ingredient.productModel || '',
-  purchaseChannel: ingredient.purchaseChannel || '',
-  diyEnabled: ingredient.diyEnabled ?? false,
-  procurementEnabled: ingredient.procurementEnabled ?? false,
-  inventoryTracked: ingredient.inventoryTracked ?? true,
-  notes: ingredient.notes || '',
-  baseUnit: ingredient.baseUnit,
-  baseUnitDisplayName: ingredient.baseUnitDisplayName || ingredient.unitDisplayLabel || '',
-  weightG: ingredient.weightG ?? undefined,
-  maxCapacityG: ingredient.maxCapacityG ?? undefined,
-  properties: cloneIngredientValue(ingredient.properties),
-  nutritionProfile: cloneIngredientValue(ingredient.nutritionProfile),
-  tagIds: ingredient.tagIds ? [...ingredient.tagIds] : [],
-  tags: ingredient.tags ? cloneIngredientValue(ingredient.tags) : [],
-  purchaseUnit: ingredient.purchaseUnit || '',
-  purchaseToBaseRatio: ingredient.purchaseToBaseRatio ?? undefined,
-  currentPricePerPurchaseUnit: ingredient.currentPricePerPurchaseUnit ?? undefined,
-  safetyStock: ingredient.safetyStock ?? undefined,
-})
-
 const canEditNutrition = (type: IngredientType) =>
   getIngredientTypeCapabilities(type).supportsNutritionEditing
 
-const handleDuplicate = async (ingredient: Ingredient) => {
-  try {
-    loading.value = true
-    copySourceName.value = ''
-
-    const fullIngredient = await ingredientApi.getDetail(ingredient.id)
-    const duplicateDraft = buildDuplicateDraft(fullIngredient)
-
-    dialogVisible.value = true
-    copySourceName.value = fullIngredient.name
-
-    await nextTick()
-    currentIngredient.value = duplicateDraft
-  } catch (error: any) {
-    ElMessage.error(error.message || '复制原料失败')
-  } finally {
-    loading.value = false
-  }
+const handleDuplicate = (ingredient: Ingredient) => {
+  void router.push({
+    name: 'IngredientProposals',
+    query: { copyFrom: ingredient.id },
+  })
 }
 
 const handleViewUsage = async (ingredient: Ingredient) => {
@@ -1094,13 +1062,15 @@ const handleExport = () => {
 const handleSubmit = async (data: IngredientForm) => {
   try {
     loading.value = true
-    const isCopyCreate = !data.id && !!copySourceName.value
     if (data.id) {
-      await ingredientApi.update(data.id, data)
+      const updated = await updateIngredientWithGuards(data.id, data)
+      if (!updated) {
+        return
+      }
       ElMessage.success('更新成功')
       dialogVisible.value = false
       copySourceName.value = ''
-      currentIngredient.value = undefined  // 重置状态，避免污染
+      currentIngredient.value = undefined
     } else {
       const createdIngredient = await ingredientApi.create(data)
       copySourceName.value = ''
@@ -1111,19 +1081,19 @@ const handleSubmit = async (data: IngredientForm) => {
         currentIngredient.value = createdIngredient
         await nextTick()
         if (createdIngredient.type === IngredientType.FOOD) {
-          ElMessage.success(isCopyCreate ? '复制新增成功，可继续补充生产/采购SKU' : '标准原料已创建，可继续补充生产/采购SKU')
+          ElMessage.success('标准原料已创建，可继续补充生产/采购SKU')
         } else {
-          ElMessage.success(isCopyCreate ? '复制新增成功，可继续上传产品图片' : '标准原料已创建，可继续上传产品图片')
+          ElMessage.success('标准原料已创建，可继续上传产品图片')
         }
       } else {
         dialogVisible.value = false
         currentIngredient.value = undefined
-        ElMessage.success(isCopyCreate ? '复制新增成功' : '标准原料已创建')
+        ElMessage.success('标准原料已创建')
       }
     }
     await loadData()
-  } catch (error: any) {
-    ElMessage.error(error.message || '操作失败')
+  } catch {
+    // 拦截器或 updateIngredientWithGuards 已提示具体原因
   } finally {
     loading.value = false
   }
@@ -1313,5 +1283,16 @@ onMounted(() => {
 }
 .cell-empty {
   color: #c0c4cc;
+}
+
+.ingredient-name-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.pending-proposal-tag {
+  cursor: pointer;
 }
 </style>

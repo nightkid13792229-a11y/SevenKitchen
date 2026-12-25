@@ -6,6 +6,28 @@
     label-width="140px"
   >
     <el-alert
+      v-if="isEdit && pendingProposals.length > 0"
+      type="warning"
+      :closable="false"
+      show-icon
+      class="copy-source-alert"
+    >
+      <template #title>
+        <span>
+          当前原料有 {{ pendingProposals.length }} 条待审提案，为避免与待审改动冲突，建议先前往审核台处理。
+        </span>
+        <el-button
+          link
+          type="primary"
+          style="margin-left: 8px"
+          @click="goToPendingProposals"
+        >
+          前往审核台查看
+        </el-button>
+      </template>
+    </el-alert>
+
+    <el-alert
       v-if="copySourceName && !isEdit"
       type="info"
       :closable="false"
@@ -572,6 +594,71 @@
           </div>
         </template>
       </div>
+
+      <div class="capability-section">
+        <el-form-item label="补剂商城上架">
+          <el-switch v-model="formData.supplementRetailEnabled" />
+          <span class="hint-text"
+            >开启商城售卖需填写物理形态、原厂保质期、储存条件及安全库存；液体形态不支持商城分装上架</span
+          >
+        </el-form-item>
+
+        <div class="capability-fields">
+          <el-form-item label="物理形态">
+            <el-select
+              v-model="formData.physicalForm"
+              clearable
+              placeholder="请选择物理形态"
+              style="width: 200px"
+            >
+              <el-option
+                v-for="(label, code) in PHYSICAL_FORM_LABELS"
+                :key="code"
+                :label="label"
+                :value="code"
+              />
+            </el-select>
+          </el-form-item>
+
+          <el-form-item label="内容物油性">
+            <el-switch v-model="formData.isOilBased" />
+            <span class="hint-text">软胶囊油剂或液体油脂类建议开启</span>
+          </el-form-item>
+
+          <el-form-item label="原厂保质期(月)">
+            <el-input-number
+              v-model="formData.shelfLifeMonths"
+              :min="1"
+              :max="120"
+              :step="1"
+              controls-position="right"
+              placeholder="如：24"
+              style="width: 180px"
+            />
+          </el-form-item>
+
+          <el-form-item label="开封后效期(天)">
+            <el-input-number
+              v-model="formData.openedShelfLifeDays"
+              :min="1"
+              :max="3650"
+              :step="1"
+              controls-position="right"
+              placeholder="可选，如：90"
+              style="width: 180px"
+            />
+          </el-form-item>
+
+          <el-form-item label="储存条件">
+            <el-input
+              v-model="formData.storageCondition"
+              maxlength="200"
+              placeholder="例如：避光、密封、阴凉干燥处保存"
+              style="width: 420px"
+            />
+          </el-form-item>
+        </div>
+      </div>
     </template>
 
     <!-- 包材属性 -->
@@ -775,6 +862,44 @@
           style="width: 420px"
         />
       </el-form-item>
+
+      <template v-if="isEdit">
+        <div class="section-title">过敏原标签</div>
+        <el-form-item label="关联过敏原">
+          <div style="width: 100%">
+            <el-select
+              v-model="selectedAllergenTagIds"
+              multiple
+              filterable
+              clearable
+              placeholder="选择该原料包含的过敏原标签"
+              style="width: 420px"
+              @change="allergensDirty = true"
+            >
+              <el-option
+                v-for="tag in allAllergens"
+                :key="tag.id"
+                :label="tag.name"
+                :value="tag.id"
+              />
+            </el-select>
+            <div v-if="unselectedSuggestedAllergens.length" class="hint-text" style="margin-top: 6px">
+              <span>疑似匹配过敏原（点击快速添加）：</span>
+              <el-tag
+                v-for="s in unselectedSuggestedAllergens"
+                :key="s.id"
+                type="warning"
+                size="small"
+                effect="plain"
+                style="margin: 0 4px; cursor: pointer"
+                @click="addSuggestedAllergen(s.id)"
+              >
+                + {{ s.name }}
+              </el-tag>
+            </div>
+          </div>
+        </el-form-item>
+      </template>
     </template>
 
     <!-- FOOD only child SKU management -->
@@ -1405,6 +1530,7 @@
 
 <script setup lang="ts">
 import { ref, reactive, watch, computed, onMounted, nextTick } from 'vue'
+import { useRouter } from 'vue-router'
 import type { FormInstance, FormRules, UploadProps } from 'element-plus'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Delete } from '@element-plus/icons-vue'
@@ -1414,6 +1540,11 @@ import {
   type CreateTagDto,
 } from '@/api/ingredientTags'
 import { ingredientApi } from '@/api/ingredients'
+import {
+  ingredientWorkbenchApi,
+  type AllergenTagOption,
+} from '@/api/ingredientWorkbench'
+import { PHYSICAL_FORM_LABELS } from '@/api/supplementShop'
 import { platformOptionsApi } from '@/api/platformOptions'
 import { formatPackagingText, legacyPackaging } from '@/utils/packagingDisplay'
 import {
@@ -1473,12 +1604,65 @@ interface Emits {
 
 const props = defineProps<Props>()
 const emit = defineEmits<Emits>()
+const router = useRouter()
 
 const formRef = ref<FormInstance>()
 const submitting = ref(false)
 const allTags = ref<IngredientTag[]>([])
 const allIngredients = ref<Ingredient[]>([])
 const selectedTagIds = ref<string[]>([])
+const allAllergens = ref<AllergenTagOption[]>([])
+const selectedAllergenTagIds = ref<string[]>([])
+const suggestedAllergens = ref<AllergenTagOption[]>([])
+const allergensDirty = ref(false)
+const pendingProposals = ref<Array<{ id: string; title: string; status: string }>>([])
+
+const unselectedSuggestedAllergens = computed(() => {
+  const chosen = new Set(selectedAllergenTagIds.value)
+  return suggestedAllergens.value.filter((item) => !chosen.has(item.id))
+})
+
+function addSuggestedAllergen(tagId: string) {
+  if (!selectedAllergenTagIds.value.includes(tagId)) {
+    selectedAllergenTagIds.value = [...selectedAllergenTagIds.value, tagId]
+    allergensDirty.value = true
+  }
+}
+
+function goToPendingProposals() {
+  if (!formData.id) return
+  void router.push({
+    name: 'IngredientProposals',
+    query: { targetIngredientId: formData.id, status: 'PENDING_REVIEW' },
+  })
+}
+
+async function loadWorkbenchContext() {
+  pendingProposals.value = []
+  suggestedAllergens.value = []
+  selectedAllergenTagIds.value = []
+  allergensDirty.value = false
+  if (!formData.id) return
+
+  const targetId = formData.id
+  try {
+    const [tags, profile] = await Promise.all([
+      ingredientWorkbenchApi.listAllergens({ silent: true }).catch(() => []),
+      ingredientWorkbenchApi.getFullProfile(targetId, { silent: true }).catch(() => null),
+    ])
+    if (formData.id !== targetId) return
+    allAllergens.value = tags
+    if (profile) {
+      pendingProposals.value = (profile.pendingProposals || []).filter(
+        (item) => item.status === 'PENDING_REVIEW',
+      )
+      selectedAllergenTagIds.value = (profile.allergens || []).map((a) => a.allergenTagId)
+      suggestedAllergens.value = profile.suggestedAllergens || []
+    }
+  } catch {
+    // 辅助提醒加载失败不影响编辑主流程
+  }
+}
 const similarIngredients = ref<
   Array<{ id: string; name: string; similarity: number }>
 >([])
@@ -1644,6 +1828,11 @@ const formData = reactive<IngredientForm>({
   weightG: props.ingredient?.weightG ?? undefined,
   maxCapacityG: props.ingredient?.maxCapacityG ?? undefined,
   safetyStock: props.ingredient?.safetyStock ?? undefined,
+  physicalForm: props.ingredient?.physicalForm ?? null,
+  isOilBased: props.ingredient?.isOilBased ?? false,
+  shelfLifeMonths: props.ingredient?.shelfLifeMonths ?? null,
+  storageCondition: props.ingredient?.storageCondition ?? '',
+  openedShelfLifeDays: props.ingredient?.openedShelfLifeDays ?? null,
   properties:
     props.ingredient?.properties || getDefaultProperties(IngredientType.FOOD),
   nutritionProfile: props.ingredient?.nutritionProfile || null,
@@ -2551,6 +2740,11 @@ watch(
       formData.weightG = undefined
       formData.maxCapacityG = undefined
       formData.safetyStock = undefined
+      formData.physicalForm = null
+      formData.isOilBased = false
+      formData.shelfLifeMonths = null
+      formData.storageCondition = ''
+      formData.openedShelfLifeDays = null
       formData.properties = getDefaultProperties(IngredientType.FOOD)
       formData.nutritionProfile = null
       formData.tagIds = []
@@ -2580,6 +2774,11 @@ watch(
       formData.inventoryTracked = newIngredient.inventoryTracked ?? true
       formData.supplementRetailEnabled =
         newIngredient.supplementRetailEnabled ?? false
+      formData.physicalForm = newIngredient.physicalForm ?? null
+      formData.isOilBased = newIngredient.isOilBased ?? false
+      formData.shelfLifeMonths = newIngredient.shelfLifeMonths ?? null
+      formData.storageCondition = newIngredient.storageCondition ?? ''
+      formData.openedShelfLifeDays = newIngredient.openedShelfLifeDays ?? null
       formData.safetyStock = newIngredient.safetyStock ?? undefined
       // priceBasis 只在详情接口返回，表单类型里没有
       priceInfo.value = (newIngredient as Ingredient).priceBasis ?? null
@@ -2625,8 +2824,13 @@ watch(
 
       // 重新加载 SKU 列表（切换原料时）
       loadIngredientSkuLists()
+      void loadWorkbenchContext()
     } else {
       clearIngredientSkuLists()
+      pendingProposals.value = []
+      selectedAllergenTagIds.value = []
+      suggestedAllergens.value = []
+      allergensDirty.value = false
     }
 
     // Reload ingredient master data whenever form is opened
@@ -3306,6 +3510,7 @@ onMounted(() => {
   loadPurchaseChannelOptions()
   loadPurchaseUnitDict()
   loadIngredientSkuLists() // FOOD 编辑态才加载 DIY制作单推荐商品和生产/采购SKU
+  void loadWorkbenchContext()
 })
 
 // 表单验证规则
@@ -3402,6 +3607,20 @@ function buildSubmitPayload(): IngredientForm {
         : formData.safetyStock !== undefined
           ? formData.safetyStock
           : null,
+  }
+
+  if (formData.type === IngredientType.SUPPLEMENT) {
+    payload.supplementRetailEnabled = Boolean(formData.supplementRetailEnabled)
+    payload.physicalForm = formData.physicalForm || null
+    payload.isOilBased = Boolean(formData.isOilBased)
+    payload.shelfLifeMonths = formData.shelfLifeMonths ?? null
+    payload.openedShelfLifeDays = formData.openedShelfLifeDays ?? null
+    payload.storageCondition = formData.storageCondition?.trim() || null
+  }
+
+  if (formData.id && formData.type !== IngredientType.PACKAGING && allergensDirty.value) {
+    payload.allergenTagIds = [...selectedAllergenTagIds.value]
+    payload.allergensDirty = true
   }
 
   if (!formData.id) {

@@ -82,6 +82,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: "原料库" },
       },
       {
+        path: "ingredients/proposals",
+        name: "IngredientProposals",
+        component: () => import("@/views/Ingredients/ProposalsWorkbench.vue"),
+        meta: { title: "原料审核工作台" },
+      },
+      {
         // 员工在小程序里新增的采购商品清单（2026-11-01）
         path: "ingredients/staff-procurement-skus",
         name: "StaffProcurementSkus",
@@ -90,38 +96,19 @@ const routes: RouteRecordRaw[] = [
       },
       {
         path: "ingredients/food-create",
-        name: "FoodStructuredCreation",
-        component: () => import("@/views/Ingredients/FoodStructuredCreationView.vue"),
-        meta: { title: "食材标准建档" },
+        redirect: redirectTo("/ingredients/proposals"),
       },
       {
         path: "ingredients/supplement-drafts",
-        name: "SupplementDraftCreation",
-        component: () => import("@/views/Ingredients/SupplementDraftPage.vue"),
-        meta: { title: "补剂标准建档" },
+        redirect: redirectTo("/ingredients/proposals"),
       },
       {
-        // 旧地址兼容：按 line 参数分流至补剂标准建档或食材标准建档，保留其余查询参数。
         path: "ingredients/ai-create",
-        redirect: (to) => {
-          const isSupplement =
-            String(to.query.line ?? "").trim().toUpperCase() === "SUPPLEMENT";
-          return {
-            name: isSupplement ? "SupplementDraftCreation" : "FoodStructuredCreation",
-            query: to.query,
-          };
-        },
+        redirect: redirectTo("/ingredients/proposals"),
       },
       {
         path: "ingredients/ai-agent",
-        redirect: (to) => {
-          const isSupplement =
-            String(to.query.line ?? "").trim().toUpperCase() === "SUPPLEMENT";
-          return {
-            name: isSupplement ? "SupplementDraftCreation" : "FoodStructuredCreation",
-            query: to.query,
-          };
-        },
+        redirect: redirectTo("/ingredients/proposals"),
       },
 
       /* ---------------- 补剂（看板 / 商品 / 分装） ---------------- */
@@ -289,7 +276,7 @@ const routes: RouteRecordRaw[] = [
       },
       {
         path: "nutrition-governance",
-        redirect: { path: "/ingredients", query: { tab: "nutrition" } },
+        redirect: { path: "/ingredients", query: { tab: "nutrition-sources" } },
       },
       {
         path: "ingredient-tags",

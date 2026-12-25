@@ -7,6 +7,7 @@ export interface WorkbenchBadges {
   supplementOrders: number
   reimbursement: number
   inventory: number
+  ingredientProposals?: number
 }
 
 export interface WorkbenchSummary {

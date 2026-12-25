@@ -39,15 +39,6 @@
           </div>
           <div class="profile-manager-actions">
             <el-button
-              v-if="canUseAgentProfileDraft"
-              size="small"
-              type="primary"
-              :loading="agentProfileDraftLoading"
-              @click="openAgentProfileDraftDrawer"
-            >
-              Agent 添加档案
-            </el-button>
-            <el-button
               size="small"
               type="primary"
               plain
@@ -73,8 +64,8 @@
           show-icon
           title="暂无已入库营养档案"
         >
-          当前仍使用标准原料上的兼容营养数据。后续建议通过营养档案标签页导入
-          USDA/CFCT 或新增手工档案。
+          当前仍使用标准原料上的兼容营养数据。后续建议通过「营养源入库」页签导入
+          USDA/CFCT，或通过原料提案/新增空白档案补齐。
         </el-alert>
 
         <div v-else class="profile-workspace">
@@ -324,27 +315,6 @@
         </el-button>
       </template>
     </el-dialog>
-
-    <IngredientNutritionWorkbenchDrawer
-      v-model="agentProfileDraftVisible"
-      title="Agent 添加营养档案草稿"
-      mode="PROFILE_DRAFT"
-      :ingredient="agentWorkbenchIngredient"
-      :candidates="agentProfileDraftCandidates"
-      :existing-profile-source-keys="mappedNutritionSourceKeys"
-      :busy="agentProfileDraftBusy"
-      :importing="agentProfileDraftImporting"
-      :ranking-with-agent="agentProfileDraftRanking"
-      :rejecting-candidate-id="agentProfileDraftRejectingId"
-      :validating-candidate-id="agentProfileDraftValidatingId"
-      :validation-results="agentProfileDraftValidationResults"
-      @rank-with-agent="handleAgentProfileDraftRank"
-      @validate-nutrition="handleAgentProfileDraftValidateNutrition"
-      @save="handleAgentProfileDraftSave"
-      @reject-candidate="handleAgentProfileDraftRejectCandidate"
-      @import-usda="handleAgentProfileDraftImportUsda"
-      @rematch="handleAgentProfileDraftRematch"
-    />
   </el-dialog>
 </template>
 
@@ -352,7 +322,6 @@
 import { computed, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { ingredientApi, nutritionFoodApi } from "@/api/ingredients";
-import nutritionGovernanceApi from "@/api/nutritionGovernance";
 import { INGREDIENT_NUTRITION_SAMPLE_STATE_OPTIONS } from "@/constants/ingredientNutrition";
 import {
   BaseUnitLabels,
@@ -364,14 +333,7 @@ import {
   type NutritionSampleState,
   type NutritionSupplementTarget,
 } from "@/types/ingredient";
-import type {
-  ApplyIngredientCandidateConfigurationPayload,
-  CandidateNutritionValidationWithAgentResult,
-  IngredientNutritionCandidateListItem,
-  NutritionGovernanceIngredientSummary,
-} from "@/types/nutritionGovernance";
 import { createEmptyIngredientNutritionFormValue } from "@/utils/ingredientNutrition";
-import IngredientNutritionWorkbenchDrawer from "@/views/NutritionGovernance/components/IngredientNutritionWorkbenchDrawer.vue";
 import IngredientNutritionEditor from "./IngredientNutritionEditor.vue";
 
 interface Props {
@@ -392,19 +354,6 @@ const settingPrimary = ref(false);
 const creatingProfile = ref(false);
 const deletingMappingId = ref("");
 const createProfileVisible = ref(false);
-const agentProfileDraftVisible = ref(false);
-const agentProfileDraftLoading = ref(false);
-const agentProfileDraftRanking = ref(false);
-const agentProfileDraftSaving = ref(false);
-const agentProfileDraftImporting = ref(false);
-const agentProfileDraftRejectingId = ref("");
-const agentProfileDraftValidatingId = ref("");
-const agentProfileDraftCandidates = ref<IngredientNutritionCandidateListItem[]>(
-  [],
-);
-const agentProfileDraftValidationResults = ref<
-  Record<string, CandidateNutritionValidationWithAgentResult>
->({});
 const selectedMappingId = ref("");
 const draftNutritionProfile = ref<NutritionProfile | null>(null);
 const draftDefaultSupplementTargets = ref<NutritionSupplementTarget[]>([]);
@@ -433,12 +382,6 @@ const profileMappings = computed<NutritionFoodMapping[]>(() =>
       "zh-Hans-CN",
     );
   }),
-);
-
-const mappedNutritionSourceKeys = computed(() =>
-  profileMappings.value.flatMap((mapping) =>
-    expandProfileSourceKey(mapping.nutritionFood?.externalId),
-  ),
 );
 
 const primaryMapping = computed(
@@ -499,34 +442,6 @@ const newProfileStateLabel = computed(
 
 const shouldCreateAsPrimary = computed(
   () => !profileMappings.value.length || newProfileForm.value.makePrimary,
-);
-
-const canUseAgentProfileDraft = computed(
-  () => props.ingredient?.type === IngredientType.FOOD,
-);
-
-const agentWorkbenchIngredient =
-  computed<NutritionGovernanceIngredientSummary | null>(() => {
-    if (!props.ingredient) return null;
-
-    return {
-      id: props.ingredient.id,
-      name: props.ingredient.name,
-      type: props.ingredient.type,
-      nutritionProfile: props.ingredient.nutritionProfile,
-    };
-  });
-
-const agentProfileDraftBusy = computed(
-  () =>
-    agentProfileDraftLoading.value ||
-    agentProfileDraftRanking.value ||
-    agentProfileDraftSaving.value ||
-    agentProfileDraftImporting.value ||
-    Boolean(
-      agentProfileDraftRejectingId.value ||
-        agentProfileDraftValidatingId.value,
-    ),
 );
 
 watch(
@@ -638,22 +553,6 @@ function formatSourceLabel(mapping: NutritionFoodMapping) {
   return mapping.nutritionFood?.dataSource || "未知";
 }
 
-function expandProfileSourceKey(externalId?: string | null): string[] {
-  const key = externalId?.trim();
-  if (!key) return [];
-
-  const keys = new Set([key]);
-  const sourceMatch = key.match(/^([A-Z]+):(.+)$/);
-  if (sourceMatch?.[2]) {
-    keys.add(sourceMatch[2].trim());
-  }
-  if (/^\d+$/.test(key)) {
-    keys.add(`USDA:${key}`);
-  }
-
-  return [...keys].filter(Boolean);
-}
-
 function handleSelectMapping(mapping: NutritionFoodMapping) {
   selectedMappingId.value = mapping.id;
 }
@@ -675,37 +574,6 @@ function resetNewProfileForm() {
 function openCreateProfileDialog() {
   resetNewProfileForm();
   createProfileVisible.value = true;
-}
-
-async function openAgentProfileDraftDrawer() {
-  if (!props.ingredient?.id) return;
-
-  if (!canUseAgentProfileDraft.value) {
-    ElMessage.warning("Agent 添加档案暂只支持食材原料。");
-    return;
-  }
-
-  agentProfileDraftVisible.value = true;
-  agentProfileDraftValidationResults.value = {};
-  await reloadAgentProfileDraftCandidates();
-}
-
-async function reloadAgentProfileDraftCandidates() {
-  if (!props.ingredient?.id) return;
-
-  agentProfileDraftLoading.value = true;
-  try {
-    const candidates = await nutritionGovernanceApi.listCandidates({
-      ingredientId: props.ingredient.id,
-    });
-    agentProfileDraftCandidates.value = candidates.filter(
-      (candidate) => candidate.ingredientId === props.ingredient?.id,
-    );
-  } catch (error: any) {
-    ElMessage.error(error?.message || "营养候选加载失败");
-  } finally {
-    agentProfileDraftLoading.value = false;
-  }
 }
 
 function buildBlankNutritionProfile(): NutritionProfile {
@@ -776,171 +644,6 @@ async function handleCreateBlankProfile() {
     ElMessage.error(error?.message || "创建营养档案失败");
   } finally {
     creatingProfile.value = false;
-  }
-}
-
-async function handleAgentProfileDraftRank(payload: {
-  ingredientId: string;
-  reviewerRequirement: string;
-  onlineWhitelistSearch?: boolean;
-}) {
-  if (!payload.ingredientId || agentProfileDraftRanking.value) return;
-
-  agentProfileDraftRanking.value = true;
-  try {
-    const rankedCandidates =
-      await nutritionGovernanceApi.rankFoodCandidatesWithAgent({
-        ingredientId: payload.ingredientId,
-        reviewerRequirement: payload.reviewerRequirement || null,
-        onlineWhitelistSearch: payload.onlineWhitelistSearch,
-      });
-    agentProfileDraftCandidates.value = rankedCandidates.filter(
-      (candidate) => candidate.ingredientId === payload.ingredientId,
-    );
-    ElMessage.success("已生成候选草稿并完成 Agent 排序");
-  } catch (error: any) {
-    ElMessage.error(error?.message || "Agent 生成档案草稿失败");
-  } finally {
-    agentProfileDraftRanking.value = false;
-  }
-}
-
-async function handleAgentProfileDraftValidateNutrition(
-  candidate: IngredientNutritionCandidateListItem,
-) {
-  if (agentProfileDraftValidatingId.value) return;
-
-  agentProfileDraftValidatingId.value = candidate.id;
-  try {
-    const result =
-      await nutritionGovernanceApi.validateCandidateNutritionWithAgent(
-        candidate.id,
-      );
-    agentProfileDraftValidationResults.value = {
-      ...agentProfileDraftValidationResults.value,
-      [candidate.id]: result,
-    };
-    ElMessage.success("营养数据校验完成");
-  } catch (error: any) {
-    ElMessage.error(error?.message || "营养数据校验失败");
-  } finally {
-    agentProfileDraftValidatingId.value = "";
-  }
-}
-
-async function handleAgentProfileDraftImportUsda(payload: {
-  ingredientId: string;
-  fdcId: string;
-}) {
-  const nextFdcId = payload.fdcId.trim();
-  if (!payload.ingredientId || !nextFdcId || agentProfileDraftImporting.value) {
-    return;
-  }
-
-  agentProfileDraftImporting.value = true;
-  try {
-    await nutritionGovernanceApi.importUsdaSource(nextFdcId, payload.ingredientId);
-    await reloadAgentProfileDraftCandidates();
-    ElMessage.success("USDA 候选草稿已导入");
-  } catch (error: any) {
-    ElMessage.error(error?.message || "USDA 候选导入失败");
-  } finally {
-    agentProfileDraftImporting.value = false;
-  }
-}
-
-async function handleAgentProfileDraftRematch(ingredientId: string) {
-  if (!ingredientId || agentProfileDraftLoading.value) return;
-
-  agentProfileDraftLoading.value = true;
-  try {
-    await nutritionGovernanceApi.generateFoodCandidates(ingredientId);
-    const candidates = await nutritionGovernanceApi.listCandidates({
-      ingredientId,
-    });
-    agentProfileDraftCandidates.value = candidates;
-    ElMessage.success("已重新生成候选草稿");
-  } catch (error: any) {
-    ElMessage.error(error?.message || "候选草稿重新生成失败");
-  } finally {
-    agentProfileDraftLoading.value = false;
-  }
-}
-
-async function handleAgentProfileDraftRejectCandidate(
-  candidate: IngredientNutritionCandidateListItem,
-) {
-  if (agentProfileDraftRejectingId.value) return;
-
-  const foodName =
-    candidate.sourceRecord?.foodName ||
-    candidate.sourceRecord?.sourceTitle ||
-    "该候选";
-
-  try {
-    await ElMessageBox.confirm(
-      `确认拒绝「${foodName}」吗？拒绝后不会写入该标准原料的营养档案。`,
-      "拒绝候选草稿",
-      {
-        type: "warning",
-        confirmButtonText: "确认拒绝",
-        cancelButtonText: "取消",
-      },
-    );
-  } catch {
-    return;
-  }
-
-  agentProfileDraftRejectingId.value = candidate.id;
-  try {
-    await nutritionGovernanceApi.rejectCandidate(candidate.id);
-    await reloadAgentProfileDraftCandidates();
-    ElMessage.success("候选草稿已拒绝");
-  } catch (error: any) {
-    ElMessage.error(error?.message || "候选草稿拒绝失败");
-  } finally {
-    agentProfileDraftRejectingId.value = "";
-  }
-}
-
-async function handleAgentProfileDraftSave(
-  payload: ApplyIngredientCandidateConfigurationPayload,
-) {
-  if (!props.ingredient?.id || agentProfileDraftSaving.value) return;
-
-  const primaryEntry = payload.entries.find(
-    (entry) => entry.mappingRole === "PRIMARY",
-  );
-
-  agentProfileDraftSaving.value = true;
-  try {
-    await ElMessageBox.confirm(
-      `确认将 ${payload.entries.length} 个候选草稿写入「${props.ingredient.name}」的营养档案吗？${
-        primaryEntry ? "其中一个会成为默认主档案。" : ""
-      }`,
-      "确认入库营养档案",
-      {
-        type: "warning",
-        confirmButtonText: "确认入库",
-        cancelButtonText: "取消",
-      },
-    );
-  } catch {
-    agentProfileDraftSaving.value = false;
-    return;
-  }
-
-  try {
-    await nutritionGovernanceApi.applyIngredientCandidateConfiguration(payload);
-    ElMessage.success("营养档案已入库");
-    agentProfileDraftVisible.value = false;
-    agentProfileDraftCandidates.value = [];
-    agentProfileDraftValidationResults.value = {};
-    emit("saved");
-  } catch (error: any) {
-    ElMessage.error(error?.message || "营养档案入库失败");
-  } finally {
-    agentProfileDraftSaving.value = false;
   }
 }
 

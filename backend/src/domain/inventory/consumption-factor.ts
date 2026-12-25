@@ -1,4 +1,4 @@
-export const MIN_CONSUMPTION_FACTOR = 0.2;
+export const MIN_CONSUMPTION_FACTOR = 0.1;
 export const MAX_CONSUMPTION_FACTOR = 3.0;
 export const MAX_AUTO_STEP_RATIO = 0.2;
 export const CONFIRM_THRESHOLD_RATIO = 0.3;
@@ -52,6 +52,24 @@ export function normalizeConsumptionFactor(value?: number | null): number {
     return 1;
   }
   return round(clamp(num, MIN_CONSUMPTION_FACTOR, MAX_CONSUMPTION_FACTOR), 3);
+}
+
+/**
+ * 判断原料是否已显式设定或经盘点校准过实耗系数（非默认 1.0）。
+ * 用于食谱成本/定价等链路：有自定义实耗系数时由实耗系数替代老出成率，避免双算；
+ * 尚未校准且系数为默认 1.0 时保持原出成率口径，不扰动既有食谱价格。
+ */
+export function hasCustomConsumptionFactor(params: {
+  inventoryTracked?: boolean | null;
+  consumptionFactor?: number | null;
+  calibrationCount?: number | null;
+}): boolean {
+  if (params.inventoryTracked === false) {
+    return false;
+  }
+  const storedFactor = normalizeConsumptionFactor(params.consumptionFactor);
+  const calibrationCount = Number(params.calibrationCount ?? 0);
+  return calibrationCount > 0 || Math.abs(storedFactor - 1) > 0.0005;
 }
 
 /**

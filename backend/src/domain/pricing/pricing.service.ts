@@ -28,6 +28,10 @@ import {
   sumFoodRatioPercent,
 } from '../recipe/food-ratio-normalization';
 import { buildFoodQuantityTable } from '../recipe/food-quantity';
+import {
+  hasCustomConsumptionFactor,
+  normalizeConsumptionFactor,
+} from '../inventory/consumption-factor';
 
 export interface GlobalConfig {
   laborHourlyRate: number;
@@ -1188,6 +1192,21 @@ export class PricingService {
     const foodItemIdByIdentity = new Map(
       foodRows.map((row) => [row.item, row.itemId] as const),
     );
+    const customConsumptionFactorByItemId = new Map<string, number>();
+    for (const row of foodRows) {
+      if (
+        hasCustomConsumptionFactor({
+          inventoryTracked: row.item.ingredient.inventoryTracked,
+          consumptionFactor: row.item.ingredient.consumptionFactor,
+          calibrationCount: row.item.ingredient.calibrationCount,
+        })
+      ) {
+        customConsumptionFactorByItemId.set(
+          row.itemId,
+          normalizeConsumptionFactor(row.item.ingredient.consumptionFactor),
+        );
+      }
+    }
     const foodQuantityTable = buildFoodQuantityTable({
       items: foodRows.map((row) => ({ itemId: row.itemId })),
       totalNetWeightG: totalNetFoodWeightG,
@@ -1198,6 +1217,7 @@ export class PricingService {
           row.item.ingredient.getEdibleYieldRate(),
         ]),
       ),
+      consumptionFactorByItemId: customConsumptionFactorByItemId,
       ratioPercentByItemId: new Map(
         foodRows.map((row) => [row.itemId, row.item.ratioPercent]),
       ),
@@ -1235,7 +1255,10 @@ export class PricingService {
         const normalizedRatioPercent = quantityLine.normalizedRatioPercent;
         const itemNetNeededKg = quantityLine.netKg;
 
-        // 出肉率校准（用于成本计算）
+        // 出肉率 / 实耗系数校准（用于成本计算）
+        const foodItemId = foodItemIdByIdentity.get(item) ?? '';
+        const customConsumptionFactor =
+          customConsumptionFactorByItemId.get(foodItemId);
         const yieldRate = ingredient.getEdibleYieldRate();
         const itemGrossPurchaseKg = quantityLine.grossKg;
 
@@ -1249,10 +1272,14 @@ export class PricingService {
         );
         const itemCost = grossPurchaseBaseAmount * unitCost;
         const unitCostLabel = ingredient.baseUnit === 'ML' ? '元/ml' : '元/g';
+        const factorText =
+          customConsumptionFactor !== undefined
+            ? `× 实耗系数${customConsumptionFactor}`
+            : `÷ 出成率${yieldRate}`;
         const foodCalculation =
           ingredient.baseUnit === 'ML'
-            ? `净需求${itemNetNeededKg.toFixed(3)}kg ÷ 出成率${yieldRate} × 损耗率${recipe.productionLossRate} = 毛需求${itemGrossPurchaseKg.toFixed(3)}kg ≈ ${grossPurchaseBaseAmount.toFixed(1)}ml（按密度${this.getFoodDensityGPerMl(ingredient).toFixed(3)}g/ml换算） × ${unitCost.toFixed(4)}${unitCostLabel} = ${itemCost.toFixed(2)}元`
-            : `净需求${itemNetNeededKg.toFixed(3)}kg ÷ 出成率${yieldRate} × 损耗率${recipe.productionLossRate} = 毛需求${itemGrossPurchaseKg.toFixed(3)}kg × ${unitCost.toFixed(4)}${unitCostLabel} = ${itemCost.toFixed(2)}元`;
+            ? `净需求${itemNetNeededKg.toFixed(3)}kg ${factorText} × 损耗率${recipe.productionLossRate} = 毛需求${itemGrossPurchaseKg.toFixed(3)}kg ≈ ${grossPurchaseBaseAmount.toFixed(1)}ml（按密度${this.getFoodDensityGPerMl(ingredient).toFixed(3)}g/ml换算） × ${unitCost.toFixed(4)}${unitCostLabel} = ${itemCost.toFixed(2)}元`
+            : `净需求${itemNetNeededKg.toFixed(3)}kg ${factorText} × 损耗率${recipe.productionLossRate} = 毛需求${itemGrossPurchaseKg.toFixed(3)}kg × ${unitCost.toFixed(4)}${unitCostLabel} = ${itemCost.toFixed(2)}元`;
 
         console.log('[PricingService] Food ingredient cost:', {
           name: ingredient.name,

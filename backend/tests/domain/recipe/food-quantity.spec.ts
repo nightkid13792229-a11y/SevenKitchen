@@ -72,4 +72,31 @@ describe('食材用量内核', () => {
     expect(table.has('row-bad')).toBe(false);
     expect(table.get('row-pork')!.normalizedRatioPercent).toBeCloseTo(100, 8);
   });
+
+  it('存在自定义实耗系数时替代出成率（支持干货泡发 < 1 且不与老出成率双算）', () => {
+    const table = buildFoodQuantityTable({
+      items: [{ itemId: 'row-morel' }, { itemId: 'row-chicken' }],
+      totalNetWeightG: 1000,
+      lossRate: 1.07,
+      ratioPercentByItemId: new Map([
+        ['row-morel', 10],
+        ['row-chicken', 90],
+      ]),
+      yieldRateByItemId: new Map([
+        ['row-morel', 0.95],
+        ['row-chicken', 0.9],
+      ]),
+      consumptionFactorByItemId: new Map([['row-morel', 0.2]]),
+    });
+
+    const morel = table.get('row-morel')!;
+    // 净需求 0.1kg × 实耗系数 0.2 × 损耗 1.07 = 0.0214kg（不除以 0.95）
+    expect(morel.netKg).toBeCloseTo(0.1, 6);
+    expect(morel.grossKg).toBeCloseTo(0.0214, 6);
+    expect(morel.purchaseKg).toBeCloseTo(0.107, 6);
+
+    const chicken = table.get('row-chicken')!;
+    // 未设自定义系数 → 沿用老出成率 0.9：0.9 ÷ 0.9 × 1.07 = 1.07kg
+    expect(chicken.grossKg).toBeCloseTo(1.07, 6);
+  });
 });

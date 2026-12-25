@@ -818,14 +818,14 @@ const editConsumptionFactor = async (row: InventoryOverviewItem) => {
   try {
     const current = Number(row.consumptionFactor ?? 1).toFixed(2)
     const { value } = await ElMessageBox.prompt(
-      `输入「${row.name}」的实耗系数（范围 0.20 ~ 3.00，例如去皮南瓜 1.20、熟重大米 0.40）。`,
+      `输入「${row.name}」的实耗系数（范围 0.10 ~ 3.00，例如去皮南瓜 1.20、熟重大米 0.40、干羊肚菌 0.20）。`,
       '调整实耗系数',
       {
         inputValue: current,
         inputValidator: (v: string) => {
           const num = Number(v)
-          if (!Number.isFinite(num) || num < 0.2 || num > 3.0) {
-            return '请输入 0.20 至 3.00 之间的数字'
+          if (!Number.isFinite(num) || num < 0.1 || num > 3.0) {
+            return '请输入 0.10 至 3.00 之间的数字'
           }
           return true
         }

@@ -1,5 +1,8 @@
 import {
   evaluateConsumptionFactorCalibration,
+  hasCustomConsumptionFactor,
+  MIN_CONSUMPTION_FACTOR,
+  normalizeConsumptionFactor,
   shouldEnableNetOrderingAfterCalibration,
 } from '../../../domain/inventory/consumption-factor';
 
@@ -114,5 +117,44 @@ describe('consumption-factor domain rules', () => {
     expect(shouldEnableNetOrderingAfterCalibration(false, 1)).toBe(false);
     expect(shouldEnableNetOrderingAfterCalibration(false, 2)).toBe(true);
     expect(shouldEnableNetOrderingAfterCalibration(true, 0)).toBe(true);
+  });
+
+  it('supports dried-ingredient rehydration factors down to 0.1 (10x)', () => {
+    expect(MIN_CONSUMPTION_FACTOR).toBe(0.1);
+    expect(normalizeConsumptionFactor(0.2)).toBe(0.2);
+    expect(normalizeConsumptionFactor(0.125)).toBe(0.125);
+    expect(normalizeConsumptionFactor(0.1)).toBe(0.1);
+    expect(normalizeConsumptionFactor(0.05)).toBe(0.1);
+  });
+
+  it('detects custom consumption factor only when tracked and non-default/calibrated', () => {
+    expect(
+      hasCustomConsumptionFactor({
+        inventoryTracked: true,
+        consumptionFactor: 1,
+        calibrationCount: 0,
+      }),
+    ).toBe(false);
+    expect(
+      hasCustomConsumptionFactor({
+        inventoryTracked: true,
+        consumptionFactor: 0.2,
+        calibrationCount: 0,
+      }),
+    ).toBe(true);
+    expect(
+      hasCustomConsumptionFactor({
+        inventoryTracked: true,
+        consumptionFactor: 1,
+        calibrationCount: 1,
+      }),
+    ).toBe(true);
+    expect(
+      hasCustomConsumptionFactor({
+        inventoryTracked: false,
+        consumptionFactor: 0.2,
+        calibrationCount: 2,
+      }),
+    ).toBe(false);
   });
 });

@@ -32,6 +32,8 @@ import type { ProductionBatchRepository } from '../../domain/production/producti
 import { assertRejectNote, canEdit, isWithinTolerance } from './stocktake-rules';
 import {
   evaluateConsumptionFactorCalibration,
+  MAX_CONSUMPTION_FACTOR,
+  MIN_CONSUMPTION_FACTOR,
   NET_ORDERING_CALIBRATION_THRESHOLD,
   normalizeConsumptionFactor,
   resolveEffectiveConsumptionFactor,
@@ -3830,8 +3832,14 @@ export class InventoryService {
     const data: Record<string, any> = {};
     if (input.consumptionFactor !== undefined) {
       const raw = Number(input.consumptionFactor);
-      if (!Number.isFinite(raw) || raw < 0.2 || raw > 3.0) {
-        throw new BadRequestException('实耗系数须在 0.2 至 3.0 之间');
+      if (
+        !Number.isFinite(raw) ||
+        raw < MIN_CONSUMPTION_FACTOR ||
+        raw > MAX_CONSUMPTION_FACTOR
+      ) {
+        throw new BadRequestException(
+          `实耗系数须在 ${MIN_CONSUMPTION_FACTOR} 至 ${MAX_CONSUMPTION_FACTOR} 之间`,
+        );
       }
       data.consumptionFactor = normalizeConsumptionFactor(raw);
       data.lastCalibratedAt = new Date();

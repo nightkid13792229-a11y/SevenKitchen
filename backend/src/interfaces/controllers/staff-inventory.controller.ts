@@ -31,6 +31,10 @@ import {
   InventoryAdjustmentMode,
 } from '../../domain/inventory';
 import {
+  MAX_CONSUMPTION_FACTOR,
+  MIN_CONSUMPTION_FACTOR,
+} from '../../domain/inventory/consumption-factor';
+import {
   ArrayMinSize,
   IsArray,
   IsBoolean,
@@ -143,8 +147,8 @@ class ConfirmStocktakeLineFactorBodyDto {
   @IsOptional()
   @Type(() => Number)
   @IsNumber()
-  @Min(0.2)
-  @Max(3.0)
+  @Min(MIN_CONSUMPTION_FACTOR)
+  @Max(MAX_CONSUMPTION_FACTOR)
   factor?: number;
 }
 

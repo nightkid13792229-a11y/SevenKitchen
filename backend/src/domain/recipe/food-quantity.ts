@@ -41,6 +41,11 @@ export interface BuildFoodQuantityTableInput {
   lossRate: number;
   /** 每行食材的出成率；缺省按 1 处理 */
   yieldRateByItemId: Map<string, number>;
+  /**
+   * 每行食材的自定义实耗系数（可选，如干羊肚菌 0.2、校准后南瓜 1.2）。
+   * 存在且 > 0 时替代「÷ 出成率」，按 `netKg × 实耗系数 × 损耗率` 计算毛需求，避免与老出成率双算。
+   */
+  consumptionFactorByItemId?: Map<string, number>;
   /** 每行食材的配比（百分比），可直接取自配方明细或快照 */
   ratioPercentByItemId: Map<string, number | null | undefined>;
 }
@@ -85,12 +90,19 @@ export function buildFoodQuantityTable(
         : 0;
     if (normalizedRatioPercent <= 0) continue;
 
-    // 与定价原实现同一运算顺序（kg 口径，先净需求、再除出成率、乘损耗）
+    // 与定价原实现同一运算顺序（kg 口径，先净需求、再换算采购毛重、乘损耗）
     const totalNetWeightKg = safeTotalNetWeightG / 1000.0;
     const netKg = totalNetWeightKg * (normalizedRatioPercent / 100.0);
+    const rawCustomFactor = input.consumptionFactorByItemId?.get(item.itemId);
+    const hasCustomFactor =
+      rawCustomFactor !== undefined &&
+      Number.isFinite(Number(rawCustomFactor)) &&
+      Number(rawCustomFactor) > 0;
     const rawYield = Number(input.yieldRateByItemId.get(item.itemId));
     const yieldRate = Number.isFinite(rawYield) && rawYield > 0 ? rawYield : 1;
-    const grossKg = (netKg / yieldRate) * safeLossRate;
+    const grossKg = hasCustomFactor
+      ? netKg * Number(rawCustomFactor) * safeLossRate
+      : (netKg / yieldRate) * safeLossRate;
     const purchaseKg = netKg * safeLossRate;
 
     result.set(item.itemId, {

@@ -78,6 +78,7 @@ python3 .agents/skills/recipe-design/scripts/recipe_cli.py <子命令> [参数] 
 | 子命令 | 对应官方接口 | 用途 |
 | --- | --- | --- |
 | `orders-list [--status S] [--limit N]` | `GET /admin/custom-recipe/orders` | 列出定制订单 |
+| `api POST /admin/custom-recipe/orders/assisted` | `POST /admin/custom-recipe/orders/assisted` | 后台代客创建定制单（支持老客户 0 元赠送单 `payment.isGift=true`） |
 | `order-detail <orderId>` | `GET /admin/custom-recipe/orders/:orderId` | 读取订单详情、问卷、附件、交付记录 |
 | `order-workspace <orderId>` | `GET /recipe-designer/orders/:orderId/workspace` | 读取设计工作台与槽位状态 |
 | `dog-insight <dogId> [--draft-id ID] [--recent-days N]` | `GET /recipe-designer/dogs/:dogId/design-insight` | 读取犬只档案、健康、`historyRecipes`、`sameOrderRecipes` |

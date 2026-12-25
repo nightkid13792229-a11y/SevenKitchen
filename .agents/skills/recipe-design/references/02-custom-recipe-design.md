@@ -11,7 +11,7 @@
    - `order-detail <orderId> --pretty`（订单份数、顾客问卷、偏好、忌口、备注、附件）
    - `order-workspace <orderId> --pretty`（已有槽位、已就绪份数、订单状态）
    - `dog-insight <dogId> --pretty`（犬只基础档案、体况、健康记录、过敏明细、**`historyRecipes` 历史食谱**、**`sameOrderRecipes` 同单其他食谱**）
-2. 若健康记录或报告需要临床核对，按需使用 `kb_search.py` 查询 ACVIM / IRIS / AAHA / WSAVA 指南。
+2. 按狗狗**品种**及健康记录，使用 `kb_search.py` 查证常见营养/代谢倾向（如胰腺炎、脂代谢、结石等）或临床指南（ACVIM / IRIS / AAHA / WSAVA / SACN5），并将微信/线下沟通中的口头忌口与多犬共吃限制合并纳入约束。
 3. **停点 1**：向用户汇报：
    - 狗狗画像与健康要点（含过敏、病史、当前体重与目标）
    - 本单份数与顾客诉求（如换粮习惯、口感/食材偏好）
@@ -54,5 +54,5 @@
 4. **停点 4**：向用户展示食谱名、评估摘要、关键营养指标、设计思路、制作步骤、封面预览及 `launch-readiness` 结果（若存在需人工放行的非合规项，明确列出并请用户确认 `reviewNote`）。
 5. 确认后执行入仓/交付：
    - 推荐：`order-stage-and-deliver <orderId> <designId>`（后端自动入仓；若本单全部份数齐备则直接交付，若多份仍缺份数则仅入仓；如需强制只入仓可传 `{"deliver": false}`）
-   - 或分步：`order-stage-ready <orderId> <designId>`，待全部槽位 `READY` 后调用 `order-submit-designs <orderId>`
+   - 或分步：`order-stage-ready <orderId> <designId>`，待全部槽位 `READY` 后调用 `order-submit-designs <orderId>`（若人工在后台微调过草稿导致槽位 `stale: true`，提交前先重算 `assess`、刷新营养报告并重新 `order-stage-ready`）
    - 交付完成后向用户汇报最终交付状态与订单号。

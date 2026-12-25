@@ -144,7 +144,7 @@
               <text class="tasting-todo-name">{{ formatDateOnly(tList.targetDate || tList.createdAt) }} 试吃备货采购</text>
             </view>
             <text class="tasting-todo-sub">
-              {{ Number(tList.itemCount || 0) }} 项原料 · 点此录采完成后自动生成 40 袋制作单
+              {{ Number(tList.itemCount || 0) }} 项原料 · 点此录采完成后自动生成试吃备货制作单
             </text>
           </view>
           <text class="tasting-todo-arrow">›</text>

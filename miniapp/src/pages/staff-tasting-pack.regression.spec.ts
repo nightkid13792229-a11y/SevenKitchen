@@ -26,11 +26,12 @@ describe('试吃装 · 员工端采购清单区分（试吃装采购 vs 鲜食�
     expect(detailSource).toContain('试吃装采购');
   });
 
-  it('采购首页在 Tab 1「今日待买」走 status: PENDING 专用查询展示「试吃装采购待办」且计入角标', () => {
+  it('采购首页在 Tab 1「今日待买」走 status: PENDING 专用查询展示「试吃装采购待办」且计入角标（不写死 40 袋）', () => {
     expect(listSource).toContain('pendingTastingPurchaseLists');
     expect(listSource).toContain("status: 'PENDING'");
     expect(listSource).toContain('试吃装采购待办');
     expect(listSource).toContain('pendingTastingPurchaseLists.value.length');
+    expect(listSource).not.toContain('自动生成 40 袋制作单');
   });
 });
 

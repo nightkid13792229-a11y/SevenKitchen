@@ -102,19 +102,25 @@ describe('Task 10 · 多食谱合并预定页（multi-order.vue）与结算页�
     expect(multiSrc).not.toContain('if (dogs.value.length === 0) {\n    void loadDogs();');
   });
 
-  it('Review Fix：multi-order.vue 防止登录/建档返回跳过生命阶段匹配、首屏重复请求与快速换狗竞态，并对齐 30g 下限', () => {
+  it('Review Fix & QA Fix：multi-order.vue 防止换狗并发串单、报价过期覆盖、防双击、自定义输入失焦竞态与 30g 下限', () => {
+    expect(multiSrc).toContain('canProceedMultiOrder');
+    expect(multiSrc).toContain('isQuoteResponseCurrent');
+    expect(multiSrc).toContain('quoteToken');
+    expect(multiSrc).toContain('proceedingCheckout');
+    expect(multiSrc).toContain('flushPendingCustomInputs');
     expect(multiSrc).toContain('recipesMatchedDogId');
     expect(multiSrc).toContain('initialLoadDone');
     expect(multiSrc).toContain('recipeLoadToken');
     expect(multiSrc).toContain('if (token !== recipeLoadToken) return');
-    expect(multiSrc).toContain('Math.max(\n            30,');
+    expect(multiSrc).toContain('parseUniqueRecipeIds');
   });
 
-  it('Task 6：checkout/index.vue 多食谱去重分装明细、隐藏 0g 每日食量、续价调 quoteMultiRecipeFreshFood、同步跨截单 ETA、16:9 封面与专属取消说明', () => {
+  it('Task 6 & QA Fix：checkout/index.vue 多食谱去重分装明细、隐藏 0g 每日食量、续价调 quoteMultiRecipeFreshFood、跨截单 ETA 变更提醒、16:9 封面与专属取消说明', () => {
     expect(checkoutSrc).toContain('v-if="!isMultiFreshOrder && orderConfig.packagePlan.length"');
     expect(checkoutSrc).toContain('多食谱按各菜能量密度独立计算');
     expect(checkoutSrc).toContain('quoteMultiRecipeFreshFood');
     expect(checkoutSrc).toContain('orderConfig.value.estimatedShippingDate = res.data.estimatedShippingDate');
+    expect(checkoutSrc).toContain('etaChanged');
     expect(checkoutSrc).toContain('aspect-ratio: 16 / 9');
     expect(checkoutSrc).toContain('付款后在发货准备前可自助取消并全额退款');
     expect(checkoutSrc).not.toContain('现货商品');
@@ -131,11 +137,12 @@ describe('Task 10 · 定制食谱问卷页承接试吃偏好', () => {
     expect(customSrc).toContain('additionalNotes');
   });
 
-  it('Task 5：在 draftHydrating 解除锁并校验 token 后再写入试吃偏好并保存草稿', () => {
+  it('Task 5 & QA Fix：在 draftHydrating 解除锁并校验 token 后通过 settleTastingHandoffAfterArchiveLoad 安全写入试吃偏好（避免档案加载失败误落空草稿）', () => {
+    expect(customSrc).toContain('readTastingHandoffNames');
+    expect(customSrc).toContain('settleTastingHandoffAfterArchiveLoad');
     const finallyMatch =
       customSrc.match(/finally \{\s*if \(token !== dogLoadToken\.value\) return;[\s\S]*?draftHydrating\.value = false;([\s\S]*?)\n  \}/)?.[1] || '';
-    expect(finallyMatch).toContain('formData.value.dogId === dogId');
-    expect(finallyMatch).toContain('applyPendingTastingHandoffToNotes()');
-    expect(finallyMatch).toContain('scheduleDraftSave()');
+    expect(finallyMatch).toContain('settleTastingHandoffAfterArchiveLoad');
+    expect(finallyMatch).toContain('summaryLoaded');
   });
 });

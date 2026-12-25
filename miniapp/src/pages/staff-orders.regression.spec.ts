@@ -312,8 +312,11 @@ describe('staff order detail · 状态改版', () => {
     expect(steps).toContain("o.status === 'PAID'");
     expect(steps).toContain('备货采购中');
     expect(steps).toContain('备货制作中');
-    // PAID 不再提示去生产管理里开工
+    // PAID 不再提示去生产管理里开工；PURCHASING / IN_PRODUCTION 分别给出试吃装专属指引
     expect(hint).toContain('试吃装是现货');
+    expect(hint).toContain("isTastingPack.value && o.status === 'PURCHASING'");
+    expect(hint).toContain('采购管理 → 今日待买');
+    expect(hint).toContain("isTastingPack.value && o.status === 'IN_PRODUCTION'");
   });
 
   it('★ 试吃装付款即可发货：canShip 认 PAID，普通鲜食仍只认急冻完成（2026-11-10）', () => {

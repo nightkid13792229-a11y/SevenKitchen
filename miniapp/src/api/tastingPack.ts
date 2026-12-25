@@ -49,7 +49,6 @@ export interface TastingPackQuote {
   maxSetsPerOrder: number;
   estimatedShippingDate: string;
   isShipsToday: boolean;
-  shelfLifeMonths?: number;
 }
 
 export interface MultiRecipeQuoteItemInput {

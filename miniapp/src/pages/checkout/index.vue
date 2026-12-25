@@ -1321,6 +1321,8 @@ function isPricingSnapshotExpiredError(error: any): boolean {
 async function refreshDirectBuyPricingSnapshot(): Promise<{
   success: boolean;
   priceChanged: boolean;
+  etaChanged?: boolean;
+  nextShippingDate?: string;
 }> {
   // 现货：价格只认服务端的库存批次成本报价，不套用鲜食那套按狗狗算量的预览接口。
   // 这里重新报价同时也会再校验一次可售量 —— 库存被别人买走时能及时拦住。
@@ -1332,6 +1334,7 @@ async function refreshDirectBuyPricingSnapshot(): Promise<{
     }
 
     const previousAmount = directBuyPrice.value.amountTotal;
+    const previousShippingDate = orderConfig.value.estimatedShippingDate;
     try {
       uni.showLoading({ title: '更新价格...' });
       const res = await quoteTastingPack({
@@ -1346,6 +1349,11 @@ async function refreshDirectBuyPricingSnapshot(): Promise<{
       pricingSnapshotId.value = res.data.snapshotId;
       orderConfig.value.estimatedShippingDate = res.data.estimatedShippingDate;
       orderConfig.value.isShipsToday = res.data.isShipsToday;
+      const etaChanged = Boolean(
+        previousShippingDate &&
+        res.data.estimatedShippingDate &&
+        res.data.estimatedShippingDate !== previousShippingDate,
+      );
       directBuyPrice.value = {
         amountProduct: res.data.amountProduct,
         originalAmountProduct: res.data.amountProduct,
@@ -1372,6 +1380,8 @@ async function refreshDirectBuyPricingSnapshot(): Promise<{
         success: true,
         priceChanged:
           Math.abs(res.data.amountTotal - previousAmount) >= 0.01,
+        etaChanged,
+        nextShippingDate: res.data.estimatedShippingDate,
       };
     } catch (error: any) {
       console.error('Refresh tasting pack quote error:', error);
@@ -1686,9 +1696,28 @@ async function submitOrder(hasRefreshedSnapshot = false) {
       uni.hideLoading();
       const refreshed = await refreshDirectBuyPricingSnapshot();
       if (!refreshed.success) return;
+      if (refreshed.priceChanged && refreshed.etaChanged) {
+        uni.showToast({
+          title: '价格与预计发货日已更新，请确认后重新提交',
+          icon: 'none',
+        });
+        return;
+      }
       if (refreshed.priceChanged) {
         uni.showToast({
           title: '价格已更新，请确认后重新提交',
+          icon: 'none',
+        });
+        return;
+      }
+      if (refreshed.etaChanged) {
+        const nextDateText = refreshed.nextShippingDate
+          ? formatDisplayDate(refreshed.nextShippingDate)
+          : '';
+        uni.showToast({
+          title: nextDateText
+            ? `预计发货日已更新为${nextDateText}，请确认后重新提交`
+            : '预计发货日已更新，请确认后重新提交',
           icon: 'none',
         });
         return;

@@ -809,6 +809,11 @@ import {
   saveCustomRecipeDraft,
   type CustomRecipeReportDraft,
 } from '@/utils/custom-recipe-draft';
+import {
+  readTastingHandoffNames,
+  settleTastingHandoffAfterArchiveLoad,
+  TASTING_HANDOFF_STORAGE_KEY,
+} from '@/utils/tasting-handoff';
 import { refreshCustomRecipeDraftMedia } from '@/utils/custom-recipe-media';
 import { resolveDogAvatarSrc } from '@/utils/dog-avatar';
 import {
@@ -2156,30 +2161,19 @@ const viewAllPendingOrders = () => {
 
 const pendingTastingHandoffNames = ref<string[]>([]);
 
-function applyPendingTastingHandoffToNotes() {
-  if (pendingTastingHandoffNames.value.length === 0) return;
-  const names = pendingTastingHandoffNames.value;
-  const snippet = `【试吃装偏好参考】狗狗已试吃并喜欢：${names.join('、')}；希望围绕上述口味方向定制专属食谱。`;
-  const existing = String(formData.value.additionalNotes || '').trim();
-  if (!existing) {
-    formData.value.additionalNotes = snippet;
-  } else if (!existing.includes('【试吃装偏好参考】')) {
-    formData.value.additionalNotes = `${existing}\n${snippet}`.slice(0, 500);
+/** 读取试吃装转定制偏好（tasting_pack_custom_handoff），不提前清缓存，待安全写入【试吃装偏好参考】后再清除 */
+function readTastingCustomHandoff() {
+  const names = readTastingHandoffNames(uni);
+  if (names.length > 0) {
+    pendingTastingHandoffNames.value = names;
   }
-  pendingTastingHandoffNames.value = [];
 }
 
-function readTastingCustomHandoff() {
+function clearTastingCustomHandoffStorage() {
   try {
-    const handoff = uni.getStorageSync('tasting_pack_custom_handoff');
-    if (handoff && Array.isArray(handoff.recipeNames) && handoff.recipeNames.length > 0) {
-      pendingTastingHandoffNames.value = handoff.recipeNames
-        .map((n: unknown) => String(n || '').trim())
-        .filter(Boolean);
-      uni.removeStorageSync('tasting_pack_custom_handoff');
-    }
+    uni.removeStorageSync(TASTING_HANDOFF_STORAGE_KEY);
   } catch {
-    // 忽略本地存储读取异常
+    // 忽略本地存储清理异常
   }
 }
 
@@ -2592,8 +2586,19 @@ const loadDogArchiveInfo = async (dogId: string) => {
     if (token !== dogLoadToken.value) return;
     healthSummaryLoading.value = false;
     draftHydrating.value = false;
-    if (formData.value.dogId === dogId && pendingTastingHandoffNames.value.length > 0) {
-      applyPendingTastingHandoffToNotes();
+    const settledHandoff = settleTastingHandoffAfterArchiveLoad({
+      dogMatched: formData.value.dogId === dogId,
+      summaryLoaded,
+      hasDraft: Boolean(draft),
+      pendingNames: pendingTastingHandoffNames.value,
+      existingNotes: formData.value.additionalNotes,
+      clearStorage: clearTastingCustomHandoffStorage,
+    });
+    pendingTastingHandoffNames.value = settledHandoff.nextPendingNames;
+    if (settledHandoff.shouldApply) {
+      formData.value.additionalNotes = settledHandoff.nextNotes;
+    }
+    if (settledHandoff.shouldSaveDraft) {
       scheduleDraftSave();
     }
     // 读档案失败且没有草稿时不要落一份空草稿，否则下次进来也不会再从档案预填

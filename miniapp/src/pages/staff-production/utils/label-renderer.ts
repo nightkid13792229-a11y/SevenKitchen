@@ -51,6 +51,7 @@ export interface LabelData {
 
   // 储存与烹饪
   shelfLife: string;
+  shelfLifeMonths?: number;
   cookingMethod: {
     steam: string;
     stew: string;
@@ -619,8 +620,12 @@ function formatSupplementAmount(amount: number): string {
  * 获取保质期说明
  * @returns 保质期文本
  */
-export function getShelfLifeText(): string {
-  return '保质期：建议-18℃以下冷冻保存，保质期为6个月；0-5℃冷藏保存，保质期为3天；开封后建议3小时内吃完';
+export function getShelfLifeText(shelfLifeMonths = 6): string {
+  const months =
+    Number.isFinite(Number(shelfLifeMonths)) && Number(shelfLifeMonths) > 0
+      ? Math.round(Number(shelfLifeMonths))
+      : 6;
+  return `保质期：建议-18℃以下冷冻保存，保质期为${months}个月；0-5℃冷藏保存，保质期为3天；开封后建议3小时内吃完`;
 }
 
 // ==================== 精臣SDK绘制函数 ====================

@@ -111,7 +111,8 @@
             <input
               type="number"
               class="custom-input"
-              :value="String(row.customPackageSpecG)"
+              :value="row.customSpecDraft ?? String(row.customPackageSpecG)"
+              @input="onCustomSpecInput(idx, $event)"
               @blur="onCustomSpecChange(idx, $event)"
             />
             <text class="custom-unit">g</text>
@@ -121,7 +122,8 @@
             <input
               type="number"
               class="custom-input"
-              :value="String(row.customPackageCount)"
+              :value="row.customCountDraft ?? String(row.customPackageCount)"
+              @input="onCustomCountInput(idx, $event)"
               @blur="onCustomCountChange(idx, $event)"
             />
             <text class="custom-unit">袋</text>
@@ -180,7 +182,7 @@
         :class="{ disabled: !canProceed }"
         @tap="goCheckout"
       >
-        {{ quoting ? '算价中…' : '合并结算' }}
+        {{ loadingRecipes ? '匹配中…' : quoting ? '算价中…' : proceedingCheckout ? '处理中…' : '合并结算' }}
       </view>
     </view>
   </view>
@@ -200,6 +202,14 @@ import {
   confirmLifeStageMismatch,
   type LifeStageMatchVerdict,
 } from '../../utils/life-stage-match';
+import {
+  applyServerResyncToRows,
+  canProceedMultiOrder,
+  isQuoteResponseCurrent,
+  parseCustomInputNumber,
+  parseUniqueRecipeIds,
+  recomputeMultiOrderRow,
+} from '../../utils/multi-order-state';
 
 interface MultiRecipeRow {
   baseRecipeId: string;
@@ -211,6 +221,8 @@ interface MultiRecipeRow {
   cycleDays: number;
   customPackageSpecG: number;
   customPackageCount: number;
+  customSpecDraft?: string;
+  customCountDraft?: string;
   dailyIntakeG: number;
   packageSpecG: number;
   packageCount: number;
@@ -233,12 +245,14 @@ const dogPanelState = ref<'loading' | 'ready' | 'empty' | 'error'>('loading');
 
 const loadingRecipes = ref(true);
 const quoting = ref(false);
+const proceedingCheckout = ref(false);
 const recipeRows = ref<MultiRecipeRow[]>([]);
 const quoteResult = ref<MultiRecipeQuoteResponse | null>(null);
 const initialRecipeIds = ref<string[]>([]);
 const recipesMatchedDogId = ref('');
 const initialLoadDone = ref(false);
 let recipeLoadToken = 0;
+let quoteToken = 0;
 
 const selectedDog = computed(
   () => dogs.value.find((d) => d.id === selectedDogId.value) || null,
@@ -273,43 +287,24 @@ const quoteItemByRecipeId = computed(() => {
   return map;
 });
 
-const canProceed = computed(
-  () =>
-    !quoting.value &&
-    Boolean(selectedDogId.value) &&
-    Boolean(quoteResult.value?.minOrderMet) &&
-    Boolean(quoteResult.value?.snapshotId),
+const canProceed = computed(() =>
+  canProceedMultiOrder({
+    loadingRecipes: loadingRecipes.value,
+    quoting: quoting.value,
+    proceedingCheckout: proceedingCheckout.value,
+    selectedDogId: selectedDogId.value,
+    recipesMatchedDogId: recipesMatchedDogId.value,
+    snapshotId: quoteResult.value?.snapshotId,
+    minOrderMet: quoteResult.value?.minOrderMet,
+  }),
 );
 
 function recomputeAllRowWeights() {
   const kcal = dailyEnergyKcal.value;
   const meals = mealsPerDay.value;
-  recipeRows.value = recipeRows.value.map((row) => {
-    const density = Math.max(400, Number(row.energyDensityKcalPerKg) || 1200);
-    const dailyIntakeG = Math.max(60, Math.round((kcal / density) * 1000));
-    if (row.mode === 'custom') {
-      const packageSpecG = Math.min(600, Math.max(50, Math.round(Number(row.customPackageSpecG) || 100)));
-      const packageCount = Math.min(200, Math.max(1, Math.round(Number(row.customPackageCount) || 1)));
-      return {
-        ...row,
-        dailyIntakeG,
-        customPackageSpecG: packageSpecG,
-        customPackageCount: packageCount,
-        packageSpecG,
-        packageCount,
-        quantityG: packageSpecG * packageCount,
-      };
-    }
-    const packageSpecG = Math.max(30, Math.round(dailyIntakeG / meals));
-    const packageCount = meals * row.cycleDays;
-    return {
-      ...row,
-      dailyIntakeG,
-      packageSpecG,
-      packageCount,
-      quantityG: packageSpecG * packageCount,
-    };
-  });
+  recipeRows.value = recipeRows.value.map((row) =>
+    recomputeMultiOrderRow(row, kcal, meals),
+  );
 }
 
 function buildQuoteItemsPayload(): MultiRecipeQuoteItemInput[] {
@@ -326,39 +321,37 @@ function buildQuoteItemsPayload(): MultiRecipeQuoteItemInput[] {
 }
 
 async function refreshQuote(allowResync = true) {
-  if (!selectedDogId.value || recipeRows.value.length === 0) {
+  const token = ++quoteToken;
+  const requestDogId = selectedDogId.value;
+  if (!requestDogId || recipeRows.value.length === 0) {
     quoteResult.value = null;
+    quoting.value = false;
     return;
   }
   quoting.value = true;
   try {
     const res = await quoteMultiRecipeFreshFood({
-      dogId: selectedDogId.value,
+      dogId: requestDogId,
       items: buildQuoteItemsPayload(),
     });
+    if (
+      !isQuoteResponseCurrent({
+        responseToken: token,
+        latestToken: quoteToken,
+        requestDogId,
+        currentDogId: selectedDogId.value,
+      })
+    ) {
+      return;
+    }
     if (res.code === 0 && res.data) {
       if (allowResync && Array.isArray(res.data.items)) {
-        let needsResync = false;
-        const meals = mealsPerDay.value;
-        for (const quoted of res.data.items) {
-          const row = recipeRows.value.find((r) => r.recipeId === quoted.recipeId);
-          if (!row || !quoted.dailyIntakeG || quoted.dailyIntakeG <= 0) continue;
-          row.dailyIntakeG = Math.round(quoted.dailyIntakeG);
-          // 自定义分装行严禁被服务端重算覆盖归零
-          if (row.mode === 'custom') continue;
-          const authoritativeSpecG = Math.max(
-            30,
-            Math.round(quoted.dailyIntakeG / meals),
-          );
-          if (Math.abs(authoritativeSpecG - row.packageSpecG) > 2) {
-            row.packageSpecG = authoritativeSpecG;
-            row.packageCount = row.cycleDays * meals;
-            row.quantityG = row.packageSpecG * row.packageCount;
-            needsResync = true;
-          }
-        }
+        const { needsResync } = applyServerResyncToRows(
+          recipeRows.value,
+          res.data.items,
+          mealsPerDay.value,
+        );
         if (needsResync) {
-          quoting.value = false;
           await refreshQuote(false);
           return;
         }
@@ -368,10 +361,14 @@ async function refreshQuote(allowResync = true) {
       quoteResult.value = null;
     }
   } catch (error) {
-    console.error('[MultiOrder] 合并报价失败:', error);
-    quoteResult.value = null;
+    if (token === quoteToken) {
+      console.error('[MultiOrder] 合并报价失败:', error);
+      quoteResult.value = null;
+    }
   } finally {
-    quoting.value = false;
+    if (token === quoteToken) {
+      quoting.value = false;
+    }
   }
 }
 
@@ -422,6 +419,10 @@ async function loadDogs(options: { silent?: boolean; preferredDogId?: string } =
 async function loadRecipes(ids: string[], preserveUserChoice = false) {
   const token = ++recipeLoadToken;
   const targetDogId = selectedDogId.value;
+  // 清空旧报价并作废在途报价请求，避免加载新狗期间误提交旧狗快照
+  quoteToken += 1;
+  quoteResult.value = null;
+  quoting.value = false;
   loadingRecipes.value = true;
   try {
     const previousByBaseId = new Map(
@@ -479,6 +480,10 @@ async function loadRecipes(ids: string[], preserveUserChoice = false) {
 }
 
 async function onSelectDog(dogId: string) {
+  if (dogId === selectedDogId.value && recipesMatchedDogId.value === dogId) return;
+  quoteToken += 1;
+  quoteResult.value = null;
+  quoting.value = false;
   selectedDogId.value = dogId;
   const activeBaseIds = recipeRows.value.map((r) => r.baseRecipeId);
   if (activeBaseIds.length > 0) {
@@ -490,19 +495,34 @@ function setRowMode(index: number, mode: 'cycle' | 'custom') {
   const row = recipeRows.value[index];
   if (!row || row.mode === mode) return;
   row.mode = mode;
+  row.customSpecDraft = undefined;
+  row.customCountDraft = undefined;
   if (mode === 'custom') {
-    row.customPackageSpecG = Math.min(600, Math.max(50, Math.round(row.packageSpecG || 150)));
-    row.customPackageCount = Math.min(200, Math.max(1, Math.round(row.packageCount || 10)));
+    row.customPackageSpecG = parseCustomInputNumber(row.packageSpecG || 150, 150, 50, 600);
+    row.customPackageCount = parseCustomInputNumber(row.packageCount || 10, 10, 1, 200);
   }
   recomputeAllRowWeights();
   void refreshQuote();
 }
 
+function onCustomSpecInput(index: number, event: any) {
+  const row = recipeRows.value[index];
+  if (!row) return;
+  row.customSpecDraft = String(event?.detail?.value ?? '');
+}
+
+function onCustomCountInput(index: number, event: any) {
+  const row = recipeRows.value[index];
+  if (!row) return;
+  row.customCountDraft = String(event?.detail?.value ?? '');
+}
+
 function onCustomSpecChange(index: number, event: any) {
   const row = recipeRows.value[index];
   if (!row) return;
-  const raw = Math.round(Number(event?.detail?.value || row.customPackageSpecG));
-  row.customPackageSpecG = Math.min(600, Math.max(50, Number.isFinite(raw) ? raw : 100));
+  const rawValue = event?.detail?.value ?? row.customSpecDraft;
+  row.customPackageSpecG = parseCustomInputNumber(rawValue, row.customPackageSpecG, 50, 600);
+  row.customSpecDraft = undefined;
   recomputeAllRowWeights();
   void refreshQuote();
 }
@@ -510,10 +530,38 @@ function onCustomSpecChange(index: number, event: any) {
 function onCustomCountChange(index: number, event: any) {
   const row = recipeRows.value[index];
   if (!row) return;
-  const raw = Math.round(Number(event?.detail?.value || row.customPackageCount));
-  row.customPackageCount = Math.min(200, Math.max(1, Number.isFinite(raw) ? raw : 1));
+  const rawValue = event?.detail?.value ?? row.customCountDraft;
+  row.customPackageCount = parseCustomInputNumber(rawValue, row.customPackageCount, 1, 200);
+  row.customCountDraft = undefined;
   recomputeAllRowWeights();
   void refreshQuote();
+}
+
+function flushPendingCustomInputs(): boolean {
+  let changed = false;
+  for (const row of recipeRows.value) {
+    if (row.mode !== 'custom') continue;
+    if (row.customSpecDraft !== undefined) {
+      const nextSpec = parseCustomInputNumber(row.customSpecDraft, row.customPackageSpecG, 50, 600);
+      if (nextSpec !== row.customPackageSpecG) {
+        row.customPackageSpecG = nextSpec;
+        changed = true;
+      }
+      row.customSpecDraft = undefined;
+    }
+    if (row.customCountDraft !== undefined) {
+      const nextCount = parseCustomInputNumber(row.customCountDraft, row.customPackageCount, 1, 200);
+      if (nextCount !== row.customPackageCount) {
+        row.customPackageCount = nextCount;
+        changed = true;
+      }
+      row.customCountDraft = undefined;
+    }
+  }
+  if (changed) {
+    recomputeAllRowWeights();
+  }
+  return changed;
 }
 
 function selectCycle(index: number, days: number) {
@@ -539,91 +587,108 @@ function goCreateDog() {
 }
 
 async function goCheckout() {
-  if (!canProceed.value || !quoteResult.value?.snapshotId) return;
-
-  const highRiskRows = recipeRows.value.filter(
-    (r) => r.lifeStageMatch?.riskLevel === 'HIGH',
-  );
-  if (highRiskRows.length > 0) {
-    const dog = selectedDog.value;
-    const dishNames = highRiskRows.map((r) => r.name).join('、');
-    const proceedNotice = await new Promise<boolean>((resolve) => {
-      uni.showModal({
-        title: '生命阶段差异提醒',
-        content: `以下食谱版本与「${dog?.name || '当前狗狗'}」年龄阶段差异较大：${dishNames}。接下来将逐道确认后继续结算。`,
-        confirmText: '继续确认',
-        cancelText: '返回调整',
-        success: (res) => resolve(Boolean(res.confirm)),
-        fail: () => resolve(false),
-      });
-    });
-    if (!proceedNotice) return;
-
-    for (const row of highRiskRows) {
-      const ok = await confirmLifeStageMismatch({
-        recipeId: row.recipeId,
-        dogId: selectedDogId.value,
-        verdict: row.lifeStageMatch ?? null,
-        source: 'order',
-        dogName: dog?.name,
-        currentVersionLabel: row.selectedLifeStageLabel || undefined,
-      });
-      if (!ok) return;
+  if (proceedingCheckout.value) return;
+  proceedingCheckout.value = true;
+  try {
+    const customInputsChanged = flushPendingCustomInputs();
+    if (customInputsChanged) {
+      await refreshQuote();
     }
-  }
+    const readyToProceed = canProceedMultiOrder({
+      loadingRecipes: loadingRecipes.value,
+      quoting: quoting.value,
+      proceedingCheckout: false,
+      selectedDogId: selectedDogId.value,
+      recipesMatchedDogId: recipesMatchedDogId.value,
+      snapshotId: quoteResult.value?.snapshotId,
+      minOrderMet: quoteResult.value?.minOrderMet,
+    });
+    if (!readyToProceed || !quoteResult.value?.snapshotId) return;
 
-  const dog = selectedDog.value;
-  const first = recipeRows.value[0];
-  const estimatedFeedDays = String(
-    recipeRows.value.reduce((sum, r) => {
-      if (r.mode === 'custom') {
-        return sum + Math.max(1, Math.round(r.quantityG / Math.max(1, r.dailyIntakeG)));
+    const highRiskRows = recipeRows.value.filter(
+      (r) => r.lifeStageMatch?.riskLevel === 'HIGH',
+    );
+    if (highRiskRows.length > 0) {
+      const dog = selectedDog.value;
+      const dishNames = highRiskRows.map((r) => r.name).join('、');
+      const proceedNotice = await new Promise<boolean>((resolve) => {
+        uni.showModal({
+          title: '生命阶段差异提醒',
+          content: `以下食谱版本与「${dog?.name || '当前狗狗'}」年龄阶段差异较大：${dishNames}。接下来将逐道确认后继续结算。`,
+          confirmText: '继续确认',
+          cancelText: '返回调整',
+          success: (res) => resolve(Boolean(res.confirm)),
+          fail: () => resolve(false),
+        });
+      });
+      if (!proceedNotice) return;
+
+      for (const row of highRiskRows) {
+        const ok = await confirmLifeStageMismatch({
+          recipeId: row.recipeId,
+          dogId: selectedDogId.value,
+          verdict: row.lifeStageMatch ?? null,
+          source: 'order',
+          dogName: dog?.name,
+          currentVersionLabel: row.selectedLifeStageLabel || undefined,
+        });
+        if (!ok) return;
       }
-      return sum + r.cycleDays;
-    }, 0),
-  );
-  const multiQuoteItems = buildQuoteItemsPayload();
-  uni.setStorageSync('direct_buy_order_config', {
-    orderKind: 'FRESH_FOOD',
-    isMultiFresh: true,
-    snapshotId: quoteResult.value.snapshotId,
-    dogId: selectedDogId.value,
-    dogName: dog?.name || '',
-    breedName: dog?.breedName || dog?.customBreedName || '',
-    weightKg: dog?.currentWeightKg || undefined,
-    mealsPerDay: mealsPerDay.value,
-    recipeId: first?.recipeId || '',
-    recipeName:
-      recipeRows.value.length > 1
-        ? `${first?.name || '鲜食'} 等${recipeRows.value.length}道`
-        : first?.name || '',
-    recipeCoverImage: first?.coverImageUrl || '',
-    totalGrams: quoteResult.value.totalNetFoodWeightG,
-    totalPackages: totalPacks.value,
-    estimatedFeedDays,
-    multiItems: quoteResult.value.items,
-    multiQuoteItems,
-    amountProduct: quoteResult.value.amountProduct,
-    amountShipping: quoteResult.value.amountShipping,
-    amountTotal: quoteResult.value.amountTotal,
-    discountAmount: quoteResult.value.totalDiscountAmount,
-  });
+    }
 
-  uni.navigateTo({
-    url: `/pages/checkout/index?mode=multiFreshBuy&snapshotId=${encodeURIComponent(
-      quoteResult.value.snapshotId,
-    )}`,
-  });
+    if (!quoteResult.value?.snapshotId || recipesMatchedDogId.value !== selectedDogId.value) {
+      return;
+    }
+
+    const dog = selectedDog.value;
+    const first = recipeRows.value[0];
+    const estimatedFeedDays = String(
+      recipeRows.value.reduce((sum, r) => {
+        if (r.mode === 'custom') {
+          return sum + Math.max(1, Math.round(r.quantityG / Math.max(1, r.dailyIntakeG)));
+        }
+        return sum + r.cycleDays;
+      }, 0),
+    );
+    const multiQuoteItems = buildQuoteItemsPayload();
+    uni.setStorageSync('direct_buy_order_config', {
+      orderKind: 'FRESH_FOOD',
+      isMultiFresh: true,
+      snapshotId: quoteResult.value.snapshotId,
+      dogId: selectedDogId.value,
+      dogName: dog?.name || '',
+      breedName: dog?.breedName || dog?.customBreedName || '',
+      weightKg: dog?.currentWeightKg || undefined,
+      mealsPerDay: mealsPerDay.value,
+      recipeId: first?.recipeId || '',
+      recipeName:
+        recipeRows.value.length > 1
+          ? `${first?.name || '鲜食'} 等${recipeRows.value.length}道`
+          : first?.name || '',
+      recipeCoverImage: first?.coverImageUrl || '',
+      totalGrams: quoteResult.value.totalNetFoodWeightG,
+      totalPackages: totalPacks.value,
+      estimatedFeedDays,
+      multiItems: quoteResult.value.items,
+      multiQuoteItems,
+      amountProduct: quoteResult.value.amountProduct,
+      amountShipping: quoteResult.value.amountShipping,
+      amountTotal: quoteResult.value.amountTotal,
+      discountAmount: quoteResult.value.totalDiscountAmount,
+    });
+
+    uni.navigateTo({
+      url: `/pages/checkout/index?mode=multiFreshBuy&snapshotId=${encodeURIComponent(
+        quoteResult.value.snapshotId,
+      )}`,
+    });
+  } finally {
+    proceedingCheckout.value = false;
+  }
 }
 
 onLoad(async (options: any) => {
-  const rawIds = String(options?.recipeIds || '').trim();
-  const ids = rawIds
-    ? rawIds
-        .split(',')
-        .map((s) => decodeURIComponent(s).trim())
-        .filter(Boolean)
-    : [];
+  const ids = parseUniqueRecipeIds(String(options?.recipeIds || ''));
   const preferredDogId = String(options?.dogId || '').trim() || undefined;
   initialRecipeIds.value = ids;
   await loadDogs({ preferredDogId });

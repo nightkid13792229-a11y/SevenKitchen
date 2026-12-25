@@ -1826,6 +1826,12 @@ const stageHint = computed(() => {
   if (isTastingPack.value && o.status === 'PAID') {
     return '试吃装是现货，直接点「发货」填运单就行，不用等生产。'
   }
+  if (isTastingPack.value && o.status === 'PURCHASING') {
+    return '试吃装缺货采购中：请到工作台「采购管理 → 今日待买」完成试吃装采购，完采后会自动生成厨房备货制作单。'
+  }
+  if (isTastingPack.value && o.status === 'IN_PRODUCTION') {
+    return '试吃装备货制作中：厨房完工入库后，本单会自动流转至待发货。'
+  }
   if (o.status === 'PAID' || o.status === 'PURCHASING') {
     return '原料齐了就等工作台「生产管理」里开工，这页不用点。'
   }

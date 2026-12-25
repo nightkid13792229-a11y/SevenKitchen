@@ -1,4 +1,10 @@
-# AI 添加原料 · 食材线（活文档）
+# AI 添加原料 · 食材线（已退场归档）
+
+> [!NOTE]
+> 本文档描述的 Web 端食材建档向导与旧内置 AI 流程已于 **2026-12-26 彻底退场**（正文仅保留作历史参考）。
+> 现行统一方案请查阅：
+> - 架构方案：[2026-12-25-unified-ingredient-workbench-design.md](superpowers/specs/2026-12-25-unified-ingredient-workbench-design.md)
+> - 外部 Agent 技能：[../.agents/skills/ingredient-lifecycle/SKILL.md](../.agents/skills/ingredient-lifecycle/SKILL.md)
 
 > 2026-11-21 整理，2026-12-20 更新：内置多轮对话层已进入退场周期，正按 `docs/superpowers/specs/2026-12-20-web-agent-slimming-design.md` 向非对话直通官方 API + 结构化表单演进；核心两页核验与单事务写入口径保持不变。
 > 代码入口：`admin-web/src/views/Ingredients/ai-agent/`、`backend/src/application/ingredient-creation/`（原 2026-11-21 设计归档见 Git 历史）。

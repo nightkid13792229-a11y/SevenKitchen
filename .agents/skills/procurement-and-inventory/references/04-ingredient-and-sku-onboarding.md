@@ -28,7 +28,7 @@
 2. **价格、含量与配料只从真实商品页读**：读不到或有歧义就写「没读到 / 需看实拍标签图」，不估、不换算汇率、不拿标题营销数字当标签值。
 3. **单价必须脚本算并列算式**：`每 1000 单位 = (到手价 ÷ 份数) ÷ 每份有效含量 × 1000`。不同形态/成分谱（如 EPA+DHA 藻油 vs 纯 DHA 藻油）**分组比价，绝不混排**；复合配方不走单价比价，按整瓶看标签。
 4. **狗狗安全配料逐项排雷**：必读详情页 `Other Ingredients`，避开木糖醇/人工甜味剂、甜菊糖、柑橘/柠檬/甜橙精油、**葡萄籽油（grapeseed oil）**、肠溶衣及多余复方维生素（如额外 D3/K2）；若胶囊壳含少量山梨醇，明确区分「工厂剪破挤油弃壳（可用）」与「整粒喂食/商城预分装（慎选）」；面向易敏体质犬时，主动对比油脂基底来源（如葵花籽来源 vs 大豆来源生育酚）供用户权衡。
-5. **严禁直接写库**：全部建档与等价组操作必须走生产管理后台官方流程（`/ingredients/supplement-drafts` 与 `/supplement-shop/equivalence-groups`），留存正面图、标签图与选品依据。
+5. **严禁直接写库，也不再走旧浏览器 AI 草稿页**：全部标准原料新增/编辑/等价组提案统一走官方 `IngredientProposal` 基座（见 [ingredient-lifecycle](../../ingredient-lifecycle/SKILL.md)），留存正面图、标签图与选品依据，交管理员在 Web「原料审核工作台」审核通过。
 
 ### B1. 确认目标营养素与使用场景
 
@@ -71,18 +71,15 @@ python3 .agents/skills/procurement-and-inventory/scripts/kb_search.py \
 1. 从详情页提取商品图 URL（Cloudinary 链接替换为 `/l/` 大图），下载到当前会话临时目录 `<Artifact Directory Path>/scratch/<sku>-images/`（**切勿写入项目工作区**）。
    - **防 403 避坑**：不要用 Python `urllib.request.urlretrieve`（会报 HTTP 403），统一用 `curl -sL -A "Mozilla/5.0" -o <文件> "<URL>"` 下载。
 2. 必须用 `read_file` 亲自肉眼查看下载图，选出最清晰完整的 2 张（正面瓶身图 + 背面 `Supplement Facts` 标签图）并与文字数据交叉核对一致。
-3. 复制为单段文件名（如 `<prefix>_front.jpg`、`<prefix>_label.jpg`）到 `<Artifact Directory Path>/browser_sandbox/uploads/`，供浏览器子代理上传。
+3. 核验通过后，**直接调用官方无头传图接口** `POST /api/v1/admin/ingredient-proposals/upload-image`（`multipart/form-data`，字段名 `file`）获取 `url` / `key`，填入提案的 `evidence.frontImageUrl` / `evidence.labelImageUrl`（不再需要委派浏览器上传旧草稿页）。
 
-### B5. 管理后台自动建档、开关矩阵与等价组落地
+### B5. 用户拍板后 → 交接给 `ingredient-lifecycle` 提交统一提案
 
-委托 `browser` 子代理操作 `https://sevenkitchen.cloud`（遇登录页立即暂停请用户登录，绝不猜密码）：
+> 旧浏览器 `/ingredients/supplement-drafts` AI 起草页已于 2026-12-26 下线。
 
-1. **前置核对**：查现有同类生产补剂的「添加时机」（`随餐` vs `制作中`）保持同口径；如需改等价组名先在 `/supplement-shop/equivalence-groups` 编辑保存。
-2. **「补剂标准建档」填写草稿**（`/ingredients/supplement-drafts`）：
-   - 上传正面图与标签图、填 iHerb 链接与知识库选品依据 → 点 **「AI 起草 / 识别标签」**；
-   - 逐项核对覆盖：原料名只写物质名（不带剂型词，用品牌+规格区分）；基准单位与展示单位 1:1（`PCS ↔ 粒/片`，**按滴计量的生产/DIY 液体滴剂可用 `PCS ↔ 滴`、`采购单位 = 瓶`、`换算倍数 = 整瓶总滴数`**；按毫升计用 `ML ↔ ml`；粉剂用 `G ↔ g`）；按标签每份数值录营养档案并核验每 1 基准单位折算值；油类补剂务必标「油性」并按标签原话填储存条件。
-   - **保质期与自重口径**：**原厂保质期（月）**优先从详情页或瓶身实拍图读取，读不到绝不硬编（在核对清单里注明未读到及建议暂填值，如油类 24 个月、维矿片/粉 24～36 个月，到货看瓶身再校对）；**开盖后保质期（天）**仅在瓶身明确标出时顺手填，未标则留空（商城分装效期由后台油性/粉剂/固态三档全局规则统一兜底）；**单粒/单个自重无需填写**。
-3. **三类用途开关标准矩阵**：
+按 [ingredient-lifecycle](../../ingredient-lifecycle/SKILL.md) 规范，通过官方接口 `POST /api/v1/admin/ingredient-proposals`（`action: "CREATE"`, `ingredientType: "SUPPLEMENT"`, `source: "EXTERNAL_AGENT"`, `submitForReview: true`）一次性带上主档、单位口径（`PCS↔粒/片/滴`、`ML↔ml`、`G↔g`）、**`servingUnitsPerDose`**（每份含多少粒/滴/g/ml）、按每 1 基准单位折算的营养数据、原厂保质期与储存条件、三开关矩阵、安全库存、合规目录名、过敏原、`equivalenceOps` 及高清证据图 URL / `labelText`。
+
+**三类用途开关标准矩阵**：
 
 | 目标角色 | 生产/采购 | DIY 推荐 | 补剂商城上架 | 配套要求 |
 | :--- | :---: | :---: | :---: | :--- |
@@ -91,19 +88,15 @@ python3 .agents/skills/procurement-and-inventory/scripts/kb_search.py \
 | **生产 + DIY 兼用（如液体滴剂）** | **开启** | **开启** | 关闭（原因选「待定」） | 计量与安全库存统一按「滴」，配齐 DIY 链接与主图 |
 | **仅补剂商城 / 兼顾预分装** | 按需（纯商城款关闭） | 按需 | **开启** | 必须非液体、内容物与胶囊壳全安全、填齐原厂保质期（月）并通过上架体检 |
 
-4. **等价组归组与风险边界**：
-   - 同口径原则：组 = 营养素 × 形态/来源/成分谱（如 `OMEGA3_FISH_OIL` 只收同时含 EPA+DHA，纯 DHA 禁并入）；
-   - 跨来源合并前必告：有效成分比例差异 + 双向互换与过敏原防护边界；
-   - 合理设置组内优先级，写入时勾选 **「本次一并审核通过」**。
+- **等价组归组原则**：组 = 营养素 × 形态/来源/成分谱（如 `OMEGA3_FISH_OIL` 只收同时含 EPA+DHA，纯 DHA 禁并入）；跨来源合并前必告有效成分比例差异与双向互换过敏原边界。
+- **提交后交付审核链接**：将 `preview` 校验结果与 `http://1.14.3.2/ingredients/proposals?id=<proposalId>` 发给用户，等待管理员人工审核通过。
 
-### B6. 落库后全链路核验、安全库存补齐与原料健康体检（缺一不可）
+### B6. 管理员审核通过后闭环衔接
 
-1. 核对写入后核验报告全部通过（直接字段核验全绿 + 7/7 功能核验全绿、营养档案 `VERIFIED`、无重复）；
-2. 复核等价组页状态为 **`已通过`（APPROVED）**，复核定价设置页 **「启用补剂等价组候选」** 为开启状态，并肉眼查看最新验证截图；
-3. **顺手补齐安全库存**：因补剂建档向导本身不含安全库存输入框，如新补剂开启了「生产/采购」或「补剂商城上架」，必须结合 iHerb 跨境物流周期（10～14 天）通过 `PUT /admin/ingredients/:id` 补齐安全库存（单位与展示单位保持一致，如滴剂按滴、胶囊按粒）；仅家庭 DIY 推荐款（不开采购不上架）保持安全库存为空即可，无需额外关闭默认入库标记；
-4. **商城上架款核对分装包材规则**：如开启了补剂商城上架且属特殊剂型/规格，确认「补剂商城 → 补剂包材」或全局包材扣减规则可正常匹配；
-5. **必跑「原料健康体检」收口**：调用 `GET /admin/ingredients/health-audit?keyword=<原料名>`，核对无 `ERROR` 红灯（如缺安全库存、商城款缺储存条件、同等价组生产款超 2 个、目录合规名异常等），若有告警或待办须在汇报中明确告知用户；
-6. 如需随后采购，直接衔接手册 `03` 加入平板 iHerb 购物车并登记在途；如涉及替代旧补剂，待新货到货并耗尽旧库存后，通过批量替换接口平滑切换。
+1. 提案通过时后端会单事务正式落库并自动执行写入后回查（营养档案直接置为 `VERIFIED`、等价组同步生效）；
+2. 若需确认体检结果，可调用 `GET /admin/ingredients/health-audit?keyword=<原料名>` 复核零红灯；
+3. 开启了补剂商城上架且属特殊剂型/规格的，提醒核对「补剂商城 → 补剂包材」规则是否匹配；
+4. 如需随后采购，直接衔接手册 `03` 加入平板 iHerb 购物车并登记在途；如涉及替代旧补剂，待新货到货并耗尽旧库存后，通过批量替换接口平滑切换。
 
 ---
 
@@ -121,12 +114,8 @@ python3 .agents/skills/procurement-and-inventory/scripts/kb_search.py \
      - **过敏原标签**：凡属禽肉、畜肉、鱼虾贝、蛋奶、谷物、豆类、坚果等潜在致敏食材，必须同步列出拟标注的过敏原标签；
      - **库存与安全库存默认口径**：除饮用水等特殊不盘点项外，**新建食材统一默认「需要入库（`inventoryTracked = true`）」**——商超当日达稳定可买的统一设安全库存为 **`0`**（有剩自动抵扣、扔弃由车间在完工页顺手登记「废料」，极易坏叶菜日后可由员工在小程序库存/盘点页一键切为「无需入库」）；必须走线上快递备货的按「物流天数 + 2～3 天缓冲」设初始安全库存；
      - **DIY 推荐商品（按需）**：如希望在家庭 DIY 制作单展示购买链接与主图，一并确认。
-2. **官方建档落库**：用户确认后，统一走官方食材建档流程（`POST /admin/ingredient-creation/foods/*` 或管理后台食材建档向导），确保标准原料、营养档案与至少 1 条采购商品在同一次提交里原子落库。
-3. **落库后必做二次补齐与体检收口（绝不可省）**：
-   - 因食材建档接口默认关闭「用于采购/生产」且不写安全库存与过敏原，落库后必须紧接着完成：
-     1. 调用 `PUT /admin/ingredients/:id` 开启 `procurementEnabled = true`，并写入确认好的 `inventoryTracked` 与 `safetyStock`；
-     2. 若涉及过敏原（或需补充 DIY 推荐商品），在管理后台原料编辑页或对应官方接口同步补齐；
-     3. **必跑「原料健康体检」**：调用 `GET /admin/ingredients/health-audit?keyword=<原料名>`，确认零红灯（无缺安全库存、无缺采购商品、无零成本、无疑似漏标过敏原、合规目录名正常）后再向用户汇报完成。
+2. **提交统一提案（旧 `/admin/ingredient-creation/foods/*` 已下线）**：用户确认清单后，按 [ingredient-lifecycle](../../ingredient-lifecycle/SKILL.md) 调用 `POST /api/v1/admin/ingredient-proposals`（`action: "CREATE"`, `ingredientType: "FOOD"`, `source: "EXTERNAL_AGENT"`, `submitForReview: true`），一次性把主档、生/熟营养档案、采购商品、`procurementEnabled`、`inventoryTracked`、`safetyStock`、合规目录名、过敏原及可选 DIY 推荐完整写入提案并给出 Web 审核直达链接 `http://1.14.3.2/ingredients/proposals?id=<proposalId>`。
+3. **审核通过与体检收口**：管理员在审核工作台点击通过后单事务落库并自动回查（无需再做二次补齐）。如需复核可调用 `GET /admin/ingredients/health-audit?keyword=<原料名>`。
 
 ---
 
@@ -139,7 +128,6 @@ python3 .agents/skills/procurement-and-inventory/scripts/kb_search.py \
 1. **查重与核对清单（先请用户确认再落库）**：
    - 先查现有包材档案避免重复建档；
    - 向用户输出核对清单并确认：标准包材名、品牌与规格、采购渠道、采购单位、换算倍数、参考单价、**单件自重（克，`weightG`，必填）**、泡沫箱等外箱类**最大承重/容量（克，`maxCapacityG`，必填）**、以及按线上快递周期拟定的初始安全库存；**消耗品类型默认固定为「消耗品（`is_consumable = true`）」**，不再询问用户是否固定资产。
-2. **落库、挂载与体检收口**：
-   - 用户确认后，通过生产管理后台原料创建页或标准原料官方接口创建包材（**不要走食材专用建档接口**），同步开启 `procurementEnabled = true`、`inventoryTracked = true` 并填齐 `safetyStock`、`weightG`（及外箱 `maxCapacityG`）；
-   - **必核自动扣减挂载**：提醒并协助用户将新包材挂载到「全局配置 → 包材自动扣减」对应槽位或「补剂商城 → 补剂包材规则」（未挂载则发货时不会自动扣减库存）；
-   - **必跑「原料健康体检」**：调用 `GET /admin/ingredients/health-audit?keyword=<包材名>`，确认无缺自重、无缺最大承重、无缺安全库存、无未挂载告警后再向用户汇报完成。
+2. **提交统一提案与挂载提醒**：
+   - 用户确认后，按 [ingredient-lifecycle](../../ingredient-lifecycle/SKILL.md) 调用 `POST /api/v1/admin/ingredient-proposals`（`action: "CREATE"`, `ingredientType: "PACKAGING"`, `source: "EXTERNAL_AGENT"`, `submitForReview: true`），带上 `procurementEnabled: true`、`inventoryTracked: true`、`isConsumable: true`、`safetyStock`、`weightG`（外箱必带 `maxCapacityG`）及采购信息，并将 `http://1.14.3.2/ingredients/proposals?id=<proposalId>` 交管理员审核通过；
+   - **必核自动扣减挂载**：提醒并协助用户在审核通过后将新包材挂载到「全局配置 → 包材自动扣减」对应槽位或「补剂商城 → 补剂包材规则」（未挂载则发货时不会自动扣减库存）。

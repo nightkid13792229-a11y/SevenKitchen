@@ -15,7 +15,8 @@
 | `production-ssh` | 生产服务器 SSH 操作规范 |
 | `sevenkitchen-refactor` | SevenKitchen 模块重构纪律 |
 | `recipe-design` | 外部 Agent 食谱设计全闭环（总纲 + 5 本按需子手册 + 2 个无依赖 Python 脚本）：通用/橱窗食谱规划到上架（磨合期 5 停点）、定制订单食谱健康分析到交付（磨合期 4 停点）、已上架/已交付食谱调整下架重发、营养知识库离线检索与封面图上传 |
-| `procurement-and-inventory` | 库存、采购与原料建档全闭环（按需加载 6 本子手册）：安全库存预警与动态复盘、出库与盘点、四商超当日达日采与报销、淘宝/拼多多/iHerb 多渠道备货记在途、新原料建档与补剂选品建档等价组、在途物流追踪、拆箱验收入库与退换货 |
+| `ingredient-lifecycle` | 外部 Agent 原料生命周期通用技能（`FOOD` / `SUPPLEMENT` / `PACKAGING`）：安全红线、三类原料与全链路关联速查、官方基座工具箱（健康巡检 / 完整档案 / 过敏原 / 合规目录 / 营养源检索与合并 / 无头传图 / 统一提案提交）与审核摘要格式 |
+| `procurement-and-inventory` | 库存、采购与补剂选品全闭环（按需加载 6 本子手册）：安全库存预警与动态复盘、出库与盘点、四商超当日达日采与报销、淘宝/拼多多/iHerb 多渠道备货记在途、补剂选品排雷比价、给已有原料新建采购 SKU、在途物流追踪、拆箱验收入库与退换货（新建/编辑标准原料提案交由 `ingredient-lifecycle`） |
 | `sf-express-shipping` | 顺丰发货闭环：待发统计、发货助手确认、小程序下单与官方接口回填扣包材 |
 
 已移除 / 已合并：
@@ -33,4 +34,4 @@
 - 技能目录只放 `SKILL.md`、`references/`、`assets/`、`scripts/` 等实际内容；
   不再放 Claude / Codex 专用的 `agents/openai.yaml` 之类元数据。
 - 技能内的相对路径以仓库根为基准写清楚，避免移动目录后失效。
-- **原 `backend/skills/`（后端内置 DeepSeek 对话 Agent 运行时提示词）与食谱单点 AI 生成服务均已退场清理**（见 `docs/superpowers/specs/2026-12-20-web-agent-slimming-design.md` 与 `docs/superpowers/specs/2026-12-25-recipe-design-external-agent-refactor.md`）。食谱设计统一由本目录的 `recipe-design` 技能驱动外部 Agent 执行。
+- **原 `backend/skills/`（后端内置 DeepSeek 对话 Agent 运行时提示词）、食谱单点 AI 生成服务以及 Web 端旧原料 AI 页面与服务均已退场清理**（见 `docs/superpowers/specs/2026-12-20-web-agent-slimming-design.md`、`docs/superpowers/specs/2026-12-25-recipe-design-external-agent-refactor.md` 与 `docs/superpowers/specs/2026-12-25-unified-ingredient-workbench-design.md`）。食谱设计由 `recipe-design` 技能驱动，标准原料新增/编辑/巡检与提案提交由 `ingredient-lifecycle` 技能驱动，统一在 Web「原料审核工作台」人工审核落库。

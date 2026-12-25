@@ -8,13 +8,13 @@ description: >-
   (例如「帮我生成今天的日采清单」「按我勾的食材帮我加购」「帮我核实盒马订单并提交报销」
   「看看哪些原料触发安全库存预警」「帮我制定补货计划并加购/收藏」「我已经下单了，帮我记在途」「查一下在途快递」
   「某某包裹到了帮我验收入库」「某原料退货/报损/领用出库」「给狗补铜/维E用哪种形态」「帮我选一款低剂量藻油或维E」
-  「把这款新原料/新补剂建档入库并归入等价组」「做一次动态安全库存复盘」
+  「把这款新补剂选品对比一下」「给已有原料换品牌建采购商品」「做一次动态安全库存复盘」
   「买了一台设备怎么记采购和记账」「帮我把新买的封口机/软件会员/水电费记一笔」「帮我梳理和整理财务支出类别」).
 ---
 
-# 七号厨房 · 库存、采购与原料建档全闭环
+# 七号厨房 · 库存、采购与补剂选品全闭环
 
-本技能是七号厨房**唯一**的库存管理、多渠道采购、原料/补剂选品建档、在途追踪、退换货与出入库统一体系。采用**按需加载**设计：先守住下方红线，再按当前场景只打开对应的 1～2 份子手册执行，避免一次加载全部流程导致串台。
+本技能是七号厨房**唯一**的库存管理、多渠道采购、补剂选品排雷比价、在途追踪、退换货与出入库统一体系。**标准原料（`FOOD` / `SUPPLEMENT` / `PACKAGING`）的新增、编辑、健康巡检、营养档案、过敏原、等价组与提案提交由独立的 [ingredient-lifecycle](../ingredient-lifecycle/SKILL.md) 技能负责**（提交至 Web「原料审核工作台」人工审核）。采用**按需加载**设计：先守住下方红线，再按当前场景只打开对应的 1～2 份子手册执行，避免一次加载全部流程导致串台。
 
 ## 1. 场景路由表（按需只读对应子手册）
 
@@ -23,7 +23,7 @@ description: >-
 | 库存预警巡检、动态安全库存复盘、厨房领用/报损出库、周期盘点、开关切换 | [01-inventory-alert-and-outbound.md](references/01-inventory-alert-and-outbound.md) | 底座 `00` |
 | 当日生产订单的商超当日达买菜（山姆/盒马/永辉/沃尔玛比价加购、称重退差、入库、报销） | [02-daily-fresh-procurement.md](references/02-daily-fresh-procurement.md) | 底座 `00` |
 | 触及安全库存的多渠道备货（先查商超能否当日达、淘宝/拼多多/iHerb 选品加购收藏、按包裹记在途） | [03-multi-channel-replenishment.md](references/03-multi-channel-replenishment.md) | 底座 `00`、`01` |
-| 新原料建档（换品牌自动建采购商品 / 补剂全闭环选品+抓图+AI建档+等价组 / 全新食材或包材建档） | [04-ingredient-and-sku-onboarding.md](references/04-ingredient-and-sku-onboarding.md) | `scripts/`、底座 `00` |
+| 已有原料换品牌建采购商品 SKU、补剂选品排雷比价与抓图（后续新建/编辑标准原料提案交 `ingredient-lifecycle`） | [04-ingredient-and-sku-onboarding.md](references/04-ingredient-and-sku-onboarding.md) | `scripts/`、底座 `00`、`ingredient-lifecycle` |
 | 查在途快递节点与取件码、到货拆箱验收入库、4 类退换货与退款闭环 | [05-logistics-receiving-and-returns.md](references/05-logistics-receiving-and-returns.md) | 底座 `00`、`01` |
 | 非原料日常运营采购（设备/厨具、软件/云服务会员、水电宽带、办公杂项）、财务记一笔/固定费用、支出类别治理 | [06-non-inventory-operating-procurement.md](references/06-non-inventory-operating-procurement.md) | 底座 `00` |
 | 平板操控避坑、App 包名、后台官方接口速查、企业微信「采购助手」中继、本地记忆库 | [00-tablet-api-and-wecom.md](references/00-tablet-api-and-wecom.md) | — |

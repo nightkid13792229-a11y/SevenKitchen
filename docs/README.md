@@ -20,9 +20,10 @@
 | [通知矩阵](notification-matrix.md) | 订阅消息/站内消息规则 |
 | [时区处理](TIMEZONE_HANDLING.md) | 时间口径 |
 | [补剂用量口径](supplement-amount-rules.md) | 补剂损耗/添加量规则 |
-| [补剂 AI 三步（历史设计）](superpowers/specs/2026-11-20-supplement-ai-three-steps-design.md) | 形态建议与比价已合并至 `.agents/skills/procurement-and-inventory`（手册 04），后台仅保留两张图识图与草稿建档 |
-| [AI 添加原料 · 食材线](ai-ingredient-food-line.md) | 食材线核验、写入即确认与采购价口径（正按 2026-12-20 方案向非对话直通官方 API 演进） |
-| [双内置 Agent 精简与解耦方案](superpowers/specs/2026-12-20-web-agent-slimming-design.md) | Web 端食谱设计/原料建档内置 Agent 三步退场与外部 Agent 官方 API 能力解耦 |
+| [补剂 AI 三步（已退场历史设计）](superpowers/specs/2026-11-20-supplement-ai-three-steps-design.md) | 已于 2026-12-26 由统一原料审核工作台与外部技能 `.agents/skills/ingredient-lifecycle` 取代 |
+| [AI 添加原料 · 食材线（已退场）](ai-ingredient-food-line.md) | 已于 2026-12-26 退场归档，由统一原料审核工作台与 `ingredient-lifecycle` 技能接管 |
+| [统一原料审核工作台与外部 Agent 重构方案](superpowers/specs/2026-12-25-unified-ingredient-workbench-design.md) | 三类原料（食材/补剂/包材）新增、编辑、存量巡检与 Web 主从审核工作台方案（现行） |
+| [双内置 Agent 精简与解耦方案](superpowers/specs/2026-12-20-web-agent-slimming-design.md) | Web 端食谱设计/原料建档内置 Agent 退场与外部 Agent 官方 API 能力解耦 |
 | [原料批量替换](ingredient-batch-replace.md) | 后台批量替换行为 |
 | [员工端 UI 规范](员工端UI规范.md) | 员工端一页纸规范 |
 | [部署与 SSH](ops/deploy-and-ssh.md) | 生产部署、日志、回滚 |

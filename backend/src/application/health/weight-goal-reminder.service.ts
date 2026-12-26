@@ -73,13 +73,22 @@ function formatWeightReminderCopy(params: {
   triggerType: WeightGoalReminderTriggerType;
   dogName: string;
   direction: string;
+  planMode?: string | null;
   targetWeightKg: number;
   currentKcal: number;
   cycleDays: number;
 }) {
-  const { triggerType, dogName, direction, targetWeightKg, currentKcal, cycleDays } =
-    params;
-  const dirLabel = direction === 'GAIN' ? '增重' : '减重';
+  const {
+    triggerType,
+    dogName,
+    direction,
+    planMode,
+    targetWeightKg,
+    currentKcal,
+    cycleDays,
+  } = params;
+  const isPuppyMode = planMode === 'PUPPY_BODY_CONDITION';
+  const dirLabel = isPuppyMode ? '幼犬体态管理' : direction === 'GAIN' ? '增重' : '减重';
 
   if (triggerType === 'PRE_PAUSE_7W') {
     return {
@@ -96,6 +105,15 @@ function formatWeightReminderCopy(params: {
       body: `因连续 8 周未更新体重，${dirLabel}计划已自动暂停，配方与点单已恢复按基础维持热量估算。记一次新体重即可随时恢复。`,
       wechatType: '体重计划已自动暂停'.slice(0, 20),
       wechatNote: '记录新体重可随时恢复计划'.slice(0, 20),
+    };
+  }
+
+  if (isPuppyMode) {
+    return {
+      title: `【${dogName}】满 ${cycleDays} 天了，来摸摸肋骨复评体态吧`,
+      body: `${dogName}正在进行幼犬温和控体态（正餐随生长足量供应、零食清零），建议每 ${cycleDays} 天称一次生长体重并摸肋骨复评体态。`,
+      wechatType: '幼犬体态复评提醒'.slice(0, 20),
+      wechatNote: `已满${cycleDays}天，建议称重并复评体态`.slice(0, 20),
     };
   }
 
@@ -184,7 +202,7 @@ export class WeightGoalReminderService {
         if (!dog?.ownerId) continue;
 
         const anchorDate = plan.lastWeighInDate ?? plan.startDate;
-        const cycleDays = resolveWeighInCycleDays(plan.status);
+        const cycleDays = resolveWeighInCycleDays(plan.status, (plan as any).planMode);
 
         // 1. 维持期满 3 个月 -> 自动结束，并发送祝贺站内信与写结项记录
         if (
@@ -477,6 +495,7 @@ export class WeightGoalReminderService {
       triggerType,
       dogName: dog.name || '宝贝',
       direction: plan.direction,
+      planMode: plan.planMode,
       targetWeightKg: plan.targetWeightKg,
       currentKcal: plan.currentKcal,
       cycleDays,

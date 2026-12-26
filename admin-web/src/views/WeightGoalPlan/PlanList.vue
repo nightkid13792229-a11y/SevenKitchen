@@ -62,35 +62,51 @@
           </template>
         </el-table-column>
 
-        <el-table-column label="方向" width="80">
+        <el-table-column label="方向" width="155">
           <template #default="{ row }">
-            <el-tag :type="row.direction === 'LOSS' ? 'warning' : 'success'" size="small">
+            <el-tag
+              v-if="row.planMode === 'PUPPY_BODY_CONDITION'"
+              type="success"
+              size="small"
+            >
+              幼犬控体态 · 零零食
+            </el-tag>
+            <el-tag v-else :type="row.direction === 'LOSS' ? 'warning' : 'success'" size="small">
               {{ row.direction === 'LOSS' ? '减重' : '增重' }}
             </el-tag>
           </template>
         </el-table-column>
 
-        <el-table-column label="状态" width="90">
+        <el-table-column label="状态" width="110">
           <template #default="{ row }">
             <el-tag :type="statusTagType(row.status)" size="small">
               {{ statusLabel(row.status) }}
             </el-tag>
+            <div v-if="row.hasPendingAdjustment" class="cell-sub" style="color: #e6a23c; margin-top: 2px">
+              待确认调粮
+            </div>
           </template>
         </el-table-column>
 
         <el-table-column label="体重进度" min-width="160">
           <template #default="{ row }">
-            <div class="cell-main">
-              {{ row.currentWeightKg }} kg
-              <span class="cell-muted"> → {{ row.targetWeightKg }} kg</span>
-            </div>
-            <el-progress
-              :percentage="row.progressPercent"
-              :stroke-width="6"
-              :show-text="false"
-              style="margin-top: 6px"
-            />
-            <div class="cell-sub">已完成 {{ row.progressPercent }}%</div>
+            <template v-if="row.planMode === 'PUPPY_BODY_CONDITION'">
+              <div class="cell-main">{{ row.currentWeightKg }} kg</div>
+              <div class="cell-sub">目标：恢复理想体态（每14天复评）</div>
+            </template>
+            <template v-else>
+              <div class="cell-main">
+                {{ row.currentWeightKg }} kg
+                <span class="cell-muted"> → {{ row.targetWeightKg }} kg</span>
+              </div>
+              <el-progress
+                :percentage="row.progressPercent"
+                :stroke-width="6"
+                :show-text="false"
+                style="margin-top: 6px"
+              />
+              <div class="cell-sub">已完成 {{ row.progressPercent }}%</div>
+            </template>
           </template>
         </el-table-column>
 
@@ -155,7 +171,13 @@
             {{ detail.owner.phone || '—' }}
           </el-descriptions-item>
           <el-descriptions-item label="方向">
-            {{ detail.direction === 'LOSS' ? '减重' : '增重' }}
+            {{
+              detail.planMode === 'PUPPY_BODY_CONDITION'
+                ? '幼犬温和控体态（正餐足量 · 零零食）'
+                : detail.direction === 'LOSS'
+                  ? '减重'
+                  : '增重'
+            }}
           </el-descriptions-item>
           <el-descriptions-item label="状态">
             {{ statusLabel(detail.status) }}
@@ -173,16 +195,21 @@
           <el-descriptions :column="3" border size="small">
             <el-descriptions-item label="起始">{{ detail.startWeightKg }} kg</el-descriptions-item>
             <el-descriptions-item label="当前">{{ detail.currentWeightKg }} kg</el-descriptions-item>
-            <el-descriptions-item label="目标">{{ detail.targetWeightKg }} kg</el-descriptions-item>
-            <el-descriptions-item label="系统建议">
-              {{ detail.suggestedTargetWeightKg }} kg
-            </el-descriptions-item>
-            <el-descriptions-item label="已完成">
-              {{ detail.progressPercent }}%
-            </el-descriptions-item>
-            <el-descriptions-item label="是否达标">
-              {{ detail.goalReached ? '是' : '否' }}
-            </el-descriptions-item>
+            <template v-if="detail.planMode === 'PUPPY_BODY_CONDITION'">
+              <el-descriptions-item label="模式目标">每 14 天肋骨复评，恢复理想体态</el-descriptions-item>
+            </template>
+            <template v-else>
+              <el-descriptions-item label="目标">{{ detail.targetWeightKg }} kg</el-descriptions-item>
+              <el-descriptions-item label="系统建议">
+                {{ detail.suggestedTargetWeightKg }} kg
+              </el-descriptions-item>
+              <el-descriptions-item label="已完成">
+                {{ detail.progressPercent }}%
+              </el-descriptions-item>
+              <el-descriptions-item label="是否达标">
+                {{ detail.goalReached ? '是' : '否' }}
+              </el-descriptions-item>
+            </template>
           </el-descriptions>
         </div>
 
@@ -190,14 +217,21 @@
           <div class="detail-section__title">能量</div>
           <el-descriptions :column="3" border size="small">
             <el-descriptions-item label="当前每日">{{ detail.currentKcal }} kcal</el-descriptions-item>
-            <el-descriptions-item label="安全下限">{{ detail.floorKcal }} kcal</el-descriptions-item>
-            <el-descriptions-item label="安全上限">{{ detail.ceilingKcal }} kcal</el-descriptions-item>
-            <el-descriptions-item label="目标速率">
-              {{ detail.targetRatePercentPerWeek }}%/周
-            </el-descriptions-item>
-            <el-descriptions-item label="最近速率" :span="2">
-              {{ formatRate(detail.lastRatePercentPerWeek) }}
-            </el-descriptions-item>
+            <template v-if="detail.planMode === 'PUPPY_BODY_CONDITION'">
+              <el-descriptions-item label="执行口径" :span="2">
+                正餐跟随生长期全量热量 · 零食扣减 0 kcal
+              </el-descriptions-item>
+            </template>
+            <template v-else>
+              <el-descriptions-item label="安全下限">{{ detail.floorKcal }} kcal</el-descriptions-item>
+              <el-descriptions-item label="安全上限">{{ detail.ceilingKcal }} kcal</el-descriptions-item>
+              <el-descriptions-item label="目标速率">
+                {{ detail.targetRatePercentPerWeek }}%/周
+              </el-descriptions-item>
+              <el-descriptions-item label="最近速率" :span="2">
+                {{ formatRate(detail.lastRatePercentPerWeek) }}
+              </el-descriptions-item>
+            </template>
           </el-descriptions>
         </div>
 
@@ -220,6 +254,15 @@
           </el-descriptions>
         </div>
 
+        <el-alert
+          v-if="detail.pendingAdjustment && detail.pendingAdjustment.status === 'pending'"
+          type="warning"
+          :closable="false"
+          style="margin-top: 16px"
+          :title="`待顾客确认调粮：${detail.pendingAdjustment.tag}（建议 ${detail.pendingAdjustment.suggestedKcal} kcal/天）`"
+          :description="detail.pendingAdjustment.summary"
+        />
+
         <div class="detail-section">
           <div class="detail-section__title">
             调整记录（{{ detail.adjustments.length }} 条）
@@ -235,7 +278,7 @@
               <div class="adjust-item">
                 <div class="adjust-item__head">
                   <el-tag size="small" :type="reasonTagType(item.reason)">
-                    {{ reasonLabel(item.reason) }}
+                    {{ reasonLabel(item.reason, detail.direction) }}
                   </el-tag>
                   <span class="adjust-item__energy">
                     {{ item.energyBefore }} → {{ item.energyAfter }} kcal
@@ -354,13 +397,17 @@ function statusTagType(status: string) {
   return (map[status] || 'info') as any
 }
 
-function reasonLabel(reason: string) {
+function reasonLabel(reason: string, direction?: string) {
+  const isGain = direction === 'GAIN'
   const map: Record<string, string> = {
-    RATE_TOO_SLOW: '减得偏慢，系统加大力度',
-    RATE_TOO_FAST: '减得偏快，系统放缓力度',
+    RATE_TOO_SLOW: isGain ? '增得偏慢，系统提高每日热量' : '减得偏慢，系统加大力度',
+    RATE_TOO_FAST: isGain ? '增得偏快，系统放缓热量增量' : '减得偏快，系统放缓力度',
     MANUAL: '顾客手动调整',
+    MANUAL_FINETUNE: '顾客微调每日热量',
+    RESUMED: '恢复或开启计划覆盖',
     GOAL_REACHED: '达标转维持期',
-    MAINTENANCE_UNDERSHOOT: '维持期仍在掉重，热量上调',
+    MAINTENANCE_UNDERSHOOT: isGain ? '维持期体重偏低，热量上调' : '维持期仍在掉重，热量上调',
+    MAINTENANCE_REBOUND: isGain ? '维持期体重回落，热量回调' : '维持期体重回升，温和下调防反弹',
     FLOOR_REACHED: '已到安全边界，不再调整',
   }
   return map[reason] || reason

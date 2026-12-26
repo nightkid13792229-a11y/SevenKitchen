@@ -42,18 +42,20 @@ describe('体重管理计划 · 接线', () => {
       '/weight-goal-plan/adjustments',
       '/weight-goal-plan/target',
       '/weight-goal-plan/intensity',
+      '/weight-goal-plan/pause',
       '/weight-goal-plan/resume',
       '/weight-goal-plan/cancel',
+      '/weight-goal-plan/puppy-bcs-review',
     ]) {
       expect(api).toContain(path)
     }
   })
 
-  it('体重管理区挂着计划卡片与入口', () => {
+  it('体重管理区挂着极简三卡计划入口（V3.0）', () => {
     const card = read(CARD)
     expect(card).toContain('weightGoalPlanApi')
-    expect(card).toContain('plan-card')
-    expect(card).toContain('设定体重目标')
+    expect(card).toContain('wm-hero-card')
+    expect(card).toContain('制定体重计划')
     // 记完体重必须刷新计划 —— 后端会在那一步按实测速率自动校正力度
     expect(card).toContain('await loadPlan()')
   })
@@ -86,34 +88,45 @@ describe('体重管理计划 · 前端不重复实现算法', () => {
 })
 
 describe('体重管理计划 · 老板定的护栏', () => {
-  it('BCS 4-5 理想体况展示减重/增重双卡入口（第 8.1 条），且偏胖/偏瘦仍自动建议对应方向', () => {
+  it('BCS 4-5 理想体况支持方向自选抽屉，偏胖/偏瘦自动建议对应方向', () => {
     const card = read(CARD)
     const page = read(PAGE)
-    const canOffer = card.match(/const canOfferPlan = computed[\s\S]*?\n\}\)/)?.[0] || ''
-    expect(canOffer).not.toBe('')
-    expect(canOffer).toContain('bcs >= 6 || bcs <= 3')
-    expect(card).toContain('isIdealBcs')
+    expect(card).toContain('showDirectionSheet')
+    expect(card).toContain('pickDirectionAndGo')
     expect(card).toContain('开启减重计划')
     expect(card).toContain('开启增重计划')
     expect(page).toContain('requestedDirection')
   })
 
-  it('缺体重或体况分时先说清楚缺什么，而不是直接报错', () => {
+  it('缺体重或体况分时提供当页补全入口（不跳走丢上下文）', () => {
     const card = read(CARD)
-    expect(card).toContain('planBlockedReason')
-    expect(card).toContain('还没有当前体重')
-    expect(card).toContain('还没有确认体况评分')
+    expect(card).toContain('先记体重')
+    expect(card).toContain('openBcsSheet')
+    expect(card).toContain('showBcsSheet')
+    expect(card).toContain('摸一摸胸侧肋骨')
   })
 
-  it('增重方向先做站内排查，出现危险信号就提示就医', () => {
+  it('增重与减重双方向均具备站内临床快筛，出现危险信号提示就医', () => {
     const page = read(PAGE)
     expect(page).toContain('showScreening')
+    expect(page).toContain('lossScreeningQuestions')
     expect(page).toContain('losing_weight')
     expect(page).toContain('poor_appetite')
     expect(page).toContain('vomiting_diarrhea')
     expect(page).toContain('建议先带狗狗去兽医看看')
     // 出现危险信号时不能继续进入方案
     expect(page).toContain('screeningResult.value.needsVet')
+  })
+
+  it('支持孕期/哺乳期阻断、幼犬温和控体态模式、重度肥胖分阶段目标与方向防反护栏', () => {
+    const page = read(PAGE)
+    expect(page).toContain('reproductionBlocked')
+    expect(page).toContain('PUPPY_BODY_CONDITION')
+    expect(page).toContain('幼犬温和控体态')
+    expect(page).toContain('stagedTargetWeightKg')
+    expect(page).toContain('targetDirectionError')
+    // 不向家长露出专业术语 RER
+    expect(page).not.toContain('RER')
   })
 
   it('档位与热量支持安全区间内双向切换与 ±5% 微调（第 8.3 条）', () => {
@@ -143,34 +156,34 @@ describe('体重管理计划 · 老板定的护栏', () => {
   it('力度说明按方向分开写，不再把"掉秤"的文案套给增重', () => {
     const page = read(PAGE)
     expect(page).toContain('isLossDirection')
-    expect(page).toContain('档位越高，长肉越快')
-    expect(page).toContain('三个增重档位可随时自由切换，也可以按每次 ±5% 微调')
+    expect(page).toContain('档位越高长肉越快')
+    expect(page).toContain('越温和越容易护住肌肉')
   })
 
-  it('目标体重完全自由，偏离 >30% 只提示不拦', () => {
+  it('目标体重支持防反向校验，偏离 >30% 只提示不拦', () => {
     const page = read(PAGE)
     expect(page).toContain('targetHint')
     expect(page).toContain('相差超过 30%')
-    // 提示而已 —— 按钮不能因此被禁用
-    expect(page).toMatch(/:disabled="submitting \|\| !targetChanged"/)
+    expect(page).toContain('targetDirectionError')
+    expect(page).toMatch(/:disabled="submitting \|\| !targetChanged \|\| Boolean\(targetDirectionError\)"/)
   })
 
-  it('达标后说明「这不是结束」，而不是显示已完成', () => {
+  it('达标后进入防反弹巩固期，而非直接结束', () => {
     const card = read(CARD)
-    expect(card).toContain('维持期')
-    expect(card).toContain('这不是结束')
+    expect(card).toContain('防反弹巩固')
+    expect(card).toContain("plan.status === 'MAINTENANCE'")
   })
 
-  it('暂停时说明怎么恢复', () => {
+  it('暂停时展示恢复入口', () => {
     const card = read(CARD)
     expect(card).toContain('计划已暂停')
     expect(card).toContain('恢复计划')
   })
 
-  it('结束/取消会说明后果（能量立刻恢复维持量）', () => {
+  it('结束/终止会说明后果（热量立刻恢复日常维持量）', () => {
     const card = read(CARD)
     const page = read(PAGE)
-    expect(card).toContain('恢复成正常维持量')
+    expect(card).toContain('计划已终止，已恢复日常饭量')
     expect(page).toContain('恢复为正常维持量')
     expect(page).toContain('暂不终止')
     expect(page).toContain('确认终止')
@@ -192,12 +205,11 @@ describe('体重管理计划 · 体重单位与文案细节优化', () => {
     expect(page).not.toContain('.btn--primary[disabled]')
     expect(page).toContain('btn--disabled')
     expect(page).toContain('增得偏慢，系统提高每日热量')
-    expect(page).toContain('所有调整都在安全边界内')
+    expect(page).toContain('所有档位均在安全范围内')
 
-    expect(card).toContain('改目标与记录')
-    expect(card).not.toContain('查看调整记录')
+    expect(card).toContain('管理')
+    expect(card).toContain('修改与历史')
     expect(card).not.toContain('**这不是结束**')
-    expect(card).toContain('请先在爱犬概览确认体况评分')
-    expect(card).toContain('goToOverviewForMissingProfile')
+    expect(card).toContain('openBcsSheet')
   })
 })

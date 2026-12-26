@@ -589,8 +589,8 @@ describe('WeightGoalPlanService · 称重后自动校正（B1-5）', () => {
 
     const data = mocks.prisma.weightGoalPlan.update.mock.calls[0][0].data;
     expect(data.pendingAdjustment.suggestedStatus).toBe('MAINTENANCE');
-    // 新体重 16kg 的正常维持热量（915）低于增重期 960（绝不再错误计算 960 × 1.1 = 1056）
-    expect(data.pendingAdjustment.suggestedKcal).toBe(915);
+    // 新体重 16kg 的全天总维持热量毛值（943，扣 3% 零食后正餐净值为 915）低于增重期 960
+    expect(data.pendingAdjustment.suggestedKcal).toBe(943);
     expect(data.pendingAdjustment.suggestedKcal).toBeLessThan(960);
   });
 
@@ -753,7 +753,9 @@ describe('WeightGoalPlanService · 展示口径', () => {
     await build(mocks).getCurrentPlan('customer-1', 'dog-1');
 
     expect(mocks.prisma.weightRecord.findFirst).toHaveBeenCalledWith(
-      expect.objectContaining({ orderBy: { recordDate: 'desc' } }),
+      expect.objectContaining({
+        orderBy: [{ recordDate: 'desc' }, { createdAt: 'desc' }],
+      }),
     );
   });
 });
@@ -1022,5 +1024,174 @@ describe('WeightGoalPlanService · 微信订阅模板 ID 预取（P0-1）', () =
     };
     const view2 = await build(mocks).getCurrentPlan('customer-1', 'dog-1');
     expect(view2?.remindTemplateId).toBe('tpl-vaccine-fallback');
+  });
+});
+
+describe('WeightGoalPlanService V3.0 阶段一 · 总账校准、幼犬控体态与统一暂停', () => {
+  it('修复零食双重扣减：maintenanceKcal 返回包含零食的全天总热量毛值', async () => {
+    const mocks = createMocks();
+    // HIGH 零食 = 10% 扣减；确保 maintenanceKcal 是毛值（> 扣零食后的净值）
+    const highTreatDog = makeDog({ treatLevel: TreatLevel.HIGH, bcsScore: 2, currentWeightKg: 10 });
+    const noTreatDog = makeDog({ treatLevel: TreatLevel.NONE, bcsScore: 2, currentWeightKg: 10 });
+    mocks.dogBreedRepository.findById.mockResolvedValue(BREED);
+    mocks.prisma.weightGoalPlan.findFirst.mockResolvedValue(null);
+
+    mocks.dogRepository.findById.mockResolvedValue(highTreatDog);
+    const sugWithTreats = await build(mocks).getSuggestion('customer-1', 'dog-1');
+    mocks.dogRepository.findById.mockResolvedValue(noTreatDog);
+    const sugNoTreats = await build(mocks).getSuggestion('customer-1', 'dog-1');
+
+    // 同一只狗毛值维持热量应一致，不因平时吃零食而被缩小起步增重热量
+    expect(sugWithTreats!.currentKcal).toBe(sugNoTreats!.currentKcal);
+  });
+
+  it('大型犬 14 月龄幼犬（骨骼成熟 18 月龄）偏胖时自动建立幼犬温和控体态模式，正餐动态足量且零食清零', async () => {
+    const mocks = createMocks();
+    const fourteenMonthsAgo = new Date(Date.now() - 14 * 30.4375 * DAY);
+    const largePuppy = makeDog({
+      birthday: fourteenMonthsAgo,
+      currentWeightKg: 24,
+      bcsScore: 7,
+      treatLevel: TreatLevel.HIGH,
+    });
+    const largeBreed = { ...BREED, sizeCategory: 'LARGE', adultAgeMonths: 18 };
+    mocks.dogRepository.findById.mockResolvedValue(largePuppy);
+    mocks.dogBreedRepository.findById.mockResolvedValue(largeBreed);
+    mocks.prisma.weightGoalPlan.findFirst.mockResolvedValue(null);
+    mocks.prisma.weightGoalPlan.create.mockImplementation(async ({ data }: any) => ({
+      ...basePlan,
+      ...data,
+    }));
+
+    const created = await build(mocks).createPlan('customer-1', 'dog-1', {});
+    expect(created.planMode).toBe('PUPPY_BODY_CONDITION');
+    expect(created.weighInCycleDays).toBe(14);
+
+    // 幼犬模式下 applyActivePlanOverride 不使用静态 currentKcal，而是动态放行全额 algorithmGrossKcal 且零食归零
+    mocks.prisma.weightGoalPlan.findFirst.mockResolvedValue({
+      ...basePlan,
+      planMode: 'PUPPY_BODY_CONDITION',
+      currentKcal: 900, // 旧静态值
+      isApplied: true,
+    });
+    const override = await build(mocks).applyActivePlanOverride('dog-1', 1280, 128);
+    expect(override.source).toBe('PLAN');
+    expect(override.grossKcal).toBe(1280);
+    expect(override.finalFoodKcal).toBe(1280);
+    expect(override.planMode).toBe('PUPPY_BODY_CONDITION');
+    expect(override.treatDeductionOverride).toBe(0);
+  });
+
+  it('怀孕期/哺乳期母犬禁止新建减重计划且禁止恢复暂停的减重计划', async () => {
+    const mocks = createMocks();
+    mocks.dogRepository.findById.mockResolvedValue(
+      makeDog({ lifeStageOverride: LifeStageOverride.PREGNANCY, bcsScore: 7 }),
+    );
+    mocks.dogBreedRepository.findById.mockResolvedValue(BREED);
+    mocks.prisma.weightGoalPlan.findFirst.mockResolvedValue(null);
+
+    await expect(
+      build(mocks).createPlan('customer-1', 'dog-1', { direction: 'LOSS' }),
+    ).rejects.toThrow(/怀孕|哺乳/);
+
+    mocks.prisma.weightGoalPlan.findFirst.mockResolvedValue({
+      ...basePlan,
+      status: WeightGoalPlanStatus.PAUSED,
+      isApplied: false,
+    });
+    await expect(
+      build(mocks).resumePlan('customer-1', 'dog-1'),
+    ).rejects.toThrow(/怀孕|哺乳/);
+  });
+
+  it('成犬建减重计划拦截目标体重填反，并支持统一 pausePlan 与 resumePlan 重置停更锚点', async () => {
+    const mocks = createMocks();
+    mocks.dogRepository.findById.mockResolvedValue(makeDog({ currentWeightKg: 20, bcsScore: 7 }));
+    mocks.dogBreedRepository.findById.mockResolvedValue(BREED);
+    mocks.prisma.weightGoalPlan.findFirst.mockResolvedValue(null);
+
+    await expect(
+      build(mocks).createPlan('customer-1', 'dog-1', { targetWeightKg: 22 }),
+    ).rejects.toThrow(/低于/);
+
+    // 暂停计划统一进入 PAUSED + isApplied=false
+    mocks.prisma.weightGoalPlan.findFirst.mockResolvedValue(basePlan);
+    const paused = await build(mocks).pausePlan('customer-1', 'dog-1');
+    expect(paused.status).toBe(WeightGoalPlanStatus.PAUSED);
+    expect(paused.isApplied).toBe(false);
+
+    // 恢复计划时刷新 lastWeighInDate，防止暂停超过 8 周后恢复瞬间又被整点任务打回暂停
+    mocks.prisma.weightGoalPlan.findFirst.mockResolvedValue({
+      ...basePlan,
+      status: WeightGoalPlanStatus.PAUSED,
+      isApplied: false,
+      lastWeighInDate: new Date('2026-01-01T00:00:00Z'),
+    });
+    await build(mocks).resumePlan('customer-1', 'dog-1');
+    const resumeUpdate = mocks.prisma.weightGoalPlan.update.mock.calls.at(-1)[0].data;
+    expect(resumeUpdate.status).toBe(WeightGoalPlanStatus.ACTIVE);
+    expect(resumeUpdate.isApplied).toBe(true);
+    expect(resumeUpdate.lastWeighInDate).toBeInstanceOf(Date);
+  });
+
+  it('冷静期与 7 天观察窗闭环：建计划当天称重 + 7 天后复称正确算出速率，第 3 天进入冷静期', async () => {
+    const mocks = createMocks();
+    mocks.dogRepository.findById.mockResolvedValue(makeDog({ currentWeightKg: 20, bcsScore: 7 }));
+    mocks.dogBreedRepository.findById.mockResolvedValue(BREED);
+
+    const planWithAdjustTime = {
+      ...basePlan,
+      startDate: new Date('2026-12-01T14:30:00Z'),
+      lastEnergyAdjustedAt: new Date('2026-12-01T14:30:00Z'),
+      lastWeighInDate: new Date('2026-12-01T00:00:00Z'),
+      currentKcal: 600,
+    };
+    mocks.prisma.weightGoalPlan.findFirst.mockResolvedValue(planWithAdjustTime);
+    mocks.prisma.weightRecord.findMany.mockResolvedValue([
+      { recordDate: new Date('2026-12-01T00:00:00Z'), weightKg: 20.0 },
+    ]);
+
+    // 第 3 天称重（未满 7 天冷静期）→ cooldown，不生成待确认调粮
+    await build(mocks).applyWeighIn('dog-1', 19.9, new Date('2026-12-04T00:00:00Z'));
+    const day3Update = mocks.prisma.weightGoalPlan.update.mock.calls.at(-1)[0].data;
+    expect(day3Update.pendingAdjustment.assessmentType).toBe('cooldown');
+    expect(day3Update.pendingAdjustment.requiresDecision).toBe(false);
+
+    // 第 7 天复称（12/08 vs 12/01，满 7 个自然日，哪怕 lastEnergyAdjustedAt 晚了 14.5 小时）→ 正常算速率
+    await build(mocks).applyWeighIn('dog-1', 19.7, new Date('2026-12-08T00:00:00Z'));
+    const day7Update = mocks.prisma.weightGoalPlan.update.mock.calls.at(-1)[0].data;
+    expect(day7Update.lastRatePercentPerWeek).toBeCloseTo(-1.5, 1);
+    expect(day7Update.pendingAdjustment.assessmentType).toBe('good');
+  });
+
+  it('幼犬温和控体态模式禁止手动修改目标/档位/热量，且 14 天复评 BCS<=5（含偏瘦）自动结束控体态', async () => {
+    const mocks = createMocks();
+    const puppyDog = Object.assign(makeDog({ currentWeightKg: 10, bcsScore: 7 }), {
+      updateProfile: jest.fn(),
+    });
+    mocks.dogRepository.findById.mockResolvedValue(puppyDog);
+    (mocks.dogRepository as any).save = jest.fn().mockResolvedValue(puppyDog);
+    mocks.dogBreedRepository.findById.mockResolvedValue(BREED);
+    mocks.prisma.weightGoalPlan.findFirst.mockResolvedValue({
+      ...basePlan,
+      planMode: 'PUPPY_BODY_CONDITION',
+    });
+
+    await expect(
+      build(mocks).updateTargetWeight('customer-1', 'dog-1', { targetWeightKg: 8 }),
+    ).rejects.toThrow(/幼犬温和控体态/);
+    await expect(
+      build(mocks).updateIntensity('customer-1', 'dog-1', { intensity: 'GENTLE' as any }),
+    ).rejects.toThrow(/幼犬温和控体态/);
+    await expect(
+      build(mocks).updateCustomKcal('customer-1', 'dog-1', { stepDeltaPct: -5 }),
+    ).rejects.toThrow(/幼犬温和控体态/);
+
+    // 复评变偏瘦（BCS=3）应立即结束零零食控体态，而不是续期
+    const review = await build(mocks).completePuppyBcsReview('customer-1', 'dog-1', {
+      bcsScore: 3,
+    });
+    expect(review.completed).toBe(true);
+    expect(review.plan).toBeNull();
   });
 });

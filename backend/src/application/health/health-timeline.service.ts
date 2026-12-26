@@ -961,7 +961,12 @@ export function buildWeightPlanTimelineEvents(plans: any[]): HealthTimelineEvent
   const events: HealthTimelineEvent[] = [];
   for (const plan of plans || []) {
     if (!plan) continue;
-    const dirLabel = plan.direction === 'GAIN' ? '增重' : '减重';
+    const isPuppyMode = plan.planMode === 'PUPPY_BODY_CONDITION';
+    const dirLabel = isPuppyMode
+      ? '幼犬体态管理'
+      : plan.direction === 'GAIN'
+        ? '增重'
+        : '减重';
     const startDateText = toDateText(plan.startDate || plan.createdAt);
     if (startDateText) {
       const oldestAdj = plan.adjustments?.length
@@ -972,7 +977,9 @@ export function buildWeightPlanTimelineEvents(plans: any[]): HealthTimelineEvent
         id: `wgp-start-${plan.id}`,
         type: 'weight',
         date: startDateText,
-        title: `开启${dirLabel}计划（目标 ${plan.targetWeightKg} kg）`,
+        title: isPuppyMode
+          ? '开启幼犬温和控体态（正餐足量 · 零零食）'
+          : `开启${dirLabel}计划（目标 ${plan.targetWeightKg} kg）`,
         detail: [
           plan.startWeightKg != null ? `起始 ${plan.startWeightKg} kg` : '',
           startKcal != null ? `日热量 ${startKcal} 千卡` : '',
@@ -1020,12 +1027,23 @@ export function buildWeightPlanTimelineEvents(plans: any[]): HealthTimelineEvent
     if (plan.status === 'COMPLETED' && plan.completedAt) {
       const completedText = toDateText(plan.completedAt);
       if (completedText) {
+        const hadFullMaintenance =
+          plan.maintenanceStartedAt instanceof Date &&
+          plan.completedAt instanceof Date &&
+          plan.completedAt.getTime() - plan.maintenanceStartedAt.getTime() >=
+            80 * 24 * 60 * 60 * 1000;
         events.push({
           id: `wgp-complete-${plan.id}`,
           type: 'weight',
           date: completedText,
-          title: `${dirLabel}与维持计划已圆满结项`,
-          detail: `目标体重 ${plan.targetWeightKg} kg`,
+          title: isPuppyMode
+            ? '幼犬体态管理已达标结项'
+            : hadFullMaintenance
+              ? `${dirLabel}与维持计划已圆满结项`
+              : `已达标并结束${dirLabel}计划`,
+          detail: isPuppyMode
+            ? '体态已回到理想区间'
+            : `目标体重 ${plan.targetWeightKg} kg`,
         });
       }
     }

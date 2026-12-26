@@ -30,12 +30,15 @@ import {
 } from '../../domain/dog/enums';
 import {
   WeighInOutcome,
+  WeightGoalPlanMode,
   applyManualTargetWeight,
   calculateRatePercentPerWeek,
   calculateRerForWeight,
   detectIntensityKey,
   evaluateWeighInOutcome,
   evaluateWeightGainScreening,
+  evaluateWeightLossScreening,
+  findObservationWindowAnchorRecord,
   isGoalReached,
   resolveAdjustableIntensities,
   resolveCustomFinetuneKcal,
@@ -48,12 +51,21 @@ import {
   resolveWeighInCycleDays,
   shouldCompleteMaintenance,
   shouldPauseForInactivity,
+  shouldSuggestBcsRecheck,
+  validateTargetWeightDirection,
+  PUPPY_BCS_REVIEW_CYCLE_DAYS,
+  RATE_OBSERVATION_MIN_DAYS,
+  SENIOR_TARGET_RATE_MAX_PERCENT_PER_WEEK,
+  TARGET_RATE_MAX_PERCENT_PER_WEEK,
 } from '../../domain/dog/weight-goal-plan';
 import { calculateDailyEnergyV2ForDog } from '../../domain/dog/energy-v2';
+import { resolveDogProfileStage } from '../../domain/dog/dog-stage.service';
 import type { Dog } from '../../domain/dog/dog.entity';
 import type { DogBreed } from '../../domain/dog/dog-breed.entity';
 import type {
   CreateWeightGoalPlanDto,
+  PauseWeightGoalPlanDto,
+  PuppyBcsReviewDto,
   RecordWeightReminderSubscribeDto,
   ResolveWeighInDecisionDto,
   UpdateWeightGoalIntensityDto,
@@ -87,6 +99,7 @@ export interface WeightGoalPlanView {
   id: string;
   dogId: string;
   direction: WeightGoalDirection;
+  planMode: WeightGoalPlanMode;
   status: WeightGoalPlanStatus;
   isApplied: boolean;
   intensityKey: string;
@@ -113,6 +126,11 @@ export interface WeightGoalPlanView {
   lastRatePercentPerWeek: number | null;
   pausedReason: string | null;
   maintenanceStartedAt: string | null;
+  lastEnergyAdjustedAt: string | null;
+  lastBcsReviewAt: string | null;
+  daysInMaintenance: number | null;
+  needsBcsRecheck: boolean;
+  isSenior: boolean;
 
   /** 当下体重（来自档案或最近称重） */
   currentWeightKg: number;
@@ -134,16 +152,21 @@ export interface WeightGoalPlanView {
 
 export interface WeightGoalSuggestionView {
   direction: WeightGoalDirection;
+  planMode: WeightGoalPlanMode;
   currentWeightKg: number;
   bcsScore: number;
   targetWeightKg: number;
   suggestedTargetWeightKg: number;
+  stagedTargetWeightKg: number | null;
+  recommendedIntensityKey: string;
+  isSenior: boolean;
+  isLargeOrGiantPuppy: boolean;
   currentKcal: number;
   floorKcal: number;
   ceilingKcal: number;
   targetRatePercentPerWeek: number;
   estimatedGoalDate: string | null;
-  /** 增重方向才需要先做排查 */
+  /** 增重方向或减重方向均支持对应健康排查 */
   requiresScreening: boolean;
   screeningQuestions: Array<{ key: string; title: string }>;
   notes: string[];
@@ -159,6 +182,7 @@ export interface AdminWeightGoalPlanListItem {
   ownerNickname: string | null;
   ownerPhone: string | null;
   direction: WeightGoalDirection;
+  planMode: WeightGoalPlanMode;
   status: WeightGoalPlanStatus;
   startWeightKg: number;
   /** 与顾客端同一口径：取最近一次称重，没有记录才退回档案值 */
@@ -170,6 +194,7 @@ export interface AdminWeightGoalPlanListItem {
   goalReached: boolean;
   targetRatePercentPerWeek: number;
   lastRatePercentPerWeek: number | null;
+  hasPendingAdjustment: boolean;
   startDate: string;
   lastWeighInDate: string | null;
   nextReviewDate: string | null;
@@ -194,6 +219,7 @@ export interface AdminWeightGoalPlanDetail extends AdminWeightGoalPlanListItem {
   maintenanceStartedAt: string | null;
   completedAt: string | null;
   cancelledAt: string | null;
+  pendingAdjustment: WeighInPendingFeedbackView | null;
   adjustments: Array<{
     id: string;
     reason: string;
@@ -232,7 +258,13 @@ export class WeightGoalPlanService {
   private async loadDog(
     dogId: string,
     customerId?: string,
-  ): Promise<{ dog: Dog; breed: DogBreed | null; maintenanceKcal: number }> {
+  ): Promise<{
+    dog: Dog;
+    breed: DogBreed | null;
+    maintenanceKcal: number;
+    lifeStage: 'PUPPY' | 'ADULT' | 'SENIOR' | 'PREGNANCY' | 'LACTATION';
+    isLargeOrGiantPuppy: boolean;
+  }> {
     const dog = await this.dogRepository.findById(dogId);
     if (!dog) {
       throw new NotFoundException('Dog not found');
@@ -242,10 +274,23 @@ export class WeightGoalPlanService {
     }
 
     const breed = await this.dogBreedRepository.findById(dog.breedId);
-    // 计划以 v2 算法为基准 —— 计划本来就是 v2 上线批次的一部分
+    // 统一使用全天总热量毛值（正餐 + 零食），彻底消除与下游 applyActivePlanOverride 的零食二次扣减
     const energy = calculateDailyEnergyV2ForDog(dog, breed);
+    const grossMaintenanceKcal = Math.round(
+      energy.dailyEnergyKcal + (energy.treatDeduction || 0),
+    );
+    const stage = resolveDogProfileStage(dog, breed);
+    const isLargeOrGiantPuppy =
+      stage.energyStage === 'PUPPY' &&
+      (stage.sizeClass === 'LARGE' || stage.sizeClass === 'GIANT');
 
-    return { dog, breed, maintenanceKcal: energy.dailyEnergyKcal };
+    return {
+      dog,
+      breed,
+      maintenanceKcal: grossMaintenanceKcal,
+      lifeStage: stage.energyStage,
+      isLargeOrGiantPuppy,
+    };
   }
 
   /** 当前未结束的计划（ACTIVE / PAUSED / MAINTENANCE） */
@@ -283,7 +328,7 @@ export class WeightGoalPlanService {
   ): Promise<number> {
     const latest = await this.prisma.weightRecord.findFirst({
       where: { dogId },
-      orderBy: { recordDate: 'desc' },
+      orderBy: [{ recordDate: 'desc' }, { createdAt: 'desc' }],
       select: { weightKg: true },
     });
     return latest?.weightKg ?? profileWeightKg;
@@ -296,13 +341,16 @@ export class WeightGoalPlanService {
     dogId: string,
     forcedDirection?: WeightGoalDirection | null,
   ): Promise<WeightGoalSuggestionView | null> {
-    const { dog, maintenanceKcal } = await this.loadDog(dogId, customerId);
+    const { dog, maintenanceKcal, lifeStage, isLargeOrGiantPuppy } =
+      await this.loadDog(dogId, customerId);
 
     const suggestion = resolveSuggestedPlan({
       currentWeightKg: dog.currentWeightKg,
       bcsScore: dog.bcsScore,
       ownerIdealWeightKg: null,
       maintenanceKcal,
+      lifeStage,
+      isLargeOrGiantPuppy,
       // 顾客坚持的方向（定制页「我还是想增重/减重」）：只在体况理想、
       // 系统本来不给建议时生效，见 resolveSuggestedPlan 里的边界说明
       forcedDirection: forcedDirection ?? null,
@@ -312,15 +360,17 @@ export class WeightGoalPlanService {
       return null;
     }
 
-    const levels = resolveIntensityLevels(suggestion.direction);
-    const standard = levels.find((l) => l.key === 'STANDARD')!;
-
     return {
       direction: suggestion.direction,
+      planMode: suggestion.planMode,
       currentWeightKg: dog.currentWeightKg,
       bcsScore: dog.bcsScore,
       targetWeightKg: suggestion.targetWeightKg,
       suggestedTargetWeightKg: suggestion.targetWeightKg,
+      stagedTargetWeightKg: suggestion.stagedTargetWeightKg,
+      recommendedIntensityKey: suggestion.recommendedIntensityKey,
+      isSenior: lifeStage === 'SENIOR',
+      isLargeOrGiantPuppy,
       currentKcal: suggestion.startKcal,
       floorKcal: suggestion.floorKcal,
       ceilingKcal: suggestion.ceilingKcal,
@@ -330,11 +380,16 @@ export class WeightGoalPlanService {
         : null,
       requiresScreening: suggestion.direction === WeightGoalDirection.GAIN,
       screeningQuestions: [],
-      notes: [
-        ...suggestion.notes,
-        `起步力度：${standard.label}（RER(目标体重) × ${standard.factor}）`,
-      ],
+      notes: suggestion.notes,
     };
+  }
+
+  async isReproductionStage(
+    customerId: string,
+    dogId: string,
+  ): Promise<boolean> {
+    const { lifeStage } = await this.loadDog(dogId, customerId);
+    return lifeStage === 'PREGNANCY' || lifeStage === 'LACTATION';
   }
 
   // ==================== 建计划 ====================
@@ -344,11 +399,18 @@ export class WeightGoalPlanService {
     dogId: string,
     dto: CreateWeightGoalPlanDto,
   ): Promise<WeightGoalPlanView> {
-    const { dog, maintenanceKcal } = await this.loadDog(dogId, customerId);
+    const { dog, maintenanceKcal, lifeStage, isLargeOrGiantPuppy } =
+      await this.loadDog(dogId, customerId);
 
     const existing = await this.findOpenPlan(dogId);
     if (existing) {
       throw new ConflictException('这只狗狗已经有一个进行中的计划了');
+    }
+
+    if (lifeStage === 'PREGNANCY' || lifeStage === 'LACTATION') {
+      throw new BadRequestException(
+        '怀孕或哺乳期需优先保障母犬与幼崽营养，暂不支持开启增减重计划',
+      );
     }
 
     const forcedDirection =
@@ -363,6 +425,8 @@ export class WeightGoalPlanService {
       bcsScore: dog.bcsScore,
       ownerIdealWeightKg: null,
       maintenanceKcal,
+      lifeStage,
+      isLargeOrGiantPuppy,
       forcedDirection,
     });
 
@@ -370,6 +434,52 @@ export class WeightGoalPlanService {
       throw new BadRequestException(
         '当前体况属于理想区间，请选择减重或增重方向后开启计划',
       );
+    }
+
+    const now = new Date();
+    const isApplied = dto.isApplied ?? true;
+
+    // 幼犬温和控体态模式（不减正餐、只砍零食、每 14 天肋骨复评）
+    if (suggestion.planMode === 'PUPPY_BODY_CONDITION') {
+      try {
+        const plan = await this.prisma.weightGoalPlan.create({
+          data: {
+            dogId,
+            direction: WeightGoalDirection.LOSS,
+            planMode: 'PUPPY_BODY_CONDITION',
+            status: WeightGoalPlanStatus.ACTIVE,
+            isApplied,
+            intensityKey: 'STANDARD',
+            startWeightKg: dog.currentWeightKg,
+            startBcsScore: dog.bcsScore,
+            targetWeightKg: dog.currentWeightKg,
+            suggestedTargetWeightKg: dog.currentWeightKg,
+            currentKcal: maintenanceKcal,
+            floorKcal: maintenanceKcal,
+            ceilingKcal: maintenanceKcal,
+            targetRatePercentPerWeek: 0,
+            startDate: now,
+            estimatedGoalDate: null,
+            nextReviewDate: new Date(
+              now.getTime() + PUPPY_BCS_REVIEW_CYCLE_DAYS * DAY,
+            ),
+            lastWeighInDate: now,
+            lastBcsReviewAt: now,
+          },
+        });
+        return this.toView(
+          plan,
+          await this.resolveDisplayWeight(dogId, dog.currentWeightKg),
+          [],
+          maintenanceKcal,
+          { isSenior: false, bcsConfirmedWeightKg: dog.bcsConfirmedWeightKg },
+        );
+      } catch (error: any) {
+        if (error?.code === 'P2002') {
+          throw new ConflictException('这只狗狗已经有一个进行中的计划了');
+        }
+        throw error;
+      }
     }
 
     // 增重必须先过排查：前 3 项任一为「是」→ 先就医，不进方案
@@ -383,11 +493,40 @@ export class WeightGoalPlanService {
       }
     }
 
-    // 目标体重：顾客传了就用顾客的（完全自由），否则用系统建议
-    const target =
-      typeof dto.targetWeightKg === 'number' && dto.targetWeightKg > 0
-        ? dto.targetWeightKg
-        : suggestion.targetWeightKg;
+    // 减重前 3 题临床快筛（如前端传入则校验）
+    let lossHasChronicCondition = false;
+    if (
+      suggestion.direction === WeightGoalDirection.LOSS &&
+      dto.screening &&
+      Object.keys(dto.screening).length > 0
+    ) {
+      const lossScreen = evaluateWeightLossScreening(dto.screening);
+      if (lossScreen.needsVet) {
+        throw new BadRequestException(
+          `出现需要先就医排查的信号：${lossScreen.dangerReasons.join('；')}。请先带狗狗去兽医确认原因后再控重。`,
+        );
+      }
+      lossHasChronicCondition = lossScreen.hasChronicCondition;
+    }
+
+    // 顾客显式填写的目标体重：严格校验方向（减重必须 < 当前体重，增重必须 > 当前体重）
+    const hasExplicitTarget =
+      typeof dto.targetWeightKg === 'number' && dto.targetWeightKg > 0;
+    if (hasExplicitTarget) {
+      const dirErr = validateTargetWeightDirection(
+        suggestion.direction,
+        dog.currentWeightKg,
+        dto.targetWeightKg!,
+      );
+      if (dirErr) {
+        throw new BadRequestException(dirErr);
+      }
+    }
+
+    // 目标体重：顾客传了就用顾客的，否则用系统建议
+    const target = hasExplicitTarget
+      ? dto.targetWeightKg!
+      : suggestion.targetWeightKg;
 
     const manual = applyManualTargetWeight({
       direction: suggestion.direction,
@@ -400,9 +539,24 @@ export class WeightGoalPlanService {
       throw new BadRequestException('目标体重不合法');
     }
 
+    // 大/巨型偏瘦幼犬增重锁定标准温和档（防激进催肥伤骨骼）；老年犬或慢病犬默认温和档
+    let requestedIntensity = dto.intensity;
+    if (
+      suggestion.direction === WeightGoalDirection.GAIN &&
+      isLargeOrGiantPuppy
+    ) {
+      requestedIntensity = 'STANDARD';
+    } else if (
+      suggestion.direction === WeightGoalDirection.LOSS &&
+      !requestedIntensity &&
+      (lifeStage === 'SENIOR' || lossHasChronicCondition)
+    ) {
+      requestedIntensity = 'GENTLE';
+    }
+
     const intensity = resolveIntensityKcal({
       direction: suggestion.direction,
-      intensity: dto.intensity,
+      intensity: requestedIntensity,
       targetWeightKg: manual.targetWeightKg,
       maintenanceKcal,
     });
@@ -413,14 +567,12 @@ export class WeightGoalPlanService {
       manual.ceilingKcal,
     );
 
-    const now = new Date();
-    const isApplied = dto.isApplied ?? true;
-
     try {
       const plan = await this.prisma.weightGoalPlan.create({
         data: {
           dogId,
           direction: suggestion.direction,
+          planMode: 'STANDARD',
           status: WeightGoalPlanStatus.ACTIVE,
           isApplied,
           intensityKey: intensity.key,
@@ -441,6 +593,7 @@ export class WeightGoalPlanService {
           }),
           nextReviewDate: resolveNextReviewDate({ from: now, onTrack: false }),
           lastWeighInDate: null,
+          lastEnergyAdjustedAt: now,
         },
       });
 
@@ -449,6 +602,10 @@ export class WeightGoalPlanService {
         await this.resolveDisplayWeight(dogId, dog.currentWeightKg),
         [...suggestion.notes, ...manual.notes],
         maintenanceKcal,
+        {
+          isSenior: lifeStage === 'SENIOR',
+          bcsConfirmedWeightKg: dog.bcsConfirmedWeightKg,
+        },
       );
     } catch (error: any) {
       // 部分唯一索引兜底：并发建计划时第二个请求会撞 P2002
@@ -465,7 +622,7 @@ export class WeightGoalPlanService {
     customerId: string,
     dogId: string,
   ): Promise<WeightGoalPlanView | null> {
-    const { dog, maintenanceKcal } = await this.loadDog(dogId, customerId);
+    const { dog, maintenanceKcal, lifeStage } = await this.loadDog(dogId, customerId);
     const plan = await this.findOpenPlan(dogId);
     if (!plan) {
       return null;
@@ -475,6 +632,10 @@ export class WeightGoalPlanService {
       await this.resolveDisplayWeight(dogId, dog.currentWeightKg),
       [],
       maintenanceKcal,
+      {
+        isSenior: lifeStage === 'SENIOR',
+        bcsConfirmedWeightKg: dog.bcsConfirmedWeightKg,
+      },
     );
   }
 
@@ -510,11 +671,25 @@ export class WeightGoalPlanService {
     dogId: string,
     dto: UpdateWeightGoalTargetDto,
   ): Promise<WeightGoalPlanView> {
-    const { dog, maintenanceKcal } = await this.loadDog(dogId, customerId);
+    const { dog, maintenanceKcal, lifeStage } = await this.loadDog(dogId, customerId);
     const plan = await this.requireOpenPlan(dogId);
+    if ((plan.planMode ?? 'STANDARD') === 'PUPPY_BODY_CONDITION') {
+      throw new BadRequestException(
+        '幼犬温和控体态模式自动跟随生长期全量热量，不支持手动修改目标体重',
+      );
+    }
+    const direction = plan.direction as WeightGoalDirection;
+
+    if ((plan.planMode ?? 'STANDARD') !== 'PUPPY_BODY_CONDITION') {
+      const displayWeight = await this.resolveDisplayWeight(dogId, dog.currentWeightKg);
+      const dirErr = validateTargetWeightDirection(direction, displayWeight, dto.targetWeightKg);
+      if (dirErr) {
+        throw new BadRequestException(dirErr);
+      }
+    }
 
     const manual = applyManualTargetWeight({
-      direction: plan.direction as WeightGoalDirection,
+      direction,
       newTargetWeightKg: dto.targetWeightKg,
       suggestedTargetWeightKg: plan.suggestedTargetWeightKg,
       currentWeightKg: dog.currentWeightKg,
@@ -525,18 +700,17 @@ export class WeightGoalPlanService {
     }
 
     const nextKcal = manual.kcal;
-    const levels = resolveIntensityLevels(plan.direction as WeightGoalDirection).map(
-      (level) => ({
-        level,
-        kcal: resolveIntensityKcal({
-          direction: plan.direction as WeightGoalDirection,
-          intensity: level.key,
-          targetWeightKg: manual.targetWeightKg,
-          maintenanceKcal,
-        }).kcal,
-      }),
-    );
+    const levels = resolveIntensityLevels(direction).map((level) => ({
+      level,
+      kcal: resolveIntensityKcal({
+        direction,
+        intensity: level.key,
+        targetWeightKg: manual.targetWeightKg,
+        maintenanceKcal,
+      }).kcal,
+    }));
     const nextKey = detectIntensityKey({ currentKcal: nextKcal, levelKcal: levels });
+    const now = new Date();
 
     const updated = await this.prisma.$transaction(async (tx) => {
       await tx.weightGoalPlanAdjustment.create({
@@ -558,11 +732,12 @@ export class WeightGoalPlanService {
           intensityKey: nextKey,
           floorKcal: manual.floorKcal,
           ceilingKcal: manual.ceilingKcal,
+          ...(nextKcal !== plan.currentKcal ? { lastEnergyAdjustedAt: now } : {}),
           estimatedGoalDate: resolveEstimatedGoalDate({
             currentWeightKg: dog.currentWeightKg,
             targetWeightKg: manual.targetWeightKg,
             targetRatePercentPerWeek: plan.targetRatePercentPerWeek,
-            startDate: new Date(),
+            startDate: now,
           }),
         },
       });
@@ -573,6 +748,7 @@ export class WeightGoalPlanService {
       await this.resolveDisplayWeight(dogId, dog.currentWeightKg),
       manual.notes,
       maintenanceKcal,
+      { isSenior: lifeStage === 'SENIOR', bcsConfirmedWeightKg: dog.bcsConfirmedWeightKg },
     );
   }
 
@@ -583,7 +759,7 @@ export class WeightGoalPlanService {
     dogId: string,
     applied: boolean,
   ): Promise<WeightGoalPlanView> {
-    const { dog, maintenanceKcal } = await this.loadDog(dogId, customerId);
+    const { dog, maintenanceKcal, lifeStage } = await this.loadDog(dogId, customerId);
     const plan = await this.requireOpenPlan(dogId);
 
     if (applied && plan.status === WeightGoalPlanStatus.PAUSED) {
@@ -619,6 +795,7 @@ export class WeightGoalPlanService {
       await this.resolveDisplayWeight(dogId, dog.currentWeightKg),
       [],
       maintenanceKcal,
+      { isSenior: lifeStage === 'SENIOR', bcsConfirmedWeightKg: dog.bcsConfirmedWeightKg },
     );
   }
 
@@ -627,8 +804,13 @@ export class WeightGoalPlanService {
     dogId: string,
     dto: UpdateWeightGoalIntensityDto,
   ): Promise<WeightGoalPlanView> {
-    const { dog, maintenanceKcal } = await this.loadDog(dogId, customerId);
+    const { dog, maintenanceKcal, lifeStage } = await this.loadDog(dogId, customerId);
     const plan = await this.requireOpenPlan(dogId);
+    if ((plan.planMode ?? 'STANDARD') === 'PUPPY_BODY_CONDITION') {
+      throw new BadRequestException(
+        '幼犬温和控体态模式自动跟随生长期全量热量，不支持手动修改热量档位',
+      );
+    }
 
     const next = resolveIntensityKcal({
       direction: plan.direction as WeightGoalDirection,
@@ -658,6 +840,7 @@ export class WeightGoalPlanService {
         data: {
           currentKcal: clampedKcal,
           intensityKey: next.key,
+          lastEnergyAdjustedAt: new Date(),
           pendingAdjustment: Prisma.DbNull,
         },
       });
@@ -668,6 +851,7 @@ export class WeightGoalPlanService {
       await this.resolveDisplayWeight(dogId, dog.currentWeightKg),
       [],
       maintenanceKcal,
+      { isSenior: lifeStage === 'SENIOR', bcsConfirmedWeightKg: dog.bcsConfirmedWeightKg },
     );
   }
 
@@ -676,8 +860,13 @@ export class WeightGoalPlanService {
     dogId: string,
     dto: UpdateWeightGoalKcalDto,
   ): Promise<WeightGoalPlanView> {
-    const { dog, maintenanceKcal } = await this.loadDog(dogId, customerId);
+    const { dog, maintenanceKcal, lifeStage } = await this.loadDog(dogId, customerId);
     const plan = await this.requireOpenPlan(dogId);
+    if ((plan.planMode ?? 'STANDARD') === 'PUPPY_BODY_CONDITION') {
+      throw new BadRequestException(
+        '幼犬温和控体态模式自动跟随生长期全量热量，不支持手动微调热量',
+      );
+    }
     const direction = plan.direction as WeightGoalDirection;
 
     const levels = resolveIntensityLevels(direction).map((level) => ({
@@ -748,6 +937,9 @@ export class WeightGoalPlanService {
         data: {
           currentKcal: nextKcal,
           intensityKey,
+          ...(nextKcal !== plan.currentKcal
+            ? { lastEnergyAdjustedAt: new Date() }
+            : {}),
           pendingAdjustment: Prisma.DbNull,
         },
       });
@@ -758,6 +950,7 @@ export class WeightGoalPlanService {
       await this.resolveDisplayWeight(dogId, dog.currentWeightKg),
       notes,
       maintenanceKcal,
+      { isSenior: lifeStage === 'SENIOR', bcsConfirmedWeightKg: dog.bcsConfirmedWeightKg },
     );
   }
 
@@ -768,9 +961,13 @@ export class WeightGoalPlanService {
     dogId: string,
     dto: ResolveWeighInDecisionDto,
   ): Promise<WeightGoalPlanView> {
-    const { dog, maintenanceKcal } = await this.loadDog(dogId, customerId);
+    const { dog, maintenanceKcal, lifeStage } = await this.loadDog(dogId, customerId);
     const plan = await this.requireOpenPlan(dogId);
     const pending = this.parseFeedback(plan.pendingAdjustment);
+    const viewExtra = {
+      isSenior: lifeStage === 'SENIOR',
+      bcsConfirmedWeightKg: dog.bcsConfirmedWeightKg,
+    };
 
     if (dto.decision === 'KEEP') {
       const updated = await this.prisma.weightGoalPlan.update({
@@ -785,6 +982,7 @@ export class WeightGoalPlanService {
         await this.resolveDisplayWeight(dogId, dog.currentWeightKg),
         [],
         maintenanceKcal,
+        viewExtra,
       );
     }
 
@@ -803,6 +1001,7 @@ export class WeightGoalPlanService {
         await this.resolveDisplayWeight(dogId, dog.currentWeightKg),
         [],
         maintenanceKcal,
+        viewExtra,
       );
     }
 
@@ -843,6 +1042,7 @@ export class WeightGoalPlanService {
         data: {
           currentKcal: nextKcal,
           intensityKey: nextIntensityKey,
+          lastEnergyAdjustedAt: now,
           status: enteringMaintenance ? WeightGoalPlanStatus.MAINTENANCE : plan.status,
           ...(enteringMaintenance
             ? { maintenanceStartedAt: now }
@@ -860,6 +1060,7 @@ export class WeightGoalPlanService {
       await this.resolveDisplayWeight(dogId, dog.currentWeightKg),
       [],
       maintenanceKcal,
+      viewExtra,
     );
   }
 
@@ -868,7 +1069,7 @@ export class WeightGoalPlanService {
     dogId: string,
     dto: UpdateWeightGoalReminderDto,
   ): Promise<WeightGoalPlanView> {
-    const { dog, maintenanceKcal } = await this.loadDog(dogId, customerId);
+    const { dog, maintenanceKcal, lifeStage } = await this.loadDog(dogId, customerId);
     const plan = await this.requireOpenPlan(dogId);
     const hour =
       typeof dto.hour === 'number' && Number.isFinite(dto.hour)
@@ -888,6 +1089,7 @@ export class WeightGoalPlanService {
       await this.resolveDisplayWeight(dogId, dog.currentWeightKg),
       [],
       maintenanceKcal,
+      { isSenior: lifeStage === 'SENIOR', bcsConfirmedWeightKg: dog.bcsConfirmedWeightKg },
     );
   }
 
@@ -896,7 +1098,7 @@ export class WeightGoalPlanService {
     dogId: string,
     dto: RecordWeightReminderSubscribeDto,
   ): Promise<WeightGoalPlanView> {
-    const { dog, maintenanceKcal } = await this.loadDog(dogId, customerId);
+    const { dog, maintenanceKcal, lifeStage } = await this.loadDog(dogId, customerId);
     const plan = await this.requireOpenPlan(dogId);
     const nextQuota = dto.accepted
       ? Number(plan.remindWechatQuota ?? 0) + 1
@@ -915,6 +1117,7 @@ export class WeightGoalPlanService {
       await this.resolveDisplayWeight(dogId, dog.currentWeightKg),
       [],
       maintenanceKcal,
+      { isSenior: lifeStage === 'SENIOR', bcsConfirmedWeightKg: dog.bcsConfirmedWeightKg },
     );
   }
 
@@ -965,14 +1168,130 @@ export class WeightGoalPlanService {
         isApplied: false,
         pausedAt: new Date(),
         pausedReason: reason,
+        pendingAdjustment: Prisma.DbNull,
       },
     });
   }
 
-  /** 暂停后恢复（孕哺结束、或顾客补称了体重） */
-  async resumePlan(customerId: string, dogId: string): Promise<WeightGoalPlanView> {
+  /** 家长手动暂停计划（统一为单一 PAUSED 状态，恢复日常维持饭量并暂停提醒） */
+  async pausePlan(
+    customerId: string,
+    dogId: string,
+    dto?: PauseWeightGoalPlanDto,
+  ): Promise<WeightGoalPlanView> {
+    const { dog, maintenanceKcal, lifeStage } = await this.loadDog(dogId, customerId);
+    const plan = await this.requireOpenPlan(dogId);
+
+    if (plan.status === WeightGoalPlanStatus.PAUSED) {
+      return this.toView(
+        plan,
+        await this.resolveDisplayWeight(dogId, dog.currentWeightKg),
+        [],
+        maintenanceKcal,
+        { isSenior: lifeStage === 'SENIOR', bcsConfirmedWeightKg: dog.bcsConfirmedWeightKg },
+      );
+    }
+
+    const reason = dto?.reason?.trim() || '家长手动暂停';
+    const now = new Date();
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await tx.weightGoalPlanAdjustment.create({
+        data: {
+          planId: plan.id,
+          reason: WeightGoalAdjustmentReason.MANUAL,
+          energyBefore: plan.currentKcal,
+          energyAfter: plan.currentKcal,
+          weightKg: dog.currentWeightKg,
+          note: `暂停计划（${reason}），期间恢复日常维持饭量`,
+        },
+      });
+      return tx.weightGoalPlan.update({
+        where: { id: plan.id },
+        data: {
+          status: WeightGoalPlanStatus.PAUSED,
+          isApplied: false,
+          pausedAt: now,
+          pausedReason: reason,
+          pendingAdjustment: Prisma.DbNull,
+        },
+      });
+    });
+
+    return this.toView(
+      updated,
+      await this.resolveDisplayWeight(dogId, dog.currentWeightKg),
+      [],
+      maintenanceKcal,
+      { isSenior: lifeStage === 'SENIOR', bcsConfirmedWeightKg: dog.bcsConfirmedWeightKg },
+    );
+  }
+
+  /** 幼犬温和控体态每 14 天肋骨触诊复评闭环 */
+  async completePuppyBcsReview(
+    customerId: string,
+    dogId: string,
+    dto: PuppyBcsReviewDto,
+  ): Promise<{ completed: boolean; plan: WeightGoalPlanView | null }> {
+    const rawBcs = Number(dto?.bcsScore);
+    if (!Number.isFinite(rawBcs) || rawBcs < 1 || rawBcs > 9) {
+      throw new BadRequestException('请提供有效的体态评分（1-9）');
+    }
     const { dog, maintenanceKcal } = await this.loadDog(dogId, customerId);
     const plan = await this.requireOpenPlan(dogId);
+    const bcsScore = Math.min(9, Math.max(1, Math.round(rawBcs)));
+    const now = new Date();
+
+    dog.updateProfile({ bcsScore });
+    dog.bcsScoreConfirmedAt = now;
+    dog.bcsConfirmedWeightKg = dog.currentWeightKg;
+    await this.dogRepository.save(dog);
+
+    if (
+      (plan.planMode ?? 'STANDARD') === 'PUPPY_BODY_CONDITION' &&
+      bcsScore <= 5
+    ) {
+      await this.prisma.weightGoalPlan.update({
+        where: { id: plan.id },
+        data: {
+          status: WeightGoalPlanStatus.COMPLETED,
+          isApplied: false,
+          completedAt: now,
+          lastBcsReviewAt: now,
+          pendingAdjustment: Prisma.DbNull,
+        },
+      });
+      return { completed: true, plan: null };
+    }
+
+    const updated = await this.prisma.weightGoalPlan.update({
+      where: { id: plan.id },
+      data: {
+        lastBcsReviewAt: now,
+        nextReviewDate: new Date(now.getTime() + PUPPY_BCS_REVIEW_CYCLE_DAYS * DAY),
+      },
+    });
+    return {
+      completed: false,
+      plan: await this.toView(
+        updated,
+        await this.resolveDisplayWeight(dogId, dog.currentWeightKg),
+        [],
+        maintenanceKcal,
+        { isSenior: false, bcsConfirmedWeightKg: dog.currentWeightKg },
+      ),
+    };
+  }
+
+  /** 暂停后恢复（孕哺结束、或顾客补称了体重） */
+  async resumePlan(customerId: string, dogId: string): Promise<WeightGoalPlanView> {
+    const { dog, maintenanceKcal, lifeStage } = await this.loadDog(dogId, customerId);
+    const plan = await this.requireOpenPlan(dogId);
+
+    if (lifeStage === 'PREGNANCY' || lifeStage === 'LACTATION') {
+      throw new BadRequestException(
+        '当前仍处于怀孕或哺乳期，暂不可恢复减重计划',
+      );
+    }
 
     if (plan.status !== WeightGoalPlanStatus.PAUSED) {
       return this.toView(
@@ -980,9 +1299,12 @@ export class WeightGoalPlanService {
         await this.resolveDisplayWeight(dogId, dog.currentWeightKg),
         [],
         maintenanceKcal,
+        { isSenior: lifeStage === 'SENIOR', bcsConfirmedWeightKg: dog.bcsConfirmedWeightKg },
       );
     }
 
+    const now = new Date();
+    const isPuppyMode = (plan.planMode ?? 'STANDARD') === 'PUPPY_BODY_CONDITION';
     const updated = await this.prisma.$transaction(async (tx) => {
       await tx.weightGoalPlanAdjustment.create({
         data: {
@@ -1002,10 +1324,15 @@ export class WeightGoalPlanService {
           pausedAt: null,
           pausedReason: null,
           prePauseWarnedAt: null,
-          nextReviewDate: resolveNextReviewDate({
-            from: new Date(),
-            onTrack: false,
-          }),
+          // 刷新称重与调粮锚点，防止暂停超过 8 周恢复后下一小时被定时任务立刻再次打回暂停
+          lastWeighInDate: now,
+          lastEnergyAdjustedAt: now,
+          nextReviewDate: isPuppyMode
+            ? new Date(now.getTime() + PUPPY_BCS_REVIEW_CYCLE_DAYS * DAY)
+            : resolveNextReviewDate({
+                from: now,
+                onTrack: false,
+              }),
         },
       });
     });
@@ -1015,13 +1342,15 @@ export class WeightGoalPlanService {
       await this.resolveDisplayWeight(dogId, dog.currentWeightKg),
       [],
       maintenanceKcal,
+      { isSenior: lifeStage === 'SENIOR', bcsConfirmedWeightKg: dog.bcsConfirmedWeightKg },
     );
   }
 
-  // ==================== 能量接入（B1-4 + 第 8.2 条总开关） ====================
+  // ==================== 能量接入（B1-4 + 第 8.2 条总开关 + 幼犬动态零零食模式） ====================
 
   async resolveActivePlanMeta(dogId: string): Promise<{
     planKcal: number | null;
+    planMode: WeightGoalPlanMode;
     direction: WeightGoalDirection | null;
     status: WeightGoalPlanStatus | null;
     isApplied: boolean;
@@ -1037,6 +1366,7 @@ export class WeightGoalPlanService {
       orderBy: { createdAt: 'desc' },
       select: {
         currentKcal: true,
+        planMode: true,
         direction: true,
         status: true,
         isApplied: true,
@@ -1044,11 +1374,21 @@ export class WeightGoalPlanService {
     });
 
     if (!plan) {
-      return { planKcal: null, direction: null, status: null, isApplied: false };
+      return {
+        planKcal: null,
+        planMode: 'STANDARD',
+        direction: null,
+        status: null,
+        isApplied: false,
+      };
     }
 
     return {
       planKcal: plan.currentKcal ?? null,
+      planMode:
+        plan.planMode === 'PUPPY_BODY_CONDITION'
+          ? 'PUPPY_BODY_CONDITION'
+          : 'STANDARD',
       direction: (plan.direction as WeightGoalDirection) ?? null,
       status: (plan.status as WeightGoalPlanStatus) ?? null,
       isApplied: plan.isApplied ?? true,
@@ -1061,7 +1401,7 @@ export class WeightGoalPlanService {
   }
 
   /**
-   * 把算法算出的能量替换成计划值（B1-4 + 第 8.2 条总开关）。
+   * 把算法算出的能量替换成计划值（B1-4 + 第 8.2 条总开关 + 幼犬温和控体态模式）。
    */
   async applyActivePlanOverride(
     dogId: string,
@@ -1074,10 +1414,28 @@ export class WeightGoalPlanService {
     grossKcal: number;
     source: 'PLAN' | 'ALGORITHM';
     planKcal: number | null;
+    planMode?: WeightGoalPlanMode;
+    treatDeductionOverride?: number;
     direction?: WeightGoalDirection | null;
     status?: WeightGoalPlanStatus | null;
   }> {
     const meta = await this.resolveActivePlanMeta(dogId);
+
+    // 幼犬温和控体态模式：不锁死静态热量，始终按当前最新生长能量全额供能且强制零食归零
+    if (meta.isApplied && meta.planMode === 'PUPPY_BODY_CONDITION') {
+      const dynamicGross = Math.round(algorithmGrossKcal);
+      return {
+        finalFoodKcal: dynamicGross,
+        grossKcal: dynamicGross,
+        source: 'PLAN',
+        planKcal: dynamicGross,
+        planMode: 'PUPPY_BODY_CONDITION',
+        treatDeductionOverride: 0,
+        direction: meta.direction,
+        status: meta.status,
+      };
+    }
+
     const planKcal = meta.planKcal;
 
     if (planKcal === null || !Number.isFinite(planKcal)) {
@@ -1086,6 +1444,7 @@ export class WeightGoalPlanService {
         grossKcal: algorithmGrossKcal,
         source: 'ALGORITHM',
         planKcal: null,
+        planMode: 'STANDARD',
         direction: null,
         status: null,
       };
@@ -1096,9 +1455,153 @@ export class WeightGoalPlanService {
       grossKcal: planKcal,
       source: 'PLAN',
       planKcal,
+      planMode: 'STANDARD',
       direction: meta.direction,
       status: meta.status,
     };
+  }
+
+  /**
+   * 统一计算单次称重的观测窗锚点、7 天冷静期、近 7 天急跌幅度与老年犬阶段。
+   * 由 applyWeighIn 与 recalibrateAfterWeightMutation 共用，确保新增/编辑/删除口径完全一致。
+   */
+  private async resolveWeighInObservationContext(
+    dogId: string,
+    plan: {
+      startDate?: Date | null;
+      startWeightKg?: number | null;
+      lastEnergyAdjustedAt?: Date | null;
+    },
+    currentWeightKg: number,
+    recordDate: Date,
+    priorRecordsDesc: ReadonlyArray<{ recordDate: Date; weightKg: number }>,
+  ): Promise<{
+    rate: number | null;
+    inCooldownWindow: boolean;
+    acuteDropPercent: number | null;
+    isSenior: boolean;
+  }> {
+    const toUtcDayStartMs = (d: Date) =>
+      Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+
+    const currentMs = recordDate.getTime();
+    const currentDayMs = toUtcDayStartMs(recordDate);
+    const rawCutoff = plan.lastEnergyAdjustedAt ?? plan.startDate ?? null;
+    const validCutoff =
+      rawCutoff instanceof Date && !Number.isNaN(rawCutoff.getTime())
+        ? rawCutoff
+        : null;
+    const cutoffDayMs =
+      validCutoff && toUtcDayStartMs(validCutoff) <= currentDayMs
+        ? toUtcDayStartMs(validCutoff)
+        : null;
+    const daysSinceCutoff =
+      cutoffDayMs !== null ? (currentDayMs - cutoffDayMs) / DAY : null;
+
+    // 短期（< 7 天）急性异常掉重安全检测（比对过去 7 天内最高体重，防止连续小幅连跌漏报）
+    let peakRecentWeightKg: number | null = null;
+    for (const rec of priorRecordsDesc) {
+      const elapsedDays = (currentMs - rec.recordDate.getTime()) / DAY;
+      if (elapsedDays > 0 && elapsedDays < RATE_OBSERVATION_MIN_DAYS && rec.weightKg > 0) {
+        if (peakRecentWeightKg === null || rec.weightKg > peakRecentWeightKg) {
+          peakRecentWeightKg = rec.weightKg;
+        }
+      }
+    }
+    const acuteDropPercent =
+      peakRecentWeightKg !== null && currentWeightKg < peakRecentWeightKg
+        ? ((peakRecentWeightKg - currentWeightKg) / peakRecentWeightKg) * 100
+        : null;
+
+    // 距离上次热量调整（或建计划）未满 7 个自然日 → 冷静期，暂不调整热量
+    const immediatePrev = priorRecordsDesc[0] ?? null;
+    const immediateElapsedDays = immediatePrev
+      ? (currentMs - immediatePrev.recordDate.getTime()) / DAY
+      : null;
+
+    let effectiveAnchor: { recordDate: Date; weightKg: number; elapsedDays: number } | null = null;
+    let inCooldownWindow = false;
+
+    if (daysSinceCutoff !== null && daysSinceCutoff < RATE_OBSERVATION_MIN_DAYS) {
+      // 若本次是建计划/调粮后第 0~6 天内称重，且已有基线（有历史记录或显式调过热量）→ 冷静观察中
+      if (priorRecordsDesc.length > 0 || Boolean(plan.lastEnergyAdjustedAt)) {
+        inCooldownWindow = true;
+      }
+    } else {
+      // 已满 7 天（或无冷静期边界）：先找 >= cutoffDayMs 且距今 >= 7 天的锚点
+      const cutoffDateNormalized = cutoffDayMs !== null ? new Date(cutoffDayMs) : null;
+      const anchor = findObservationWindowAnchorRecord({
+        records: priorRecordsDesc,
+        currentRecordDate: recordDate,
+        minCutoffDate: cutoffDateNormalized,
+        minDays: RATE_OBSERVATION_MIN_DAYS,
+      });
+      if (anchor) {
+        effectiveAnchor = anchor;
+      } else if (cutoffDayMs !== null) {
+        // 常见闭环：Day 0 称重 → Day 1 点击采用（设 lastEnergyAdjustedAt = Day 1）→ Day 8 复称。
+        // 此时已过 7 天冷静期，取 cutoffDayMs 之前最近 1 条基线称重作为起点锚点。
+        const preCutoffBaseline = priorRecordsDesc.find(
+          (r) =>
+            r.recordDate.getTime() < cutoffDayMs &&
+            (currentMs - r.recordDate.getTime()) / DAY >= RATE_OBSERVATION_MIN_DAYS,
+        );
+        if (preCutoffBaseline) {
+          effectiveAnchor = {
+            recordDate: preCutoffBaseline.recordDate,
+            weightKg: preCutoffBaseline.weightKg,
+            elapsedDays: (currentMs - preCutoffBaseline.recordDate.getTime()) / DAY,
+          };
+        } else if (
+          typeof plan.startWeightKg === 'number' &&
+          plan.startWeightKg > 0 &&
+          plan.startDate instanceof Date &&
+          !Number.isNaN(plan.startDate.getTime())
+        ) {
+          const startDayMs = toUtcDayStartMs(plan.startDate);
+          const elapsedFromStart = (currentDayMs - startDayMs) / DAY;
+          if (elapsedFromStart >= RATE_OBSERVATION_MIN_DAYS) {
+            effectiveAnchor = {
+              recordDate: plan.startDate,
+              weightKg: plan.startWeightKg,
+              elapsedDays: elapsedFromStart,
+            };
+          }
+        }
+      }
+
+      if (
+        !effectiveAnchor &&
+        priorRecordsDesc.length > 0 &&
+        immediateElapsedDays !== null &&
+        immediateElapsedDays > 0 &&
+        immediateElapsedDays < RATE_OBSERVATION_MIN_DAYS
+      ) {
+        inCooldownWindow = true;
+      }
+    }
+
+    const rate = effectiveAnchor
+      ? calculateRatePercentPerWeek({
+          previousWeightKg: effectiveAnchor.weightKg,
+          currentWeightKg,
+          elapsedDays: effectiveAnchor.elapsedDays,
+        })
+      : null;
+
+    const dogForStage = await Promise.resolve(
+      this.dogRepository.findById(dogId),
+    ).catch(() => null);
+    const breedForStage = dogForStage
+      ? await Promise.resolve(
+          this.dogBreedRepository.findById(dogForStage.breedId),
+        ).catch(() => null)
+      : null;
+    const isSenior = dogForStage
+      ? resolveDogProfileStage(dogForStage, breedForStage).energyStage === 'SENIOR'
+      : false;
+
+    return { rate, inCooldownWindow, acuteDropPercent, isSenior };
   }
 
   // ==================== 称重后自动校正（B1-5 / B1-6 / B1-7） ====================
@@ -1107,7 +1610,7 @@ export class WeightGoalPlanService {
    * 顾客记录体重后调用。**不抛错** —— 计划调整失败绝不能影响体重记录本身。
    *
    * 做四件事：
-   *   1. 算速率（与上一条体重记录比）
+   *   1. 算速率（与上一条满 7 天基线记录比）
    *   2. 状态流转（达标 → 维持期；连续 8 周未称重 → 暂停；维持期满 3 个月 → 结束）
    *   3. 自动校正（太慢加力度 / 太快退力度），撞到安全边界就停
    *   4. 每一步都写一条调整历史
@@ -1120,6 +1623,16 @@ export class WeightGoalPlanService {
     try {
       const plan = await this.findOpenPlan(dogId);
       if (!plan) {
+        return;
+      }
+
+      // 防御：若传入的是早于当前最新称重日的补录记录，转走全量重算，绝不倒写 lastWeighInDate
+      if (
+        plan.lastWeighInDate instanceof Date &&
+        !Number.isNaN(plan.lastWeighInDate.getTime()) &&
+        recordDate.getTime() < plan.lastWeighInDate.getTime()
+      ) {
+        await this.recalibrateAfterWeightMutation(dogId);
         return;
       }
 
@@ -1176,20 +1689,57 @@ export class WeightGoalPlanService {
         return;
       }
 
-      // ---- 算速率：与上一条体重记录比 ----
-      const previous = await this.prisma.weightRecord.findFirst({
-        where: { dogId, recordDate: { lt: recordDate } },
-        orderBy: { recordDate: 'desc' },
-      });
+      // 幼犬温和控体态模式：随最新生长体重动态刷新展示热量，绝不走成犬减重速率调粮
+      if ((plan.planMode ?? 'STANDARD') === 'PUPPY_BODY_CONDITION') {
+        const dynamicKcal = await this.computeMaintenanceAtWeight(
+          dogId,
+          weightKg,
+          plan.currentKcal,
+        );
+        await this.prisma.weightGoalPlan.update({
+          where: { id: plan.id },
+          data: {
+            lastWeighInDate: recordDate,
+            currentKcal: dynamicKcal,
+            floorKcal: dynamicKcal,
+            ceilingKcal: dynamicKcal,
+            prePauseWarnedAt: null,
+            pendingAdjustment: Prisma.DbNull,
+          },
+        });
+        return;
+      }
 
-      const rate = previous
-        ? calculateRatePercentPerWeek({
-            previousWeightKg: previous.weightKg,
-            currentWeightKg: weightKg,
-            elapsedDays:
-              (recordDate.getTime() - previous.recordDate.getTime()) / DAY,
+      // ---- 算速率：统一走观测窗 + 冷静期 + 近 7 天急跌 + 老年犬护栏 ----
+      const recentRecords = await Promise.resolve(
+        this.prisma.weightRecord.findMany({
+          where: { dogId, recordDate: { lt: recordDate } },
+          orderBy: [{ recordDate: 'desc' }, { createdAt: 'desc' }],
+          take: 30,
+        }),
+      ).catch(() => null);
+
+      const fallbackPrev = !Array.isArray(recentRecords)
+        ? await this.prisma.weightRecord.findFirst({
+            where: { dogId, recordDate: { lt: recordDate } },
+            orderBy: [{ recordDate: 'desc' }, { createdAt: 'desc' }],
           })
         : null;
+
+      const candidateRecords = Array.isArray(recentRecords)
+        ? recentRecords
+        : fallbackPrev
+          ? [fallbackPrev]
+          : [];
+
+      const { rate, inCooldownWindow, acuteDropPercent, isSenior } =
+        await this.resolveWeighInObservationContext(
+          dogId,
+          plan,
+          weightKg,
+          recordDate,
+          candidateRecords,
+        );
 
       const targetWeightMaintenanceKcal = await this.computeMaintenanceAtWeight(
         dogId,
@@ -1207,6 +1757,11 @@ export class WeightGoalPlanService {
         weightKg,
         ratePercentPerWeek: rate,
         targetWeightMaintenanceKcal,
+        maxSafeRatePercentPerWeek: isSenior
+          ? SENIOR_TARGET_RATE_MAX_PERCENT_PER_WEEK
+          : TARGET_RATE_MAX_PERCENT_PER_WEEK,
+        inCooldownWindow,
+        acuteDropPercent,
       });
 
       const storedFeedback: WeighInPendingFeedbackView = {
@@ -1255,7 +1810,7 @@ export class WeightGoalPlanService {
     }
   }
 
-  /** 编辑或删除体重记录后重新校对计划的称重基准、速率与待确认建议 */
+  /** 编辑、补录旧记录或删除体重记录后重新校对计划的称重基准、速率与待确认建议 */
   async recalibrateAfterWeightMutation(dogId: string): Promise<void> {
     try {
       const plan = await this.findOpenPlan(dogId);
@@ -1265,8 +1820,8 @@ export class WeightGoalPlanService {
 
       const records = await this.prisma.weightRecord.findMany({
         where: { dogId },
-        orderBy: { recordDate: 'desc' },
-        take: 2,
+        orderBy: [{ recordDate: 'desc' }, { createdAt: 'desc' }],
+        take: 30,
       });
 
       if (!records || records.length === 0) {
@@ -1282,15 +1837,37 @@ export class WeightGoalPlanService {
       }
 
       const latest = records[0];
-      const prev = records[1] ?? null;
-      const rate = prev
-        ? calculateRatePercentPerWeek({
-            previousWeightKg: prev.weightKg,
-            currentWeightKg: latest.weightKg,
-            elapsedDays:
-              (latest.recordDate.getTime() - prev.recordDate.getTime()) / DAY,
-          })
-        : null;
+      if ((plan.planMode ?? 'STANDARD') === 'PUPPY_BODY_CONDITION') {
+        const dynamicKcal = await this.computeMaintenanceAtWeight(
+          dogId,
+          latest.weightKg,
+          plan.currentKcal,
+        );
+        await this.prisma.weightGoalPlan.update({
+          where: { id: plan.id },
+          data: {
+            lastWeighInDate: latest.recordDate,
+            currentKcal: dynamicKcal,
+            floorKcal: dynamicKcal,
+            ceilingKcal: dynamicKcal,
+            pendingAdjustment: Prisma.DbNull,
+          },
+        });
+        return;
+      }
+
+      const priorRecords = records
+        .slice(1)
+        .filter((r) => r.recordDate.getTime() < latest.recordDate.getTime());
+
+      const { rate, inCooldownWindow, acuteDropPercent, isSenior } =
+        await this.resolveWeighInObservationContext(
+          dogId,
+          plan,
+          latest.weightKg,
+          latest.recordDate,
+          priorRecords,
+        );
 
       if (
         plan.status !== WeightGoalPlanStatus.ACTIVE &&
@@ -1322,6 +1899,11 @@ export class WeightGoalPlanService {
         weightKg: latest.weightKg,
         ratePercentPerWeek: rate,
         targetWeightMaintenanceKcal,
+        maxSafeRatePercentPerWeek: isSenior
+          ? SENIOR_TARGET_RATE_MAX_PERCENT_PER_WEEK
+          : TARGET_RATE_MAX_PERCENT_PER_WEEK,
+        inCooldownWindow,
+        acuteDropPercent,
       });
 
       const nextFeedback: WeighInPendingFeedbackView = {
@@ -1336,9 +1918,10 @@ export class WeightGoalPlanService {
         data: {
           lastWeighInDate: latest.recordDate,
           lastRatePercentPerWeek: rate,
-          pendingAdjustment: outcome.requiresDecision
-            ? (nextFeedback as any)
-            : Prisma.DbNull,
+          pendingAdjustment:
+            outcome.requiresDecision || outcome.assessmentType === 'acute_drop_alert'
+              ? (nextFeedback as any)
+              : Prisma.DbNull,
         },
       });
     } catch (error) {
@@ -1491,6 +2074,7 @@ export class WeightGoalPlanService {
         : null,
       completedAt: row.completedAt ? row.completedAt.toISOString() : null,
       cancelledAt: row.cancelledAt ? row.cancelledAt.toISOString() : null,
+      pendingAdjustment: this.parseFeedback(row.pendingAdjustment),
       adjustments: row.adjustments.map((a) => ({
         id: a.id,
         reason: a.reason,
@@ -1529,7 +2113,7 @@ export class WeightGoalPlanService {
     }
     const rows = await this.prisma.weightRecord.findMany({
       where: { dogId: { in: unique } },
-      orderBy: { recordDate: 'desc' },
+      orderBy: [{ recordDate: 'desc' }, { createdAt: 'desc' }],
       select: { dogId: true, weightKg: true },
     });
     const map = new Map<string, number>();
@@ -1566,15 +2150,20 @@ export class WeightGoalPlanService {
       row.dog?.currentWeightKg ??
       row.startWeightKg;
 
+    const planMode: WeightGoalPlanMode =
+      row.planMode === 'PUPPY_BODY_CONDITION' ? 'PUPPY_BODY_CONDITION' : 'STANDARD';
     const isLoss = row.direction === WeightGoalDirection.LOSS;
     const changedKg = isLoss
       ? row.startWeightKg - currentWeightKg
       : currentWeightKg - row.startWeightKg;
     const totalNeeded = Math.abs(row.startWeightKg - row.targetWeightKg);
     const progressPercent =
-      totalNeeded <= 0
-        ? 100
-        : Math.min(100, Math.max(0, (changedKg / totalNeeded) * 100));
+      planMode === 'PUPPY_BODY_CONDITION'
+        ? 0
+        : totalNeeded <= 0
+          ? 100
+          : Math.min(100, Math.max(0, (changedKg / totalNeeded) * 100));
+    const parsedPending = this.parseFeedback(row.pendingAdjustment);
 
     return {
       id: row.id,
@@ -1588,6 +2177,7 @@ export class WeightGoalPlanService {
       ownerNickname: row.dog?.owner?.nickname ?? null,
       ownerPhone: row.dog?.owner?.phone ?? null,
       direction: row.direction,
+      planMode,
       status: row.status,
       startWeightKg: row.startWeightKg,
       currentWeightKg,
@@ -1595,13 +2185,17 @@ export class WeightGoalPlanService {
       startBcsScore: row.startBcsScore,
       currentKcal: row.currentKcal,
       progressPercent: Math.round(progressPercent),
-      goalReached: isGoalReached({
-        direction: row.direction as WeightGoalDirection,
-        currentWeightKg,
-        targetWeightKg: row.targetWeightKg,
-      }),
+      goalReached:
+        planMode === 'PUPPY_BODY_CONDITION'
+          ? row.status === WeightGoalPlanStatus.COMPLETED
+          : isGoalReached({
+              direction: row.direction as WeightGoalDirection,
+              currentWeightKg,
+              targetWeightKg: row.targetWeightKg,
+            }),
       targetRatePercentPerWeek: row.targetRatePercentPerWeek,
       lastRatePercentPerWeek: row.lastRatePercentPerWeek ?? null,
+      hasPendingAdjustment: Boolean(parsedPending && parsedPending.status === 'pending'),
       startDate: row.startDate.toISOString(),
       lastWeighInDate: row.lastWeighInDate
         ? row.lastWeighInDate.toISOString()
@@ -1644,7 +2238,11 @@ export class WeightGoalPlanService {
       const breed = await this.dogBreedRepository.findById(dog.breedId);
       const tempDog = { ...dog, currentWeightKg: weightKg } as Dog;
       const energy = calculateDailyEnergyV2ForDog(tempDog, breed);
-      return energy.dailyEnergyKcal > 0 ? energy.dailyEnergyKcal : fallbackKcal;
+      // 统一返回全天总热量毛值（正餐 + 零食），避免转入维持期后再被下游二次扣零食
+      const grossKcal = Math.round(
+        energy.dailyEnergyKcal + (energy.treatDeduction || 0),
+      );
+      return grossKcal > 0 ? grossKcal : fallbackKcal;
     } catch {
       return fallbackKcal;
     }
@@ -1655,17 +2253,26 @@ export class WeightGoalPlanService {
     currentWeightKg: number,
     notes: string[],
     dogMaintenanceKcal?: number,
+    extra?: { isSenior?: boolean; bcsConfirmedWeightKg?: number | null },
   ): Promise<WeightGoalPlanView> {
     const direction = plan.direction as WeightGoalDirection;
+    const planMode: WeightGoalPlanMode =
+      plan.planMode === 'PUPPY_BODY_CONDITION' ? 'PUPPY_BODY_CONDITION' : 'STANDARD';
+    const isPuppyMode = planMode === 'PUPPY_BODY_CONDITION';
     const isLoss = direction === WeightGoalDirection.LOSS;
 
-    const changedKg = isLoss
-      ? plan.startWeightKg - currentWeightKg
-      : currentWeightKg - plan.startWeightKg;
-    const totalNeeded = Math.abs(plan.startWeightKg - plan.targetWeightKg);
-    const remainingKg = Math.max(0, totalNeeded - changedKg);
-    const progressPercent =
-      totalNeeded <= 0
+    const changedKg = isPuppyMode
+      ? 0
+      : isLoss
+        ? plan.startWeightKg - currentWeightKg
+        : currentWeightKg - plan.startWeightKg;
+    const totalNeeded = isPuppyMode
+      ? 0
+      : Math.abs(plan.startWeightKg - plan.targetWeightKg);
+    const remainingKg = isPuppyMode ? 0 : Math.max(0, totalNeeded - changedKg);
+    const progressPercent = isPuppyMode
+      ? 0
+      : totalNeeded <= 0
         ? 100
         : Math.min(100, Math.max(0, (changedKg / totalNeeded) * 100));
 
@@ -1676,6 +2283,7 @@ export class WeightGoalPlanService {
         : isLoss
           ? plan.ceilingKcal
           : plan.floorKcal;
+    const displayKcal = isPuppyMode ? maintenanceKcal : plan.currentKcal;
 
     const kcalOf = (level: { key: string }) =>
       resolveIntensityKcal({
@@ -1689,7 +2297,7 @@ export class WeightGoalPlanService {
       resolveAdjustableIntensities({
         direction,
         levelKcal: levels.map((level) => ({ level, kcal: kcalOf(level) })),
-        currentKcal: plan.currentKcal,
+        currentKcal: displayKcal,
         floorKcal: plan.floorKcal,
         ceilingKcal: plan.ceilingKcal,
       });
@@ -1698,7 +2306,7 @@ export class WeightGoalPlanService {
       plan.intensityKey && plan.intensityKey !== 'CUSTOM'
         ? plan.intensityKey
         : detectIntensityKey({
-            currentKcal: plan.currentKcal,
+            currentKcal: displayKcal,
             levelKcal: levels.map((level) => ({ level, kcal: kcalOf(level) })),
           });
 
@@ -1706,11 +2314,34 @@ export class WeightGoalPlanService {
     const pendingAdjustment =
       rawFeedback && rawFeedback.status === 'pending' ? rawFeedback : null;
     const remindTemplateId = await this.resolveRemindTemplateId();
+    const daysInMaintenance =
+      plan.status === WeightGoalPlanStatus.MAINTENANCE &&
+      plan.maintenanceStartedAt instanceof Date
+        ? Math.max(
+            1,
+            Math.min(
+              90,
+              Math.floor((Date.now() - plan.maintenanceStartedAt.getTime()) / DAY) + 1,
+            ),
+          )
+        : null;
+    const needsBcsRecheck = isPuppyMode
+      ? Boolean(
+          plan.nextReviewDate instanceof Date &&
+            plan.nextReviewDate.getTime() <= Date.now(),
+        )
+      : plan.status === WeightGoalPlanStatus.ACTIVE &&
+        shouldSuggestBcsRecheck(
+          plan.startWeightKg,
+          currentWeightKg,
+          extra?.bcsConfirmedWeightKg,
+        );
 
     return {
       id: plan.id,
       dogId: plan.dogId,
       direction,
+      planMode,
       status: plan.status as WeightGoalPlanStatus,
       isApplied:
         plan.status === WeightGoalPlanStatus.PAUSED ||
@@ -1727,14 +2358,14 @@ export class WeightGoalPlanService {
         typeof plan.remindHour === 'number' ? plan.remindHour : 9,
       remindWechatQuota: Number(plan.remindWechatQuota ?? 0),
       remindTemplateId,
-      weighInCycleDays: resolveWeighInCycleDays(plan.status),
+      weighInCycleDays: resolveWeighInCycleDays(plan.status, planMode),
       startWeightKg: plan.startWeightKg,
       startBcsScore: plan.startBcsScore,
       targetWeightKg: plan.targetWeightKg,
       suggestedTargetWeightKg: plan.suggestedTargetWeightKg,
-      currentKcal: plan.currentKcal,
-      floorKcal: plan.floorKcal,
-      ceilingKcal: plan.ceilingKcal,
+      currentKcal: displayKcal,
+      floorKcal: isPuppyMode ? maintenanceKcal : plan.floorKcal,
+      ceilingKcal: isPuppyMode ? maintenanceKcal : plan.ceilingKcal,
       targetRatePercentPerWeek: plan.targetRatePercentPerWeek,
       startDate: plan.startDate.toISOString(),
       estimatedGoalDate: plan.estimatedGoalDate
@@ -1751,15 +2382,28 @@ export class WeightGoalPlanService {
       maintenanceStartedAt: plan.maintenanceStartedAt
         ? plan.maintenanceStartedAt.toISOString()
         : null,
+      lastEnergyAdjustedAt:
+        plan.lastEnergyAdjustedAt instanceof Date
+          ? plan.lastEnergyAdjustedAt.toISOString()
+          : null,
+      lastBcsReviewAt:
+        plan.lastBcsReviewAt instanceof Date
+          ? plan.lastBcsReviewAt.toISOString()
+          : null,
+      daysInMaintenance,
+      needsBcsRecheck,
+      isSenior: Boolean(extra?.isSenior),
       currentWeightKg,
       changedKg: Math.round(changedKg * 100) / 100,
       remainingKg: Math.round(remainingKg * 100) / 100,
       progressPercent: Math.round(progressPercent),
-      goalReached: isGoalReached({
-        direction,
-        currentWeightKg,
-        targetWeightKg: plan.targetWeightKg,
-      }),
+      goalReached: isPuppyMode
+        ? plan.status === WeightGoalPlanStatus.COMPLETED
+        : isGoalReached({
+            direction,
+            currentWeightKg,
+            targetWeightKg: plan.targetWeightKg,
+          }),
       intensity: {
         key: detectedKey === 'CUSTOM' ? 'CUSTOM' : currentLevel.key,
         label: detectedKey === 'CUSTOM' ? '微调' : currentLevel.label,

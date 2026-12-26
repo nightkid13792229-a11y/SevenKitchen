@@ -25,29 +25,32 @@ describe('体重管理与饮食协同（全 9 条定稿规则 + 阶段二优化�
     expect(readSrc('pages/calculate-portion/index.vue')).toContain('SynergyIcon')
   })
 
-  it('体重 tab 具备主开关、热量说明、档位与 ±5% 微调、待确认建议、提醒弹窗，且不放 DIY/下单直跳', () => {
+  it('V3.0 极简体重首页收敛低频管理至抽屉、保留待确认建议与提醒、支持幼犬控体态，且不放 DIY/下单直跳', () => {
     const section = readSrc('components/dog-profile/WeightManagementSection.vue')
-    expect(section).toContain('togglePlanApplied')
-    expect(section).toContain('showExplainModal')
-    expect(section).toContain('openTierModal')
+    expect(section).toContain('openManageSheet')
+    expect(section).toContain('handlePausePlan')
+    expect(section).toContain('pickTierKcal')
     expect(section).toContain('nudgeDraft')
     expect(section).toContain('handleWeighInDecision')
-    expect(section).toContain('openReminderModal')
     expect(section).toContain('addWeightCycleToPhoneCalendar')
     expect(section).toContain('requestWeightWechatSubscribe')
-    expect(section).toContain('控重喂食规划')
+    expect(section).toContain('每日喂食换算')
+    expect(section).toContain('PUPPY_BODY_CONDITION')
+    expect(section).toContain('detectWeightUnitTypo')
+    // 首页零解释性长文案（V3.0 定稿铁律）
+    expect(section).not.toContain('为什么需要维持 3 个月')
     expect(section).not.toContain('/pages/recipe-diy/')
     expect(section).not.toContain('/pages/recipe-order/')
   })
 
-  it('阶段二体重记录支持改记录、单独取消、编辑态底部弱化删除、公斤斤并排与超过 5 条折叠', () => {
+  it('体重记录支持改记录、单独取消、编辑态底部弱化删除、公斤斤并排、时间窗切换与超过 5 条折叠', () => {
     const section = readSrc('components/dog-profile/WeightManagementSection.vue')
     expect(section).toContain('startEditRecord')
     expect(section).toContain('cancelEditor')
     expect(section).toContain('删除这条记录')
     expect(section).toContain('formatKgAndJinPair')
     expect(section).toContain('getWeightDeltaBadge')
-    expect(section).toContain('formatWeightTrendRange')
+    expect(section).toContain('filterWeightRecordsByRange')
     expect(section).toContain('const RECENT_LIMIT = 5')
     expect(section).toContain('historyExpanded')
     expect(section).toContain('RECENT_LIMIT')
@@ -125,17 +128,15 @@ describe('体重管理与饮食协同（全 9 条定稿规则 + 阶段二优化�
     expect(checkout).toContain('useBaselineEnergy')
     expect(checkout).toContain('repurchaseOrderId')
 
-    // P1-3: 维持期专属热量说明（3 个月、上浮 10%/回归正常维持、15 天复称）
+    // P1-3: 维持期防反弹巩固态清晰展示，且不向首页堆砌科普长文案
     expect(section).toContain("plan.status === 'MAINTENANCE'")
-    expect(section).toContain('为什么需要维持 3 个月')
-    expect(section).toContain('维持期热量如何确定')
-    expect(section).toContain('每 15 天复称防反弹')
+    expect(section).toContain('防反弹巩固')
+    expect(section).toContain('daysInMaintenance')
 
-    // P2-1: 去掉「轻度」与「近两周」，改为「近期节奏」
+    // P2-1: 去掉「轻度」与「近两周」
     const api = readSrc('api/weight-goal-plan.ts')
     expect(section).not.toContain('轻度体形管理')
     expect(section).not.toContain('近两周')
-    expect(section).toContain('近期节奏')
     expect(api).not.toContain('近两周')
     expect(api).toContain('近期节奏')
 

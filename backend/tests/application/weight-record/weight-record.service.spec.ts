@@ -108,7 +108,7 @@ describe('WeightRecordService', () => {
       recordDate: new Date('2026-04-06'),
       weightKg: 6.5,
       note: 'after breakfast',
-      syncedToProfile: false,
+      syncedToProfile: true,
     });
   });
 
@@ -350,5 +350,150 @@ describe('WeightRecordService', () => {
 
     expect(mocks.weightRecordRepo.delete).toHaveBeenCalledWith('record-1');
     expect(mocks.weightGoalPlanService.recalibrateAfterWeightMutation).toHaveBeenCalledWith(dog.id);
+  });
+
+  it('V3.0 自动对齐：删除最新体重记录后自动将档案当前体重回退到上一条有效记录', async () => {
+    const mocks = createMocks();
+    const dog = createDog();
+    dog.updateProfile({ currentWeightKg: 7.2 });
+
+    mocks.weightRecordRepo.findById.mockResolvedValue({
+      id: 'record-new',
+      dogId: dog.id,
+      recordDate: new Date('2026-12-26'),
+      weightKg: 7.2,
+      note: null,
+      syncedToProfile: true,
+      createdAt: new Date('2026-12-26T08:00:00Z'),
+    });
+    mocks.dogRepo.findById.mockResolvedValue(dog);
+    mocks.weightRecordRepo.findByDogId.mockResolvedValue({
+      records: [
+        {
+          id: 'record-prev',
+          dogId: dog.id,
+          recordDate: new Date('2026-12-18'),
+          weightKg: 6.7,
+          note: null,
+          syncedToProfile: true,
+          createdAt: new Date('2026-12-18T08:00:00Z'),
+        },
+      ],
+      total: 1,
+    });
+
+    const service = new WeightRecordService(
+      mocks.weightRecordRepo as any,
+      mocks.dogRepo as any,
+      mocks.prismaDogRepo as any,
+      mocks.weightGoalPlanService as any,
+    );
+
+    await service.delete('customer-1', 'record-new');
+
+    expect(dog.currentWeightKg).toBe(6.7);
+    expect(mocks.dogRepo.save).toHaveBeenCalledWith(dog);
+  });
+
+  it('补录历史旧体重时不触发 applyWeighIn，改走 recalibrateAfterWeightMutation，不倒写计划基准', async () => {
+    const mocks = createMocks();
+    const dog = createDog();
+    mocks.dogRepo.findById.mockResolvedValue(dog);
+    mocks.prismaDogRepo.findById.mockResolvedValue(dog);
+    mocks.weightRecordRepo.findByDogId.mockResolvedValue({
+      records: [
+        {
+          id: 'record-latest',
+          dogId: dog.id,
+          recordDate: new Date('2026-12-26'),
+          weightKg: 7.0,
+          note: null,
+          syncedToProfile: true,
+          createdAt: new Date('2026-12-26T08:00:00Z'),
+        },
+      ],
+      total: 1,
+    });
+    mocks.weightRecordRepo.create.mockResolvedValue({
+      id: 'record-old',
+      dogId: dog.id,
+      recordDate: new Date('2026-10-01'),
+      weightKg: 7.5,
+      note: '补录',
+      syncedToProfile: false,
+      createdAt: new Date('2026-12-27T08:00:00Z'),
+    });
+
+    const service = new WeightRecordService(
+      mocks.weightRecordRepo as any,
+      mocks.dogRepo as any,
+      mocks.prismaDogRepo as any,
+      mocks.weightGoalPlanService as any,
+    );
+
+    await service.create('customer-1', {
+      dogId: dog.id,
+      recordDate: '2026-10-01',
+      weightKg: 7.5,
+    });
+
+    expect(mocks.weightGoalPlanService.applyWeighIn).not.toHaveBeenCalled();
+    expect(mocks.weightGoalPlanService.recalibrateAfterWeightMutation).toHaveBeenCalledWith(dog.id);
+  });
+
+  it('编辑最新体重记录将日期改早且传 syncedToProfile=false 时，仍自动回退档案体重到新的最新记录', async () => {
+    const mocks = createMocks();
+    const dog = createDog();
+    dog.updateProfile({ currentWeightKg: 7.2 });
+
+    mocks.weightRecordRepo.findById.mockResolvedValue({
+      id: 'record-1',
+      dogId: dog.id,
+      recordDate: new Date('2026-12-26'),
+      weightKg: 7.2,
+      note: null,
+      syncedToProfile: true,
+      createdAt: new Date('2026-12-26T08:00:00Z'),
+    });
+    mocks.dogRepo.findById.mockResolvedValue(dog);
+    mocks.weightRecordRepo.update.mockResolvedValue({
+      id: 'record-1',
+      dogId: dog.id,
+      recordDate: new Date('2026-12-10'),
+      weightKg: 7.2,
+      note: null,
+      syncedToProfile: false,
+      createdAt: new Date('2026-12-26T08:00:00Z'),
+    });
+    mocks.weightRecordRepo.findByDogId.mockResolvedValue({
+      records: [
+        {
+          id: 'record-2',
+          dogId: dog.id,
+          recordDate: new Date('2026-12-20'),
+          weightKg: 6.9,
+          note: null,
+          syncedToProfile: true,
+          createdAt: new Date('2026-12-20T08:00:00Z'),
+        },
+      ],
+      total: 1,
+    });
+
+    const service = new WeightRecordService(
+      mocks.weightRecordRepo as any,
+      mocks.dogRepo as any,
+      mocks.prismaDogRepo as any,
+      mocks.weightGoalPlanService as any,
+    );
+
+    await service.update('customer-1', 'record-1', {
+      recordDate: '2026-12-10',
+      weightKg: 7.2,
+      syncedToProfile: false,
+    });
+
+    expect(dog.currentWeightKg).toBe(6.9);
+    expect(mocks.dogRepo.save).toHaveBeenCalledWith(dog);
   });
 });

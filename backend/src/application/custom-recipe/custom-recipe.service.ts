@@ -4142,6 +4142,7 @@ export class CustomRecipeService implements ICustomRecipeRepository {
       weightRecords,
       vaccines,
       dog,
+      activeWeightPlan,
     ] = await Promise.all([
         this.prisma.allergyRecord.findMany({
           where: { dogId },
@@ -4159,7 +4160,7 @@ export class CustomRecipeService implements ICustomRecipeRepository {
         }),
         this.prisma.weightRecord.findMany({
           where: { dogId },
-          orderBy: { recordDate: 'desc' },
+          orderBy: [{ recordDate: 'desc' }, { createdAt: 'desc' }],
           take: 5,
         }),
         this.prisma.vaccineRecord.findMany({
@@ -4178,6 +4179,26 @@ export class CustomRecipeService implements ICustomRecipeRepository {
             allergyFoods: true,
           },
         }),
+        this.prisma.weightGoalPlan
+          ?.findFirst?.({
+            where: {
+              dogId,
+              status: { in: ['ACTIVE', 'MAINTENANCE', 'PAUSED'] },
+            },
+            orderBy: { createdAt: 'desc' },
+            select: {
+              id: true,
+              direction: true,
+              planMode: true,
+              status: true,
+              isApplied: true,
+              startWeightKg: true,
+              targetWeightKg: true,
+              currentKcal: true,
+              lastRatePercentPerWeek: true,
+            },
+          })
+          ?.catch?.(() => null) ?? Promise.resolve(null),
       ]);
 
     const customerMedicalRecords = medicalRecords.filter(
@@ -4213,6 +4234,7 @@ export class CustomRecipeService implements ICustomRecipeRepository {
       preferredFoods: dog?.preferredFoods ?? null,
       pickyFoods: dog?.pickyFoods ?? null,
       allergyFoods: dog?.allergyFoods ?? null,
+      activeWeightPlan: activeWeightPlan ?? null,
     };
   }
 

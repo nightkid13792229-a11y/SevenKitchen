@@ -1,403 +1,191 @@
 <template>
-  <view v-if="dogId" class="weight-wrap">
-    <!-- ==================== 1. 体重管理计划主卡 ==================== -->
-    <view v-if="plan" class="wm-card wm-plan-card" :class="`wm-plan-card--${plan.status.toLowerCase()}`">
-      <view class="wm-plan-head">
-        <view class="wm-plan-head__left">
-          <view class="wm-icon-badge wm-icon-badge--pine">
-            <SynergyIcon name="scale" color="#1E3A2F" :size="30" />
+  <view v-if="dogId" class="wm-wrap">
+    <!-- ==================== 卡片 1：核心体重与计划卡（单焦点 · 大留白） ==================== -->
+    <view v-if="plan" class="wm-surface wm-hero-card">
+      <!-- 顶部状态行 + 右上角唯一低频「管理」入口 -->
+      <view class="wm-hero-head">
+        <view class="wm-hero-head__left">
+          <text class="wm-hero-title">{{ planTitle }}</text>
+          <view class="wm-status-dot-wrap" :class="statusToneClass">
+            <view class="wm-status-dot" />
+            <text class="wm-status-text">{{ planStatusShortLabel }}</text>
           </view>
-          <text class="wm-plan-title">
-            {{ plan.direction === 'LOSS' ? '减重计划' : '增重计划' }}
-          </text>
         </view>
-        <view class="wm-status-pill" :class="planStatusPillClass">
-          <SynergyIcon
-            v-if="plan.status !== 'PAUSED' && plan.isApplied"
-            name="check"
-            color="#2C6E49"
-            :size="22"
-          />
-          <SynergyIcon
-            v-else-if="plan.status === 'PAUSED'"
-            name="pause"
-            color="#B0651A"
-            :size="22"
-          />
-          <text class="wm-status-pill__text">{{ planCoverageLabel }}</text>
+        <view class="wm-manage-btn" @tap="openManageSheet">
+          <text class="wm-manage-btn__text">管理</text>
+          <SynergyIcon name="sliders" color="#6E766C" :size="24" />
         </view>
       </view>
 
-      <!-- 大体重对照与目标进度 -->
-      <view class="wm-hero-weights">
-        <view class="wm-hero-weight">
-          <text class="wm-hero-weight__label">当前体重</text>
-          <view class="wm-hero-weight__val-row">
-            <text class="wm-hero-weight__num">{{ formatNum(plan.currentWeightKg) }}</text>
-            <text class="wm-hero-weight__unit">kg</text>
-            <text class="wm-hero-weight__jin">· {{ currentWeightPair.jinText }}</text>
+      <!-- 核心体重数字对照 -->
+      <view class="wm-weight-row">
+        <view class="wm-weight-col">
+          <text class="wm-caption">当前体重</text>
+          <view class="wm-weight-main">
+            <text class="wm-weight-num">{{ formatNum(plan.currentWeightKg) }}</text>
+            <text class="wm-weight-unit">kg</text>
+            <text class="wm-weight-jin">{{ currentWeightPair.jinText }}</text>
           </view>
         </view>
-        <view class="wm-hero-weight wm-hero-weight--right">
-          <text class="wm-hero-weight__label">目标体重</text>
-          <view class="wm-hero-weight__val-row wm-hero-weight__val-row--right">
-            <text class="wm-hero-weight__target">{{ formatNum(plan.targetWeightKg) }} kg</text>
-            <text class="wm-hero-weight__jin">({{ targetWeightPair.jinText }})</text>
-          </view>
+
+        <!-- 右侧目标或操作 -->
+        <view v-if="plan.status === 'PAUSED'" class="wm-weight-col wm-weight-col--right">
+          <button class="wm-pill-btn wm-pill-btn--pine" @tap="resumePlan">恢复计划</button>
+        </view>
+        <view v-else-if="isPuppyMode" class="wm-weight-col wm-weight-col--right">
+          <text class="wm-caption">目标</text>
+          <text class="wm-target-val">理想体态</text>
+        </view>
+        <view v-else-if="plan.status === 'MAINTENANCE'" class="wm-weight-col wm-weight-col--right">
+          <text class="wm-caption">维持热量</text>
+          <text class="wm-target-val">{{ plan.currentKcal }} kcal/天</text>
+        </view>
+        <view v-else class="wm-weight-col wm-weight-col--right">
+          <text class="wm-caption">目标 {{ formatNum(plan.targetWeightKg) }} kg</text>
+          <text class="wm-target-val">{{ plan.currentKcal }} kcal/天</text>
         </view>
       </view>
 
-      <view class="wm-progress">
+      <!-- 进度区：成犬进度条 / 维持期 90 天进度条 / 幼犬 14 天肋骨复评行 -->
+      <view v-if="plan.status === 'MAINTENANCE'" class="wm-progress">
         <view class="wm-progress__bar">
-          <view class="wm-progress__fill" :style="{ width: `${plan.progressPercent}%` }"></view>
+          <view class="wm-progress__fill wm-progress__fill--emerald" :style="{ width: `${maintenancePercent}%` }" />
+        </view>
+        <view class="wm-progress__meta">
+          <text class="wm-progress__meta-text">第 {{ plan.daysInMaintenance || 1 }} / 90 天</text>
+          <text class="wm-progress__meta-text">防反弹巩固</text>
+        </view>
+      </view>
+
+      <view v-else-if="isPuppyMode && plan.status === 'ACTIVE'" class="wm-inline-strip" @tap="openBcsSheet(true)">
+        <text class="wm-inline-strip__text">每 14 天摸肋骨复评体态</text>
+        <text class="wm-inline-strip__cta">去复评 ›</text>
+      </view>
+
+      <view v-else-if="plan.status === 'ACTIVE'" class="wm-progress">
+        <view class="wm-progress__bar">
+          <view class="wm-progress__fill" :style="{ width: `${plan.progressPercent}%` }" />
         </view>
         <view class="wm-progress__meta">
           <text class="wm-progress__meta-text">
-            {{ plan.direction === 'LOSS' ? '已减' : '已增' }} {{ formatNum(Math.abs(plan.changedKg)) }} kg<template v-if="plan.remainingKg > 0"> · 还差 {{ formatNum(plan.remainingKg) }} kg</template>
+            {{ progressChangeText }}<template v-if="plan.remainingKg > 0"> · 还差 {{ formatNum(plan.remainingKg) }} kg</template>
           </text>
-          <text class="wm-progress__meta-text">{{ rateText }}</text>
+          <text class="wm-progress__meta-text">{{ plan.progressPercent }}%</text>
         </view>
       </view>
 
-      <!-- 原热量 vs 计划热量 + 热量说明入口 -->
-      <view class="wm-kcal-box">
-        <view class="wm-kcal-box__main">
-          <view class="wm-kcal-box__compare">
-            <text class="wm-kcal-box__origin">档案原热量 {{ plan.maintenanceKcal }} kcal</text>
-            <text class="wm-kcal-box__arrow">→</text>
-            <view class="wm-kcal-box__plan-wrap">
-              <text class="wm-kcal-box__plan">{{ plan.currentKcal }}</text>
-              <text class="wm-kcal-box__unit">kcal/天</text>
-            </view>
-            <text class="wm-tier-chip">{{ plan.intensity.label }}</text>
-          </view>
-          <text class="wm-kcal-box__sub">
-            {{ plan.isApplied ? '喂食规划 · DIY · 下单已同步此热量' : '暂未启用覆盖 · 仍按档案原热量计算' }}
-          </text>
-        </view>
-        <view class="wm-explain-btn" @tap="showExplainModal = true">
-          <SynergyIcon name="book" color="#1E3A2F" :size="24" />
-          <text class="wm-explain-btn__text">热量说明</text>
-        </view>
-      </view>
-
-      <!-- 第 8.4 / 8.7 条：称重后待确认建议卡（绝不静默改热量） -->
-      <view v-if="pendingFeedback" class="wm-pending-card">
-        <view class="wm-pending-card__head">
-          <view class="wm-pending-card__tag">
-            <SynergyIcon name="alert" color="#A88342" :size="24" />
-            <text class="wm-pending-card__tag-text">{{ pendingFeedback.tag }}</text>
-          </view>
-          <text v-if="pendingFeedback.ratePercentPerWeek !== null" class="wm-pending-card__rate">
-            近期节奏 {{ pendingFeedback.ratePercentPerWeek > 0 ? '+' : '' }}{{ pendingFeedback.ratePercentPerWeek }}%/周
-          </text>
-        </view>
-        <text class="wm-pending-card__summary">{{ pendingFeedback.summary }}</text>
-        <view class="wm-pending-card__actions">
-          <button
-            class="wm-btn wm-btn--pine wm-btn--sm"
-            :disabled="submittingDecision"
+      <!-- 称重后待确认单行轻胶囊（仅触发时出现，零长篇说教） -->
+      <view v-if="pendingFeedback" class="wm-pace-pill">
+        <text class="wm-pace-pill__text">{{ compactPendingLabel }}</text>
+        <view class="wm-pace-pill__actions">
+          <text
+            class="wm-pace-pill__accept"
             @tap="handleWeighInDecision('ACCEPT')"
-          >
-            采用建议（{{ pendingFeedback.suggestedKcal }} kcal）
-          </button>
-          <button
-            class="wm-btn wm-btn--outline wm-btn--sm"
-            :disabled="submittingDecision"
-            @tap="openTierModal(true)"
-          >
-            自选档位
-          </button>
-          <button
-            class="wm-btn wm-btn--ghost wm-btn--sm"
-            :disabled="submittingDecision"
+          >采用</text>
+          <text
+            class="wm-pace-pill__keep"
             @tap="handleWeighInDecision('KEEP')"
+          >忽略</text>
+        </view>
+      </view>
+
+      <!-- 累计变化 >=8% 轻复评行 -->
+      <view v-else-if="!isPuppyMode && plan.needsBcsRecheck && plan.status === 'ACTIVE'" class="wm-inline-strip" @tap="openBcsSheet(false)">
+        <text class="wm-inline-strip__text">体重变化明显，可复评一次体态</text>
+        <text class="wm-inline-strip__cta">复评 ›</text>
+      </view>
+
+      <!-- 底部单行干净入口：每日喂食换算（消除重复的第二张大卡） -->
+      <view v-if="hasValidWeight" class="wm-divider-row" @tap="goToFeedingPlanner">
+        <text class="wm-divider-row__label">每日喂食换算</text>
+        <view class="wm-divider-row__right">
+          <text class="wm-divider-row__val">鲜食 · 狗粮 · 零食克数</text>
+          <SynergyIcon name="chevron" color="#9BA298" :size="22" />
+        </view>
+      </view>
+    </view>
+
+    <!-- 无计划态：单张极简体重卡 -->
+    <view v-else class="wm-surface wm-hero-card">
+      <view class="wm-weight-row">
+        <view class="wm-weight-col">
+          <text class="wm-caption">当前体重</text>
+          <view v-if="hasValidWeight" class="wm-weight-main">
+            <text class="wm-weight-num">{{ formatNum(dogProfile?.currentWeightKg) }}</text>
+            <text class="wm-weight-unit">kg</text>
+            <text class="wm-weight-jin">{{ formatKgAndJinPair(dogProfile?.currentWeightKg ?? 0).jinText }}</text>
+          </view>
+          <text v-else class="wm-missing-text">暂未记录</text>
+        </view>
+
+        <view class="wm-weight-col wm-weight-col--right">
+          <view v-if="isReproductionStage" class="wm-status-dot-wrap wm-status-dot-wrap--amber">
+            <view class="wm-status-dot" />
+            <text class="wm-status-text">孕哺期保护中</text>
+          </view>
+          <button
+            v-else-if="!hasValidWeight"
+            class="wm-pill-btn wm-pill-btn--pine"
+            @tap="openWeighSheet()"
           >
-            保持原值
+            先记体重
+          </button>
+          <button
+            v-else
+            class="wm-pill-btn wm-pill-btn--pine"
+            @tap="handleStartPlanEntry"
+          >
+            制定体重计划
           </button>
         </view>
       </view>
 
-      <!-- 正向节奏反馈胶囊 -->
-      <view
-        v-else-if="plan.lastWeighInFeedback && plan.lastWeighInFeedback.assessmentType === 'good'"
-        class="wm-good-pill"
-      >
-        <SynergyIcon name="sparkles" color="#2C6E49" :size="24" />
-        <text class="wm-good-pill__text">{{ plan.lastWeighInFeedback.tag }} · 保持当前节奏即可</text>
-      </view>
-
-      <!-- 维持期 / 暂停状态说明（保留老板要求的“这不是结束”） -->
-      <view v-if="plan.status === 'PAUSED'" class="wm-notice wm-notice--paused">
-        <text class="wm-notice__text">
-          计划已暂停{{ plan.pausedReason ? `（${plan.pausedReason}）` : '' }}，期间按正常维持量喂。补记一次体重就能恢复。
-        </text>
-      </view>
-      <view v-else-if="plan.status === 'MAINTENANCE'" class="wm-notice wm-notice--maintenance">
-        <text class="wm-notice__text">
-          已达标，现在进入维持期 —— <text class="wm-notice__strong">这不是结束</text>。每 15 天复称防反弹，满 3 个月自动结项。
-        </text>
-      </view>
-
-      <view v-if="plan.notes.length > 0" class="wm-notice">
-        <text v-for="(note, i) in plan.notes" :key="i" class="wm-notice__text">· {{ note }}</text>
-      </view>
-
-      <!-- 第 8.2 / 8.3 条：全站总开关 & 档位微调操作区 -->
-      <view class="wm-actions">
-        <button
-          v-if="plan.status === 'PAUSED'"
-          class="wm-btn wm-btn--pine wm-actions__primary"
-          @tap="resumePlan"
-        >
-          <SynergyIcon name="play" color="#FFFFFF" :size="24" />
-          <text class="wm-btn__text-light">恢复计划</text>
-        </button>
-        <button
-          v-else-if="!plan.isApplied"
-          class="wm-btn wm-btn--pine wm-actions__primary"
-          :disabled="togglingApplied"
-          @tap="togglePlanApplied(true)"
-        >
-          <SynergyIcon name="play" color="#FFFFFF" :size="24" />
-          <text class="wm-btn__text-light">
-            执行{{ plan.direction === 'LOSS' ? '减重' : '增重' }}热量计划
-          </text>
-        </button>
-        <button
-          v-else
-          class="wm-btn wm-btn--pine-soft wm-actions__primary"
-          :disabled="togglingApplied"
-          @tap="togglePlanApplied(false)"
-        >
-          <SynergyIcon name="pause" color="#1E3A2F" :size="24" />
-          <text class="wm-btn__text-pine">正在执行 · 暂停</text>
-        </button>
-
-        <view class="wm-actions__sub">
-          <view class="wm-chip-action" @tap="openTierModal(false)">
-            <SynergyIcon name="sliders" color="#1E3A2F" :size="24" />
-            <text class="wm-chip-action__text">档位与微调</text>
-          </view>
-          <view class="wm-chip-action" @tap="goToAdjustPlan">
-            <SynergyIcon name="target" color="#1E3A2F" :size="24" />
-            <text class="wm-chip-action__text">改目标与记录</text>
-          </view>
-          <text class="wm-link-danger" @tap="confirmEndPlan">结束计划</text>
-        </view>
-      </view>
-
-      <!-- 第 8.7 条：计划卡片底部称重提醒条 -->
-      <view class="wm-remind-bar" @tap="openReminderModal">
-        <view class="wm-remind-bar__left">
-          <SynergyIcon name="bell" color="#74796B" :size="24" />
-          <text class="wm-remind-bar__text">
-            每 {{ plan.weighInCycleDays || 7 }} 天称重提醒 · {{ nextReviewText }}
-          </text>
-        </view>
-        <view class="wm-remind-bar__right">
-          <text class="wm-remind-bar__status">
-            {{ plan.remindEnabled ? `已开 ${formatHour(plan.remindHour)}` : '去设置' }}
-          </text>
-          <SynergyIcon name="chevron" color="#74796B" :size="22" />
+      <view v-if="hasValidWeight" class="wm-divider-row" @tap="goToFeedingPlanner">
+        <text class="wm-divider-row__label">每日喂食换算</text>
+        <view class="wm-divider-row__right">
+          <text class="wm-divider-row__val">鲜食 · 狗粮 · 零食克数</text>
+          <SynergyIcon name="chevron" color="#9BA298" :size="22" />
         </view>
       </view>
     </view>
 
-    <!-- 缺数据时的引导（没有体重或体况分） -->
-    <view v-else-if="planBlockedReason" class="wm-card wm-entry-card">
-      <view class="wm-entry-head">
-        <SynergyIcon name="target" color="#1E3A2F" :size="30" />
-        <text class="wm-card__title">设定体重目标</text>
-      </view>
-      <text class="wm-card__desc">{{ planBlockedReason }}</text>
-      <button class="wm-btn wm-btn--pine" @tap="goToOverviewForMissingProfile">
-        {{ missingProfileActionLabel }}
-      </button>
-    </view>
-
-    <!-- 第 8.1 条：BCS 4-5 理想体况直接展示减重/增重双卡选择 -->
-    <view v-else-if="isIdealBcs" class="wm-card wm-ideal-card">
-      <view class="wm-entry-head">
-        <SynergyIcon name="sparkles" color="#2C6E49" :size="30" />
-        <view class="wm-entry-head__copy">
-          <text class="wm-card__title">当前体况处于理想区间（{{ dogProfile?.bcsScore }}/9）</text>
-          <text class="wm-card__desc">可根据需求自主选择减重或增重计划：</text>
-        </view>
-      </view>
-      <view class="wm-dual-grid">
-        <view class="wm-dual-box" @tap="goToCreatePlan('LOSS')">
-          <text class="wm-dual-box__title">减重计划</text>
-          <text class="wm-dual-box__desc">下调每日热量，稳步减脂护肌肉</text>
-          <view class="wm-dual-box__cta">
-            <text class="wm-dual-box__cta-text">开启减重计划</text>
-          </view>
-        </view>
-        <view class="wm-dual-box" @tap="goToCreatePlan('GAIN')">
-          <text class="wm-dual-box__title">增重计划</text>
-          <text class="wm-dual-box__desc">先做健康排查，再逐步加餐增重</text>
-          <view class="wm-dual-box__cta wm-dual-box__cta--oat">
-            <text class="wm-dual-box__cta-text wm-dual-box__cta-text--oat">开启增重计划</text>
-          </view>
-        </view>
-      </view>
-    </view>
-
-    <!-- 偏胖 / 偏瘦建议直接开启计划 -->
-    <view v-else-if="canOfferPlan" class="wm-card wm-entry-card">
-      <view class="wm-entry-head">
-        <SynergyIcon name="scale" color="#1E3A2F" :size="30" />
-        <view class="wm-entry-head__copy">
-          <text class="wm-card__title">
-            {{ (dogProfile?.bcsScore ?? 5) >= 6 ? '建议开启减重计划' : '建议开启增重计划' }}
-          </text>
-          <text class="wm-card__desc">
-            根据当前体重和体况，为你计算安全热量与达标周期，并随每次称重自动校对进度。
-          </text>
-        </view>
-      </view>
-      <button
-        class="wm-btn wm-btn--pine"
-        @tap="goToCreatePlan((dogProfile?.bcsScore ?? 5) >= 6 ? 'LOSS' : 'GAIN')"
-      >
-        {{ (dogProfile?.bcsScore ?? 5) >= 6 ? '开启减重计划' : '开启增重计划' }}
-      </button>
-    </view>
-
-    <!-- ==================== 2. 控重喂食规划入口卡（第 8.2 / 8.5 条：不放 DIY/下单跳转） ==================== -->
-    <view v-if="hasValidWeight" class="wm-card wm-planner-entry" @tap="goToFeedingPlanner">
-      <view class="wm-planner-entry__left">
-        <view class="wm-icon-badge wm-icon-badge--oat">
-          <SynergyIcon name="bowl" color="#A88342" :size="30" />
-        </view>
-        <view class="wm-planner-entry__copy">
-          <text class="wm-planner-entry__title">控重喂食规划</text>
-          <text class="wm-planner-entry__desc">
-            {{
-              plan?.isApplied
-                ? `按计划 ${plan.currentKcal} kcal/天，算鲜食、自有狗粮与零食怎么配`
-                : '把每日热量拆算成鲜食、自有狗粮与零食的每日克数'
-            }}
-          </text>
-        </view>
-      </view>
-      <SynergyIcon name="chevron" color="#74796B" :size="26" />
-    </view>
-
-    <!-- ==================== 3. 独立可取消 新增 / 编辑体重记录卡片（阶段二） ==================== -->
-    <view v-if="editorVisible" class="wm-card wm-editor-card">
-      <view class="wm-editor-head">
-        <view class="wm-editor-head__title-wrap">
-          <SynergyIcon name="edit" color="#1E3A2F" :size="28" />
-          <text class="wm-editor-title">{{ editingRecordId ? '修改体重记录' : '记一条体重' }}</text>
-        </view>
-        <text class="wm-editor-cancel" @tap="cancelEditor">取消</text>
-      </view>
-
-      <view class="wm-editor-body">
-        <view class="wm-field">
-          <text class="wm-field__label">称重日期</text>
-          <picker mode="date" :value="formData.recordDate" :end="todayDate" @change="onDateChange">
-            <view class="wm-picker-btn">
-              <text class="wm-picker-btn__val">{{ formData.recordDate || '请选择日期' }}</text>
-              <SynergyIcon name="calendar" color="#74796B" :size="24" />
-            </view>
-          </picker>
-        </view>
-
-        <view class="wm-field">
-          <text class="wm-field__label">体重（{{ weightUnitLabel }}）</text>
-          <view class="wm-weight-input-row">
-            <input
-              class="wm-input wm-weight-input"
-              type="digit"
-              :focus="weightInputFocused"
-              :value="weightInputText"
-              placeholder="输入体重数字"
-              @input="onWeightInput"
-            />
-            <view class="weight-unit-toggle">
-              <text
-                v-for="option in weightUnitOptions"
-                :key="option.value"
-                class="wm-unit-option"
-                :class="{ active: weightUnit === option.value }"
-                @tap="onWeightUnitChange(option.value)"
-              >{{ option.label }}</text>
-            </view>
-          </view>
-          <text v-if="weightEcho" class="wm-field__echo">{{ weightEcho }}</text>
-          <text v-if="lastSavedText && !editingRecordId" class="wm-field__saved">
-            已记下 {{ lastSavedText }}，见下方「历史记录」
-          </text>
-        </view>
-
-        <view class="wm-field">
-          <text class="wm-field__label">备注（可选）</text>
-          <input
-            class="wm-input"
-            type="text"
-            v-model="formData.note"
-            placeholder="例如：早起空腹、换粮两周等"
-          />
-        </view>
-
-        <view class="wm-sync-row">
-          <view class="wm-sync-row__copy">
-            <text class="wm-sync-row__title">同时更新档案当前体重</text>
-            <text class="wm-sync-row__desc">{{ syncOptionDescription }}</text>
-          </view>
-          <switch
-            color="#1E3A2F"
-            :checked="syncToProfile"
-            @change="onSyncToggle"
-          />
+    <!-- ==================== 卡片 2：纯净体重趋势卡 ==================== -->
+    <view v-if="records.length > 0" class="wm-surface wm-chart-card">
+      <view class="wm-section-head">
+        <text class="wm-section-title">趋势</text>
+        <view class="wm-seg">
+          <text
+            v-for="opt in chartRangeOptions"
+            :key="opt.key"
+            class="wm-seg__item"
+            :class="{ active: chartRange === opt.key }"
+            @tap="switchChartRange(opt.key)"
+          >{{ opt.label }}</text>
         </view>
       </view>
 
-      <button
-        class="wm-btn wm-btn--pine"
-        :class="{ 'wm-btn--disabled': isSavingRecord }"
-        :loading="isSavingRecord"
-        :disabled="isSavingRecord"
-        @tap="saveRecord"
-      >
-        {{ isSavingRecord ? '保存中...' : '保存这条体重' }}
-      </button>
-
-      <!-- 阶段二要求：删除操作收敛到编辑态底部并弱化置灰 -->
-      <view v-if="editingRecordId" class="wm-editor-delete-wrap">
-        <text class="wm-editor-delete" @tap="deleteRecord(editingRecordId)">删除这条记录</text>
-      </view>
-    </view>
-
-    <!-- ==================== 4. 体重趋势图 ==================== -->
-    <view v-if="records.length > 0" class="wm-card wm-chart-card">
-      <view class="wm-chart-head">
-        <text class="wm-card__title">体重趋势</text>
-        <text v-if="trendRangeText" class="wm-chart-range">{{ trendRangeText }}</text>
-      </view>
-      <view class="chart-container">
+      <view v-if="!hasAnyModalOpen" class="wm-chart-box">
         <canvas
           canvas-id="weightChart"
           id="weightChart"
-          class="chart-canvas"
-          :style="{ width: '100%', height: '200px' }"
-        ></canvas>
+          class="wm-chart-canvas"
+          :style="{ width: '100%', height: '188px' }"
+        />
       </view>
+      <view v-else class="wm-chart-placeholder" />
     </view>
 
-    <!-- 一条记录都没有 -->
+    <!-- 空态：极简两行 -->
     <view v-if="recordsLoaded && records.length === 0" class="wm-empty">
       <text class="wm-empty__title">还没有体重记录</text>
-      <text class="wm-empty__desc">点击下方「记一条体重」，开始追踪变化节奏</text>
+      <text class="wm-empty__desc">点击下方「记体重」开始记录</text>
     </view>
 
-    <!-- ==================== 5. 历史记录（公斤/斤并排、语义颜色、默认折叠 > 5 条） ==================== -->
-    <view v-if="records.length > 0" class="wm-card wm-history-card">
-      <view class="wm-history-head">
-        <text class="wm-card__title">历史记录</text>
-        <text class="wm-history-count">共 {{ records.length }} 条</text>
+    <!-- ==================== 卡片 3：极简历史记录列表 ==================== -->
+    <view v-if="records.length > 0" class="wm-surface wm-history-card">
+      <view class="wm-section-head">
+        <text class="wm-section-title">记录</text>
+        <text class="wm-history-count">{{ records.length }} 条</text>
       </view>
 
       <view class="wm-record-list">
@@ -406,26 +194,22 @@
           :key="record.id"
           class="wm-record-row"
           :class="{ 'wm-record-row--first': index === 0 }"
+          @tap="startEditRecord(record)"
         >
-          <view class="wm-record-row__body">
-            <view class="wm-record-row__top">
-              <text class="wm-record-row__kg">{{ formatNum(record.weightKg) }} kg</text>
-              <text class="wm-record-row__jin">{{ formatKgAndJinPair(record.weightKg).jinText }}</text>
-              <text
-                v-if="deltaBadgeFor(record, index).text"
-                class="wm-delta-pill"
-                :class="`wm-delta-pill--${deltaBadgeFor(record, index).tone}`"
-              >
-                {{ deltaBadgeFor(record, index).text }}
-              </text>
-            </view>
-            <view class="wm-record-row__meta">
-              <text class="wm-record-row__date">{{ record.recordDate }}</text>
-              <text v-if="lastSyncedRecordId === record.id" class="wm-sync-chip">已同步档案</text>
-              <text v-if="record.note" class="wm-record-row__note">· {{ record.note }}</text>
-            </view>
+          <view class="wm-record-row__left">
+            <text class="wm-record-row__date">{{ record.recordDate }}</text>
+            <text v-if="record.note" class="wm-record-row__note">{{ record.note }}</text>
           </view>
-          <text class="wm-record-row__edit" @tap="startEditRecord(record)">编辑</text>
+          <view class="wm-record-row__right">
+            <text class="wm-record-row__kg">{{ formatNum(record.weightKg) }} kg</text>
+            <text class="wm-record-row__jin">{{ formatKgAndJinPair(record.weightKg).jinText }}</text>
+            <text
+              v-if="deltaBadgeFor(record, index).text"
+              class="wm-record-row__delta"
+              :class="`wm-record-row__delta--${deltaBadgeFor(record, index).tone}`"
+            >{{ deltaBadgeFor(record, index).text }}</text>
+            <SynergyIcon name="chevron" color="#C2C7BF" :size="20" />
+          </view>
         </view>
       </view>
 
@@ -435,211 +219,285 @@
         @tap="historyExpanded = !historyExpanded"
       >
         <text class="wm-history-toggle__text">
-          {{ historyExpanded ? '收起记录' : `展开全部 ${records.length} 条记录` }}
+          {{ historyExpanded ? '收起记录' : `展开全部 ${records.length} 条` }}
         </text>
       </view>
     </view>
 
-    <!-- ==================== 弹窗 1：热量说明 ==================== -->
-    <view v-if="showExplainModal && plan" class="wm-modal-mask" @tap="showExplainModal = false">
-      <view class="wm-modal" @tap.stop>
-        <view class="wm-modal__head">
-          <view class="wm-modal__title-wrap">
-            <SynergyIcon name="book" color="#1E3A2F" :size="28" />
-            <text class="wm-modal__title">{{ plan.status === 'MAINTENANCE' ? '维持期热量说明' : '热量怎么算出来的' }}</text>
-          </view>
-          <text class="wm-modal__close" @tap="showExplainModal = false">关闭</text>
-        </view>
-        <view v-if="plan.status === 'MAINTENANCE'" class="wm-explain-rows">
-          <view class="wm-explain-row">
-            <text class="wm-explain-row__label">为什么需要维持 3 个月</text>
-            <text class="wm-explain-row__val wm-explain-row__val--pine">巩固稳重窗口 · 3 个月</text>
-            <text class="wm-explain-row__desc">刚达到目标体重时身体代谢与食欲还在适应，需用 3 个月稳定新体态，满期后计划会自动结项并恢复日常维持热量。</text>
-          </view>
-          <view class="wm-explain-row">
-            <text class="wm-explain-row__label">维持期热量如何确定</text>
-            <text class="wm-explain-row__val wm-explain-row__val--pine">{{ plan.currentKcal }} kcal/天</text>
-            <text class="wm-explain-row__desc">
-              {{
-                plan.direction === 'LOSS'
-                  ? `减重达标后在达标热量基础上温和上浮 10% 阶梯稳重；若维持期继续掉重，会提示再上浮 10% 直至稳住（当前目标体重维持基准）。`
-                  : `增重达标后不再继续加餐，而是温和回归新体重 ${plan.targetWeightKg} kg 的正常维持热量，稳住肌肉与体脂。`
-              }}
-            </text>
-          </view>
-          <view class="wm-explain-row">
-            <text class="wm-explain-row__label">每 15 天复称防反弹</text>
-            <text class="wm-explain-row__val">安全护栏 {{ plan.floorKcal }} ~ {{ plan.ceilingKcal }} kcal/天</text>
-            <text class="wm-explain-row__desc">维持期每 15 天复称一次：若出现反弹或继续掉重会弹出待确认建议，每次微调都守住安全边界。</text>
+    <!-- ==================== 半屏抽屉 1：极简「记体重 / 修改记录」 ==================== -->
+    <view v-if="editorVisible" class="wm-sheet-mask" @tap="cancelEditor" @touchmove.stop.prevent="">
+      <view class="wm-sheet" @tap.stop="">
+        <view class="wm-sheet__handle" />
+        <view class="wm-sheet__head">
+          <text class="wm-sheet__title">{{ editingRecordId ? '修改体重' : '记体重' }}</text>
+          <view class="wm-sheet__head-right">
+            <picker mode="date" :value="formData.recordDate" :end="todayDate" @change="onDateChange">
+              <view class="wm-date-pill">
+                <text class="wm-date-pill__text">{{ datePillLabel }}</text>
+              </view>
+            </picker>
+            <text class="wm-sheet__close" @tap="cancelEditor">取消</text>
           </view>
         </view>
-        <view v-else class="wm-explain-rows">
-          <view class="wm-explain-row">
-            <text class="wm-explain-row__label">档案日常维持热量</text>
-            <text class="wm-explain-row__val">{{ plan.maintenanceKcal }} kcal/天</text>
-            <text class="wm-explain-row__desc">维持当前体重不动时，每天大约需要的能量。</text>
+
+        <view class="wm-weigh-center">
+          <view class="wm-seg weight-unit-toggle">
+            <text
+              v-for="option in weightUnitOptions"
+              :key="option.value"
+              class="wm-seg__item"
+              :class="{ active: weightUnit === option.value }"
+              @tap="onWeightUnitChange(option.value)"
+            >{{ option.label }}</text>
           </view>
-          <view class="wm-explain-row">
-            <text class="wm-explain-row__label">当前计划目标热量</text>
-            <text class="wm-explain-row__val wm-explain-row__val--pine">{{ plan.currentKcal }} kcal/天</text>
-            <text class="wm-explain-row__desc">
-              {{
-                plan.direction === 'LOSS'
-                  ? `以目标体重 ${plan.targetWeightKg} kg 的基础需求为基准，比日常维持温和减少热量，避免快速掉肌肉。`
-                  : `在日常维持热量基础上温和加餐，帮助健康长肉不虚胖。`
-              }}
-            </text>
+
+          <view class="wm-weigh-input-wrap">
+            <input
+              class="wm-weigh-num-input"
+              type="digit"
+              :focus="weightInputFocused"
+              :value="weightInputText"
+              placeholder="0.0"
+              @input="onWeightInput"
+            />
+            <text class="wm-weigh-num-unit">{{ weightUnit === 'KG' ? 'kg' : '斤' }}</text>
           </view>
-          <view class="wm-explain-row">
-            <text class="wm-explain-row__label">安全上下限护栏</text>
-            <text class="wm-explain-row__val">{{ plan.floorKcal }} ~ {{ plan.ceilingKcal }} kcal/天</text>
-            <text class="wm-explain-row__desc">无论怎么手动微调或系统校准，都会守住这个安全边界。</text>
-          </view>
+
+          <text v-if="weightEcho" class="wm-weigh-echo">{{ weightEcho }}</text>
+        </view>
+
+        <input
+          class="wm-note-input"
+          type="text"
+          v-model="formData.note"
+          placeholder="添加备注（选填，如空腹）"
+        />
+
+        <button
+          class="wm-primary-btn"
+          :class="{ 'wm-primary-btn--disabled': isSavingRecord }"
+          :loading="isSavingRecord"
+          :disabled="isSavingRecord"
+          @tap="handleSaveRecordTap"
+        >
+          {{ isSavingRecord ? '保存中...' : '保存' }}
+        </button>
+
+        <view v-if="editingRecordId" class="wm-sheet__delete-wrap">
+          <text class="wm-sheet__delete" @tap="deleteRecord(editingRecordId)">删除这条记录</text>
         </view>
       </view>
     </view>
 
-    <!-- ==================== 弹窗 2：档位选择 + ±5% 微调（第 8.3 条） ==================== -->
-    <view v-if="showTierModal && plan" class="wm-modal-mask" @tap="showTierModal = false">
-      <view class="wm-modal" @tap.stop>
-        <view class="wm-modal__head">
-          <view class="wm-modal__title-wrap">
-            <SynergyIcon name="sliders" color="#1E3A2F" :size="28" />
-            <text class="wm-modal__title">档位与 ±5% 微调</text>
-          </view>
-          <text class="wm-modal__close" @tap="showTierModal = false">关闭</text>
-        </view>
-
-        <text class="wm-modal__desc">
+    <!-- ==================== 半屏抽屉 1B：斤/公斤输反一键纠偏确认 ==================== -->
+    <view v-if="typoConfirm" class="wm-sheet-mask" @tap="typoConfirm = null" @touchmove.stop.prevent="">
+      <view class="wm-sheet" @tap.stop="">
+        <view class="wm-sheet__handle" />
+        <text class="wm-sheet__title wm-sheet__title--center">确认一下单位？</text>
+        <text class="wm-typo-desc">
           {{
-            plan.direction === 'LOSS'
-              ? '三个预设档位可随时自由切换；也可以按每次 ±5% 细腻调整，所有设置都在安全范围之内。'
-              : '三个增重档位可自由切换；也可以每次 ±5% 微调，找到适合它肠胃的加餐节奏。'
+            typoConfirm.isLikelyJinAsKg && typoConfirm.suggestedKg
+              ? `本次输入 ${typoConfirm.enteredRaw} 公斤（${formatNum(typoConfirm.enteredRaw * 2)} 斤），上次记录为 ${formatNum(typoConfirm.previousWeightKg)} 公斤。`
+              : `本次与上次相差约 ${typoConfirm.changePercent}%，请确认数字无误。`
           }}
         </text>
-
-        <view class="wm-tier-grid">
-          <view
-            v-for="level in plan.availableIntensities"
-            :key="level.key"
-            class="wm-tier-card"
-            :class="{
-              active: isTierSelected(level.kcal),
-              disabled: !level.allowed,
-            }"
-            @tap="pickTierKcal(level)"
+        <view class="wm-typo-actions">
+          <button
+            v-if="typoConfirm.isLikelyJinAsKg && typoConfirm.suggestedKg"
+            class="wm-primary-btn"
+            @tap="confirmTypoSuggested"
           >
-            <text class="wm-tier-card__name">{{ level.label }}</text>
-            <text class="wm-tier-card__kcal">{{ level.kcal }} kcal</text>
+            记为 {{ typoConfirm.suggestedKg }} 公斤（{{ typoConfirm.enteredRaw }} 斤）
+          </button>
+          <button
+            class="wm-secondary-btn"
+            @tap="confirmTypoOriginal"
+          >
+            确认是 {{ typoConfirm.enteredKg }} 公斤
+          </button>
+        </view>
+      </view>
+    </view>
+
+    <!-- ==================== 半屏抽屉 2：统一「管理计划」面板 ==================== -->
+    <view v-if="showManageSheet && plan" class="wm-sheet-mask" @tap="closeManageSheet">
+      <view class="wm-sheet wm-sheet--scroll" @tap.stop="">
+        <view class="wm-sheet__handle" />
+        <view class="wm-sheet__head">
+          <text class="wm-sheet__title">管理计划</text>
+          <text class="wm-sheet__close" @tap="closeManageSheet">关闭</text>
+        </view>
+        <scroll-view scroll-y class="wm-sheet__body">
+
+        <!-- 非幼犬模式：目标体重与三档/±5%微调 -->
+        <view v-if="!isPuppyMode && plan.status !== 'MAINTENANCE'" class="wm-manage-block">
+          <view class="wm-manage-row">
+            <view>
+              <text class="wm-manage-label">目标体重</text>
+              <text class="wm-manage-val">{{ formatNum(plan.targetWeightKg) }} kg（{{ targetWeightPair.jinText }}）</text>
+            </view>
+            <text class="wm-manage-link" @tap="goToAdjustPlan">修改与历史 ›</text>
           </view>
         </view>
 
-        <view class="wm-nudge-panel">
-          <view class="wm-nudge-panel__top">
-            <text class="wm-nudge-panel__label">当前设定目标</text>
-            <text class="wm-nudge-panel__val">{{ draftKcal }} kcal/天</text>
+        <view v-if="!isPuppyMode" class="wm-manage-block">
+          <view class="wm-manage-row">
+            <text class="wm-manage-label">每日目标总热量</text>
+            <text class="wm-manage-val">{{ draftKcal }} kcal/天</text>
           </view>
-          <view class="wm-nudge-btns">
+
+          <view class="wm-tier-grid">
+            <view
+              v-for="level in plan.availableIntensities"
+              :key="level.key"
+              class="wm-tier-item"
+              :class="{ active: isTierSelected(level.kcal), disabled: !level.allowed }"
+              @tap="pickTierKcal(level)"
+            >
+              <text class="wm-tier-item__name">{{ level.label }}</text>
+              <text class="wm-tier-item__kcal">{{ level.kcal }}</text>
+            </view>
+          </view>
+
+          <view class="wm-nudge-row">
             <view class="wm-nudge-btn" @tap="nudgeDraft(-5)">
               <text class="wm-nudge-btn__text">-5%</text>
             </view>
-            <view class="wm-nudge-bar">
-              <view class="wm-nudge-bar__fill" :style="{ width: `${draftKcalPercent}%` }"></view>
-            </view>
+            <text class="wm-nudge-safe">安全范围 {{ plan.floorKcal }} ~ {{ plan.ceilingKcal }}</text>
             <view class="wm-nudge-btn" @tap="nudgeDraft(5)">
               <text class="wm-nudge-btn__text">+5%</text>
             </view>
           </view>
-          <text class="wm-nudge-panel__safe">
-            安全边界：{{ plan.floorKcal }} ~ {{ plan.ceilingKcal }} kcal/天（档案原维持量 {{ plan.maintenanceKcal }} kcal）
-          </text>
+
+          <button
+            v-if="draftKcal !== plan.currentKcal"
+            class="wm-primary-btn wm-primary-btn--sm"
+            :disabled="submittingKcal"
+            @tap="saveTierAndKcal"
+          >
+            {{ submittingKcal ? '更新中...' : `保存新热量（${draftKcal} kcal/天）` }}
+          </button>
         </view>
 
-        <button
-          class="wm-btn wm-btn--pine"
-          :disabled="submittingKcal"
-          @tap="saveTierAndKcal"
-        >
-          {{ submittingKcal ? '保存中...' : '保存并更新热量' }}
-        </button>
+        <!-- 称重提醒设置 -->
+        <view class="wm-manage-block">
+          <view class="wm-manage-row">
+            <view>
+              <text class="wm-manage-label">
+                {{ isPuppyMode ? '每 14 天复评提醒' : `每 ${plan.weighInCycleDays || 7} 天称重提醒` }}
+              </text>
+              <picker
+                v-if="draftRemindEnabled"
+                mode="selector"
+                :range="hourOptions"
+                :value="draftRemindHour"
+                @change="onRemindHourChange"
+              >
+                <text class="wm-manage-sub">{{ formatHour(draftRemindHour) }} 提醒 ▾</text>
+              </picker>
+            </view>
+            <switch
+              color="#1E3A2F"
+              :checked="draftRemindEnabled"
+              @change="onDraftRemindToggle"
+            />
+          </view>
+
+          <view class="wm-remind-mini-actions">
+            <text class="wm-remind-mini-btn" @tap="triggerWechatRemindSubscribe">
+              微信通知（余 {{ plan.remindWechatQuota || 0 }} 次）
+            </text>
+            <text class="wm-remind-mini-btn" @tap="syncReminderToPhoneCalendar">
+              写入手机日历
+            </text>
+          </view>
+        </view>
+
+        <!-- 暂停计划 & 终止计划（内联二次确认） -->
+        <view v-if="!confirmingEnd" class="wm-manage-footer">
+          <button
+            v-if="plan.status !== 'PAUSED'"
+            class="wm-secondary-btn wm-manage-footer__btn"
+            :disabled="pausingPlan"
+            @tap="handlePausePlan"
+          >
+            暂停计划
+          </button>
+          <button
+            v-else
+            class="wm-primary-btn wm-manage-footer__btn"
+            @tap="resumePlanFromSheet"
+          >
+            恢复计划
+          </button>
+          <button
+            class="wm-danger-soft-btn wm-manage-footer__btn"
+            @tap="confirmingEnd = true"
+          >
+            终止计划
+          </button>
+        </view>
+
+        <view v-else class="wm-manage-footer">
+          <button
+            class="wm-secondary-btn wm-manage-footer__btn"
+            @tap="confirmingEnd = false"
+          >
+            暂不终止
+          </button>
+          <button
+            class="wm-danger-btn wm-manage-footer__btn"
+            @tap="executeEndPlan"
+          >
+            确认终止
+          </button>
+        </view>
+        </scroll-view>
       </view>
     </view>
 
-    <!-- ==================== 弹窗 3：周期称重提醒设置（第 8.7 条） ==================== -->
-    <view v-if="showReminderModal && plan" class="wm-modal-mask" @tap="showReminderModal = false">
-      <view class="wm-modal" @tap.stop>
-        <view class="wm-modal__head">
-          <view class="wm-modal__title-wrap">
-            <SynergyIcon name="bell" color="#1E3A2F" :size="28" />
-            <text class="wm-modal__title">设置称重提醒</text>
+    <!-- ==================== 半屏抽屉 3：当页 30 秒摸肋骨测体态 ==================== -->
+    <view v-if="showBcsSheet" class="wm-sheet-mask" @tap="showBcsSheet = false" @touchmove.stop.prevent="">
+      <view class="wm-sheet" @tap.stop="">
+        <view class="wm-sheet__handle" />
+        <view class="wm-sheet__head">
+          <text class="wm-sheet__title">{{ bcsSheetIsPuppyReview ? '复评肋骨手感' : '摸一摸胸侧肋骨' }}</text>
+          <text class="wm-sheet__close" @tap="showBcsSheet = false">关闭</text>
+        </view>
+
+        <image
+          v-if="bcsGuideImage && !bcsImageFailed"
+          class="wm-bcs-guide-img"
+          :src="bcsGuideImage"
+          mode="aspectFit"
+          @error="bcsImageFailed = true"
+        />
+
+        <view class="wm-bcs-options">
+          <view
+            v-for="opt in bcsOptions"
+            :key="opt.bcs"
+            class="wm-bcs-option"
+            @tap="handlePickBcsOption(opt.bcs)"
+          >
+            <text class="wm-bcs-option__label">{{ opt.label }}</text>
+            <text class="wm-bcs-option__tag">{{ bcsOptionTag(opt.bcs) }}</text>
           </view>
-          <text class="wm-modal__close" @tap="showReminderModal = false">关闭</text>
         </view>
+      </view>
+    </view>
 
-        <text class="wm-modal__desc">
-          {{
-            plan.status === 'MAINTENANCE'
-              ? '维持期每 15 天提醒称重一次，防止体重悄悄反弹。连续 8 周未记重时计划会自动暂停保护。'
-              : '进行中每 7 天提醒称重一次；满 7 周未称重时会提前预警，连续 8 周未称重自动暂停。'
-          }}
-        </text>
-
-        <view class="wm-remind-row">
-          <text class="wm-remind-row__label">开启定期提醒</text>
-          <switch
-            color="#1E3A2F"
-            :checked="draftRemindEnabled"
-            @change="onDraftRemindToggle"
-          />
+    <!-- ==================== 半屏抽屉 4：理想体态方向自选 ==================== -->
+    <view v-if="showDirectionSheet" class="wm-sheet-mask" @tap="showDirectionSheet = false" @touchmove.stop.prevent="">
+      <view class="wm-sheet" @tap.stop="">
+        <view class="wm-sheet__handle" />
+        <view class="wm-sheet__head">
+          <text class="wm-sheet__title">选择计划方向</text>
+          <text class="wm-sheet__close" @tap="showDirectionSheet = false">关闭</text>
         </view>
-
-        <view v-if="draftRemindEnabled" class="wm-remind-row">
-          <text class="wm-remind-row__label">提醒时间</text>
-          <picker
-            mode="selector"
-            :range="hourOptions"
-            :value="draftRemindHour"
-            @change="onRemindHourChange"
-          >
-            <view class="wm-picker-inline">
-              <text>{{ formatHour(draftRemindHour) }}</text>
-              <SynergyIcon name="chevron" color="#74796B" :size="22" />
-            </view>
-          </picker>
-        </view>
-
-        <view class="wm-remind-channels">
-          <button
-            class="wm-btn wm-btn--pine"
-            :disabled="savingReminder"
-            @tap="saveReminderSettings"
-          >
-            {{ savingReminder ? '保存中...' : '保存提醒设置' }}
-          </button>
-
-          <button
-            class="wm-btn wm-btn--pine-soft"
-            @tap="triggerWechatRemindSubscribe"
-          >
-            <SynergyIcon name="wechat" color="#1E3A2F" :size="26" />
-            <text class="wm-btn__text-pine">
-              授权微信服务通知（剩余 {{ plan.remindWechatQuota || 0 }} 次）
-            </text>
-          </button>
-
-          <button
-            class="wm-btn wm-btn--outline"
-            @tap="syncReminderToPhoneCalendar"
-          >
-            <SynergyIcon name="calendar" color="#1E3A2F" :size="26" />
-            <text class="wm-btn__text-pine">
-              {{
-                (plan.weighInCycleDays || 7) === 7
-                  ? '写入手机系统日历（每周循环）'
-                  : `写入手机系统日历（${plan.weighInCycleDays} 天后单次提醒）`
-              }}
-            </text>
-          </button>
+        <view class="wm-dir-actions">
+          <button class="wm-primary-btn" @tap="pickDirectionAndGo('LOSS')">开启减重计划</button>
+          <button class="wm-secondary-btn" @tap="pickDirectionAndGo('GAIN')">开启增重计划</button>
         </view>
       </view>
     </view>
@@ -647,7 +505,7 @@
 </template>
 
 <script setup lang="ts">
-import { getCurrentInstance, ref, computed, watch, onMounted, nextTick } from 'vue'
+import { getCurrentInstance, ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import SynergyIcon from '../common/SynergyIcon.vue'
 import { request } from '../../utils/api'
 import { dogApi } from '../../api/dogs'
@@ -656,28 +514,31 @@ import {
   MAX_WEIGHT_KG,
   formatWeightForInput,
   getWeightRangeHint,
-  getWeightUnitLabel,
   parseWeightInputToKg,
   type WeightUnit,
   formatWeightEcho,
 } from '../../utils/weight-unit'
 import {
+  BCS_QUESTIONS,
+  applyBcsScoreMap,
+  getBcsLabel,
+} from '../../utils/bcs-questionnaire'
+import {
   weightGoalPlanApi,
   getDirectionLabel,
-  formatRate,
-  daysUntil,
   type WeighInFeedbackView,
   type WeightGoalPlanView,
 } from '../../api/weight-goal-plan'
 import {
+  detectWeightUnitTypo,
+  filterWeightRecordsByRange,
   formatKgAndJinPair,
-  formatWeightTrendRange,
+  formatWeightRecordDateTick,
   getWeightChartDateTickIndexes,
   getWeightDeltaBadge,
   getWeightSyncSignalKey,
   getWeightSyncValueKey,
-  shouldDefaultSyncCurrentWeightRecord,
-  formatWeightRecordDateTick,
+  type WeightChartRange,
 } from '../../utils/weight-management'
 import {
   addWeightCycleToPhoneCalendar,
@@ -692,12 +553,6 @@ interface WeightRecord {
   syncedToProfile: boolean
 }
 
-interface FormData {
-  recordDate: string
-  weightKg: string
-  note: string
-}
-
 const RECENT_LIMIT = 5
 
 const props = defineProps<{
@@ -705,57 +560,110 @@ const props = defineProps<{
   externalSave?: boolean
   embedded?: boolean
   showAddEntry?: boolean
+  externalOverlayOpen?: boolean
   dogProfile?: {
     dogName?: string
     currentWeightKg?: number | null
     bcsScore?: number | null
+    bcsScoreConfirmed?: boolean
+    bcsScoreMap?: number[] | null
+    lifeStageOverride?: string | null
   }
 }>()
 
 const emit = defineEmits<{
   (event: 'dirty-change', value: boolean): void
   (event: 'records-changed', payload?: { syncedWeightKg?: number | null }): void
+  (event: 'overlay-change', value: boolean): void
+  (event: 'profile-updated'): void
   (event: 'cancel-entry'): void
 }>()
 
-// ==================== 计划卡片与弹层状态 ====================
+// ==================== 计划与抽屉状态 ====================
 
 const plan = ref<WeightGoalPlanView | null>(null)
 const planLoading = ref(false)
-const togglingApplied = ref(false)
+const pausingPlan = ref(false)
 const submittingDecision = ref(false)
-const showExplainModal = ref(false)
-const showTierModal = ref(false)
-const tierFromPendingDecision = ref(false)
+const showManageSheet = ref(false)
+const confirmingEnd = ref(false)
 const draftKcal = ref(0)
 const submittingKcal = ref(false)
 
-const showReminderModal = ref(false)
 const draftRemindEnabled = ref(false)
 const draftRemindHour = ref(9)
-const savingReminder = ref(false)
-
 const hourOptions = Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, '0')}:00`)
 
-const planCoverageLabel = computed(() => {
-  if (!plan.value) return ''
-  if (plan.value.status === 'PAUSED') return '已暂停'
-  if (plan.value.status === 'MAINTENANCE') {
-    return plan.value.isApplied ? '维持期 · 已覆盖档案' : '维持期 · 待执行'
-  }
-  return plan.value.isApplied ? '已覆盖档案' : '待执行'
+const showBcsSheet = ref(false)
+const bcsSheetIsPuppyReview = ref(false)
+const bcsImageFailed = ref(false)
+const bcsOptions = BCS_QUESTIONS[0]?.options || []
+const bcsGuideImage = BCS_QUESTIONS[0]?.image || ''
+
+const showDirectionSheet = ref(false)
+
+const chartRange = ref<WeightChartRange>('3m')
+const chartRangeOptions: Array<{ key: WeightChartRange; label: string }> = [
+  { key: '3m', label: '近3月' },
+  { key: '1y', label: '近1年' },
+  { key: 'all', label: '全部' },
+]
+
+// ==================== 计算属性 ====================
+
+const isPuppyMode = computed(() => plan.value?.planMode === 'PUPPY_BODY_CONDITION')
+
+const isReproductionStage = computed(() => {
+  const stage = String(props.dogProfile?.lifeStageOverride || '').toUpperCase()
+  return stage === 'PREGNANCY' || stage === 'LACTATION'
 })
 
-const planStatusPillClass = computed(() => {
+const planTitle = computed(() => {
   if (!plan.value) return ''
-  if (plan.value.status === 'PAUSED') return 'wm-status-pill--paused'
-  if (plan.value.isApplied) return 'wm-status-pill--active'
-  return 'wm-status-pill--idle'
+  if (plan.value.status === 'MAINTENANCE') return '稳重巩固期'
+  if (isPuppyMode.value) return '幼犬体态管理'
+  return plan.value.direction === 'LOSS' ? '减重计划' : '增重计划'
+})
+
+const planStatusShortLabel = computed(() => {
+  if (!plan.value) return ''
+  if (plan.value.status === 'PAUSED') return '已暂停（按日常饭量）'
+  if (plan.value.status === 'MAINTENANCE') {
+    return `第 ${plan.value.daysInMaintenance || 1} / 90 天`
+  }
+  if (isPuppyMode.value) return '正餐足量 · 零零食'
+  return '生效中'
+})
+
+const statusToneClass = computed(() => {
+  if (!plan.value) return ''
+  if (plan.value.status === 'PAUSED') return 'wm-status-dot-wrap--amber'
+  return 'wm-status-dot-wrap--emerald'
+})
+
+const maintenancePercent = computed(() => {
+  const days = plan.value?.daysInMaintenance || 1
+  return Math.min(100, Math.max(4, Math.round((days / 90) * 100)))
 })
 
 const pendingFeedback = computed<WeighInFeedbackView | null>(() => {
   const pending = plan.value?.pendingAdjustment
   return pending && pending.status === 'pending' ? pending : null
+})
+
+const compactPendingLabel = computed(() => {
+  const fb = pendingFeedback.value
+  if (!fb) return ''
+  if (fb.assessmentType === 'goal_reached') {
+    return `已达标，建议转维持 ${fb.suggestedKcal} kcal`
+  }
+  if (fb.assessmentType === 'loss_fast') {
+    return `掉秤偏快，建议调至 ${fb.suggestedKcal} kcal`
+  }
+  if (fb.assessmentType === 'loss_slow') {
+    return `节奏偏慢，建议调至 ${fb.suggestedKcal} kcal`
+  }
+  return `${fb.tag}，建议 ${fb.suggestedKcal} kcal`
 })
 
 const currentWeightPair = computed(() =>
@@ -765,63 +673,9 @@ const targetWeightPair = computed(() =>
   formatKgAndJinPair(plan.value?.targetWeightKg ?? 0),
 )
 
-const rateText = computed(() =>
-  plan.value ? formatRate(plan.value.lastRatePercentPerWeek) : '',
-)
-
-const nextReviewText = computed(() => {
-  if (!plan.value?.nextReviewDate) return '随时可记'
-  const days = daysUntil(plan.value.nextReviewDate)
-  if (days === null) return '随时可记'
-  if (days < 0) return '已到称重日'
-  if (days === 0) return '今天该称重'
-  return `${days} 天后`
-})
-
-const draftKcalPercent = computed(() => {
-  if (!plan.value) return 50
-  const min = plan.value.floorKcal
-  const max = plan.value.ceilingKcal
-  if (max <= min) return 50
-  const pct = ((draftKcal.value - min) / (max - min)) * 100
-  return Math.min(100, Math.max(0, Math.round(pct)))
-})
-
 const hasValidWeight = computed(() => {
   const weight = props.dogProfile?.currentWeightKg
   return typeof weight === 'number' && weight > 0
-})
-
-const planBlockedReason = computed(() => {
-  const weight = props.dogProfile?.currentWeightKg
-  const bcs = props.dogProfile?.bcsScore
-  if (!weight || weight <= 0) {
-    return '档案里还没有当前体重，先补上体重才能算方案。'
-  }
-  if (bcs === null || bcs === undefined || bcs <= 0) {
-    return '还没有确认体况评分，请先在爱犬概览确认体况评分，才能判断是偏胖还是偏瘦。'
-  }
-  return ''
-})
-
-const missingProfileActionLabel = computed(() => {
-  const weight = props.dogProfile?.currentWeightKg
-  if (!weight || weight <= 0) {
-    return '去爱犬概览补体重 ›'
-  }
-  return '去爱犬概览确认体况 ›'
-})
-
-const isIdealBcs = computed(() => {
-  if (planBlockedReason.value) return false
-  const bcs = props.dogProfile?.bcsScore
-  return typeof bcs === 'number' && bcs >= 4 && bcs <= 5
-})
-
-const canOfferPlan = computed(() => {
-  if (planBlockedReason.value) return false
-  const bcs = props.dogProfile?.bcsScore
-  return typeof bcs === 'number' && (bcs >= 6 || bcs <= 3)
 })
 
 function formatNum(value: number | null | undefined) {
@@ -834,15 +688,35 @@ function formatHour(hour: number) {
   return `${String(Math.min(23, Math.max(0, Math.round(hour)))).padStart(2, '0')}:00`
 }
 
-function goToOverviewForMissingProfile() {
-  if (!props.dogId) return
-  const weight = props.dogProfile?.currentWeightKg
-  const missingWeight = !weight || weight <= 0
-  const focus = missingWeight ? 'basic' : 'bcs'
-  const edit = missingWeight ? 'basic' : 'feeding'
-  uni.navigateTo({
-    url: `/pages/dog-profile-overview/index?dogId=${encodeURIComponent(props.dogId)}&edit=${edit}&focus=${focus}`,
-  })
+function bcsOptionTag(rawBcs: number): string {
+  const mapped = applyBcsScoreMap(rawBcs, props.dogProfile?.bcsScoreMap, bcsOptions) ?? rawBcs
+  if (mapped <= 3) return '偏瘦'
+  if (mapped <= 5) return '理想'
+  if (mapped === 6) return '微胖'
+  if (mapped <= 7) return '偏胖'
+  return '明显超重'
+}
+
+// ==================== 路由与业务入口 ====================
+
+function handleStartPlanEntry() {
+  if (!props.dogProfile?.bcsScoreConfirmed) {
+    openBcsSheet(false)
+    return
+  }
+  const bcs = props.dogProfile?.bcsScore ?? 5
+  if (bcs >= 6) {
+    goToCreatePlan('LOSS')
+  } else if (bcs <= 3) {
+    goToCreatePlan('GAIN')
+  } else {
+    showDirectionSheet.value = true
+  }
+}
+
+function pickDirectionAndGo(direction: 'LOSS' | 'GAIN') {
+  showDirectionSheet.value = false
+  goToCreatePlan(direction)
 }
 
 function goToCreatePlan(direction?: 'LOSS' | 'GAIN') {
@@ -853,6 +727,7 @@ function goToCreatePlan(direction?: 'LOSS' | 'GAIN') {
 }
 
 function goToAdjustPlan() {
+  closeManageSheet()
   uni.navigateTo({
     url: `/pages/weight-goal-plan/index?dogId=${encodeURIComponent(props.dogId)}&mode=adjust`,
   })
@@ -880,6 +755,8 @@ async function loadPlan() {
   }
 }
 
+// ==================== 微信订阅续约（严格在点击回调首个 await 前同步调起） ====================
+
 function renewWechatSubscribeIfEnabled() {
   if (!props.dogId || !plan.value?.remindEnabled || !plan.value?.remindTemplateId) {
     return null
@@ -906,56 +783,45 @@ function applyRenewedQuotaAfterPlanLoad(
   })
 }
 
-async function togglePlanApplied(applied: boolean) {
-  if (!props.dogId || togglingApplied.value) return
-  // 微信硬规则：点击回调内先同步调起订阅授权（不能放在 await 之后）
-  const renewTask = applied ? renewWechatSubscribeIfEnabled() : null
-  togglingApplied.value = true
-  try {
-    const res = await weightGoalPlanApi.setApplied(props.dogId, applied)
-    if (res.code === 0 && res.data) {
-      plan.value = res.data
-      applyRenewedQuotaAfterPlanLoad(renewTask)
-      uni.showToast({
-        title: applied ? '已启用计划热量覆盖全站' : '已暂停覆盖，暂按原热量喂养',
-        icon: 'none',
-      })
-    } else {
-      uni.showToast({ title: res.message || '切换失败', icon: 'none' })
+function triggerWechatRemindSubscribe() {
+  if (!props.dogId) return
+  const subscribeTask = requestWeightWechatSubscribe({
+    dogId: props.dogId,
+    templateId: plan.value?.remindTemplateId,
+  })
+  void subscribeTask.then((res) => {
+    if (res?.accepted) {
+      void loadPlan()
     }
-  } catch (err: any) {
-    uni.showToast({ title: err?.message || '切换失败', icon: 'none' })
-  } finally {
-    togglingApplied.value = false
-  }
+  })
 }
 
-async function handleWeighInDecision(decision: 'ACCEPT' | 'KEEP') {
-  if (!props.dogId || submittingDecision.value) return
-  submittingDecision.value = true
-  try {
-    const res = await weightGoalPlanApi.resolveWeighInDecision(props.dogId, { decision })
-    if (res.code === 0 && res.data) {
-      plan.value = res.data
-      uni.showToast({
-        title: decision === 'ACCEPT' ? '已采用新热量方案' : '已保持原热量继续观察',
-        icon: 'none',
-      })
-    }
-  } catch (err: any) {
-    uni.showToast({ title: err?.message || '处理失败', icon: 'none' })
-  } finally {
-    submittingDecision.value = false
-  }
-}
-
-function openTierModal(fromDecision = false) {
+async function syncReminderToPhoneCalendar() {
   if (!plan.value) return
-  tierFromPendingDecision.value = fromDecision
-  draftKcal.value = plan.value.pendingAdjustment?.status === 'pending' && fromDecision
-    ? plan.value.pendingAdjustment.suggestedKcal
-    : plan.value.currentKcal
-  showTierModal.value = true
+  await addWeightCycleToPhoneCalendar({
+    dogName: props.dogProfile?.dogName || '狗狗',
+    directionLabel: isPuppyMode.value ? '幼犬体态管理' : getDirectionLabel(plan.value.direction),
+    cycleDays: plan.value.weighInCycleDays || 7,
+    hour: draftRemindHour.value,
+    nextReviewDate: plan.value.nextReviewDate,
+  })
+}
+
+// ==================== 管理计划抽屉操作 ====================
+
+function openManageSheet() {
+  if (!plan.value) return
+  draftKcal.value = plan.value.currentKcal
+  draftRemindEnabled.value = Boolean(plan.value.remindEnabled)
+  draftRemindHour.value =
+    typeof plan.value.remindHour === 'number' ? plan.value.remindHour : 9
+  confirmingEnd.value = false
+  showManageSheet.value = true
+}
+
+function closeManageSheet() {
+  showManageSheet.value = false
+  confirmingEnd.value = false
 }
 
 function isTierSelected(kcal: number) {
@@ -964,10 +830,7 @@ function isTierSelected(kcal: number) {
 
 function pickTierKcal(level: { key: string; label: string; kcal: number; allowed: boolean }) {
   if (!level.allowed) {
-    uni.showToast({
-      title: '该档位已超出当前计划的安全热量边界，请选其它档位或用 ±5% 微调',
-      icon: 'none',
-    })
+    uni.showToast({ title: '该档位超出安全热量范围', icon: 'none' })
     return
   }
   draftKcal.value = level.kcal
@@ -979,7 +842,7 @@ function nudgeDraft(deltaPct: number) {
   const clamped = Math.min(Math.max(next, plan.value.floorKcal), plan.value.ceilingKcal)
   if (clamped === draftKcal.value) {
     uni.showToast({
-      title: deltaPct < 0 ? '已达到安全下限' : '已达到安全上限',
+      title: deltaPct < 0 ? '已达安全下限' : '已达安全上限',
       icon: 'none',
     })
     return
@@ -991,17 +854,11 @@ async function saveTierAndKcal() {
   if (!props.dogId || !plan.value || submittingKcal.value) return
   submittingKcal.value = true
   try {
-    const res = tierFromPendingDecision.value
-      ? await weightGoalPlanApi.resolveWeighInDecision(props.dogId, {
-          decision: 'FINETUNE',
-          targetKcal: draftKcal.value,
-        })
-      : await weightGoalPlanApi.updateCustomKcal(props.dogId, {
-          targetKcal: draftKcal.value,
-        })
+    const res = await weightGoalPlanApi.updateCustomKcal(props.dogId, {
+      targetKcal: draftKcal.value,
+    })
     if (res.code === 0 && res.data) {
       plan.value = res.data
-      showTierModal.value = false
       uni.showToast({ title: '每日目标热量已更新', icon: 'none' })
     } else {
       uni.showToast({ title: res.message || '更新失败', icon: 'none' })
@@ -1013,28 +870,21 @@ async function saveTierAndKcal() {
   }
 }
 
-function openReminderModal() {
-  if (!plan.value) return
-  draftRemindEnabled.value = Boolean(plan.value.remindEnabled)
-  draftRemindHour.value =
-    typeof plan.value.remindHour === 'number' ? plan.value.remindHour : 9
-  showReminderModal.value = true
-}
-
-function onDraftRemindToggle(e: any) {
+async function onDraftRemindToggle(e: any) {
   draftRemindEnabled.value = Boolean(e?.detail?.value)
+  await persistReminderSettings()
 }
 
-function onRemindHourChange(e: any) {
+async function onRemindHourChange(e: any) {
   const idx = Number(e?.detail?.value)
   if (Number.isFinite(idx) && idx >= 0 && idx <= 23) {
     draftRemindHour.value = idx
+    await persistReminderSettings()
   }
 }
 
-async function saveReminderSettings() {
-  if (!props.dogId || savingReminder.value) return
-  savingReminder.value = true
+async function persistReminderSettings() {
+  if (!props.dogId) return
   try {
     const res = await weightGoalPlanApi.updateReminder(props.dogId, {
       enabled: draftRemindEnabled.value,
@@ -1042,83 +892,153 @@ async function saveReminderSettings() {
     })
     if (res.code === 0 && res.data) {
       plan.value = res.data
-      uni.showToast({
-        title: draftRemindEnabled.value
-          ? `已开启 · 每 ${plan.value.weighInCycleDays} 天 ${formatHour(draftRemindHour.value)} 提醒`
-          : '已关闭定期称重提醒',
-        icon: 'none',
-      })
-      showReminderModal.value = false
+    }
+  } catch {
+    uni.showToast({ title: '提醒设置保存失败', icon: 'none' })
+  }
+}
+
+async function handlePausePlan() {
+  if (!props.dogId || pausingPlan.value) return
+  pausingPlan.value = true
+  try {
+    const res = await weightGoalPlanApi.pause(props.dogId)
+    if (res.code === 0 && res.data) {
+      plan.value = res.data
+      closeManageSheet()
+      uni.showToast({ title: '计划已暂停，已恢复日常饭量', icon: 'none' })
+    } else {
+      uni.showToast({ title: res.message || '暂停失败', icon: 'none' })
     }
   } catch (err: any) {
-    uni.showToast({ title: err?.message || '保存失败', icon: 'none' })
+    uni.showToast({ title: err?.message || '暂停失败', icon: 'none' })
   } finally {
-    savingReminder.value = false
+    pausingPlan.value = false
   }
 }
 
-async function triggerWechatRemindSubscribe() {
-  if (!props.dogId) return
-  const res = await requestWeightWechatSubscribe({
-    dogId: props.dogId,
-    templateId: plan.value?.remindTemplateId,
-  })
-  if (res.accepted) {
-    await loadPlan()
-  }
+async function resumePlanFromSheet() {
+  closeManageSheet()
+  await resumePlan()
 }
 
-async function syncReminderToPhoneCalendar() {
-  if (!plan.value) return
-  await addWeightCycleToPhoneCalendar({
-    dogName: props.dogProfile?.dogName || '狗狗',
-    directionLabel: getDirectionLabel(plan.value.direction),
-    cycleDays: plan.value.weighInCycleDays || 7,
-    hour: draftRemindHour.value,
-    nextReviewDate: plan.value.nextReviewDate,
-  })
-}
-
-function confirmEndPlan() {
-  uni.showModal({
-    title: '结束计划',
-    content: '结束后每日能量会立刻恢复成正常维持量。确定要结束吗？',
-    confirmText: '结束',
-    confirmColor: '#B94F3A',
-    success: async (res) => {
-      if (!res.confirm) return
-      try {
-        const result = await weightGoalPlanApi.end(props.dogId)
-        if (result.code === 0) {
-          uni.showToast({ title: '计划已结束', icon: 'none' })
-          await loadPlan()
-        } else {
-          uni.showToast({ title: result.message || '操作失败', icon: 'none' })
-        }
-      } catch (error: any) {
-        uni.showToast({ title: error?.message || '操作失败', icon: 'none' })
-      }
-    },
-  })
-}
+const resumingPlan = ref(false)
+const endingPlan = ref(false)
 
 async function resumePlan() {
+  if (resumingPlan.value) return
+  resumingPlan.value = true
   const renewTask = renewWechatSubscribeIfEnabled()
   try {
     const result = await weightGoalPlanApi.resume(props.dogId)
     if (result.code === 0) {
-      uni.showToast({ title: '计划已恢复', icon: 'none' })
       plan.value = result.data ?? null
       applyRenewedQuotaAfterPlanLoad(renewTask)
+      uni.showToast({ title: '计划已恢复生效', icon: 'none' })
+    } else {
+      uni.showToast({ title: result.message || '恢复失败', icon: 'none' })
+    }
+  } catch (error: any) {
+    uni.showToast({ title: error?.message || '恢复失败', icon: 'none' })
+  } finally {
+    resumingPlan.value = false
+  }
+}
+
+async function executeEndPlan() {
+  if (!props.dogId || !plan.value || endingPlan.value) return
+  endingPlan.value = true
+  try {
+    const shouldComplete =
+      plan.value.status === 'MAINTENANCE' || plan.value.goalReached
+    const result = shouldComplete
+      ? await weightGoalPlanApi.end(props.dogId)
+      : await weightGoalPlanApi.cancel(props.dogId)
+    if (result.code === 0) {
+      closeManageSheet()
+      uni.showToast({ title: '计划已终止，已恢复日常饭量', icon: 'none' })
+      await loadPlan()
     } else {
       uni.showToast({ title: result.message || '操作失败', icon: 'none' })
     }
   } catch (error: any) {
     uni.showToast({ title: error?.message || '操作失败', icon: 'none' })
+  } finally {
+    endingPlan.value = false
   }
 }
 
-// ==================== 体重记录（新增 / 编辑 / 删除 / 列表折叠） ====================
+async function handleWeighInDecision(decision: 'ACCEPT' | 'KEEP') {
+  if (!props.dogId || submittingDecision.value) return
+  submittingDecision.value = true
+  try {
+    const res = await weightGoalPlanApi.resolveWeighInDecision(props.dogId, { decision })
+    if (res.code === 0 && res.data) {
+      plan.value = res.data
+      uni.showToast({
+        title: decision === 'ACCEPT' ? '已采用新热量方案' : '已保持当前热量',
+        icon: 'none',
+      })
+    }
+  } catch (err: any) {
+    uni.showToast({ title: err?.message || '处理失败', icon: 'none' })
+  } finally {
+    submittingDecision.value = false
+  }
+}
+
+// ==================== 当页 30 秒摸肋骨测体态抽屉 ====================
+
+function openBcsSheet(isPuppyReview: boolean) {
+  bcsSheetIsPuppyReview.value = isPuppyReview
+  bcsImageFailed.value = false
+  showBcsSheet.value = true
+}
+
+async function handlePickBcsOption(rawBcs: number) {
+  if (!props.dogId) return
+  const mappedBcs =
+    applyBcsScoreMap(rawBcs, props.dogProfile?.bcsScoreMap, bcsOptions) ?? rawBcs
+  showBcsSheet.value = false
+
+  try {
+    if (bcsSheetIsPuppyReview.value && isPuppyMode.value) {
+      const res = await weightGoalPlanApi.completePuppyBcsReview(props.dogId, mappedBcs)
+      emit('profile-updated')
+      await loadPlan()
+      if (res.code === 0 && res.data?.completed) {
+        uni.showToast({ title: '已回到理想体态，控体态达标', icon: 'success' })
+      } else {
+        uni.showToast({ title: `已记录复评：${getBcsLabel(mappedBcs)}`, icon: 'none' })
+      }
+      return
+    }
+
+    await dogApi.update(props.dogId, {
+      bcsScore: mappedBcs,
+      bcsScoreConfirmed: true,
+    })
+    emit('profile-updated')
+
+    if (plan.value) {
+      await loadPlan()
+      uni.showToast({ title: `已更新体态：${getBcsLabel(mappedBcs)}`, icon: 'none' })
+      return
+    }
+
+    if (mappedBcs >= 6) {
+      goToCreatePlan('LOSS')
+    } else if (mappedBcs <= 3) {
+      goToCreatePlan('GAIN')
+    } else {
+      uni.showToast({ title: '体态理想，如需控重可再次点制定计划', icon: 'none' })
+    }
+  } catch {
+    uni.showToast({ title: '体态保存失败，请重试', icon: 'none' })
+  }
+}
+
+// ==================== 极简「记体重」抽屉与单位防呆 ====================
 
 const weightUnit = ref<WeightUnit>('KG')
 const weightUnitOptions: Array<{ value: WeightUnit; label: string }> = [
@@ -1126,50 +1046,73 @@ const weightUnitOptions: Array<{ value: WeightUnit; label: string }> = [
   { value: 'JIN', label: '斤' },
 ]
 const weightInputText = ref('')
-const lastSavedText = ref('')
 const componentInstance = getCurrentInstance()?.proxy as any
 const weightInputFocused = ref(false)
-const weightUnitLabel = computed(() => getWeightUnitLabel(weightUnit.value))
 
 const records = ref<WeightRecord[]>([])
 const recordsLoaded = ref(false)
 const isSavingRecord = ref(false)
-const syncToProfile = ref(false)
-const syncToProfileTouched = ref(false)
 
 const editingRecordId = ref<string | null>(null)
 const localEditorOpen = ref(false)
 const historyExpanded = ref(false)
 
+const typoConfirm = ref<{
+  isLikelyJinAsKg: boolean
+  suggestedKg: number | null
+  changePercent: number
+  enteredRaw: number
+  enteredKg: number
+  previousWeightKg: number
+} | null>(null)
+
 const editorVisible = computed(() => Boolean(props.showAddEntry || localEditorOpen.value))
+
+const progressChangeText = computed(() => {
+  if (!plan.value) return ''
+  const raw = Number(plan.value.changedKg || 0)
+  const absText = formatNum(Math.abs(raw))
+  if (raw < 0) {
+    return plan.value.direction === 'LOSS' ? `较起始上升 ${absText} kg` : `较起始下降 ${absText} kg`
+  }
+  return `${plan.value.direction === 'LOSS' ? '已减' : '已增'} ${absText} kg`
+})
+
+const hasAnyModalOpen = computed(() =>
+  Boolean(
+    editorVisible.value ||
+      showManageSheet.value ||
+      showBcsSheet.value ||
+      showDirectionSheet.value ||
+      typoConfirm.value ||
+      props.externalOverlayOpen,
+  ),
+)
+
+watch(hasAnyModalOpen, (open) => {
+  emit('overlay-change', open)
+  if (!open && records.value.length > 0) {
+    void nextTick().then(() => drawChartWithRetry())
+  }
+})
 
 const visibleRecords = computed(() =>
   historyExpanded.value ? records.value : records.value.slice(0, RECENT_LIMIT),
 )
 
-const trendRangeText = computed(() =>
-  formatWeightTrendRange(records.value.map((r) => r.weightKg)),
-)
-
 const todayDate = computed(() => todayDateText())
 
-const formData = ref<FormData>({
+const formData = ref({
   recordDate: todayDateText(),
   weightKg: '',
   note: '',
 })
 
-const lastSyncedRecordId = computed(() => {
-  const syncedRecords = records.value.filter((r) => r.syncedToProfile)
-  return syncedRecords.length > 0 ? syncedRecords[0].id : null
-})
-
-const syncOptionDescription = computed(() => {
-  const latestRecordDate = records.value[0]?.recordDate || ''
-  if (latestRecordDate && formData.value.recordDate < latestRecordDate) {
-    return '补录较早日期时，建议先只保存历史记录。'
+const datePillLabel = computed(() => {
+  if (!formData.value.recordDate || formData.value.recordDate === todayDate.value) {
+    return '今天 ▾'
   }
-  return '开启后会把这次记录同步为档案里的当前体重。'
+  return `${formData.value.recordDate.slice(5)} ▾`
 })
 
 const weightEcho = computed(() =>
@@ -1195,8 +1138,7 @@ watch(
       formData.value.weightKg = ''
       weightInputText.value = ''
       formData.value.note = ''
-      syncToProfileTouched.value = false
-      syncToProfile.value = resolveDefaultSyncToProfile()
+      weightInputFocused.value = true
     }
   },
 )
@@ -1219,6 +1161,10 @@ onMounted(() => {
   }
 })
 
+onUnmounted(() => {
+  emit('overlay-change', false)
+})
+
 function resetForDog() {
   records.value = []
   plan.value = null
@@ -1229,30 +1175,32 @@ function resetForDog() {
   weightInputText.value = ''
   formData.value.note = ''
   formData.value.recordDate = todayDateText()
-  lastSavedText.value = ''
-  syncToProfileTouched.value = false
-  syncToProfile.value = resolveDefaultSyncToProfile()
+}
+
+function openWeighSheet() {
+  editingRecordId.value = null
+  formData.value.recordDate = todayDateText()
+  formData.value.weightKg = ''
+  weightInputText.value = ''
+  formData.value.note = ''
+  localEditorOpen.value = true
+  weightInputFocused.value = true
 }
 
 function focusWeightInput() {
-  editingRecordId.value = null
-  localEditorOpen.value = true
-  weightInputFocused.value = true
+  openWeighSheet()
 }
 
 function reload() {
   void Promise.all([loadRecords(), loadPlan()])
 }
 
-defineExpose({ saveRecord, focusInput: focusWeightInput, reload })
+defineExpose({ saveRecord: handleSaveRecordTap, focusInput: focusWeightInput, reload })
 
 function onWeightInput(event: any) {
   const raw = String(event?.detail?.value ?? '')
   weightInputText.value = raw
   formData.value.weightKg = parseWeightInputToKg(raw, weightUnit.value)
-  if (lastSavedText.value) {
-    lastSavedText.value = ''
-  }
 }
 
 function onWeightUnitChange(unit: WeightUnit) {
@@ -1264,27 +1212,6 @@ function onWeightUnitChange(unit: WeightUnit) {
 
 function onDateChange(e: any) {
   formData.value.recordDate = e.detail.value
-  if (!syncToProfileTouched.value) {
-    syncToProfile.value = resolveDefaultSyncToProfile()
-  }
-}
-
-function onSyncToggle(e: any) {
-  syncToProfileTouched.value = true
-  syncToProfile.value = !!e.detail.value
-}
-
-function resolveDefaultSyncToProfile() {
-  const currentWeight = props.dogProfile?.currentWeightKg ?? null
-  const newWeight = parseFloat(formData.value.weightKg || '')
-  const latestRecordDate = records.value[0]?.recordDate || null
-
-  return shouldDefaultSyncCurrentWeightRecord({
-    currentWeightKg: currentWeight,
-    newWeightKg: newWeight,
-    recordDate: formData.value.recordDate,
-    latestRecordDate,
-  })
 }
 
 function startEditRecord(record: WeightRecord) {
@@ -1294,39 +1221,30 @@ function startEditRecord(record: WeightRecord) {
   formData.value.weightKg = String(record.weightKg)
   weightInputText.value = formatWeightForInput(record.weightKg, weightUnit.value)
   formData.value.note = record.note || ''
-  syncToProfileTouched.value = true
-  syncToProfile.value = Boolean(record.syncedToProfile)
   weightInputFocused.value = true
 }
 
 function cancelEditor() {
   editingRecordId.value = null
   localEditorOpen.value = false
+  weightInputFocused.value = false
   formData.value.weightKg = ''
   weightInputText.value = ''
   formData.value.note = ''
   formData.value.recordDate = todayDateText()
-  syncToProfileTouched.value = false
-  syncToProfile.value = resolveDefaultSyncToProfile()
   emit('cancel-entry')
 }
 
 async function loadRecords() {
   if (!props.dogId) return
-
   try {
     const res = await request({
       url: `/dogs/${props.dogId}/weight-records`,
       method: 'GET',
     })
-
     if (res.code === 0 && res.data) {
       records.value = res.data.records || []
-      if (!syncToProfileTouched.value) {
-        syncToProfile.value = resolveDefaultSyncToProfile()
-      }
-
-      if (records.value.length > 0) {
+      if (records.value.length > 0 && !hasAnyModalOpen.value) {
         await nextTick()
         drawChartWithRetry()
       }
@@ -1338,9 +1256,8 @@ async function loadRecords() {
   }
 }
 
-async function saveRecord() {
+async function handleSaveRecordTap() {
   if (isSavingRecord.value) return
-
   if (!props.dogId) {
     uni.showToast({ title: '请先选择狗狗', icon: 'none' })
     return
@@ -1352,49 +1269,87 @@ async function saveRecord() {
     return
   }
 
-  const newWeight = parsedWeight
-  const syncRequested = syncToProfile.value
-  // 在首个 await 前同步续约一次微信订阅消息配额（静默失败不阻断保存）
+  // 防呆检测：新建记录时对比最近有效体重（> 15% 或疑似斤输成公斤）
+  const baselineKg = records.value[0]?.weightKg ?? props.dogProfile?.currentWeightKg ?? null
+  const rawInputVal = parseFloat(weightInputText.value || '')
+  if (!editingRecordId.value && baselineKg && Number.isFinite(rawInputVal)) {
+    const warning = detectWeightUnitTypo({
+      inputValue: rawInputVal,
+      unit: weightUnit.value,
+      previousWeightKg: baselineKg,
+    })
+    if (warning) {
+      typoConfirm.value = {
+        ...warning,
+        enteredRaw: rawInputVal,
+        enteredKg: parsedWeight,
+        previousWeightKg: baselineKg,
+      }
+      return
+    }
+  }
+
+  await persistWeightRecord(parsedWeight)
+}
+
+async function confirmTypoSuggested() {
+  const suggested = typoConfirm.value?.suggestedKg
+  typoConfirm.value = null
+  if (suggested && suggested > 0) {
+    await persistWeightRecord(suggested)
+  }
+}
+
+async function confirmTypoOriginal() {
+  const enteredKg = typoConfirm.value?.enteredKg
+  typoConfirm.value = null
+  if (enteredKg && enteredKg > 0) {
+    await persistWeightRecord(enteredKg)
+  }
+}
+
+async function persistWeightRecord(weightKg: number) {
+  const latestRecordDate = records.value[0]?.recordDate || ''
+  const isLatest = !latestRecordDate || formData.value.recordDate >= latestRecordDate
   const renewTask = renewWechatSubscribeIfEnabled()
+
   isSavingRecord.value = true
   try {
     const res: any = editingRecordId.value
       ? await dogApi.updateWeightRecord(editingRecordId.value, {
           recordDate: formData.value.recordDate,
-          weightKg: newWeight,
+          weightKg,
           note: formData.value.note || '',
-          syncedToProfile: syncRequested,
+          syncedToProfile: isLatest,
         })
       : await dogApi.createWeightRecord(props.dogId, {
           recordDate: formData.value.recordDate,
-          weightKg: newWeight,
+          weightKg,
           note: formData.value.note || undefined,
-          syncedToProfile: syncRequested,
+          syncedToProfile: isLatest,
         })
 
     if (res.code === 0) {
-      if (syncRequested) {
+      if (isLatest) {
         uni.setStorageSync(getWeightSyncSignalKey(props.dogId), Date.now())
-        uni.setStorageSync(getWeightSyncValueKey(props.dogId), newWeight)
+        uni.setStorageSync(getWeightSyncValueKey(props.dogId), weightKg)
       }
-
-      const savedRecordDate = formData.value.recordDate
       const wasEdit = Boolean(editingRecordId.value)
       await Promise.all([loadRecords(), loadPlan()])
       applyRenewedQuotaAfterPlanLoad(renewTask)
       cancelEditor()
-      lastSavedText.value = `${newWeight} kg · ${savedRecordDate}`
-      emit('records-changed', { syncedWeightKg: syncRequested ? newWeight : null })
+      emit('records-changed', { syncedWeightKg: isLatest ? weightKg : null })
 
       const feedback = res.data?.planFeedback as WeighInFeedbackView | null | undefined
       if (feedback?.assessmentType === 'good') {
-        uni.showToast({ title: feedback.tag || '体重变化节奏理想', icon: 'none' })
+        uni.showToast({ title: feedback.tag || '节奏理想', icon: 'none' })
+      } else if (feedback?.assessmentType === 'acute_drop_alert') {
+        uni.showToast({ title: feedback.tag || '短期下降较多，请留意状态', icon: 'none' })
       } else {
-        uni.showToast({
-          title: wasEdit ? '已更新这条记录' : syncRequested ? '已保存并同步到档案' : '已保存记录',
-          icon: 'success',
-        })
+        uni.showToast({ title: wasEdit ? '已更新' : '已记录', icon: 'success' })
       }
+    } else {
+      uni.showToast({ title: res?.message || '保存失败', icon: 'none' })
     }
   } catch (err) {
     console.error('[WeightManagementSection] Failed to save record:', err)
@@ -1406,8 +1361,8 @@ async function saveRecord() {
 
 function deleteRecord(recordId: string) {
   uni.showModal({
-    title: '删除这条体重记录',
-    content: '确定要删除这条记录吗？如有正在进行的体重计划，也会一并重新校对。',
+    title: '删除这条体重记录？',
+    content: '删除后会自动对齐最新体重与计划进度。',
     confirmText: '确认删除',
     confirmColor: '#B94F3A',
     success: async (res) => {
@@ -1434,13 +1389,25 @@ function deltaBadgeFor(record: WeightRecord, index: number) {
     return { text: '', tone: 'neutral' as const }
   }
   const prev = records.value[index + 1]
-  return getWeightDeltaBadge(record.weightKg, prev.weightKg, plan.value?.direction ?? null)
+  return getWeightDeltaBadge(
+    record.weightKg,
+    prev.weightKg,
+    isPuppyMode.value ? null : (plan.value?.direction ?? null),
+  )
+}
+
+function switchChartRange(range: WeightChartRange) {
+  if (chartRange.value === range) return
+  chartRange.value = range
+  void nextTick().then(() => drawChartWithRetry())
 }
 
 function drawChartWithRetry() {
-  const delays = [0, 220, 600]
+  if (hasAnyModalOpen.value) return
+  const delays = [0, 200]
   delays.forEach((delay) => {
     setTimeout(() => {
+      if (hasAnyModalOpen.value) return
       try {
         drawChart()
       } catch (error) {
@@ -1455,83 +1422,158 @@ function drawChart() {
   // @ts-ignore
   const windowInfo = uni.getWindowInfo?.() || uni.getSystemInfoSync?.()
   const screenWidth = windowInfo?.windowWidth || 375
-  const canvasWidth = Math.floor(screenWidth * 0.86)
-  const canvasHeight = 200
-  const padding = { left: 20, right: 30, top: 20, bottom: 18 }
+  const canvasWidth = Math.floor(screenWidth * 0.84)
+  const canvasHeight = 188
+  const padding = { left: 16, right: 20, top: 24, bottom: 22 }
 
-  const chartData = records.value.slice(0, 10).reverse()
+  const filtered = filterWeightRecordsByRange(records.value, chartRange.value)
+  const chartData = filtered.slice(0, 16).reverse()
   if (chartData.length === 0) return
 
   const weights = chartData.map((r) => r.weightKg)
-  const maxWeight = Math.max(...weights) + 1
-  const minWeight = Math.max(0, Math.min(...weights) - 1)
-  const weightRange = Math.max(0.5, maxWeight - minWeight)
+  const showTarget =
+    Boolean(plan.value) &&
+    !isPuppyMode.value &&
+    plan.value!.status !== 'PAUSED' &&
+    plan.value!.targetWeightKg > 0
+  const targetKg = showTarget ? plan.value!.targetWeightKg : null
 
-  ctx.setStrokeStyle('#E6EAE4')
+  const dataMin = Math.min(...weights)
+  const dataMax = Math.max(...weights)
+  const dataSpan = Math.max(0.4, dataMax - dataMin)
+  const padY = Math.max(0.3, dataSpan * 0.25)
+
+  // 若目标体重离当前区间不太远，画入真实坐标系；太远时在底部贴边标注，避免把折线压扁
+  const targetInRange =
+    targetKg !== null &&
+    targetKg >= dataMin - dataSpan * 2.5 &&
+    targetKg <= dataMax + dataSpan * 2.5
+
+  const minWeight = Math.max(
+    0,
+    Math.min(dataMin, targetInRange && targetKg !== null ? targetKg : dataMin) - padY,
+  )
+  const maxWeight =
+    Math.max(dataMax, targetInRange && targetKg !== null ? targetKg : dataMax) + padY
+  const weightRange = Math.max(0.4, maxWeight - minWeight)
+
+  const chartWidth = canvasWidth - padding.left - padding.right
+  const chartHeight = canvasHeight - padding.top - padding.bottom
+  const mapY = (w: number) =>
+    canvasHeight - padding.bottom - ((w - minWeight) / weightRange) * chartHeight
+
+  // 柔和底线
+  ctx.setStrokeStyle('#EAECE7')
   ctx.setLineWidth(1)
-  ctx.beginPath()
-  ctx.moveTo(padding.left, padding.top)
-  ctx.lineTo(padding.left, canvasHeight - padding.bottom)
-  ctx.stroke()
-
   ctx.beginPath()
   ctx.moveTo(padding.left, canvasHeight - padding.bottom)
   ctx.lineTo(canvasWidth - padding.right, canvasHeight - padding.bottom)
   ctx.stroke()
 
-  // 阶段二设计：青绿 #0e6f78
-  ctx.setStrokeStyle('#0e6f78')
-  ctx.setFillStyle('#0e6f78')
-  ctx.setLineWidth(2)
+  // 目标体重虚线（超视口时按方向贴顶或贴底，避免增重目标错画在底部）
+  if (showTarget && targetKg !== null) {
+    const isAboveViewport = !targetInRange && targetKg > dataMax
+    const ty = targetInRange
+      ? mapY(targetKg)
+      : isAboveViewport
+        ? padding.top + 8
+        : canvasHeight - padding.bottom - 2
+    ctx.setStrokeStyle('#2A7B53')
+    ctx.setLineWidth(1)
+    if (typeof (ctx as any).setLineDash === 'function') {
+      ;(ctx as any).setLineDash([4, 4])
+    }
+    ctx.beginPath()
+    ctx.moveTo(padding.left, ty)
+    ctx.lineTo(canvasWidth - padding.right, ty)
+    ctx.stroke()
+    if (typeof (ctx as any).setLineDash === 'function') {
+      ;(ctx as any).setLineDash([])
+    }
+    ctx.setFillStyle('#2A7B53')
+    ctx.setFontSize(10)
+    const label = targetInRange
+      ? `目标 ${formatNum(targetKg)}`
+      : isAboveViewport
+        ? `目标 ${formatNum(targetKg)} ↑`
+        : `目标 ${formatNum(targetKg)} ↓`
+    const labelY = isAboveViewport ? ty + 12 : ty - 5
+    ctx.fillText(label, padding.left + 2, labelY)
+  }
 
-  const chartWidth = canvasWidth - padding.left - padding.right
-  const chartHeight = canvasHeight - padding.top - padding.bottom
+  // 按真实日期跨度映射 X 轴
+  const timestamps = chartData.map((r) => new Date(r.recordDate).getTime())
+  const minTs = Math.min(...timestamps)
+  const maxTs = Math.max(...timestamps)
+  const tsSpan = maxTs - minTs
 
   const points = chartData.map((record, index) => {
-    const x = padding.left + (index / (chartData.length - 1 || 1)) * chartWidth
-    const y =
-      canvasHeight -
-      padding.bottom -
-      ((record.weightKg - minWeight) / weightRange) * chartHeight
+    const ratio =
+      chartData.length === 1
+        ? 0.5
+        : tsSpan > 0
+          ? (timestamps[index] - minTs) / tsSpan
+          : index / (chartData.length - 1)
+    const x = padding.left + ratio * chartWidth
+    const y = mapY(record.weightKg)
     return { x, y, weight: record.weightKg, recordDate: record.recordDate }
   })
 
+  // 平滑三次贝塞尔曲线
+  ctx.setStrokeStyle('#1E3A2F')
+  ctx.setLineWidth(2.2)
   ctx.beginPath()
   points.forEach((point, index) => {
-    if (index === 0) ctx.moveTo(point.x, point.y)
-    else ctx.lineTo(point.x, point.y)
+    if (index === 0) {
+      ctx.moveTo(point.x, point.y)
+    } else {
+      const prev = points[index - 1]
+      const cx = (prev.x + point.x) / 2
+      ctx.bezierCurveTo(cx, prev.y, cx, point.y, point.x, point.y)
+    }
   })
   ctx.stroke()
 
-  points.forEach((point) => {
+  // 首尾节点数字标注（克制不拥挤）
+  points.forEach((point, index) => {
+    const isLast = index === points.length - 1
+    const isFirst = index === 0
     ctx.beginPath()
-    ctx.arc(point.x, point.y, 4, 0, 2 * Math.PI)
+    ctx.setFillStyle(isLast ? '#1E3A2F' : '#FFFFFF')
+    ctx.setStrokeStyle('#1E3A2F')
+    ctx.setLineWidth(2)
+    ctx.arc(point.x, point.y, isLast ? 4.2 : 2.8, 0, 2 * Math.PI)
     ctx.fill()
+    ctx.stroke()
 
-    ctx.setFontSize(11)
-    const text = point.weight.toFixed(1)
-    const textWidth = text.length * 6
-    let textX = point.x - textWidth / 2
-    if (textX < padding.left) textX = padding.left
-    if (textX + textWidth > canvasWidth - padding.right) {
-      textX = canvasWidth - padding.right - textWidth
+    if (isFirst || isLast) {
+      ctx.setFillStyle('#18201B')
+      ctx.setFontSize(11)
+      const text = point.weight.toFixed(1)
+      const textWidth = text.length * 6
+      let textX = point.x - textWidth / 2
+      if (textX < padding.left) textX = padding.left
+      if (textX + textWidth > canvasWidth - padding.right) {
+        textX = canvasWidth - padding.right - textWidth
+      }
+      ctx.fillText(text, textX, point.y - 9)
     }
-    ctx.fillText(text, textX, point.y - 10)
   })
 
-  ctx.setFillStyle('#74796B')
+  // 底部日期刻度
+  ctx.setFillStyle('#9BA298')
   ctx.setFontSize(10)
   const tickIndexes = new Set(getWeightChartDateTickIndexes(points.length))
   points.forEach((point, index) => {
     if (!tickIndexes.has(index)) return
     const text = formatWeightRecordDateTick(point.recordDate)
-    const textWidth = text.length * 5
+    const textWidth = text.length * 5.2
     let textX = point.x - textWidth / 2
     if (textX < padding.left) textX = padding.left
     if (textX + textWidth > canvasWidth - padding.right) {
       textX = canvasWidth - padding.right - textWidth
     }
-    ctx.fillText(text, textX, canvasHeight - 3)
+    ctx.fillText(text, textX, canvasHeight - 5)
   })
 
   ctx.draw()
@@ -1539,171 +1581,168 @@ function drawChart() {
 </script>
 
 <style scoped lang="scss">
-.weight-wrap {
+.wm-wrap {
   display: flex;
   flex-direction: column;
-  gap: 20rpx;
+  gap: 24rpx;
 }
 
-.wm-card {
+.wm-surface {
   background: #ffffff;
-  border-radius: 26rpx;
-  padding: 26rpx 24rpx;
-  border: 1rpx solid #e3e7dc;
+  border-radius: 36rpx;
+  padding: 36rpx 34rpx;
+  border: 1rpx solid rgba(30, 58, 47, 0.06);
+  box-shadow: 0 4rpx 24rpx rgba(20, 34, 26, 0.035);
 }
 
-.wm-card__title {
-  font-size: 30rpx;
-  font-weight: 700;
-  color: #22241e;
-}
-
-.wm-card__desc {
-  display: block;
-  margin-top: 8rpx;
-  font-size: 25rpx;
-  line-height: 1.55;
-  color: #74796b;
-}
-
-.wm-plan-card {
-  background: linear-gradient(180deg, #fafcf8 0%, #ffffff 100%);
-  border: 1rpx solid #d4e0d8;
-}
-
-.wm-plan-card--paused {
-  border-color: #ead7b0;
-  background: #fffdf9;
-}
-
-.wm-plan-head {
+.wm-hero-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  margin-bottom: 28rpx;
+}
+
+.wm-hero-head__left {
+  display: flex;
+  align-items: center;
   gap: 16rpx;
 }
 
-.wm-plan-head__left {
-  display: flex;
-  align-items: center;
-  gap: 14rpx;
-}
-
-.wm-icon-badge {
-  width: 56rpx;
-  height: 56rpx;
-  border-radius: 16rpx;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.wm-icon-badge--pine {
-  background: #eaf2ee;
-}
-
-.wm-icon-badge--oat {
-  background: #fbf5e8;
-}
-
-.wm-plan-title {
-  font-size: 32rpx;
+.wm-hero-title {
+  font-size: 26rpx;
   font-weight: 700;
-  color: #1e3a2f;
+  color: #18201b;
 }
 
-.wm-status-pill {
+.wm-status-dot-wrap {
   display: inline-flex;
   align-items: center;
-  gap: 6rpx;
-  padding: 6rpx 16rpx;
-  border-radius: 999rpx;
-  background: #e9ece0;
+  gap: 8rpx;
 }
 
-.wm-status-pill--active {
-  background: #eaf5ee;
+.wm-status-dot {
+  width: 10rpx;
+  height: 10rpx;
+  border-radius: 50%;
+  background: #2a7b53;
 }
 
-.wm-status-pill--paused {
-  background: #fef5ea;
-}
-
-.wm-status-pill__text {
-  font-size: 22rpx;
+.wm-status-text {
+  font-size: 23rpx;
   font-weight: 600;
-  color: #22241e;
+  color: #2a7b53;
 }
 
-.wm-status-pill--active .wm-status-pill__text {
-  color: #2c6e49;
+.wm-status-dot-wrap--amber .wm-status-dot {
+  background: #b0651a;
 }
 
-.wm-status-pill--paused .wm-status-pill__text {
+.wm-status-dot-wrap--amber .wm-status-text {
   color: #b0651a;
 }
 
-.wm-hero-weights {
+.wm-manage-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6rpx;
+  padding: 8rpx 12rpx;
+}
+
+.wm-manage-btn__text {
+  font-size: 24rpx;
+  font-weight: 500;
+  color: #6e766c;
+}
+
+.wm-weight-row {
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
-  margin-top: 22rpx;
   gap: 16rpx;
 }
 
-.wm-hero-weight__label {
-  display: block;
-  font-size: 22rpx;
-  color: #74796b;
-  margin-bottom: 4rpx;
+.wm-weight-col {
+  display: flex;
+  flex-direction: column;
 }
 
-.wm-hero-weight__val-row {
+.wm-weight-col--right {
+  align-items: flex-end;
+  text-align: right;
+}
+
+.wm-caption {
+  font-size: 23rpx;
+  color: #8c948a;
+}
+
+.wm-weight-main {
+  margin-top: 6rpx;
   display: flex;
   align-items: baseline;
   gap: 6rpx;
 }
 
-.wm-hero-weight__val-row--right {
-  justify-content: flex-end;
-}
-
-.wm-hero-weight__num {
-  font-size: 46rpx;
+.wm-weight-num {
+  font-size: 62rpx;
   font-weight: 700;
-  color: #1e3a2f;
-  line-height: 1.05;
+  line-height: 1;
+  color: #18201b;
 }
 
-.wm-hero-weight__unit {
-  font-size: 24rpx;
+.wm-weight-unit {
+  font-size: 28rpx;
   font-weight: 600;
-  color: #1e3a2f;
+  color: #18201b;
 }
 
-.wm-hero-weight__jin {
+.wm-weight-jin {
+  margin-left: 8rpx;
   font-size: 24rpx;
-  color: #74796b;
+  color: #9ba298;
 }
 
-.wm-hero-weight--right {
-  text-align: right;
+.wm-missing-text {
+  margin-top: 10rpx;
+  font-size: 32rpx;
+  font-weight: 600;
+  color: #8c948a;
 }
 
-.wm-hero-weight__target {
+.wm-target-val {
+  margin-top: 8rpx;
   font-size: 28rpx;
   font-weight: 700;
-  color: #22241e;
+  color: #18201b;
+}
+
+.wm-pill-btn {
+  margin: 0;
+  padding: 0 32rpx;
+  height: 68rpx;
+  line-height: 68rpx;
+  border-radius: 999rpx;
+  font-size: 25rpx;
+  font-weight: 600;
+}
+
+.wm-pill-btn::after {
+  border: none;
+}
+
+.wm-pill-btn--pine {
+  background: #1e3a2f;
+  color: #ffffff;
 }
 
 .wm-progress {
-  margin-top: 16rpx;
+  margin-top: 28rpx;
 }
 
 .wm-progress__bar {
-  height: 12rpx;
+  height: 10rpx;
   border-radius: 999rpx;
-  background: #e9ece0;
+  background: #eceee9;
   overflow: hidden;
 }
 
@@ -1711,545 +1750,255 @@ function drawChart() {
   height: 100%;
   border-radius: 999rpx;
   background: #1e3a2f;
-  transition: width 0.25s ease;
+}
+
+.wm-progress__fill--emerald {
+  background: #2a7b53;
 }
 
 .wm-progress__meta {
+  margin-top: 12rpx;
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  margin-top: 10rpx;
-  gap: 12rpx;
+  justify-content: space-between;
 }
 
 .wm-progress__meta-text {
-  font-size: 23rpx;
-  color: #74796b;
+  font-size: 22rpx;
+  color: #8c948a;
 }
 
-.wm-kcal-box {
-  margin-top: 20rpx;
-  padding: 18rpx 20rpx;
+.wm-pace-pill {
+  margin-top: 24rpx;
+  padding: 18rpx 22rpx;
   border-radius: 20rpx;
-  background: #f3f5ee;
+  background: #fdf5f2;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16rpx;
 }
 
-.wm-kcal-box__main {
+.wm-pace-pill__text {
   flex: 1;
   min-width: 0;
-}
-
-.wm-kcal-box__compare {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 8rpx;
-}
-
-.wm-kcal-box__origin {
   font-size: 23rpx;
-  color: #74796b;
-}
-
-.wm-kcal-box__arrow {
-  font-size: 22rpx;
-  color: #a1a698;
-}
-
-.wm-kcal-box__plan-wrap {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 4rpx;
-}
-
-.wm-kcal-box__plan {
-  font-size: 32rpx;
-  font-weight: 700;
-  color: #1e3a2f;
-}
-
-.wm-kcal-box__unit {
-  font-size: 22rpx;
-  color: #1e3a2f;
-}
-
-.wm-tier-chip {
-  font-size: 21rpx;
   font-weight: 600;
-  color: #a88342;
-  background: #fbf5e8;
-  border: 1rpx solid #ead7b0;
-  border-radius: 999rpx;
-  padding: 2rpx 12rpx;
+  color: #b94f3a;
 }
 
-.wm-kcal-box__sub {
-  display: block;
-  margin-top: 6rpx;
-  font-size: 22rpx;
-  color: #74796b;
-}
-
-.wm-explain-btn {
-  display: inline-flex;
+.wm-pace-pill__actions {
+  display: flex;
   align-items: center;
-  gap: 6rpx;
-  padding: 10rpx 16rpx;
-  border-radius: 999rpx;
-  background: #ffffff;
-  border: 1rpx solid #d4e0d8;
+  gap: 18rpx;
   flex-shrink: 0;
 }
 
-.wm-explain-btn__text {
+.wm-pace-pill__accept {
+  padding: 8rpx 20rpx;
+  border-radius: 14rpx;
+  background: #1e3a2f;
+  color: #ffffff;
   font-size: 22rpx;
   font-weight: 600;
-  color: #1e3a2f;
 }
 
-.wm-pending-card {
-  margin-top: 18rpx;
-  padding: 20rpx;
+.wm-pace-pill__keep {
+  font-size: 22rpx;
+  color: #9ba298;
+}
+
+.wm-inline-strip {
+  margin-top: 24rpx;
+  padding: 18rpx 24rpx;
   border-radius: 20rpx;
-  background: #fbf5e8;
-  border: 1rpx solid #ead7b0;
-}
-
-.wm-pending-card__head {
+  background: #f4f7f5;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12rpx;
 }
 
-.wm-pending-card__tag {
-  display: inline-flex;
+.wm-inline-strip__text {
+  font-size: 23rpx;
+  font-weight: 500;
+  color: #1e3a2f;
+}
+
+.wm-inline-strip__cta {
+  font-size: 23rpx;
+  font-weight: 700;
+  color: #2a7b53;
+}
+
+.wm-divider-row {
+  margin-top: 28rpx;
+  padding-top: 26rpx;
+  border-top: 1rpx solid #f0f2ee;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.wm-divider-row__label {
+  font-size: 24rpx;
+  color: #6e766c;
+}
+
+.wm-divider-row__right {
+  display: flex;
   align-items: center;
   gap: 6rpx;
-  padding: 4rpx 12rpx;
-  border-radius: 999rpx;
-  background: #ffffff;
-  border: 1rpx solid #ead7b0;
 }
 
-.wm-pending-card__tag-text {
-  font-size: 22rpx;
-  font-weight: 600;
-  color: #a88342;
-}
-
-.wm-pending-card__rate {
-  font-size: 22rpx;
-  color: #74796b;
-}
-
-.wm-pending-card__title {
-  display: block;
-  margin-top: 12rpx;
-  font-size: 28rpx;
-  font-weight: 700;
-  color: #22241e;
-}
-
-.wm-pending-card__summary {
-  display: block;
-  margin-top: 6rpx;
-  font-size: 24rpx;
-  line-height: 1.55;
-  color: #5b5e52;
-}
-
-.wm-pending-card__actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12rpx;
-  margin-top: 16rpx;
-}
-
-.wm-good-pill {
-  margin-top: 16rpx;
-  display: flex;
-  align-items: center;
-  gap: 10rpx;
-  padding: 12rpx 16rpx;
-  border-radius: 16rpx;
-  background: #eaf5ee;
-}
-
-.wm-good-pill__text {
+.wm-divider-row__val {
   font-size: 24rpx;
   font-weight: 600;
-  color: #2c6e49;
+  color: #18201b;
 }
 
-.wm-notice {
-  margin-top: 14rpx;
-  padding: 14rpx 16rpx;
-  border-radius: 16rpx;
-  background: #f3f5ee;
-}
-
-.wm-notice--paused {
-  background: #fef5ea;
-}
-
-.wm-notice--maintenance {
-  background: #eaf2ee;
-}
-
-.wm-notice__text {
-  display: block;
-  font-size: 23rpx;
-  line-height: 1.55;
-  color: #4f5448;
-}
-
-.wm-notice__strong {
-  font-weight: 700;
-  color: #1e3a2f;
-}
-
-.wm-actions {
-  margin-top: 20rpx;
-  display: flex;
-  flex-direction: column;
-  gap: 14rpx;
-}
-
-.wm-actions__primary {
-  width: 100%;
-}
-
-.wm-actions__sub {
-  display: flex;
-  align-items: center;
-  gap: 14rpx;
-}
-
-.wm-chip-action {
-  display: inline-flex;
-  align-items: center;
-  gap: 8rpx;
-  padding: 10rpx 18rpx;
-  border-radius: 999rpx;
-  background: #f3f5ee;
-}
-
-.wm-chip-action__text {
-  font-size: 24rpx;
-  font-weight: 600;
-  color: #1e3a2f;
-}
-
-.wm-link-danger {
-  margin-left: auto;
-  font-size: 23rpx;
-  color: #a1a698;
-  padding: 8rpx 6rpx;
-}
-
-.wm-remind-bar {
-  margin-top: 18rpx;
-  padding-top: 16rpx;
-  border-top: 1rpx solid #ecefe6;
+/* 卡片 2 & 3 */
+.wm-section-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-}
-
-.wm-remind-bar__left,
-.wm-remind-bar__right {
-  display: flex;
-  align-items: center;
-  gap: 8rpx;
-}
-
-.wm-remind-bar__text {
-  font-size: 23rpx;
-  color: #74796b;
-}
-
-.wm-remind-bar__status {
-  font-size: 23rpx;
-  font-weight: 600;
-  color: #1e3a2f;
-}
-
-.wm-entry-head {
-  display: flex;
-  align-items: flex-start;
-  gap: 14rpx;
   margin-bottom: 16rpx;
 }
 
-.wm-entry-head__copy {
-  flex: 1;
-}
-
-.wm-dual-grid {
-  display: flex;
-  gap: 16rpx;
-  margin-top: 8rpx;
-}
-
-.wm-dual-box {
-  flex: 1;
-  min-width: 0;
-  padding: 20rpx 18rpx;
-  border-radius: 20rpx;
-  background: #f3f5ee;
-  border: 1rpx solid #e3e7dc;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-}
-
-.wm-dual-box__title {
+.wm-section-title {
   font-size: 28rpx;
   font-weight: 700;
-  color: #1e3a2f;
+  color: #18201b;
 }
 
-.wm-dual-box__desc {
-  display: block;
-  margin-top: 8rpx;
-  font-size: 22rpx;
-  line-height: 1.5;
-  color: #74796b;
-}
-
-.wm-dual-box__cta {
-  margin-top: 18rpx;
-  padding: 10rpx 14rpx;
-  border-radius: 999rpx;
-  background: #1e3a2f;
-  text-align: center;
-}
-
-.wm-dual-box__cta--oat {
-  background: #fbf5e8;
-  border: 1rpx solid #ead7b0;
-}
-
-.wm-dual-box__cta-text {
-  font-size: 23rpx;
-  font-weight: 600;
-  color: #ffffff;
-}
-
-.wm-dual-box__cta-text--oat {
-  color: #a88342;
-}
-
-.wm-planner-entry {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16rpx;
-  padding: 22rpx 24rpx;
-}
-
-.wm-planner-entry__left {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 16rpx;
-}
-
-.wm-planner-entry__copy {
-  flex: 1;
-  min-width: 0;
-}
-
-.wm-planner-entry__title {
-  display: block;
-  font-size: 29rpx;
-  font-weight: 700;
-  color: #22241e;
-}
-
-.wm-planner-entry__desc {
-  display: block;
-  margin-top: 4rpx;
-  font-size: 23rpx;
-  color: #74796b;
-}
-
-.wm-editor-card {
-  background: #fafcf8;
-  border: 1rpx solid #c8dacd;
-}
-
-.wm-editor-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 18rpx;
-}
-
-.wm-editor-head__title-wrap {
-  display: flex;
-  align-items: center;
-  gap: 10rpx;
-}
-
-.wm-editor-title {
-  font-size: 30rpx;
-  font-weight: 700;
-  color: #1e3a2f;
-}
-
-.wm-editor-cancel {
-  font-size: 26rpx;
-  color: #74796b;
-  padding: 6rpx 12rpx;
-}
-
-.wm-editor-body {
-  display: flex;
-  flex-direction: column;
-  gap: 18rpx;
-  margin-bottom: 20rpx;
-}
-
-.wm-field__label {
-  display: block;
-  font-size: 24rpx;
-  font-weight: 600;
-  color: #4f5448;
-  margin-bottom: 8rpx;
-}
-
-.wm-picker-btn {
-  background: #ffffff;
-  border: 1rpx solid #dde2d5;
-  border-radius: 16rpx;
-  padding: 16rpx 20rpx;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.wm-picker-btn__val {
-  font-size: 27rpx;
-  color: #22241e;
-}
-
-.wm-weight-input-row {
-  display: flex;
-  align-items: center;
-  gap: 12rpx;
-}
-
-.wm-input {
-  flex: 1;
-  background: #ffffff;
-  border: 1rpx solid #dde2d5;
-  border-radius: 16rpx;
-  padding: 16rpx 20rpx;
-  font-size: 28rpx;
-  color: #22241e;
-}
-
-.weight-unit-toggle {
-  display: flex;
+.wm-seg {
+  display: inline-flex;
   padding: 4rpx;
-  background: #ecefe6;
-  border-radius: 999rpx;
+  border-radius: 18rpx;
+  background: #eef0ec;
 }
 
-.wm-unit-option {
-  padding: 10rpx 18rpx;
-  font-size: 24rpx;
-  color: #74796b;
-  border-radius: 999rpx;
-}
-
-.wm-unit-option.active {
-  background: #1e3a2f;
-  color: #ffffff;
-  font-weight: 600;
-}
-
-.wm-field__echo {
-  display: block;
-  margin-top: 8rpx;
-  font-size: 23rpx;
-  color: #74796b;
-}
-
-.wm-field__saved {
-  display: block;
-  margin-top: 8rpx;
-  font-size: 23rpx;
-  color: #2c6e49;
-}
-
-.wm-sync-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16rpx;
-  padding: 14rpx 16rpx;
-  border-radius: 16rpx;
-  background: #f3f5ee;
-}
-
-.wm-sync-row__copy {
-  flex: 1;
-}
-
-.wm-sync-row__title {
-  display: block;
-  font-size: 25rpx;
-  font-weight: 600;
-  color: #22241e;
-}
-
-.wm-sync-row__desc {
-  display: block;
-  margin-top: 4rpx;
+.wm-seg__item {
+  padding: 8rpx 20rpx;
+  border-radius: 14rpx;
   font-size: 22rpx;
-  color: #74796b;
+  font-weight: 600;
+  color: #6e766c;
 }
 
-.wm-editor-delete-wrap {
-  margin-top: 18rpx;
-  text-align: center;
+.wm-seg__item.active {
+  background: #ffffff;
+  color: #18201b;
+  box-shadow: 0 2rpx 8rpx rgba(0, 0, 0, 0.06);
 }
 
-.wm-editor-delete {
-  font-size: 24rpx;
-  color: #a1a698;
-  padding: 8rpx 16rpx;
+.wm-chart-box {
+  width: 100%;
+  height: 188px;
 }
 
-.wm-chart-head,
-.wm-history-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 14rpx;
+.wm-chart-canvas {
+  display: block;
 }
 
-.wm-chart-range,
+.wm-chart-placeholder {
+  height: 188px;
+}
+
 .wm-history-count {
   font-size: 23rpx;
-  color: #74796b;
+  color: #9ba298;
 }
 
-.chart-container {
-  width: 100%;
-  min-height: 200px;
+.wm-record-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.wm-record-row {
+  padding: 24rpx 0;
+  border-top: 1rpx solid #f2f4f0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+}
+
+.wm-record-row--first {
+  border-top: none;
+}
+
+.wm-record-row__left {
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+  min-width: 0;
+}
+
+.wm-record-row__date {
+  font-size: 25rpx;
+  color: #6e766c;
+}
+
+.wm-record-row__note {
+  font-size: 22rpx;
+  color: #9ba298;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.wm-record-row__right {
+  display: flex;
+  align-items: baseline;
+  gap: 14rpx;
+  flex-shrink: 0;
+}
+
+.wm-record-row__kg {
+  font-size: 28rpx;
+  font-weight: 700;
+  color: #18201b;
+}
+
+.wm-record-row__jin {
+  font-size: 23rpx;
+  color: #9ba298;
+}
+
+.wm-record-row__delta {
+  font-size: 22rpx;
+  font-weight: 600;
+}
+
+.wm-record-row__delta--good {
+  color: #2a7b53;
+}
+
+.wm-record-row__delta--warn {
+  color: #b0651a;
+}
+
+.wm-record-row__delta--alert {
+  color: #b94f3a;
+}
+
+.wm-record-row__delta--neutral {
+  color: #9ba298;
+}
+
+.wm-history-toggle {
+  padding-top: 18rpx;
+  text-align: center;
+}
+
+.wm-history-toggle__text {
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #6e766c;
 }
 
 .wm-empty {
-  padding: 44rpx 24rpx;
+  padding: 56rpx 24rpx;
   text-align: center;
 }
 
@@ -2257,406 +2006,407 @@ function drawChart() {
   display: block;
   font-size: 28rpx;
   font-weight: 600;
-  color: #74796b;
+  color: #18201b;
 }
 
 .wm-empty__desc {
   display: block;
-  margin-top: 8rpx;
+  margin-top: 10rpx;
   font-size: 24rpx;
-  color: #a1a698;
+  color: #8c948a;
 }
 
-.wm-record-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16rpx;
-  padding: 18rpx 4rpx;
-  border-top: 1rpx solid #ecefe6;
-}
-
-.wm-record-row--first {
-  border-top: none;
-}
-
-.wm-record-row__body {
-  flex: 1;
-  min-width: 0;
-}
-
-.wm-record-row__top {
-  display: flex;
-  align-items: baseline;
-  gap: 10rpx;
-  flex-wrap: wrap;
-}
-
-.wm-record-row__kg {
-  font-size: 30rpx;
-  font-weight: 700;
-  color: #22241e;
-}
-
-.wm-record-row__jin {
-  font-size: 24rpx;
-  color: #74796b;
-}
-
-.wm-delta-pill {
-  font-size: 21rpx;
-  font-weight: 600;
-  padding: 2rpx 10rpx;
-  border-radius: 999rpx;
-}
-
-.wm-delta-pill--good {
-  color: #2c6e49;
-  background: #eaf5ee;
-}
-
-.wm-delta-pill--warn {
-  color: #b0651a;
-  background: #fef5ea;
-}
-
-.wm-delta-pill--alert {
-  color: #b94f3a;
-  background: #fdeeea;
-}
-
-.wm-delta-pill--neutral {
-  color: #74796b;
-  background: #e9ece0;
-}
-
-.wm-record-row__meta {
-  margin-top: 6rpx;
-  display: flex;
-  align-items: center;
-  gap: 8rpx;
-  flex-wrap: wrap;
-}
-
-.wm-record-row__date,
-.wm-record-row__note {
-  font-size: 23rpx;
-  color: #74796b;
-}
-
-.wm-sync-chip {
-  font-size: 20rpx;
-  color: #2c6e49;
-  background: #eaf5ee;
-  padding: 2rpx 10rpx;
-  border-radius: 999rpx;
-}
-
-.wm-record-row__edit {
-  font-size: 25rpx;
-  font-weight: 600;
-  color: #1e3a2f;
-  padding: 8rpx 12rpx;
-}
-
-.wm-history-toggle {
-  margin-top: 8rpx;
-  padding-top: 16rpx;
-  border-top: 1rpx solid #ecefe6;
-  text-align: center;
-}
-
-.wm-history-toggle__text {
-  font-size: 25rpx;
-  font-weight: 600;
-  color: #1e3a2f;
-}
-
-/* 按钮体系 */
-.wm-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10rpx;
-  border-radius: 999rpx;
-  font-size: 27rpx;
-  font-weight: 600;
-  padding: 0 28rpx;
-  height: 82rpx;
-  line-height: 82rpx;
-  border: none;
-}
-
-.wm-btn::after {
-  border: none;
-}
-
-.wm-btn--sm {
-  height: 64rpx;
-  line-height: 64rpx;
-  font-size: 24rpx;
-  padding: 0 20rpx;
-}
-
-.wm-btn--pine {
-  background: #1e3a2f;
-  color: #ffffff;
-}
-
-.wm-btn--pine-soft {
-  background: #eaf2ee;
-  color: #1e3a2f;
-}
-
-.wm-btn--outline {
-  background: #ffffff;
-  color: #1e3a2f;
-  border: 1rpx solid #cbd5cc;
-}
-
-.wm-btn--ghost {
-  background: transparent;
-  color: #74796b;
-}
-
-.wm-btn--disabled {
-  opacity: 0.55;
-}
-
-.wm-btn__text-light {
-  color: #ffffff;
-  font-size: 27rpx;
-  font-weight: 600;
-}
-
-.wm-btn__text-pine {
-  color: #1e3a2f;
-  font-size: 26rpx;
-  font-weight: 600;
-}
-
-/* 底部抽屉弹窗 */
-.wm-modal-mask {
+/* ==================== 半屏抽屉统一规范 ==================== */
+.wm-sheet-mask {
   position: fixed;
   inset: 0;
   z-index: 999;
-  background: rgba(20, 26, 22, 0.45);
+  background: rgba(18, 24, 20, 0.44);
   display: flex;
-  align-items: flex-end;
+  flex-direction: column;
+  justify-content: flex-end;
 }
 
-.wm-modal {
-  width: 100%;
+.wm-sheet {
   background: #ffffff;
-  border-radius: 32rpx 32rpx 0 0;
-  padding: 30rpx 28rpx calc(36rpx + env(safe-area-inset-bottom));
-  box-sizing: border-box;
-  max-height: 82vh;
+  border-radius: 44rpx 44rpx 0 0;
+  padding: 20rpx 36rpx calc(48rpx + env(safe-area-inset-bottom));
+  max-height: 84vh;
   overflow-y: auto;
 }
 
-.wm-modal__head {
+.wm-sheet--scroll {
+  display: flex;
+  flex-direction: column;
+  max-height: 84vh;
+  overflow: hidden;
+}
+
+.wm-sheet__body {
+  flex: 1;
+  max-height: 68vh;
+}
+
+.wm-sheet__handle {
+  width: 68rpx;
+  height: 8rpx;
+  border-radius: 999rpx;
+  background: #dfe3dc;
+  margin: 0 auto 24rpx;
+}
+
+.wm-sheet__head {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  margin-bottom: 28rpx;
+}
+
+.wm-sheet__head-right {
+  display: flex;
+  align-items: center;
+  gap: 20rpx;
+}
+
+.wm-sheet__title {
+  font-size: 32rpx;
+  font-weight: 700;
+  color: #18201b;
+}
+
+.wm-sheet__title--center {
+  display: block;
+  text-align: center;
   margin-bottom: 16rpx;
 }
 
-.wm-modal__title-wrap {
-  display: flex;
-  align-items: center;
-  gap: 10rpx;
-}
-
-.wm-modal__title {
-  font-size: 32rpx;
-  font-weight: 700;
-  color: #22241e;
-}
-
-.wm-modal__close {
+.wm-sheet__close {
   font-size: 26rpx;
-  color: #74796b;
-  padding: 6rpx 12rpx;
+  color: #8c948a;
 }
 
-.wm-modal__desc {
-  display: block;
+.wm-date-pill {
+  padding: 8rpx 22rpx;
+  border-radius: 999rpx;
+  background: #f2f4f0;
+}
+
+.wm-date-pill__text {
   font-size: 24rpx;
-  line-height: 1.55;
-  color: #74796b;
-  margin-bottom: 20rpx;
+  font-weight: 600;
+  color: #18201b;
 }
 
-.wm-explain-rows {
+.wm-weigh-center {
+  padding: 24rpx 0 32rpx;
   display: flex;
   flex-direction: column;
-  gap: 16rpx;
+  align-items: center;
 }
 
-.wm-explain-row {
-  padding: 18rpx 20rpx;
-  border-radius: 18rpx;
-  background: #f3f5ee;
-}
-
-.wm-explain-row__label {
-  display: block;
-  font-size: 23rpx;
-  color: #74796b;
-}
-
-.wm-explain-row__val {
-  display: block;
-  margin-top: 4rpx;
-  font-size: 30rpx;
-  font-weight: 700;
-  color: #22241e;
-}
-
-.wm-explain-row__val--pine {
-  color: #1e3a2f;
-}
-
-.wm-explain-row__desc {
-  display: block;
-  margin-top: 6rpx;
-  font-size: 23rpx;
-  line-height: 1.5;
-  color: #4f5448;
-}
-
-.wm-tier-grid {
+.wm-weigh-input-wrap {
+  margin-top: 32rpx;
   display: flex;
-  gap: 14rpx;
-  margin-bottom: 20rpx;
+  align-items: baseline;
+  justify-content: center;
+  gap: 10rpx;
+  border-bottom: 3rpx solid #1e3a2f;
+  padding-bottom: 8rpx;
 }
 
-.wm-tier-card {
-  flex: 1;
-  padding: 18rpx 12rpx;
-  border-radius: 18rpx;
-  background: #f3f5ee;
-  border: 2rpx solid transparent;
+.wm-weigh-num-input {
+  width: 240rpx;
+  height: 88rpx;
+  font-size: 68rpx;
+  font-weight: 700;
+  text-align: center;
+  color: #18201b;
+}
+
+.wm-weigh-num-unit {
+  font-size: 28rpx;
+  font-weight: 600;
+  color: #6e766c;
+}
+
+.wm-weigh-echo {
+  margin-top: 16rpx;
+  font-size: 24rpx;
+  color: #8c948a;
+}
+
+.wm-note-input {
+  width: 100%;
+  height: 84rpx;
+  padding: 0 26rpx;
+  border-radius: 22rpx;
+  background: #f4f5f2;
+  font-size: 26rpx;
+  color: #18201b;
+  box-sizing: border-box;
+  margin-bottom: 28rpx;
+}
+
+.wm-primary-btn {
+  width: 100%;
+  height: 88rpx;
+  line-height: 88rpx;
+  border-radius: 26rpx;
+  background: #1e3a2f;
+  color: #ffffff;
+  font-size: 28rpx;
+  font-weight: 600;
+  margin: 0;
+}
+
+.wm-primary-btn::after,
+.wm-secondary-btn::after,
+.wm-danger-soft-btn::after,
+.wm-danger-btn::after {
+  border: none;
+}
+
+.wm-primary-btn--disabled {
+  opacity: 0.55;
+}
+
+.wm-primary-btn--sm {
+  height: 76rpx;
+  line-height: 76rpx;
+  font-size: 25rpx;
+  margin-top: 18rpx;
+}
+
+.wm-secondary-btn {
+  width: 100%;
+  height: 84rpx;
+  line-height: 84rpx;
+  border-radius: 24rpx;
+  background: #f2f4f0;
+  color: #18201b;
+  font-size: 26rpx;
+  font-weight: 600;
+  margin: 0;
+}
+
+.wm-danger-soft-btn {
+  width: 100%;
+  height: 84rpx;
+  line-height: 84rpx;
+  border-radius: 24rpx;
+  background: #fdf3f1;
+  color: #b94f3a;
+  font-size: 26rpx;
+  font-weight: 600;
+  margin: 0;
+}
+
+.wm-danger-btn {
+  width: 100%;
+  height: 84rpx;
+  line-height: 84rpx;
+  border-radius: 24rpx;
+  background: #b94f3a;
+  color: #ffffff;
+  font-size: 26rpx;
+  font-weight: 600;
+  margin: 0;
+}
+
+.wm-sheet__delete-wrap {
+  margin-top: 26rpx;
   text-align: center;
 }
 
-.wm-tier-card.active {
-  background: #eaf2ee;
-  border-color: #1e3a2f;
+.wm-sheet__delete {
+  font-size: 24rpx;
+  color: #9ba298;
 }
 
-.wm-tier-card.disabled {
-  opacity: 0.45;
-}
-
-.wm-tier-card__name {
+.wm-typo-desc {
   display: block;
+  text-align: center;
   font-size: 26rpx;
-  font-weight: 700;
-  color: #22241e;
+  line-height: 1.6;
+  color: #6e766c;
+  margin-bottom: 32rpx;
 }
 
-.wm-tier-card__kcal {
+.wm-typo-actions,
+.wm-dir-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 18rpx;
+}
+
+/* 管理计划抽屉块 */
+.wm-manage-block {
+  padding: 26rpx;
+  border-radius: 26rpx;
+  background: #f7f8f6;
+  margin-bottom: 20rpx;
+}
+
+.wm-manage-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+}
+
+.wm-manage-label {
+  display: block;
+  font-size: 24rpx;
+  color: #6e766c;
+}
+
+.wm-manage-val {
+  display: block;
+  margin-top: 4rpx;
+  font-size: 28rpx;
+  font-weight: 700;
+  color: #18201b;
+}
+
+.wm-manage-sub {
   display: block;
   margin-top: 6rpx;
-  font-size: 22rpx;
-  color: #74796b;
+  font-size: 23rpx;
+  color: #8c948a;
 }
 
-.wm-nudge-panel {
-  padding: 20rpx;
-  border-radius: 20rpx;
-  background: #f3f5ee;
-  margin-bottom: 22rpx;
-}
-
-.wm-nudge-panel__top {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  margin-bottom: 14rpx;
-}
-
-.wm-nudge-panel__label {
-  font-size: 25rpx;
-  color: #4f5448;
-}
-
-.wm-nudge-panel__val {
-  font-size: 34rpx;
-  font-weight: 700;
+.wm-manage-link {
+  font-size: 24rpx;
+  font-weight: 600;
   color: #1e3a2f;
 }
 
-.wm-nudge-btns {
+.wm-tier-grid {
+  margin-top: 20rpx;
+  display: flex;
+  gap: 14rpx;
+}
+
+.wm-tier-item {
+  flex: 1;
+  padding: 16rpx 10rpx;
+  border-radius: 18rpx;
+  background: #ffffff;
+  text-align: center;
+}
+
+.wm-tier-item.active {
+  background: #1e3a2f;
+}
+
+.wm-tier-item.disabled {
+  opacity: 0.45;
+}
+
+.wm-tier-item__name {
+  display: block;
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #18201b;
+}
+
+.wm-tier-item__kcal {
+  display: block;
+  margin-top: 4rpx;
+  font-size: 22rpx;
+  color: #8c948a;
+}
+
+.wm-tier-item.active .wm-tier-item__name,
+.wm-tier-item.active .wm-tier-item__kcal {
+  color: #ffffff;
+}
+
+.wm-nudge-row {
+  margin-top: 20rpx;
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 14rpx;
 }
 
 .wm-nudge-btn {
-  padding: 10rpx 20rpx;
-  border-radius: 999rpx;
+  padding: 12rpx 24rpx;
+  border-radius: 16rpx;
   background: #ffffff;
-  border: 1rpx solid #cbd5cc;
 }
 
 .wm-nudge-btn__text {
-  font-size: 25rpx;
+  font-size: 24rpx;
   font-weight: 700;
-  color: #1e3a2f;
+  color: #18201b;
 }
 
-.wm-nudge-bar {
-  flex: 1;
-  height: 10rpx;
-  border-radius: 999rpx;
-  background: #dde2d5;
-  overflow: hidden;
-}
-
-.wm-nudge-bar__fill {
-  height: 100%;
-  background: #1e3a2f;
-}
-
-.wm-nudge-panel__safe {
-  display: block;
-  margin-top: 12rpx;
+.wm-nudge-safe {
   font-size: 22rpx;
-  color: #74796b;
+  color: #9ba298;
 }
 
-.wm-remind-row {
+.wm-remind-mini-actions {
+  margin-top: 18rpx;
+  padding-top: 16rpx;
+  border-top: 1rpx solid #ebede8;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 18rpx 20rpx;
-  border-radius: 18rpx;
-  background: #f3f5ee;
-  margin-bottom: 14rpx;
 }
 
-.wm-remind-row__label {
-  font-size: 27rpx;
+.wm-remind-mini-btn {
+  font-size: 23rpx;
   font-weight: 600;
-  color: #22241e;
-}
-
-.wm-picker-inline {
-  display: inline-flex;
-  align-items: center;
-  gap: 6rpx;
-  font-size: 28rpx;
-  font-weight: 700;
   color: #1e3a2f;
 }
 
-.wm-remind-channels {
+.wm-manage-footer {
+  margin-top: 12rpx;
+  display: flex;
+  gap: 18rpx;
+}
+
+.wm-manage-footer__btn {
+  flex: 1;
+}
+
+/* 摸肋骨体态抽屉 */
+.wm-bcs-guide-img {
+  width: 100%;
+  height: 220rpx;
+  border-radius: 20rpx;
+  margin-bottom: 20rpx;
+  background: #f7f8f6;
+}
+
+.wm-bcs-options {
   display: flex;
   flex-direction: column;
-  gap: 12rpx;
-  margin-top: 20rpx;
+  gap: 14rpx;
+}
+
+.wm-bcs-option {
+  padding: 24rpx 28rpx;
+  border-radius: 22rpx;
+  background: #f7f8f6;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+}
+
+.wm-bcs-option__label {
+  font-size: 26rpx;
+  font-weight: 600;
+  color: #18201b;
+}
+
+.wm-bcs-option__tag {
+  font-size: 23rpx;
+  font-weight: 500;
+  color: #6e766c;
+  flex-shrink: 0;
 }
 </style>

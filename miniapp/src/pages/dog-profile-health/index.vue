@@ -166,10 +166,13 @@
           external-save
           embedded
           :show-add-entry="weightAddEntryVisible"
+          :external-overlay-open="timelineDrawerVisible"
           :dog-id="dogId"
           :dog-profile="weightSectionDogProfile"
           @dirty-change="hasUnsavedSectionDraft = $event"
           @records-changed="onWeightRecordsChanged"
+          @overlay-change="hasWeightOverlayOpen = $event"
+          @profile-updated="onWeightProfileUpdated"
           @cancel-entry="weightAddEntryVisible = false"
         />
           </view>
@@ -694,8 +697,9 @@ const timelineExtraCounts = reactive({
 const timelineEvents = ref<Array<{ id?: string; type?: string; date?: string; title?: string; detail?: string }>>([])
 const timelineDrawerVisible = ref(false)
 const hasRecordsOverlayOpen = ref(false)
+const hasWeightOverlayOpen = ref(false)
 const hasAnyOverlayOpen = computed(() => (
-  timelineDrawerVisible.value || hasRecordsOverlayOpen.value
+  timelineDrawerVisible.value || hasRecordsOverlayOpen.value || hasWeightOverlayOpen.value
 ))
 
 const recordsByType = reactive<Record<HealthRecordType, Record<string, any>[]>>({
@@ -775,6 +779,9 @@ const weightSectionDogProfile = computed(() => ({
     ? Number(form.currentWeightKg)
     : null,
   bcsScore: form.bcsScore ? Number(form.bcsScore) : null,
+  bcsScoreConfirmed: Boolean(form.bcsScoreConfirmed),
+  bcsScoreMap: Array.isArray(form.bcsScoreMap) ? form.bcsScoreMap : null,
+  lifeStageOverride: form.lifeStageOverride || 'NONE',
 }))
 /**
  * Banner 里的头像。
@@ -840,6 +847,8 @@ const form = reactive<Record<string, any>>({
   isNeutered: false,
   currentWeightKg: '',
   bcsScore: 5,
+  bcsScoreConfirmed: false,
+  bcsScoreMap: null,
   activityLevel: 'LOW',
   lifeStageOverride: 'NONE',
   sizeClassOverride: null,
@@ -1259,6 +1268,8 @@ function populateForm(profile: Record<string, any>) {
   form.isNeutered = profile.isNeutered ?? false
   form.currentWeightKg = profile.currentWeightKg?.toString() || ''
   form.bcsScore = profile.bcsScore ?? 5
+  form.bcsScoreConfirmed = Boolean(profile.bcsScoreConfirmed)
+  form.bcsScoreMap = Array.isArray(profile.bcsScoreMap) ? profile.bcsScoreMap : null
   form.activityLevel = profile.activityLevel || 'LOW'
   form.lifeStageOverride = profile.lifeStageOverride || 'NONE'
   form.sizeClassOverride = profile.sizeClassOverride || null
@@ -1481,8 +1492,14 @@ function onWeightRecordsChanged(payload?: { syncedWeightKg?: number | null }) {
   void loadHealthTimelineSummary(dogId.value)
   if (typeof payload?.syncedWeightKg === 'number' && Number.isFinite(payload.syncedWeightKg) && payload.syncedWeightKg > 0) {
     form.currentWeightKg = String(payload.syncedWeightKg)
-    void loadDogProfile(dogId.value, { silent: true })
   }
+  // 增删改记录后一律静默刷新档案（保证删除最新记录时顶部体重也自动回退）
+  void loadDogProfile(dogId.value, { silent: true })
+}
+
+function onWeightProfileUpdated() {
+  if (!dogId.value) return
+  void loadDogProfile(dogId.value, { silent: true })
 }
 
 async function saveHealthRecord({
@@ -1885,7 +1902,7 @@ const stickyPrimaryText = computed(() => {
   }
   if (activeHealthTab.value === 'medical') return '＋ 记录'
   if (activeHealthTab.value === 'vaccine') return '拍照 / 传图识别'
-  return '记一条体重'
+  return '记体重'
 })
 
 const stickySecondaryText = computed(() => {

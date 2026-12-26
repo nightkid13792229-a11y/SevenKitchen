@@ -35,6 +35,12 @@ import {
   resolveSuggestedPlan,
   shouldCompleteMaintenance,
   shouldPauseForInactivity,
+  WEIGHT_LOSS_SCREENING_QUESTIONS,
+  evaluateWeightLossScreening,
+  validateTargetWeightDirection,
+  findObservationWindowAnchorRecord,
+  shouldSuggestBcsRecheck,
+  SENIOR_TARGET_RATE_MAX_PERCENT_PER_WEEK,
 } from 'src/domain/dog/weight-goal-plan';
 
 /**
@@ -854,5 +860,165 @@ describe('体重管理计划 · 顾客坚持的方向', () => {
     );
     expect(loss!.startKcal).toBeLessThanOrEqual(base.maintenanceKcal);
     expect(loss!.floorKcal).toBeGreaterThan(0);
+  });
+});
+
+describe('体重管理计划 V3.0 阶段一 · 临床护栏、幼犬模式与 7 天观察窗', () => {
+  it('减重前 3 题安全快筛：前 2 题疑似腹水/甲减拦截就医，第 3 题在治慢病温和放行', () => {
+    expect(WEIGHT_LOSS_SCREENING_QUESTIONS).toHaveLength(3);
+
+    const vetNeeded = evaluateWeightLossScreening({
+      sudden_bloating: true,
+      lethargy_hairloss: false,
+      chronic_condition: false,
+    });
+    expect(vetNeeded.needsVet).toBe(true);
+    expect(vetNeeded.dangerReasons).toHaveLength(1);
+
+    const chronicOnly = evaluateWeightLossScreening({
+      sudden_bloating: false,
+      lethargy_hairloss: false,
+      chronic_condition: true,
+    });
+    expect(chronicOnly.needsVet).toBe(false);
+    expect(chronicOnly.hasChronicCondition).toBe(true);
+  });
+
+  it('目标体重方向校验：减重目标必须低于当前体重，增重目标必须高于当前体重', () => {
+    expect(validateTargetWeightDirection(WeightGoalDirection.LOSS, 14, 15)).toMatch(/低于/);
+    expect(validateTargetWeightDirection(WeightGoalDirection.LOSS, 14, 14)).toMatch(/低于/);
+    expect(validateTargetWeightDirection(WeightGoalDirection.LOSS, 14, 12.5)).toBeNull();
+    expect(validateTargetWeightDirection(WeightGoalDirection.GAIN, 10, 9)).toMatch(/高于/);
+    expect(validateTargetWeightDirection(WeightGoalDirection.GAIN, 10, 11.5)).toBeNull();
+  });
+
+  it('生长期幼犬偏胖进入「幼犬温和控体态模式」：不减正餐热量、不设减重公斤目标、14 天复评体态', () => {
+    const plan = resolveSuggestedPlan({
+      currentWeightKg: 18.6,
+      bcsScore: 7,
+      maintenanceKcal: 1180,
+      lifeStage: 'PUPPY',
+    });
+
+    expect(plan).not.toBeNull();
+    expect(plan!.planMode).toBe('PUPPY_BODY_CONDITION');
+    expect(plan!.startKcal).toBe(1180);
+    expect(plan!.targetWeightKg).toBe(18.6);
+    expect(resolveWeighInCycleDays('ACTIVE', 'PUPPY_BODY_CONDITION')).toBe(14);
+  });
+
+  it('怀孕期与哺乳期母犬禁止生成减重计划建议', () => {
+    expect(
+      resolveSuggestedPlan({
+        currentWeightKg: 15,
+        bcsScore: 7,
+        maintenanceKcal: 900,
+        lifeStage: 'PREGNANCY',
+      }),
+    ).toBeNull();
+    expect(
+      resolveSuggestedPlan({
+        currentWeightKg: 15,
+        bcsScore: 7,
+        maintenanceKcal: 1400,
+        lifeStage: 'LACTATION',
+      }),
+    ).toBeNull();
+  });
+
+  it('重度肥胖（BCS >= 8）提供先减 12% 的第一阶段小目标；老年犬默认推荐温和档', () => {
+    const heavy = resolveSuggestedPlan({
+      currentWeightKg: 20,
+      bcsScore: 9,
+      maintenanceKcal: 800,
+      lifeStage: 'ADULT',
+    });
+    expect(heavy!.stagedTargetWeightKg).toBe(17.6);
+
+    const senior = resolveSuggestedPlan({
+      currentWeightKg: 14,
+      bcsScore: 7,
+      maintenanceKcal: 560,
+      lifeStage: 'SENIOR',
+    });
+    expect(senior!.recommendedIntensityKey).toBe('GENTLE');
+  });
+
+  it('7 天基准锚点算法：勤快家长每 2-3 天称重也能往前找到满 7 天基准，且不跨过最近调粮日', () => {
+    const records = [
+      { recordDate: new Date('2026-12-26'), weightKg: 13.4 },
+      { recordDate: new Date('2026-12-23'), weightKg: 13.5 },
+      { recordDate: new Date('2026-12-20'), weightKg: 13.5 },
+      { recordDate: new Date('2026-12-17'), weightKg: 13.7 }, // 距 12/26 满 9 天
+      { recordDate: new Date('2026-12-10'), weightKg: 13.9 },
+    ];
+    const anchor = findObservationWindowAnchorRecord({
+      records,
+      currentRecordDate: new Date('2026-12-26'),
+      minCutoffDate: new Date('2026-12-15'),
+      minDays: 7,
+    });
+    expect(anchor?.weightKg).toBe(13.7);
+
+    // 若最近一次调粮就在 12-22，则仍在 7 天冷静期内，找不到有效锚点
+    const inCooldown = findObservationWindowAnchorRecord({
+      records,
+      currentRecordDate: new Date('2026-12-26'),
+      minCutoffDate: new Date('2026-12-22'),
+      minDays: 7,
+    });
+    expect(inCooldown).toBeNull();
+  });
+
+  it('老年犬掉肌肉红线收紧至 1.5%/周；冷静期不弹调粮建议；急性暴跌触发健康提醒；累计变化 >=8% 提示体态复评', () => {
+    expect(SENIOR_TARGET_RATE_MAX_PERCENT_PER_WEEK).toBe(1.5);
+
+    const seniorFast = evaluateWeighInOutcome({
+      direction: WeightGoalDirection.LOSS,
+      status: 'ACTIVE',
+      currentKcal: 500,
+      floorKcal: 310,
+      ceilingKcal: 620,
+      targetWeightKg: 11.5,
+      weightKg: 13.2,
+      ratePercentPerWeek: -1.8,
+      targetWeightMaintenanceKcal: 580,
+      maxSafeRatePercentPerWeek: SENIOR_TARGET_RATE_MAX_PERCENT_PER_WEEK,
+    });
+    expect(seniorFast.assessmentType).toBe('loss_fast');
+    expect(seniorFast.requiresDecision).toBe(true);
+
+    const cooldown = evaluateWeighInOutcome({
+      direction: WeightGoalDirection.LOSS,
+      status: 'ACTIVE',
+      currentKcal: 500,
+      floorKcal: 310,
+      ceilingKcal: 620,
+      targetWeightKg: 11.5,
+      weightKg: 13.2,
+      ratePercentPerWeek: null,
+      targetWeightMaintenanceKcal: 580,
+      inCooldownWindow: true,
+    });
+    expect(cooldown.assessmentType).toBe('cooldown');
+    expect(cooldown.requiresDecision).toBe(false);
+
+    const acuteDrop = evaluateWeighInOutcome({
+      direction: WeightGoalDirection.LOSS,
+      status: 'ACTIVE',
+      currentKcal: 500,
+      floorKcal: 310,
+      ceilingKcal: 620,
+      targetWeightKg: 11.5,
+      weightKg: 12.6,
+      ratePercentPerWeek: null,
+      targetWeightMaintenanceKcal: 580,
+      acuteDropPercent: 4.8,
+    });
+    expect(acuteDrop.assessmentType).toBe('acute_drop_alert');
+    expect(acuteDrop.requiresDecision).toBe(false);
+
+    expect(shouldSuggestBcsRecheck(15, 13.7, 15)).toBe(true); // -8.67%
+    expect(shouldSuggestBcsRecheck(15, 14.3, 15)).toBe(false); // -4.67%
   });
 });

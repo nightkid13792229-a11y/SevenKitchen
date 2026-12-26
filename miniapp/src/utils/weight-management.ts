@@ -203,3 +203,60 @@ export function formatWeightTrendRange(weightsKg: number[]): string {
   const maxKg = roundTrim(Math.max(...recent))
   return `近 ${recent.length} 次 · ${minKg} ~ ${maxKg} kg`
 }
+
+export type WeightChartRange = '3m' | '1y' | 'all'
+
+export interface WeightDateLike {
+  recordDate: string
+}
+
+export function filterWeightRecordsByRange<T extends WeightDateLike>(
+  records: T[],
+  range: WeightChartRange,
+  now: Date = new Date(),
+): T[] {
+  if (!Array.isArray(records) || records.length === 0) return []
+  if (range === 'all') return records
+  const days = range === '3m' ? 92 : 366
+  const cutoffMs = now.getTime() - days * 24 * 60 * 60 * 1000
+  const filtered = records.filter((item) => {
+    const ms = new Date(item.recordDate).getTime()
+    return Number.isFinite(ms) && ms >= cutoffMs
+  })
+  return filtered.length > 0 ? filtered : records.slice(0, 10)
+}
+
+export interface WeightTypoWarning {
+  isLikelyJinAsKg: boolean
+  suggestedKg: number | null
+  changePercent: number
+}
+
+/**
+ * 称重单位防呆（V3.0 阶段一）：
+ * - 输入体重与上次有效体重相差 > 15% 时提醒确认
+ * - 若当前单位是公斤且输入值恰好约等于上次体重的 2 倍（1.75x ~ 2.25x），
+ *   识别为疑似把“斤”输成“公斤”，提供一键折半换算建议。
+ */
+export function detectWeightUnitTypo(options: {
+  inputValue: number
+  unit: 'KG' | 'JIN'
+  previousWeightKg?: number | null
+}): WeightTypoWarning | null {
+  const { inputValue, unit, previousWeightKg } = options
+  if (!isValidWeight(inputValue) || !isValidWeight(previousWeightKg)) {
+    return null
+  }
+  const enteredKg = unit === 'KG' ? inputValue : inputValue / 2
+  const diffRatio = Math.abs(enteredKg - previousWeightKg) / previousWeightKg
+  if (diffRatio <= 0.15) {
+    return null
+  }
+  const ratio = enteredKg / previousWeightKg
+  const isLikelyJinAsKg = unit === 'KG' && ratio >= 1.75 && ratio <= 2.25
+  return {
+    isLikelyJinAsKg,
+    suggestedKg: isLikelyJinAsKg ? Math.round((inputValue / 2) * 100) / 100 : null,
+    changePercent: Math.round(diffRatio * 100),
+  }
+}

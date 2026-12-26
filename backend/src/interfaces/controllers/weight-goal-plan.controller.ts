@@ -26,6 +26,8 @@ import { ApiResponseDto } from '../dto/common/response.dto';
 // emitDecoratorMetadata 时，值导入会被要求提供运行时元数据，而这些是纯接口。
 import type {
   CreateWeightGoalPlanDto,
+  PauseWeightGoalPlanDto,
+  PuppyBcsReviewDto,
   RecordWeightReminderSubscribeDto,
   ResolveWeighInDecisionDto,
   UpdateWeightGoalAppliedDto,
@@ -35,7 +37,10 @@ import type {
   UpdateWeightGoalTargetDto,
 } from '../dto/weight-goal-plan/weight-goal-plan.dto';
 import { WeightGoalDirection } from '../../domain/dog/enums';
-import { WEIGHT_GAIN_SCREENING_QUESTIONS } from '../../domain/dog/weight-goal-plan';
+import {
+  WEIGHT_GAIN_SCREENING_QUESTIONS,
+  WEIGHT_LOSS_SCREENING_QUESTIONS,
+} from '../../domain/dog/weight-goal-plan';
 
 /**
  * 只认 LOSS / GAIN 两个值（大小学都收），别的当没传 ——
@@ -80,18 +85,27 @@ export class WeightGoalPlanController {
     @CurrentUser() user: RequestUser,
     @Query('direction') direction?: string,
   ) {
-    const suggestion = await this.planService.getSuggestion(
-      user.customerId,
-      dogId,
-      normalizeForcedDirection(direction),
-    );
+    const [suggestion, reproductionBlocked] = await Promise.all([
+      this.planService.getSuggestion(
+        user.customerId,
+        dogId,
+        normalizeForcedDirection(direction),
+      ),
+      this.planService.isReproductionStage(user.customerId, dogId),
+    ]);
 
     return ApiResponseDto.success({
       suggestion,
-      // 增重方向要先把这 5 个问题答完；问题清单由后端下发，前端不写死
+      reproductionBlocked,
+      // 增重方向与减重方向的临床快筛题清单均由后端统一下发
       screeningQuestions: WEIGHT_GAIN_SCREENING_QUESTIONS.map((q) => ({
         key: q.key,
         title: q.title,
+      })),
+      lossScreeningQuestions: WEIGHT_LOSS_SCREENING_QUESTIONS.map((q) => ({
+        key: q.key,
+        title: q.title,
+        isDangerSignal: q.isDangerSignal,
       })),
     });
   }
@@ -242,6 +256,34 @@ export class WeightGoalPlanController {
       dto,
     );
     return ApiResponseDto.success(plan);
+  }
+
+  @Put('pause')
+  @ApiOperation({ summary: '手动暂停计划（恢复日常维持饭量并暂停提醒）' })
+  @ApiParam({ name: 'dogId', description: 'Dog ID' })
+  async pause(
+    @Param('dogId') dogId: string,
+    @Body() dto: PauseWeightGoalPlanDto,
+    @CurrentUser() user: RequestUser,
+  ) {
+    const plan = await this.planService.pausePlan(user.customerId, dogId, dto);
+    return ApiResponseDto.success(plan);
+  }
+
+  @Post('puppy-bcs-review')
+  @ApiOperation({ summary: '幼犬温和控体态 14 天肋骨触诊复评' })
+  @ApiParam({ name: 'dogId', description: 'Dog ID' })
+  async completePuppyBcsReview(
+    @Param('dogId') dogId: string,
+    @Body() dto: PuppyBcsReviewDto,
+    @CurrentUser() user: RequestUser,
+  ) {
+    const result = await this.planService.completePuppyBcsReview(
+      user.customerId,
+      dogId,
+      dto,
+    );
+    return ApiResponseDto.success(result);
   }
 
   @Put('resume')

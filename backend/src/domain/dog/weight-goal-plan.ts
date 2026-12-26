@@ -22,8 +22,22 @@ import { RER_COEFFICIENT, RER_EXPONENT, resolveIdealWeightFactor } from './energ
 /** 目标速率区间（%/周）—— SACN5：0.5-2%/周 */
 export const TARGET_RATE_MIN_PERCENT_PER_WEEK = 0.5;
 export const TARGET_RATE_MAX_PERCENT_PER_WEEK = 2.0;
+/** 老年犬护肌肉上限（%/周）—— 防止肌少症性肥胖减重期肌肉流失 */
+export const SENIOR_TARGET_RATE_MAX_PERCENT_PER_WEEK = 1.5;
 /** 起步目标速率取区间中值 */
 export const DEFAULT_TARGET_RATE_PERCENT_PER_WEEK = 1.0;
+
+/** 计划模式：常规增减重 vs 生长期幼犬温和控体态（正餐动态足量 + 零食清零） */
+export type WeightGoalPlanMode = 'STANDARD' | 'PUPPY_BODY_CONDITION';
+
+/** 称重速率最小观察窗口（天）与调粮冷静期（天） */
+export const RATE_OBSERVATION_MIN_DAYS = 7;
+/** 幼犬温和控体态肋骨触诊复评周期（天）—— AAHA 2014 q 2 wk */
+export const PUPPY_BCS_REVIEW_CYCLE_DAYS = 14;
+/** 累计体重变化达到 8% 时建议做一次 20 秒体态复评 */
+export const BCS_RECHECK_CHANGE_RATIO = 0.08;
+/** 短期急性暴跌健康提醒阈值（%） */
+export const ACUTE_DROP_ALERT_PERCENT = 4.0;
 
 /**
  * 减重起步力度：RER(目标体重) × 1.0（老板定：最温和起点）。
@@ -262,10 +276,14 @@ export interface SuggestedPlanInput {
   bcsScore: number;
   /** 主人手填的理想体重（最高优先，与能量算法同一口径） */
   ownerIdealWeightKg?: number | null;
-  /** 该狗按当前算法算出的每日维持能量（kcal/天） */
+  /** 该狗按当前算法算出的每日维持能量（kcal/天，全天总热量毛值） */
   maintenanceKcal: number;
   /** 建立日期，默认今天 */
   asOf?: Date;
+  /** 当前生命阶段（按犬种真实成年/老年月龄解析） */
+  lifeStage?: 'PUPPY' | 'ADULT' | 'SENIOR' | 'PREGNANCY' | 'LACTATION';
+  /** 是否大型/巨型生长期幼犬（增重时限制激进档位护骨骼） */
+  isLargeOrGiantPuppy?: boolean;
   /**
    * 顾客坚持要的方向（2026-10-05 老板要求）。
    *
@@ -283,7 +301,12 @@ export interface SuggestedPlanInput {
 
 export interface SuggestedPlan {
   direction: WeightGoalDirection;
+  planMode: WeightGoalPlanMode;
   targetWeightKg: number;
+  /** 重度肥胖（BCS >= 8 或需减超 20%）时给出的第一阶段小目标（先减 12%） */
+  stagedTargetWeightKg: number | null;
+  /** 建议起步档位（老年犬减重默认温和档） */
+  recommendedIntensityKey: WeightGoalIntensityKey;
   /** 当前体重与目标体重相差的比例（绝对值） */
   changeRatio: number;
   targetRatePercentPerWeek: number;
@@ -317,6 +340,11 @@ export function resolveSuggestedPlan(
     return null;
   }
 
+  // 怀孕期 / 哺乳期母犬严禁开启减重计划
+  if (input.lifeStage === 'PREGNANCY' || input.lifeStage === 'LACTATION') {
+    return null;
+  }
+
   const rounded = Math.round(bcsScore);
   const forced =
     input.forcedDirection === WeightGoalDirection.LOSS ||
@@ -334,6 +362,25 @@ export function resolveSuggestedPlan(
   } else {
     // BCS 4-5 是理想区间（FEDIAF：犬应维持 BCS 4-5），不该建增减重计划
     return null;
+  }
+
+  // 生长期幼犬偏胖（或主动选控体态）→ 幼犬温和控体态模式（不减正餐、只砍零食）
+  if (input.lifeStage === 'PUPPY' && direction === WeightGoalDirection.LOSS) {
+    const dynamicKcal = Math.round(maintenanceKcal);
+    return {
+      direction: WeightGoalDirection.LOSS,
+      planMode: 'PUPPY_BODY_CONDITION',
+      targetWeightKg: round(currentWeightKg, 2),
+      stagedTargetWeightKg: null,
+      recommendedIntensityKey: 'STANDARD',
+      changeRatio: 0,
+      targetRatePercentPerWeek: 0,
+      startKcal: dynamicKcal,
+      floorKcal: dynamicKcal,
+      ceilingKcal: dynamicKcal,
+      estimatedGoalDate: null,
+      notes: [],
+    };
   }
 
   const ownerIdeal =
@@ -366,6 +413,16 @@ export function resolveSuggestedPlan(
     notes.push('档案里填的理想体重与当前体重相差较大，建议确认');
   }
 
+  const stagedTargetWeightKg =
+    direction === WeightGoalDirection.LOSS && (rounded >= 8 || changeRatio > 0.2)
+      ? round(currentWeightKg * 0.88, 2)
+      : null;
+
+  const recommendedIntensityKey: WeightGoalIntensityKey =
+    direction === WeightGoalDirection.LOSS && input.lifeStage === 'SENIOR'
+      ? 'GENTLE'
+      : 'STANDARD';
+
   const energy = resolvePlanEnergy({
     direction,
     targetWeightKg,
@@ -379,7 +436,10 @@ export function resolveSuggestedPlan(
 
   return {
     direction,
+    planMode: 'STANDARD',
     targetWeightKg,
+    stagedTargetWeightKg,
+    recommendedIntensityKey,
     changeRatio: round(changeRatio, 4),
     targetRatePercentPerWeek: DEFAULT_TARGET_RATE_PERCENT_PER_WEEK,
     startKcal: energy,
@@ -551,6 +611,7 @@ export function resolveCorrection(input: {
   currentKcal: number;
   floorKcal: number;
   ceilingKcal: number;
+  maxSafeRatePercentPerWeek?: number;
 }): CorrectionResult {
   const {
     direction,
@@ -559,13 +620,18 @@ export function resolveCorrection(input: {
     floorKcal,
     ceilingKcal,
   } = input;
+  const maxRate =
+    typeof input.maxSafeRatePercentPerWeek === 'number' &&
+    Number.isFinite(input.maxSafeRatePercentPerWeek) &&
+    input.maxSafeRatePercentPerWeek > TARGET_RATE_MIN_PERCENT_PER_WEEK
+      ? input.maxSafeRatePercentPerWeek
+      : TARGET_RATE_MAX_PERCENT_PER_WEEK;
 
   const isLoss = direction === WeightGoalDirection.LOSS;
 
   if (
     !Number.isFinite(rate) ||
-    (rate >= TARGET_RATE_MIN_PERCENT_PER_WEEK &&
-      rate <= TARGET_RATE_MAX_PERCENT_PER_WEEK)
+    (rate >= TARGET_RATE_MIN_PERCENT_PER_WEEK && rate <= maxRate)
   ) {
     return {
       action: 'HOLD',
@@ -623,7 +689,9 @@ export function resolveCorrection(input: {
     action: 'LESS_AGGRESSIVE',
     nextKcal,
     reason: WeightGoalAdjustmentReason.RATE_TOO_FAST,
-    note: `推进速率 ${round(rate, 2)}%/周，快于 ${TARGET_RATE_MAX_PERCENT_PER_WEEK}%/周，力度退一档（减太快会掉肌肉）`,
+    note: isLoss
+      ? `推进速率 ${round(rate, 2)}%/周，快于 ${maxRate}%/周，力度退一档（减太快会掉肌肉）`
+      : `推进速率 ${round(rate, 2)}%/周，快于 ${maxRate}%/周，力度退一档（增太快容易过多长脂）`,
   };
 }
 
@@ -753,7 +821,13 @@ export function shouldWarnPrePause(input: {
   return weeks >= INACTIVITY_WARNING_WEEKS && weeks < INACTIVITY_PAUSE_WEEKS;
 }
 
-export function resolveWeighInCycleDays(status: string): number {
+export function resolveWeighInCycleDays(
+  status: string,
+  planMode?: string | null,
+): number {
+  if (planMode === 'PUPPY_BODY_CONDITION') {
+    return PUPPY_BCS_REVIEW_CYCLE_DAYS;
+  }
   return status === 'MAINTENANCE'
     ? MAINTENANCE_WEIGHIN_CYCLE_DAYS
     : ACTIVE_WEIGHIN_CYCLE_DAYS;
@@ -793,6 +867,8 @@ export function resolveGoalReachedMaintenanceKcal(input: {
 
 export type WeighInAssessmentType =
   | 'first_record'
+  | 'cooldown'
+  | 'acute_drop_alert'
   | 'good'
   | 'loss_slow'
   | 'loss_fast'
@@ -828,6 +904,9 @@ export function evaluateWeighInOutcome(input: {
   weightKg: number;
   ratePercentPerWeek: number | null;
   targetWeightMaintenanceKcal: number;
+  maxSafeRatePercentPerWeek?: number;
+  inCooldownWindow?: boolean;
+  acuteDropPercent?: number | null;
 }): WeighInOutcome {
   const {
     direction,
@@ -839,8 +918,47 @@ export function evaluateWeighInOutcome(input: {
     weightKg,
     ratePercentPerWeek: rate,
     targetWeightMaintenanceKcal,
+    maxSafeRatePercentPerWeek,
+    inCooldownWindow,
+    acuteDropPercent,
   } = input;
   const isLoss = direction === WeightGoalDirection.LOSS;
+
+  if (
+    typeof acuteDropPercent === 'number' &&
+    Number.isFinite(acuteDropPercent) &&
+    acuteDropPercent >= ACUTE_DROP_ALERT_PERCENT
+  ) {
+    return {
+      assessmentType: 'acute_drop_alert',
+      tag: '短期体重下降较多',
+      title: '短期体重下降较多',
+      summary: `近几天体重下降约 ${round(acuteDropPercent, 1)}%，请留意近期是否有腹泻、呕吐或食欲变差，必要时咨询兽医。`,
+      currentKcal,
+      suggestedKcal: currentKcal,
+      suggestedStatus: status,
+      reason: null,
+      ratePercentPerWeek: rate,
+      requiresDecision: false,
+      onTrack: false,
+    };
+  }
+
+  if (inCooldownWindow && status === 'ACTIVE') {
+    return {
+      assessmentType: 'cooldown',
+      tag: '已记录 · 7 天适应观察中',
+      title: '已记录本次体重',
+      summary: '距开始或上次调整热量未满 7 天，保持当前饭量观察即可。',
+      currentKcal,
+      suggestedKcal: currentKcal,
+      suggestedStatus: 'ACTIVE',
+      reason: null,
+      ratePercentPerWeek: null,
+      requiresDecision: false,
+      onTrack: true,
+    };
+  }
 
   if (
     status === 'ACTIVE' &&
@@ -954,6 +1072,7 @@ export function evaluateWeighInOutcome(input: {
     currentKcal,
     floorKcal,
     ceilingKcal,
+    maxSafeRatePercentPerWeek,
   });
 
   if (correction.action === 'HOLD') {
@@ -1103,4 +1222,114 @@ export function evaluateWeightGainScreening(
   ).map((q) => q.title);
 
   return { needsVet: dangerReasons.length > 0, dangerReasons };
+}
+
+// ==================== 减重前 3 题临床快筛（V3.0 阶段一） ====================
+
+export interface WeightLossScreeningQuestion {
+  key: string;
+  title: string;
+  isDangerSignal: boolean;
+}
+
+export const WEIGHT_LOSS_SCREENING_QUESTIONS: WeightLossScreeningQuestion[] = [
+  {
+    key: 'sudden_bloating',
+    title: '食量没增却突然发胖，或肚子单独鼓胀？',
+    isDangerSignal: true,
+  },
+  {
+    key: 'lethargy_hairloss',
+    title: '伴随明显嗜睡、怕冷或身体对称掉毛？',
+    isDangerSignal: true,
+  },
+  {
+    key: 'chronic_condition',
+    title: '有正在管理的关节、心脏或胰腺慢性问题？',
+    isDangerSignal: false,
+  },
+];
+
+export interface WeightLossScreeningResult {
+  needsVet: boolean;
+  dangerReasons: string[];
+  hasChronicCondition: boolean;
+}
+
+export function evaluateWeightLossScreening(
+  answers: Record<string, boolean | undefined>,
+): WeightLossScreeningResult {
+  const dangerReasons = WEIGHT_LOSS_SCREENING_QUESTIONS.filter(
+    (q) => q.isDangerSignal && answers?.[q.key] === true,
+  ).map((q) => q.title);
+  return {
+    needsVet: dangerReasons.length > 0,
+    dangerReasons,
+    hasChronicCondition: answers?.chronic_condition === true,
+  };
+}
+
+// ==================== 目标方向校验、7 天观察窗锚点与体态复评 ====================
+
+export function validateTargetWeightDirection(
+  direction: WeightGoalDirection,
+  currentWeightKg: number,
+  targetWeightKg: number,
+): string | null {
+  if (!Number.isFinite(currentWeightKg) || currentWeightKg <= 0) {
+    return '当前体重数据无效';
+  }
+  if (!Number.isFinite(targetWeightKg) || targetWeightKg <= 0) {
+    return '请填写有效的目标体重';
+  }
+  if (direction === WeightGoalDirection.LOSS && targetWeightKg >= currentWeightKg) {
+    return `减重目标体重需低于当前体重（${round(currentWeightKg, 1)} kg）`;
+  }
+  if (direction === WeightGoalDirection.GAIN && targetWeightKg <= currentWeightKg) {
+    return `增重目标体重需高于当前体重（${round(currentWeightKg, 1)} kg）`;
+  }
+  return null;
+}
+
+export function findObservationWindowAnchorRecord(input: {
+  records: ReadonlyArray<{ recordDate: Date; weightKg: number }>;
+  currentRecordDate: Date;
+  minCutoffDate?: Date | null;
+  minDays?: number;
+}): { recordDate: Date; weightKg: number; elapsedDays: number } | null {
+  const minDays = input.minDays ?? RATE_OBSERVATION_MIN_DAYS;
+  const currentMs = input.currentRecordDate.getTime();
+  const cutoffMs =
+    input.minCutoffDate instanceof Date && !Number.isNaN(input.minCutoffDate.getTime())
+      ? input.minCutoffDate.getTime()
+      : null;
+
+  let best: { recordDate: Date; weightKg: number; elapsedDays: number } | null = null;
+  for (const rec of input.records) {
+    const recMs = rec.recordDate.getTime();
+    if (recMs >= currentMs) continue;
+    if (cutoffMs !== null && recMs < cutoffMs) continue;
+    const elapsedDays = (currentMs - recMs) / MS_PER_DAY;
+    if (elapsedDays < minDays) continue;
+    // 取离本次最近、且已满足至少 minDays（7天）的锚点
+    if (!best || elapsedDays < best.elapsedDays) {
+      best = { recordDate: rec.recordDate, weightKg: rec.weightKg, elapsedDays };
+    }
+  }
+  return best;
+}
+
+export function shouldSuggestBcsRecheck(
+  startWeightKg: number,
+  currentWeightKg: number,
+  lastBcsWeightKg?: number | null,
+): boolean {
+  const baseline =
+    typeof lastBcsWeightKg === 'number' && lastBcsWeightKg > 0
+      ? lastBcsWeightKg
+      : startWeightKg;
+  if (!Number.isFinite(baseline) || baseline <= 0 || !Number.isFinite(currentWeightKg)) {
+    return false;
+  }
+  return Math.abs(currentWeightKg - baseline) / baseline >= BCS_RECHECK_CHANGE_RATIO;
 }

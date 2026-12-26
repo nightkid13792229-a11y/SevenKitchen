@@ -47,18 +47,25 @@ export class WeightRecordService {
     await this.ensureDogPersistedInPrisma(dog);
 
     // Create weight record
+    const recordDate = new Date(dto.recordDate);
+    const latestBefore = await this.findLatestWeightRecord(dto.dogId);
+    const isLatestRecord =
+      !latestBefore || recordDate.getTime() >= latestBefore.recordDate.getTime();
+    const shouldSync =
+      dto.syncedToProfile !== undefined ? dto.syncedToProfile : isLatestRecord;
+
     const record = await this.weightRecordRepo.create({
       dogId: dto.dogId,
-      recordDate: new Date(dto.recordDate),
+      recordDate,
       weightKg: dto.weightKg,
       note: dto.note,
-      syncedToProfile: dto.syncedToProfile ?? false,
+      syncedToProfile: shouldSync,
     });
 
-    if (dto.syncedToProfile) {
+    if (shouldSync) {
       dog.updateProfile({
         currentWeightKg: dto.weightKg,
-        weightUpdatedAt: new Date(dto.recordDate),
+        weightUpdatedAt: recordDate,
       });
       await this.dogRepo.save(dog);
     }
@@ -71,11 +78,17 @@ export class WeightRecordService {
      * 任何情况下都不该让后者把前者的响应变成失败。
      */
     try {
-      await this.weightGoalPlanService.applyWeighIn(
-        dto.dogId,
-        dto.weightKg,
-        new Date(dto.recordDate),
-      );
+      if (isLatestRecord) {
+        await this.weightGoalPlanService.applyWeighIn(
+          dto.dogId,
+          dto.weightKg,
+          new Date(dto.recordDate),
+        );
+      } else {
+        await this.weightGoalPlanService.recalibrateAfterWeightMutation(
+          dto.dogId,
+        );
+      }
     } catch (error) {
       this.logger.error(
         `称重后触发计划校正失败（dogId=${dto.dogId}）：${
@@ -137,6 +150,8 @@ export class WeightRecordService {
         weightUpdatedAt: updated.recordDate,
       });
       await this.dogRepo.save(dog);
+    } else if (dto.recordDate !== undefined || dto.weightKg !== undefined) {
+      await this.reconcileDogWeightToLatest(dog);
     }
 
     try {
@@ -167,6 +182,7 @@ export class WeightRecordService {
     }
 
     await this.weightRecordRepo.delete(recordId);
+    await this.reconcileDogWeightToLatest(dog);
 
     try {
       await this.weightGoalPlanService.recalibrateAfterWeightMutation(
@@ -198,6 +214,37 @@ export class WeightRecordService {
     }
 
     return this.weightRecordRepo.updateSyncedToProfile(recordId, synced);
+  }
+
+  private async findLatestWeightRecord(
+    dogId: string,
+  ): Promise<WeightRecordData | null> {
+    try {
+      const res = await this.weightRecordRepo.findByDogId(dogId, {
+        limit: 1,
+        offset: 0,
+      });
+      return res?.records?.[0] ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** 删改体重记录后自动将档案当前体重对齐/回退到最新有效记录 */
+  private async reconcileDogWeightToLatest(dog: Dog): Promise<void> {
+    const latest = await this.findLatestWeightRecord(dog.id);
+    if (!latest) return;
+    if (
+      Math.abs(dog.currentWeightKg - latest.weightKg) >= 0.001 ||
+      !dog.weightUpdatedAt ||
+      dog.weightUpdatedAt.getTime() !== latest.recordDate.getTime()
+    ) {
+      dog.updateProfile({
+        currentWeightKg: latest.weightKg,
+        weightUpdatedAt: latest.recordDate,
+      });
+      await this.dogRepo.save(dog);
+    }
   }
 
   private async ensureDogPersistedInPrisma(dog: Dog): Promise<void> {

@@ -16,11 +16,16 @@ export interface CreateWeightGoalPlanDto {
   intensity?: WeightGoalIntensityKey;
   /** 是否立即开启全站热量覆盖（总开关）。默认 true；false 时建完为待执行。 */
   isApplied?: boolean;
-  /**
-   * 增重前的 5 个排查问题答案。
-   * **增重计划必填**：前 3 项任一为「是」时不允许建计划，先就医。
-   */
+  /** 增重前 5 题排查或减重前 3 题安全快筛答案 */
   screening?: Record<string, boolean>;
+}
+
+export interface PauseWeightGoalPlanDto {
+  reason?: string;
+}
+
+export interface PuppyBcsReviewDto {
+  bcsScore: number;
 }
 
 export interface UpdateWeightGoalTargetDto {

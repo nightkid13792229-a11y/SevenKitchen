@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import {
   buildInitialWeightRecordPayload,
   buildProfileWeightRecordPayload,
+  detectWeightUnitTypo,
+  filterWeightRecordsByRange,
   formatWeightChangeText,
   formatWeightRecordDateTick,
   formatWeightTrendRange,
@@ -160,5 +162,37 @@ describe('weight-management', () => {
     })
     expect(formatWeightTrendRange([16.5, 15.8, 14.2])).toBe('近 3 次 · 14.2 ~ 16.5 kg')
     expect(formatWeightTrendRange([])).toBe('')
+  })
+
+  it('filters weight records by time window (3m / 1y / all)', () => {
+    const now = new Date('2026-12-27T00:00:00Z')
+    const records = [
+      { id: '1', recordDate: '2026-12-20' },
+      { id: '2', recordDate: '2026-10-15' },
+      { id: '3', recordDate: '2026-03-10' },
+      { id: '4', recordDate: '2025-01-05' },
+    ]
+    expect(filterWeightRecordsByRange(records, '3m', now).map((r) => r.id)).toEqual(['1', '2'])
+    expect(filterWeightRecordsByRange(records, '1y', now).map((r) => r.id)).toEqual(['1', '2', '3'])
+    expect(filterWeightRecordsByRange(records, 'all', now).map((r) => r.id)).toEqual(['1', '2', '3', '4'])
+  })
+
+  it('detects suspected jin-as-kg typo (~2x) and >15% jump while staying silent within 15%', () => {
+    // 10% change -> silent
+    expect(detectWeightUnitTypo({ inputValue: 11, unit: 'KG', previousWeightKg: 10 })).toBeNull()
+    // 25 kg entered in KG when previous was 12.5 kg -> suspected jin-as-kg, suggests 12.5 kg
+    expect(detectWeightUnitTypo({ inputValue: 25, unit: 'KG', previousWeightKg: 12.5 })).toEqual({
+      isLikelyJinAsKg: true,
+      suggestedKg: 12.5,
+      changePercent: 100,
+    })
+    // 25% jump but not ~2x -> warn without halving suggestion
+    expect(detectWeightUnitTypo({ inputValue: 13, unit: 'KG', previousWeightKg: 10 })).toEqual({
+      isLikelyJinAsKg: false,
+      suggestedKg: null,
+      changePercent: 30,
+    })
+    // JIN mode entering 25 jin (= 12.5 kg) when previous was 12.5 kg -> silent
+    expect(detectWeightUnitTypo({ inputValue: 25, unit: 'JIN', previousWeightKg: 12.5 })).toBeNull()
   })
 })

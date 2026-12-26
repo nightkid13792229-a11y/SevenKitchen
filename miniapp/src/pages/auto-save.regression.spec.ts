@@ -188,26 +188,25 @@ describe('实时保存 · 契约', () => {
     expect(source).toContain('function drawChartWithRetry()')
   })
 
-  it('体重：保存成功后准确回显实际补录日期（不被 reset 成今天覆盖）', () => {
+  it('体重：保存成功后通过清晰轻提示回显，不再覆盖实际补录日期', () => {
     const source = weight()
 
-    expect(source).toContain('const savedRecordDate = formData.value.recordDate')
-    expect(source).toContain('lastSavedText.value = `${newWeight} kg · ${savedRecordDate}`')
-    expect(source).toContain('已记下 {{ lastSavedText }}，见下方「历史记录」')
+    expect(source).toContain('recordDate: formData.value.recordDate')
+    expect(source).toContain('todayDateText()')
   })
 
-  it('体重：新增与编辑共用独立可取消卡片，关闭时不渲染空卡片', () => {
+  it('体重：新增与编辑共用独立可取消半屏抽屉，关闭时不渲染空卡片', () => {
     const source = weight()
 
-    expect(source).toContain('v-if="editorVisible" class="wm-card wm-editor-card"')
+    expect(source).toContain('v-if="editorVisible" class="wm-sheet-mask"')
   })
 
-  it('体重：去掉失焦静默提交，改为卡片内显式「保存这条体重」按钮', () => {
+  it('体重：去掉失焦静默提交，改为抽屉内显式保存按钮', () => {
     const source = weight()
 
     expect(source).not.toContain('@blur="onWeightInputBlur"')
     expect(source).not.toContain('function onWeightInputBlur(')
-    expect(source).toContain('保存这条体重')
+    expect(source).toContain('@tap="handleSaveRecordTap"')
     expect(source).toContain('todayDateText()')
   })
 })

@@ -412,7 +412,7 @@ describe('dog-profile-health · 底部按钮与书签', () => {
     expect(page).toContain('onUnload(')
     // 底部文案：没选狗返回，选狗后体重「记一条体重」、看病体检左次「手动填写」+右主「拍单子 / 粘医嘱识别」
     expect(page).toContain("return HEALTH_ENTRY_LABELS[entrySource.value]")
-    expect(page).toContain("return '记一条体重'")
+    expect(page).toContain("return '记体重'")
     expect(page).toContain("return '手动填写'")
     expect(page).toContain('onAddRecordTap()')
   })
@@ -522,7 +522,7 @@ describe('dog-profile-health · 新增记录直接路由', () => {
 
     expect(page).toContain("return '＋ 记录'")
     expect(page).toContain("return '记一针 / 补老针'")
-    expect(page).toContain("return '记一条体重'")
+    expect(page).toContain("return '记体重'")
     expect(page).toContain("return '拍照 / 传图识别'")
     expect(page).not.toContain('addGuideVisible')
     expect(page).not.toContain('ADD_GUIDE_ITEMS')
@@ -656,8 +656,8 @@ describe('dog-profile-health · 新增入口（2026-10-03 起：AI 走底部、�
       'utf-8',
     )
 
-    // 体重：内嵌 + 编辑/新增入口关闭 → 整张录入卡片不渲染
-    expect(weight).toContain('v-if="editorVisible" class="wm-card wm-editor-card"')
+    // 体重：内嵌 + 编辑/新增入口关闭 → 半屏抽屉不渲染
+    expect(weight).toContain('v-if="editorVisible" class="wm-sheet-mask"')
     // 过敏扫描块：没有待确认候选时不显示候选区（只留入口本身）
     // 2026-10-05：候选区改成只列**食物类**（foodCandidates），环境类那一段
     // 单独判 skipped —— 两条都不成立时仍然不会留下空卡片
@@ -695,8 +695,8 @@ describe('dog-profile-health · 新增入口（2026-10-03 起：AI 走底部、�
     //（AI 走底部「新增记录」，录入走「下一针」卡与底部「记一条」）。
     expect(vaccine).not.toContain('health-section__action')
     expect(vaccine).toContain('hide-trigger')
-    // 体重板块：输入卡统一挂在 editorVisible 上（含新增和修改记录两种状态）
-    expect(weight).toContain('<view v-if="editorVisible" class="wm-card wm-editor-card">')
+    // 体重板块：输入抽屉统一挂在 editorVisible 上（含新增和修改记录两种状态）
+    expect(weight).toContain('v-if="editorVisible" class="wm-sheet-mask"')
   })
 })
 

@@ -20,9 +20,13 @@ export type WeightGoalPlanStatus =
 
 export type WeightGoalIntensityKey = 'STANDARD' | 'GENTLE' | 'GENTLER' | 'CUSTOM'
 
+export type WeightGoalPlanMode = 'STANDARD' | 'PUPPY_BODY_CONDITION'
+
 export interface WeighInFeedbackView {
   assessmentType:
     | 'first_record'
+    | 'cooldown'
+    | 'acute_drop_alert'
     | 'good'
     | 'loss_slow'
     | 'loss_fast'
@@ -51,6 +55,7 @@ export interface WeightGoalPlanView {
   id: string
   dogId: string
   direction: WeightGoalDirection
+  planMode?: WeightGoalPlanMode
   status: WeightGoalPlanStatus
   isApplied: boolean
   intensityKey: WeightGoalIntensityKey
@@ -62,6 +67,9 @@ export interface WeightGoalPlanView {
   remindWechatQuota: number
   remindTemplateId?: string | null
   weighInCycleDays: number
+  daysInMaintenance?: number | null
+  needsBcsRecheck?: boolean
+  isSenior?: boolean
 
   startWeightKg: number
   startBcsScore: number
@@ -102,10 +110,15 @@ export interface WeightGoalPlanView {
 
 export interface WeightGoalSuggestionView {
   direction: WeightGoalDirection
+  planMode?: WeightGoalPlanMode
   currentWeightKg: number
   bcsScore: number
   targetWeightKg: number
   suggestedTargetWeightKg: number
+  stagedTargetWeightKg?: number | null
+  recommendedIntensityKey?: WeightGoalIntensityKey
+  isSenior?: boolean
+  isLargeOrGiantPuppy?: boolean
   currentKcal: number
   floorKcal: number
   ceilingKcal: number
@@ -129,20 +142,19 @@ export interface WeightGoalAdjustmentView {
 export interface WeightGoalScreeningQuestion {
   key: string
   title: string
+  isDangerSignal?: boolean
 }
 
 export const weightGoalPlanApi = {
   /**
-   * 系统建议（不落库）＋ 增重排查的问题清单。
-   *
-   * `direction` 是**顾客坚持要的方向**（定制页「我还是想增重/减重」）：
-   * 只在体况理想、系统本来不给建议时才生效 —— 偏胖/偏瘦的狗仍按系统方向走，
-   * 免得给偏胖的狗建出增重计划（后端 domain 里有这条边界）。
+   * 系统建议（不落库）＋ 增重/减重排查问题清单。
    */
   suggestion: (dogId: string, direction?: 'LOSS' | 'GAIN') =>
     request<{
       suggestion: WeightGoalSuggestionView | null
+      reproductionBlocked?: boolean
       screeningQuestions: WeightGoalScreeningQuestion[]
+      lossScreeningQuestions?: WeightGoalScreeningQuestion[]
     }>({
       url:
         `/dogs/${dogId}/weight-goal-plan/suggestion` +
@@ -243,6 +255,20 @@ export const weightGoalPlanApi = {
       url: `/dogs/${dogId}/weight-goal-plan/intensity`,
       method: 'PUT',
       data: { intensity },
+    }),
+
+  pause: (dogId: string, reason?: string) =>
+    request<WeightGoalPlanView>({
+      url: `/dogs/${dogId}/weight-goal-plan/pause`,
+      method: 'PUT',
+      data: reason ? { reason } : {},
+    }),
+
+  completePuppyBcsReview: (dogId: string, bcsScore: number) =>
+    request<{ completed: boolean; plan: WeightGoalPlanView | null }>({
+      url: `/dogs/${dogId}/weight-goal-plan/puppy-bcs-review`,
+      method: 'POST',
+      data: { bcsScore },
     }),
 
   resume: (dogId: string) =>

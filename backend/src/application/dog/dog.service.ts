@@ -121,6 +121,7 @@ export interface CalcPreviewResult {
   energySource?: 'PLAN' | 'ALGORITHM';
   /** 计划值（仅 energySource === 'PLAN' 时有） */
   planKcal?: number | null;
+  planMode?: 'STANDARD' | 'PUPPY_BODY_CONDITION';
   planDirection?: string | null;
   planStatus?: string | null;
   /**
@@ -146,6 +147,7 @@ export interface CalcForRecipeResult {
   mealsPerDay: number;
   energySource?: 'PLAN' | 'ALGORITHM';
   planKcal?: number | null;
+  planMode?: 'STANDARD' | 'PUPPY_BODY_CONDITION';
   planDirection?: string | null;
   planStatus?: string | null;
 }
@@ -567,7 +569,27 @@ export class DogService {
       dog.cachedTargetFoodKcal = Math.round(calcResult.finalFoodKcal);
     }
 
-    return this.dogRepository.save(dog);
+    const saved = await this.dogRepository.save(dog);
+
+    // 阶段 A & V3.0 临床护栏闭环：狗狗切为怀孕/哺乳期时，自动暂停进行中的体重管理计划
+    if (
+      dto.lifeStageOverride === LifeStageOverride.PREGNANCY ||
+      dto.lifeStageOverride === LifeStageOverride.LACTATION
+    ) {
+      const reason =
+        dto.lifeStageOverride === LifeStageOverride.PREGNANCY
+          ? '怀孕期营养保护自动暂停'
+          : '哺乳期营养保护自动暂停';
+      await this.weightGoalPlanService
+        ?.pauseForReproduction?.(dogId, reason)
+        ?.catch((err) =>
+          this.logger.warn(
+            `孕哺期自动暂停体重计划失败（dogId=${dogId}）：${err?.message || err}`,
+          ),
+        );
+    }
+
+    return saved;
   }
 
   async deleteDogProfile(customerId: string, dogId: string): Promise<void> {
@@ -663,11 +685,16 @@ export class DogService {
       totalDer: override.grossKcal,
       finalFoodKcal,
       baselineFinalFoodKcal: calcResult.finalFoodKcal,
-      treatDeduction: calcResult.treatDeduction,
-      isTreatCapped: calcResult.isTreatCapped,
+      treatDeduction:
+        override.treatDeductionOverride !== undefined
+          ? override.treatDeductionOverride
+          : calcResult.treatDeduction,
+      isTreatCapped:
+        override.treatDeductionOverride === 0 ? false : calcResult.isTreatCapped,
       dailyIntakeG,
       energySource: override.source,
       planKcal: override.planKcal,
+      planMode: override.planMode ?? 'STANDARD',
       planDirection: override.direction ?? null,
       planStatus: override.status ?? null,
       estimatedEnergyDensityKcalPerKg: estimatedDensity ?? undefined,
@@ -773,14 +800,19 @@ export class DogService {
       totalDer: override.grossKcal,
       finalFoodKcal,
       baselineFinalFoodKcal: Math.round(calcResult.finalFoodKcal),
-      treatDeduction: calcResult.treatDeduction,
-      isTreatCapped: calcResult.isTreatCapped,
+      treatDeduction:
+        override.treatDeductionOverride !== undefined
+          ? override.treatDeductionOverride
+          : calcResult.treatDeduction,
+      isTreatCapped:
+        override.treatDeductionOverride === 0 ? false : calcResult.isTreatCapped,
       dailyIntakeG,
       baselineDailyIntakeG,
       perMealIntakeG: perMealG,
       mealsPerDay: dog.mealsPerDay,
       energySource: override.source,
       planKcal: override.planKcal,
+      planMode: override.planMode ?? 'STANDARD',
       planDirection: override.direction ?? null,
       planStatus: override.status ?? null,
     };

@@ -51,7 +51,7 @@ export class PrismaWeightRecordRepository {
     const [records, total] = await Promise.all([
       this.prisma.weightRecord.findMany({
         where: { dogId },
-        orderBy: { recordDate: 'desc' },
+        orderBy: [{ recordDate: 'desc' }, { createdAt: 'desc' }],
         take: limit,
         skip: offset,
       }),

@@ -1570,8 +1570,12 @@ export class DogsController {
       totalDer: override.grossKcal,
       finalFoodKcal: override.finalFoodKcal,
       baselineFinalFoodKcal: Math.round(calcResult.finalFoodKcal),
-      treatDeduction: calcResult.treatDeduction,
-      isTreatCapped: calcResult.isTreatCapped,
+      treatDeduction:
+        override.treatDeductionOverride !== undefined
+          ? override.treatDeductionOverride
+          : calcResult.treatDeduction,
+      isTreatCapped:
+        override.treatDeductionOverride === 0 ? false : calcResult.isTreatCapped,
       dailyIntakeG,
       baselineDailyIntakeG,
       perMealIntakeG: dailyIntakeG
@@ -1580,6 +1584,7 @@ export class DogsController {
       mealsPerDay: dog.mealsPerDay,
       energySource: override.source,
       planKcal: override.planKcal,
+      planMode: override.planMode ?? 'STANDARD',
       planDirection: override.direction ?? null,
       planStatus: override.status ?? null,
       calcDetails: calcResult.calcDetails || {},
@@ -1700,10 +1705,15 @@ export class DogsController {
       // 告诉前端这个数字是哪来的，页面才能显示「按减重计划」
       energySource: override.source,
       planKcal: override.planKcal,
+      planMode: override.planMode ?? 'STANDARD',
       planDirection: override.direction ?? null,
       planStatus: override.status ?? null,
-      treatDeduction: calcResult.treatDeduction,
-      isTreatCapped: calcResult.isTreatCapped,
+      treatDeduction:
+        override.treatDeductionOverride !== undefined
+          ? override.treatDeductionOverride
+          : calcResult.treatDeduction,
+      isTreatCapped:
+        override.treatDeductionOverride === 0 ? false : calcResult.isTreatCapped,
       calcDetails: calcResult.calcDetails || {},
     };
 

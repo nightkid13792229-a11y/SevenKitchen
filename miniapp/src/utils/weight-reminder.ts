@@ -57,7 +57,9 @@ export function addWeightCycleToPhoneCalendar(input: {
     const title =
       cycleDays === 7
         ? `给${petName}称重（每 7 天 · ${input.directionLabel}）`
-        : `给${petName}复称体重（维持期每 ${cycleDays} 天）`
+        : cycleDays === 14
+          ? `给${petName}摸肋骨复评体态（幼犬每 14 天）`
+          : `给${petName}复称体重（维持期每 ${cycleDays} 天）`
     const description =
       cycleDays === 7
         ? [
@@ -65,11 +67,17 @@ export function addWeightCycleToPhoneCalendar(input: {
             `建议下次日期：${dateStr} ${hourText}`,
             '来自Setar赛文的食堂体重管理计划',
           ].join('\n')
-        : [
-            `维持期每 ${cycleDays} 天复称一次（系统日历已预约下次单次复称提醒）`,
-            `建议复称时间：${dateStr} ${hourText}`,
-            '来自Setar赛文的食堂体重管理计划',
-          ].join('\n')
+        : cycleDays === 14
+          ? [
+              '幼犬温和控体态每 14 天摸肋骨复评一次体态，及时调整或结束控体态',
+              `建议复评时间：${dateStr} ${hourText}`,
+              '来自Setar赛文的食堂体重管理计划',
+            ].join('\n')
+          : [
+              `维持期每 ${cycleDays} 天复称一次（系统日历已预约下次单次复称提醒）`,
+              `建议复称时间：${dateStr} ${hourText}`,
+              '来自Setar赛文的食堂体重管理计划',
+            ].join('\n')
 
     if (cycleDays === 7 && typeof wxApi?.addPhoneRepeatCalendar === 'function') {
       wxApi.addPhoneRepeatCalendar({

@@ -536,6 +536,8 @@ model Dog {
   /// 仅后台内部可见的爱犬设计备忘（AI Agent / 员工维护，供食谱设计器爱犬指导面板、AI 设计助手与代客下单档案面板展示；绝不暴露给顾客端或交付报告）
   internalDesignNote          String?   @map("internal_design_note")
   internalDesignNoteUpdatedAt DateTime? @map("internal_design_note_updated_at")
+  /// 控重喂食规划云端记忆配置（混喂比例、自有狗粮热量密度、常用零食类型与额度）
+  feedingPlannerConfig        Json?     @map("feeding_planner_config")
   allergyRecords       AllergyRecord[]
   allergyReports       AllergyReport[]
   allergyTrials        AllergyTrial[]
@@ -680,8 +682,14 @@ model WeightGoalPlan {
   /// ===== 体重协同与提醒设置（2026-12-10）=====
   /// 全站热量覆盖总开关：true = 已覆盖档案（全站默认采用计划热量）；false = 待执行 / 暂停覆盖
   isApplied                Boolean              @default(true) @map("is_applied")
+  /// 计划模式：STANDARD（常规成犬增减重）/ PUPPY_BODY_CONDITION（幼犬温和控体态：正餐动态足量 + 零食清零）
+  planMode                 String               @default("STANDARD") @db.VarChar(32) @map("plan_mode")
   /// 当前档位标识：STANDARD / GENTLE / GENTLER / CUSTOM
   intensityKey             String               @default("STANDARD") @db.VarChar(24) @map("intensity_key")
+  /// 最近一次调整每日热量时间（用于 7 天冷静观察窗锚点，避免刚调完粮又误触发二次调整）
+  lastEnergyAdjustedAt     DateTime?            @map("last_energy_adjusted_at")
+  /// 最近一次体态复评（摸肋骨 BCS）时间（用于幼犬每 14 天复评 & 成犬累计变化复评）
+  lastBcsReviewAt          DateTime?            @map("last_bcs_review_at")
   /// 称重后待顾客确认的调整建议 JSON（status: pending / accepted / rejected 等）
   pendingAdjustment        Json?                @map("pending_adjustment")
   /// 周期称重提醒总开关

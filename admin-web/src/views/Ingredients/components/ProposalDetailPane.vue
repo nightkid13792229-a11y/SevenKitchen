@@ -295,6 +295,7 @@
           :diff="detail.diff || []"
           :action="detail.action"
           :allergen-name-map="allergenNameMap"
+          :base-snapshot="detail.baseSnapshot"
         />
       </el-card>
 
@@ -409,21 +410,76 @@
               <span>{{ item.message }}</span>
             </div>
 
-            <!-- 展开展示受影响的具体食谱名称，审核人一眼可知 -->
+            <!-- 按「产品线食谱」与「定制食谱」分开展示，审核人一眼区分影响级别 -->
             <div
-              v-if="getImpactRecipeNames(item).length > 0"
-              class="impact-recipes-list"
+              v-if="splitImpactRecipes(item).hasRecipeDetails"
+              class="impact-split-grid"
             >
-              <span class="impact-recipes-label">涉及食谱：</span>
-              <el-tag
-                v-for="rName in getImpactRecipeNames(item)"
-                :key="rName"
-                size="small"
-                type="info"
-                effect="plain"
-              >
-                {{ rName }}
-              </el-tag>
+              <div class="impact-split-box is-product-line">
+                <div class="impact-split-head">
+                  <span class="impact-split-title">产品线食谱</span>
+                  <el-tag
+                    size="small"
+                    :type="splitImpactRecipes(item).productLine.length > 0 ? 'warning' : 'success'"
+                    effect="light"
+                  >
+                    {{
+                      splitImpactRecipes(item).productLine.length > 0
+                        ? `涉及 ${splitImpactRecipes(item).productLine.length} 道`
+                        : '无影响（0 道）'
+                    }}
+                  </el-tag>
+                </div>
+                <div
+                  v-if="splitImpactRecipes(item).productLine.length > 0"
+                  class="impact-recipes-list"
+                >
+                  <span
+                    v-for="r in splitImpactRecipes(item).productLine"
+                    :key="`pl-${r.key}`"
+                    class="recipe-pill is-product-line"
+                  >
+                    <span>{{ r.name }}</span>
+                    <span class="recipe-pill-stage">{{ r.stageLabel }}</span>
+                  </span>
+                </div>
+                <div v-else class="impact-split-empty">
+                  未影响任何公开售卖的产品线食谱
+                </div>
+              </div>
+
+              <div class="impact-split-box is-custom">
+                <div class="impact-split-head">
+                  <span class="impact-split-title">定制食谱</span>
+                  <el-tag
+                    size="small"
+                    :type="splitImpactRecipes(item).custom.length > 0 ? 'primary' : 'info'"
+                    effect="light"
+                  >
+                    {{
+                      splitImpactRecipes(item).custom.length > 0
+                        ? `涉及 ${splitImpactRecipes(item).custom.length} 道`
+                        : '无影响（0 道）'
+                    }}
+                  </el-tag>
+                </div>
+                <div
+                  v-if="splitImpactRecipes(item).custom.length > 0"
+                  class="impact-recipes-list"
+                >
+                  <span
+                    v-for="r in splitImpactRecipes(item).custom"
+                    :key="`cu-${r.key}`"
+                    class="recipe-pill is-custom"
+                  >
+                    <span>{{ r.name }}</span>
+                    <span class="recipe-pill-stage">{{ r.stageLabel }}</span>
+                  </span>
+                </div>
+                <div v-else class="impact-split-empty">
+                  未影响任何客户定制食谱
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -626,6 +682,7 @@ import {
   isSafeHttpUrl,
   needsConfirmForceOption,
   needsPriceForceOption,
+  splitImpactRecipes,
 } from './proposalDisplayHelpers'
 
 interface Props {
@@ -669,19 +726,6 @@ onMounted(async () => {
     // 字典加载失败不阻塞主流程
   }
 })
-
-function getImpactRecipeNames(item: ProposalCheckItem): string[] {
-  const details = item.details as any
-  if (!details) return []
-  const names = new Set<string>()
-  for (const r of details.publishedRecipes || []) {
-    if (r?.name) names.add(String(r.name))
-  }
-  for (const r of details.draftRecipes || []) {
-    if (r?.name) names.add(String(r.name))
-  }
-  return [...names]
-}
 const editEvidence = reactive({
   frontImageUrl: '',
   labelImageUrl: '',
@@ -1103,12 +1147,79 @@ function goToIngredients(ingredientId: string) {
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  padding-left: 2px;
 }
 
-.impact-recipes-label {
+.impact-split-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 2px;
+}
+
+.impact-split-box {
+  background: #fff;
+  border: 1px solid #e4e7ed;
+  border-radius: 6px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.impact-split-box.is-product-line {
+  border-left: 3px solid #e6a23c;
+}
+
+.impact-split-box.is-custom {
+  border-left: 3px solid #409eff;
+}
+
+.impact-split-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.impact-split-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #303133;
+}
+
+.impact-split-empty {
   font-size: 12px;
+  color: #909399;
+}
+
+.recipe-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  color: #303133;
+  background: #f5f7fa;
+  border: 1px solid #e4e7ed;
+}
+
+.recipe-pill.is-product-line {
+  background: #fdf6ec;
+  border-color: #f3d19e;
+}
+
+.recipe-pill.is-custom {
+  background: #ecf5ff;
+  border-color: #c6e2ff;
+}
+
+.recipe-pill-stage {
+  font-size: 11px;
   color: #606266;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.8);
 }
 
 .rationale-highlight {

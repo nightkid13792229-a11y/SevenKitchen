@@ -1319,7 +1319,16 @@ export class IngredientProposalPreviewService {
           ? p.recipeItem.findMany({
               where: { ingredientId: liveIngredient.id },
               select: {
-                recipe: { select: { recipeId: true, name: true, status: true } },
+                recipe: {
+                  select: {
+                    recipeId: true,
+                    name: true,
+                    status: true,
+                    isCustomRecipe: true,
+                    customOrderId: true,
+                    seriesId: true,
+                  },
+                },
               },
               take: 30,
             })
@@ -1331,7 +1340,17 @@ export class IngredientProposalPreviewService {
           ? p.designRecipeItem.findMany({
               where: { ingredientId: liveIngredient.id },
               select: {
-                designRecipe: { select: { id: true, name: true, status: true } },
+                designRecipe: {
+                  select: {
+                    id: true,
+                    name: true,
+                    status: true,
+                    seriesId: true,
+                    customerDogId: true,
+                    publishedRecipeId: true,
+                    orderDesign: { select: { id: true } },
+                  },
+                },
               },
               take: 30,
             })
@@ -1362,15 +1381,70 @@ export class IngredientProposalPreviewService {
       const drfTotal = Math.max(draftRecipeTotal || 0, draftRecipes.length);
       recipeImpactCount = pubTotal + drfTotal;
       if (recipeImpactCount > 0) {
+        const mappedPublished = publishedRecipes
+          .map((r: any) => r.recipe)
+          .filter(Boolean);
+        const mappedDrafts = draftRecipes
+          .map((r: any) => r.designRecipe)
+          .filter(Boolean);
+
+        const isCustomPublished = (r: any) =>
+          Boolean(
+            r?.isCustomRecipe ||
+              r?.status === 'PRIVATE_CUSTOM' ||
+              r?.customOrderId,
+          );
+        const productLineRecipes = mappedPublished.filter(
+          (r: any) => !isCustomPublished(r),
+        );
+        const customRecipes = mappedPublished.filter((r: any) =>
+          isCustomPublished(r),
+        );
+
+        const customPublishedIds = new Set(
+          customRecipes.map((r: any) => String(r.recipeId || '')).filter(Boolean),
+        );
+        const isCustomDraft = (d: any) =>
+          Boolean(
+            d?.customerDogId ||
+              d?.orderDesign ||
+              customPublishedIds.has(String(d?.id || '')) ||
+              (d?.publishedRecipeId &&
+                customPublishedIds.has(String(d.publishedRecipeId))),
+          );
+        const productLineDrafts = mappedDrafts.filter(
+          (d: any) => !isCustomDraft(d),
+        );
+        const customDrafts = mappedDrafts.filter((d: any) => isCustomDraft(d));
+
+        const uniqueProductLineIds = new Set([
+          ...productLineRecipes.map((r: any) => String(r.recipeId || r.name)),
+          ...productLineDrafts.map((d: any) =>
+            String(d.publishedRecipeId || d.id || d.name),
+          ),
+        ]);
+        const uniqueCustomIds = new Set([
+          ...customRecipes.map((r: any) => String(r.recipeId || r.name)),
+          ...customDrafts.map((d: any) =>
+            String(d.publishedRecipeId || d.id || d.name),
+          ),
+        ]);
+
         impacts.push({
           level: 'IMPACT',
           code: 'AFFECTED_RECIPES',
-          message: `影响 ${pubTotal} 条正式食谱行、${drfTotal} 条设计草稿行`,
+          message: `影响产品线食谱 ${uniqueProductLineIds.size} 道、定制食谱 ${uniqueCustomIds.size} 道（正式 ${pubTotal} 条 / 草稿 ${drfTotal} 条）`,
           details: {
             publishedTotalCount: pubTotal,
             draftTotalCount: drfTotal,
-            publishedRecipes: publishedRecipes.map((r: any) => r.recipe),
-            draftRecipes: draftRecipes.map((r: any) => r.designRecipe),
+            publishedRecipes: mappedPublished,
+            draftRecipes: mappedDrafts,
+            productLineCount: uniqueProductLineIds.size,
+            customCount: uniqueCustomIds.size,
+            productLineRecipes,
+            productLineDrafts,
+            customRecipes,
+            customDrafts,
           },
         });
       }

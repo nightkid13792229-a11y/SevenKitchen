@@ -20,6 +20,7 @@ import {
   isSafeHttpUrl,
   needsConfirmForceOption,
   needsPriceForceOption,
+  splitImpactRecipes,
 } from './components/proposalDisplayHelpers'
 import {
   buildConfirmForceDialogText,
@@ -354,6 +355,73 @@ describe('阶段三 · 统一原料审核工作台与质量修复回归', () => 
 
     expect(detailPaneSource).toContain('ProposalDiffViewer')
     expect(detailPaneSource).toContain('getProposalCheckCodeLabel')
-    expect(detailPaneSource).toContain('getImpactRecipeNames')
+    expect(detailPaneSource).toContain('splitImpactRecipes')
+
+    // 当 diff.before 未携带 nutritionData 时，应自动回退读取 baseSnapshot.ingredient.nutritionProfile 展示改前/改后对比
+    const snapshotFallbackDiff = buildNutritionProfileDiffResult(
+      [
+        {
+          nutritionFoodId: 'nf-1',
+          isPrimary: true,
+          nutritionFood: {
+            id: 'nf-1',
+            name: '秋刀鱼（生）',
+            preparationState: 'RAW',
+            dataSource: 'MEXT',
+          },
+        },
+      ],
+      {
+        upsert: [
+          {
+            nutritionFoodId: 'nf-1',
+            name: '秋刀鱼（去头去脏带骨，生）',
+            preparationState: 'RAW',
+            isPrimary: true,
+            nutritionData: {
+              minerals: { calcium: 265, phosphorus: 280 },
+            },
+          },
+        ],
+      },
+      'UPDATE',
+      {
+        ingredient: {
+          nutritionProfile: {
+            minerals: { calcium: 28, phosphorus: 180 },
+          },
+        },
+      },
+    )
+    expect(snapshotFallbackDiff).not.toBeNull()
+    expect(snapshotFallbackDiff!.cards[0]!.hasBefore).toBe(true)
+    expect(snapshotFallbackDiff!.cards[0]!.changedCount).toBe(2)
+    expect(snapshotFallbackDiff!.cards[0]!.highlights[0]!.beforeVal).toBe(28)
+    expect(snapshotFallbackDiff!.cards[0]!.highlights[0]!.afterVal).toBe(265)
+
+    // 食谱影响面应严格区分「产品线食谱」与「定制食谱」并同食谱去重
+    const split = splitImpactRecipes({
+      level: 'IMPACT',
+      code: 'AFFECTED_RECIPES',
+      message: '影响食谱',
+      details: {
+        publishedRecipes: [
+          { recipeId: 'r-pub', name: '经典三文鱼成犬餐', status: 'PUBLIC' },
+          { recipeId: 'r-cus', name: '鸡肉秋刀鱼燕麦餐', status: 'PRIVATE_CUSTOM' },
+        ],
+        draftRecipes: [
+          { id: 'r-cus', name: '鸡肉秋刀鱼燕麦餐', status: 'DRAFT' },
+          { id: 'd-pl', name: '新品鸭肉蓝莓餐', status: 'DRAFT', seriesId: 's-1' },
+        ],
+      },
+    })
+    expect(split.hasRecipeDetails).toBe(true)
+    expect(split.productLine.map((r) => `${r.name}(${r.stageLabel})`)).toEqual([
+      '经典三文鱼成犬餐(已上架)',
+      '新品鸭肉蓝莓餐(草稿)',
+    ])
+    expect(split.custom.map((r) => `${r.name}(${r.stageLabel})`)).toEqual([
+      '鸡肉秋刀鱼燕麦餐(正式+草稿)',
+    ])
   })
 })

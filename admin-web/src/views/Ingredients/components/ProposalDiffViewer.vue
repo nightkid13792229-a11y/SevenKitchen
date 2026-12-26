@@ -466,10 +466,12 @@ interface Props {
   diff: ProposalDiffItem[]
   action: IngredientProposalAction
   allergenNameMap?: Record<string, string>
+  baseSnapshot?: Record<string, any> | null
 }
 
 const props = withDefaults(defineProps<Props>(), {
   allergenNameMap: () => ({}),
+  baseSnapshot: null,
 })
 
 const nutritionViewMode = ref<'changed' | 'all'>('changed')
@@ -512,7 +514,12 @@ const tagOpsDiffs = computed(() =>
 const nutritionDiffResult = computed(() => {
   const item = (props.diff || []).find((d) => d.field === 'nutritionProfileOps')
   if (!item) return null
-  return buildNutritionProfileDiffResult(item.before, item.after, props.action)
+  return buildNutritionProfileDiffResult(
+    item.before,
+    item.after,
+    props.action,
+    props.baseSnapshot,
+  )
 })
 
 const totalChangedNutrients = computed(() => {

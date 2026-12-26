@@ -517,6 +517,7 @@ export function buildNutritionProfileDiffResult(
   before: unknown,
   after: unknown,
   action: IngredientProposalAction,
+  baseSnapshot?: Record<string, any> | null,
 ): NutritionProfileDiffResult | null {
   if (!after || typeof after !== 'object') return null
   const ops = after as {
@@ -526,6 +527,11 @@ export function buildNutritionProfileDiffResult(
   const upserts = Array.isArray(ops.upsert) ? ops.upsert : []
   const beforeMappings = Array.isArray(before) ? before : []
   const removedCount = Array.isArray(ops.removeMappingIds) ? ops.removeMappingIds.length : 0
+  const snapshotPrimaryProfile =
+    baseSnapshot?.ingredient?.nutritionProfile &&
+    typeof baseSnapshot.ingredient.nutritionProfile === 'object'
+      ? (baseSnapshot.ingredient.nutritionProfile as Record<string, any>)
+      : null
 
   if (upserts.length === 0 && removedCount === 0) return null
 
@@ -543,7 +549,12 @@ export function buildNutritionProfileDiffResult(
         : null
 
     const beforeFood = matchedMapping?.nutritionFood || null
-    const beforeData: Record<string, any> | null = beforeFood?.nutritionData || null
+    const isMatchedPrimary = Boolean(
+      upsert.isPrimary ?? matchedMapping?.isPrimary ?? upserts.length === 1,
+    )
+    const beforeData: Record<string, any> | null =
+      beforeFood?.nutritionData ||
+      (action === 'UPDATE' && isMatchedPrimary ? snapshotPrimaryProfile : null)
     const afterData = mergeNutritionPatchForPreview(beforeData, upsert)
     const hasBefore = Boolean(beforeData)
 
@@ -778,4 +789,123 @@ export function buildRecommendedProductDiffCards(before: unknown, after: unknown
   }
 
   return cards
+}
+
+export interface ImpactRecipeEntry {
+  key: string
+  name: string
+  stageLabel: string
+  hasPublished: boolean
+  hasDraft: boolean
+}
+
+export interface SplitImpactRecipesResult {
+  hasRecipeDetails: boolean
+  productLine: ImpactRecipeEntry[]
+  custom: ImpactRecipeEntry[]
+}
+
+export function splitImpactRecipes(item: ProposalCheckItem): SplitImpactRecipesResult {
+  const details = (item.details || null) as Record<string, any> | null
+  if (!details) {
+    return { hasRecipeDetails: false, productLine: [], custom: [] }
+  }
+
+  const rawPublished: any[] = Array.isArray(details.publishedRecipes)
+    ? details.publishedRecipes.filter(Boolean)
+    : []
+  const rawDrafts: any[] = Array.isArray(details.draftRecipes)
+    ? details.draftRecipes.filter(Boolean)
+    : []
+
+  const hasExplicitSplit =
+    Array.isArray(details.productLineRecipes) ||
+    Array.isArray(details.customRecipes) ||
+    Array.isArray(details.productLineDrafts) ||
+    Array.isArray(details.customDrafts)
+
+  if (!hasExplicitSplit && rawPublished.length === 0 && rawDrafts.length === 0) {
+    return { hasRecipeDetails: false, productLine: [], custom: [] }
+  }
+
+  let productLinePublished: any[] = []
+  let customPublished: any[] = []
+  let productLineDrafts: any[] = []
+  let customDrafts: any[] = []
+
+  if (hasExplicitSplit) {
+    productLinePublished = Array.isArray(details.productLineRecipes) ? details.productLineRecipes : []
+    customPublished = Array.isArray(details.customRecipes) ? details.customRecipes : []
+    productLineDrafts = Array.isArray(details.productLineDrafts) ? details.productLineDrafts : []
+    customDrafts = Array.isArray(details.customDrafts) ? details.customDrafts : []
+  } else {
+    const isCustomPub = (r: any) =>
+      Boolean(r?.isCustomRecipe || r?.status === 'PRIVATE_CUSTOM' || r?.customOrderId)
+    productLinePublished = rawPublished.filter((r) => !isCustomPub(r))
+    customPublished = rawPublished.filter((r) => isCustomPub(r))
+
+    const customIds = new Set(
+      customPublished.map((r) => String(r?.recipeId || '')).filter(Boolean),
+    )
+    const customNames = new Set(
+      customPublished.map((r) => String(r?.name || '')).filter(Boolean),
+    )
+    const isCustomDrf = (d: any) =>
+      Boolean(
+        d?.customerDogId ||
+          d?.orderDesign ||
+          customIds.has(String(d?.id || '')) ||
+          (d?.publishedRecipeId && customIds.has(String(d.publishedRecipeId))) ||
+          (!d?.seriesId && customNames.has(String(d?.name || ''))),
+      )
+    productLineDrafts = rawDrafts.filter((d) => !isCustomDrf(d))
+    customDrafts = rawDrafts.filter((d) => isCustomDrf(d))
+  }
+
+  const mergeGroup = (
+    pubList: any[],
+    drfList: any[],
+    publishedWord: string,
+  ): ImpactRecipeEntry[] => {
+    const map = new Map<string, ImpactRecipeEntry>()
+    for (const r of pubList) {
+      const name = String(r?.name || '').trim()
+      if (!name) continue
+      const key = String(r?.recipeId || name)
+      const prev = map.get(key)
+      if (prev) {
+        prev.hasPublished = true
+      } else {
+        map.set(key, { key, name, stageLabel: publishedWord, hasPublished: true, hasDraft: false })
+      }
+    }
+    for (const d of drfList) {
+      const name = String(d?.name || '').trim()
+      if (!name) continue
+      const key = String(d?.publishedRecipeId || d?.id || name)
+      const matchedById = map.get(key)
+      const matchedByName =
+        matchedById || [...map.values()].find((entry) => entry.name === name)
+      if (matchedByName) {
+        matchedByName.hasDraft = true
+      } else {
+        map.set(key, { key, name, stageLabel: '草稿', hasPublished: false, hasDraft: true })
+      }
+    }
+    return [...map.values()].map((entry) => ({
+      ...entry,
+      stageLabel:
+        entry.hasPublished && entry.hasDraft
+          ? `${publishedWord}+草稿`
+          : entry.hasPublished
+            ? publishedWord
+            : '草稿',
+    }))
+  }
+
+  return {
+    hasRecipeDetails: true,
+    productLine: mergeGroup(productLinePublished, productLineDrafts, '已上架'),
+    custom: mergeGroup(customPublished, customDrafts, '正式'),
+  }
 }

@@ -219,9 +219,11 @@ export class IngredientProposalService {
                 select: {
                   id: true,
                   name: true,
+                  displayNameZh: true,
                   dataSource: true,
                   preparationState: true,
                   status: true,
+                  nutritionData: true,
                 },
               },
             },

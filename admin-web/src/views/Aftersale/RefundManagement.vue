@@ -142,6 +142,7 @@
                 v-for="item in currentOrder.items"
                 :key="item.id"
                 :label="item.id"
+                :disabled="isItemCompensated(currentOrder, item.id)"
               >
                 {{ item.recipeSnapshot?.name }}（{{ item.quantityG }}g / {{ item.packageCount }}袋）
                 <strong v-if="item.itemDisplayTotal !== undefined">
@@ -154,6 +155,22 @@
                   style="margin-left: 6px"
                 >
                   顾客勾选
+                </el-tag>
+                <el-tag
+                  v-if="isItemRemadeOnOrder(currentOrder, item.id)"
+                  size="small"
+                  type="info"
+                  style="margin-left: 6px"
+                >
+                  已重做
+                </el-tag>
+                <el-tag
+                  v-if="isItemRefundedOnOrder(currentOrder, item.id)"
+                  size="small"
+                  type="warning"
+                  style="margin-left: 6px"
+                >
+                  已退款
                 </el-tag>
               </el-checkbox>
             </el-checkbox-group>
@@ -321,9 +338,32 @@ const currentMaxRefundable = computed(() => {
   return Math.max(0, Number(currentOrder.value.amountTotal || 0))
 })
 
+function isItemRemadeOnOrder(order: RefundOrder | null | undefined, itemId: string): boolean {
+  const remakes = order?.remakeOrders || []
+  return remakes.some((r) => {
+    if (!Array.isArray(r.remakeSourceOrderItemIds) || r.remakeSourceOrderItemIds.length === 0) {
+      return true
+    }
+    return r.remakeSourceOrderItemIds.includes(itemId)
+  })
+}
+
+function isItemRefundedOnOrder(order: RefundOrder | null | undefined, itemId: string): boolean {
+  return Boolean(order?.refundedOrderItemIds?.includes(itemId))
+}
+
+function isItemCompensated(order: RefundOrder | null | undefined, itemId: string): boolean {
+  return isItemRemadeOnOrder(order, itemId) || isItemRefundedOnOrder(order, itemId)
+}
+
 function recalcReviewRefundAmount() {
   if (!currentOrder.value) return
-  if (!reviewForm.orderItemIds.length || reviewForm.orderItemIds.length >= currentOrder.value.items.length) {
+  const totalItems = currentOrder.value.items?.length ?? 0
+  if (totalItems > 1 && reviewForm.orderItemIds.length === 0) {
+    reviewForm.refundAmount = 0
+    return
+  }
+  if (!reviewForm.orderItemIds.length || reviewForm.orderItemIds.length >= totalItems) {
     reviewForm.refundAmount = currentMaxRefundable.value
     return
   }
@@ -374,10 +414,14 @@ function openReview(row: RefundOrder, mode: 'approve' | 'reject') {
   currentOrder.value = row
   reviewMode.value = mode
   reviewForm.adminNote = ''
-  reviewForm.orderItemIds =
+  const candidateIds =
     row.aftersaleOrderItemIds && row.aftersaleOrderItemIds.length > 0
       ? [...row.aftersaleOrderItemIds]
       : (row.items || []).map((it) => it.id)
+  reviewForm.orderItemIds =
+    mode === 'approve'
+      ? candidateIds.filter((id) => !isItemCompensated(row, id))
+      : candidateIds
   recalcReviewRefundAmount()
   reviewDialogVisible.value = true
 }
@@ -391,17 +435,40 @@ function canReviewRefund(row: RefundOrder): boolean {
   return row.status === 'AFTERSALE' && row.aftersaleType === 'REFUND'
 }
 
+function resolveRetryRefundAmount(row: RefundOrder): number {
+  const latest = latestRefundRecord(row)
+  if (latest && ['FAILED', 'ABNORMAL', 'CLOSED', 'REFUND_ABNORMAL'].includes(latest.status)) {
+    const failedAmt = Number(latest.amount || 0)
+    if (failedAmt > 0) {
+      if (row.refundSummary && row.refundSummary.remainingRefundable > 0) {
+        return Math.min(failedAmt, Number(row.refundSummary.remainingRefundable))
+      }
+      return failedAmt
+    }
+  }
+  if (row.refundSummary && row.refundSummary.remainingRefundable > 0) {
+    return Number(row.refundSummary.remainingRefundable)
+  }
+  return Number(row.amountTotal || 0)
+}
+
 function canRetryWechatRefund(row: RefundOrder): boolean {
-  if (!isResolvedWechatRefundOrder(row)) return false
-  if (row.refundStatus?.success) return false
+  if (!isResolvedWechatRefundOrder(row) && !hasAnyWechatRefundRecord(row)) return false
   if (hasInFlightRefund(row)) return false
   const latest = latestRefundRecord(row)
-  return !latest || ['FAILED', 'ABNORMAL', 'CLOSED'].includes(latest.status)
+  if (latest && ['FAILED', 'ABNORMAL', 'CLOSED', 'REFUND_ABNORMAL'].includes(latest.status)) {
+    return resolveRetryRefundAmount(row) > 0
+  }
+  if (isResolvedWechatRefundOrder(row) && !row.refundStatus?.success) {
+    return !latest
+  }
+  return false
 }
 
 async function retryWechatRefund(row: RefundOrder) {
+  const retryAmount = resolveRetryRefundAmount(row)
   try {
-    await confirmRetryWechatRefund(row)
+    await confirmRetryWechatRefund(row, retryAmount)
   } catch {
     return
   }
@@ -409,7 +476,7 @@ async function retryWechatRefund(row: RefundOrder) {
   submitting.value = true
   try {
     const refund = await orderApi.createWechatRefund(row.id, {
-      amount: Number(row.amountTotal || 0),
+      amount: retryAmount,
       reason: row.aftersaleReason || '售后退款补发'
     })
     const statusText = refund.status === 'SUCCESS'
@@ -431,6 +498,10 @@ async function submitReview() {
     return
   }
   if (reviewMode.value === 'approve') {
+    if ((currentOrder.value.items?.length ?? 0) > 1 && reviewForm.orderItemIds.length === 0) {
+      ElMessage.warning('请至少勾选 1 道需要退款的食谱')
+      return
+    }
     if (!reviewForm.refundAmount || reviewForm.refundAmount <= 0) {
       ElMessage.warning('请填写有效的退款金额')
       return
@@ -483,14 +554,15 @@ async function confirmRefundIrreversible(order: RefundOrder, refundAmount?: numb
   )
 }
 
-async function confirmRetryWechatRefund(order: RefundOrder) {
+async function confirmRetryWechatRefund(order: RefundOrder, retryAmount?: number) {
+  const effectiveAmount = retryAmount ?? resolveRetryRefundAmount(order)
   await ElMessageBox.confirm(
     [
-      '系统没有查询到该订单的微信退款成功记录。',
-      '确认后会补发微信原路退款；该操作不可撤销，请先核对订单、客户和金额。',
+      '系统检测到该笔退款尚未到账成功。',
+      '确认后会按待补发金额发起微信原路退款；该操作不可撤销，请先核对订单、客户和金额。',
       `订单：${order.id}`,
       `客户：${getCustomerName(order)} / ${getCustomerPhone(order)}`,
-      `金额：¥${formatAmount(order.amountTotal)}`
+      `本次补发金额：¥${formatAmount(effectiveAmount)}`
     ].join('\n'),
     '补发微信原路退款',
     {
@@ -506,6 +578,13 @@ function getRefundStatusText(row: RefundOrder): string {
   if (canReviewRefund(row)) return '待审核'
   if (row.paymentMethod !== 'WECHAT_PAY') return '非微信支付，需人工核对'
   if (!row.refundStatus) return '未发起微信退款'
+  if (
+    row.refundStatus.success &&
+    row.status !== 'CANCELLED' &&
+    (row.refundSummary?.remainingRefundable ?? 0) > 0.005
+  ) {
+    return `部分退款成功（已退 ¥${formatAmount(row.refundSummary?.totalRefunded ?? row.refundStatus.amount)}）`
+  }
   return row.refundStatus.statusText
 }
 
@@ -524,6 +603,10 @@ function getRecordTagType(status: string): 'success' | 'warning' | 'info' | 'dan
   return 'info'
 }
 
+function hasAnyWechatRefundRecord(row: RefundOrder): boolean {
+  return row.paymentMethod === 'WECHAT_PAY' && (row.refundRecords?.length ?? 0) > 0
+}
+
 function isResolvedWechatRefundOrder(row: RefundOrder): boolean {
   return row.status === 'CANCELLED' &&
     row.paymentMethod === 'WECHAT_PAY' &&
@@ -536,7 +619,7 @@ function hasInFlightRefund(row: RefundOrder): boolean {
 
 function needsRefundAttention(row: RefundOrder): boolean {
   if (canReviewRefund(row)) return true
-  if (!isResolvedWechatRefundOrder(row)) return false
+  if (!isResolvedWechatRefundOrder(row) && !hasAnyWechatRefundRecord(row)) return false
   return !row.refundStatus?.success
 }
 

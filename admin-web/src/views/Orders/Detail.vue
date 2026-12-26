@@ -108,6 +108,32 @@
           <el-descriptions-item v-if="order.cancelledBy" label="取消操作者">
             {{ getCancelledByText(order.cancelledBy) }}
           </el-descriptions-item>
+          <el-descriptions-item v-if="order.remakeFromOrderId" label="来源售后原单" :span="2">
+            <router-link :to="`/orders/${order.remakeFromOrderId}`" style="color: #1677ff; font-weight: 600;">
+              {{ order.remakeFromOrderNo || order.remakeFromOrderId }}
+            </router-link>
+          </el-descriptions-item>
+          <el-descriptions-item
+            v-if="order.remakeOrders && order.remakeOrders.length > 0"
+            label="关联重做单"
+            :span="2"
+          >
+            <div style="display: flex; flex-direction: column; gap: 6px;">
+              <div
+                v-for="remake in order.remakeOrders"
+                :key="remake.id"
+                style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;"
+              >
+                <router-link :to="`/orders/${remake.id}`" style="color: #1677ff; font-weight: 600;">
+                  {{ remake.orderNo || remake.id }}
+                </router-link>
+                <el-tag size="small" type="info">{{ remake.status }}</el-tag>
+                <span style="font-size: 12px; color: #606266;">
+                  {{ formatRemakeDishesLabel(remake.remakeSourceOrderItemIds) }}
+                </span>
+              </div>
+            </div>
+          </el-descriptions-item>
         </el-descriptions>
       </el-card>
 
@@ -289,6 +315,13 @@
                 >
                   已安排重做
                 </el-tag>
+                <el-tag
+                  v-if="isItemAlreadyRefunded(row.id)"
+                  size="small"
+                  type="warning"
+                >
+                  已退款
+                </el-tag>
               </div>
             </template>
           </el-table-column>
@@ -323,9 +356,9 @@
               {{ row.packageCount }}袋
             </template>
           </el-table-column>
-          <el-table-column prop="packageSpecG" label="每袋规格" width="100">
+          <el-table-column prop="packageSpecG" label="分装规格" min-width="140">
             <template #default="{ row }">
-              {{ row.packageSpecG }}g
+              {{ formatItemPackagePlanText(row) }}
             </template>
           </el-table-column>
           <el-table-column prop="dailyIntakeG" label="日摄入" width="100">
@@ -354,38 +387,38 @@
       </el-card>
 
       <!-- 价格明细 -->
-      <el-card v-if="order.pricingBreakdownSnapshot" class="info-card" shadow="never">
+      <el-card v-if="effectivePricingBreakdown" class="info-card" shadow="never">
         <template #header>
           <span class="card-title">价格明细</span>
         </template>
         <el-descriptions :column="2" border>
           <el-descriptions-item label="原料成本">
-            ¥{{ order.pricingBreakdownSnapshot.costIngredients.toFixed(2) }}
+            ¥{{ Number(effectivePricingBreakdown.costIngredients || 0).toFixed(2) }}
           </el-descriptions-item>
           <el-descriptions-item label="包装成本">
-            ¥{{ order.pricingBreakdownSnapshot.costPackaging.toFixed(2) }}
+            ¥{{ Number(effectivePricingBreakdown.costPackaging || 0).toFixed(2) }}
           </el-descriptions-item>
           <el-descriptions-item label="人工成本">
-            ¥{{ order.pricingBreakdownSnapshot.costLabor.toFixed(2) }}
+            ¥{{ Number(effectivePricingBreakdown.costLabor || 0).toFixed(2) }}
           </el-descriptions-item>
           <el-descriptions-item label="分摊费用">
-            ¥{{ order.pricingBreakdownSnapshot.costOverhead.toFixed(2) }}
+            ¥{{ Number(effectivePricingBreakdown.costOverhead || 0).toFixed(2) }}
           </el-descriptions-item>
           <el-descriptions-item label="总成本">
-            ¥{{ order.pricingBreakdownSnapshot.totalProductCost.toFixed(2) }}
+            ¥{{ Number(effectivePricingBreakdown.totalProductCost || 0).toFixed(2) }}
           </el-descriptions-item>
           <el-descriptions-item label="产品价格">
-            ¥{{ order.pricingBreakdownSnapshot.productPrice.toFixed(2) }}
+            ¥{{ Number(effectivePricingBreakdown.productPrice || 0).toFixed(2) }}
           </el-descriptions-item>
           <el-descriptions-item label="运费">
-            ¥{{ order.pricingBreakdownSnapshot.shippingFee.toFixed(2) }}
+            ¥{{ Number(effectivePricingBreakdown.shippingFee || 0).toFixed(2) }}
           </el-descriptions-item>
           <el-descriptions-item
-            v-if="Number(order.pricingBreakdownSnapshot.discountAmount || 0) > 0"
+            v-if="Number(effectivePricingBreakdown.discountAmount || 0) > 0"
             label="周期阶梯优惠"
           >
             <span style="color: #e6a23c; font-weight: 600;">
-              -¥{{ Number(order.pricingBreakdownSnapshot.discountAmount).toFixed(2) }}
+              -¥{{ Number(effectivePricingBreakdown.discountAmount).toFixed(2) }}
             </span>
           </el-descriptions-item>
           <el-descriptions-item label="订单总价">
@@ -698,13 +731,15 @@
             <el-button
               v-if="order.aftersaleType === 'REMAKE'"
               type="primary"
+              :disabled="allItemsUnavailableForRemake"
               @click="openAftersaleDialog('remade')"
             >
-              安排重做（支持仅重做所选食谱）
+              {{ allItemsUnavailableForRemake ? '全部食谱已重做/退款' : '安排重做（支持仅重做所选食谱）' }}
             </el-button>
             <el-button
-              v-if="isAdmin && order.aftersaleType === 'REFUND'"
+              v-if="isAdmin && (order.aftersaleType === 'REFUND' || (order.paymentMethod === 'WECHAT_PAY' && aftersaleRemainingRefundable > 0))"
               type="danger"
+              :disabled="aftersaleRemainingRefundable <= 0"
               @click="openAftersaleDialog('refunded')"
             >
               审核退款（支持按食谱部分退款）
@@ -748,7 +783,7 @@
               v-for="item in order.items"
               :key="item.id"
               :label="item.id"
-              :disabled="aftersaleForm.resolutionType === 'remade' && isItemAlreadyRemade(item.id)"
+              :disabled="isItemAlreadyRemade(item.id) || isItemAlreadyRefunded(item.id)"
             >
               <span>
                 {{ item.recipeSnapshot?.name }}（{{ item.quantityG }}g / {{ item.packageCount }}袋）
@@ -770,6 +805,14 @@
                   style="margin-left: 6px"
                 >
                   已重做
+                </el-tag>
+                <el-tag
+                  v-if="isItemAlreadyRefunded(item.id)"
+                  size="small"
+                  type="warning"
+                  style="margin-left: 6px"
+                >
+                  已退款
                 </el-tag>
               </span>
             </el-checkbox>
@@ -1637,6 +1680,26 @@ const aftersaleForm = reactive<{
   adminNote: ''
 })
 
+const effectivePricingBreakdown = computed(() => {
+  return order.value?.pricingBreakdownSnapshot ?? order.value?.pricingBreakdown ?? null
+})
+
+const formatLocalDateKey = (d: Date) => {
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+const formatItemPackagePlanText = (row: any) => {
+  if (Array.isArray(row?.packagePlan) && row.packagePlan.length > 1) {
+    return row.packagePlan
+      .map((p: any) => `${p.packageSpecG}g×${p.packageCount}袋`)
+      .join(' + ')
+  }
+  return `${row?.packageSpecG ?? 0}g`
+}
+
 const isAftersaleSelectedItem = (itemId: string) => {
   return Boolean(order.value?.aftersaleOrderItemIds?.includes(itemId))
 }
@@ -1649,6 +1712,29 @@ const isItemAlreadyRemade = (itemId: string) => {
     }
     return r.remakeSourceOrderItemIds.includes(itemId)
   })
+}
+
+const isItemAlreadyRefunded = (itemId: string) => {
+  return Boolean(order.value?.refundedOrderItemIds?.includes(itemId))
+}
+
+const allItemsUnavailableForRemake = computed(() => {
+  const items = order.value?.items || []
+  if (items.length === 0) return true
+  return items.every((it) => isItemAlreadyRemade(it.id) || isItemAlreadyRefunded(it.id))
+})
+
+const formatRemakeDishesLabel = (sourceIds?: string[]) => {
+  const items = order.value?.items || []
+  if (!Array.isArray(sourceIds) || sourceIds.length === 0) {
+    return '整单重做'
+  }
+  const idSet = new Set(sourceIds)
+  const names = items
+    .filter((it) => idSet.has(it.id))
+    .map((it) => it.recipeSnapshot?.name)
+    .filter(Boolean)
+  return names.length > 0 ? `重做食谱：${names.join('、')}` : `局部重做（${sourceIds.length} 道）`
 }
 
 const aftersaleRemainingRefundable = computed(() => {
@@ -1688,7 +1774,11 @@ const calcSelectedItemsRefundAmount = (itemIds: string[]) => {
 }
 
 const onAftersaleItemsChange = () => {
-  if (aftersaleForm.resolutionType === 'refunded') {
+  if (aftersaleForm.resolutionType === 'refunded' && order.value) {
+    if (order.value.items.length > 1 && aftersaleForm.orderItemIds.length === 0) {
+      aftersaleForm.refundAmount = 0
+      return
+    }
     aftersaleForm.refundAmount =
       aftersaleForm.orderItemIds.length > 0
         ? calcSelectedItemsRefundAmount(aftersaleForm.orderItemIds)
@@ -1698,6 +1788,10 @@ const onAftersaleItemsChange = () => {
 
 const openAftersaleDialog = (resolutionType: 'remade' | 'refunded' | 'resolved') => {
   if (!order.value) return
+  if (resolutionType === 'remade' && allItemsUnavailableForRemake.value) {
+    ElMessage.warning('当前订单所有食谱均已重做或退款，请勿重复安排')
+    return
+  }
   aftersaleForm.resolutionType = resolutionType
   aftersaleForm.adminNote = ''
   const defaultIds =
@@ -1705,25 +1799,32 @@ const openAftersaleDialog = (resolutionType: 'remade' | 'refunded' | 'resolved')
       ? [...order.value.aftersaleOrderItemIds]
       : order.value.items.map((it) => it.id)
   aftersaleForm.orderItemIds =
-    resolutionType === 'remade'
-      ? defaultIds.filter((id) => !isItemAlreadyRemade(id))
-      : defaultIds
+    resolutionType === 'resolved'
+      ? defaultIds
+      : defaultIds.filter((id) => !isItemAlreadyRemade(id) && !isItemAlreadyRefunded(id))
   const tomorrow = new Date()
   tomorrow.setDate(tomorrow.getDate() + 1)
-  aftersaleForm.targetProductionDate = tomorrow.toISOString().slice(0, 10)
-  aftersaleForm.refundAmount =
-    aftersaleForm.orderItemIds.length > 0 &&
-    aftersaleForm.orderItemIds.length < order.value.items.length
-      ? calcSelectedItemsRefundAmount(aftersaleForm.orderItemIds)
-      : aftersaleRemainingRefundable.value
+  aftersaleForm.targetProductionDate = formatLocalDateKey(tomorrow)
+  if (order.value.items.length > 1 && aftersaleForm.orderItemIds.length === 0) {
+    aftersaleForm.refundAmount = 0
+  } else {
+    aftersaleForm.refundAmount =
+      aftersaleForm.orderItemIds.length > 0 &&
+      aftersaleForm.orderItemIds.length < order.value.items.length
+        ? calcSelectedItemsRefundAmount(aftersaleForm.orderItemIds)
+        : aftersaleRemainingRefundable.value
+  }
   aftersaleDialogVisible.value = true
 }
 
 const submitAftersaleResolve = async () => {
   if (!order.value) return
+  if (aftersaleForm.resolutionType === 'remade' && allItemsUnavailableForRemake.value) {
+    ElMessage.warning('当前订单所有食谱均已重做或退款，请勿重复安排')
+    return
+  }
   if (
     aftersaleForm.resolutionType !== 'resolved' &&
-    order.value.items.length > 1 &&
     aftersaleForm.orderItemIds.length === 0
   ) {
     ElMessage.warning('请至少勾选 1 道需要处理的食谱')

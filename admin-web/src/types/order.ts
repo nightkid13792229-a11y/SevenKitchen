@@ -69,6 +69,7 @@ export interface OrderItem {
   quantityG: number
   packageCount: number
   packageSpecG: number
+  packagePlan?: Array<{ packageSpecG: number; packageCount: number }> | null
   customRequirements?: string
   dailyIntakeG: number
   productionBatchId?: string
@@ -176,6 +177,7 @@ export interface OrderRefundRecord {
   operatorPhone: string | null
   operatorRole: string | null
   adjustmentId: string | null
+  orderItemIds?: string[]
   errorMessage: string | null
   requestedAt: string | null
   notifiedAt: string | null
@@ -217,6 +219,7 @@ export interface Order {
   amountShipping: number
   amountTotal: number
   items: OrderItem[]
+  pricingBreakdown?: PricingBreakdown
   pricingBreakdownSnapshot?: PricingBreakdown
   dogId?: string
   addressId?: string
@@ -260,6 +263,10 @@ export interface Order {
   aftersaleSince?: string | null
   aftersalePhotos?: string[]
   aftersaleOrderItemIds?: string[]
+  refundedOrderItemIds?: string[]
+  remakeFromOrderId?: string | null
+  remakeFromOrderNo?: string | null
+  remakeSourceOrderItemIds?: string[]
   remakeOrders?: Array<{
     id: string
     orderNo: string | null
@@ -269,6 +276,8 @@ export interface Order {
   }>
   refundSummary?: {
     totalRefunded: number
+    pendingRefundAmount?: number
+    offlineRefundedAmount?: number
     remainingRefundable: number
     refundCount: number
   }

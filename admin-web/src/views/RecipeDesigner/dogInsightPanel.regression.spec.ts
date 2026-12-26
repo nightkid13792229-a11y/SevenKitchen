@@ -44,7 +44,7 @@ describe('爱犬指导面板 · 方案 A 顶卡固定 + 双页签布局', () => 
     expect(script).toContain("const activeTab = ref<'plan' | 'profile'>('plan')")
 
     const anchors = [
-      '本单主蛋白',
+      '主蛋白',
       '营养方案',
       '本单与档案',
       '当前营养方案',
@@ -71,6 +71,18 @@ describe('爱犬指导面板 · 方案 A 顶卡固定 + 双页签布局', () => 
     expect(template).toContain('data-testid="toggle-plan-rules-btn"')
     expect(script).toContain('const rulesExpanded = ref(false)')
     expect(template).toContain('jumpToProfileSection(')
+  })
+
+  it('质量审查兜底：顶部红线合并手填过敏、跳转扣固定头高度、切页签回顶、多附件弹窗可切换且无方案默认落到本单与档案', () => {
+    expect(template).toContain('过敏：{{ allergyRedlineText }}')
+    expect(template).not.toContain('严禁：{{ allergyRedlineText }}')
+    expect(script).toContain('if (orderAllergyTextExtra.value)')
+    expect(script).toContain('parts.push(orderAllergyTextExtra.value)')
+    expect(script).toContain('stickyHeaderRef.value?.offsetHeight')
+    expect(script).toContain("getScrollContainer()?.scrollTo({ top: 0 })")
+    expect(template).toContain('data-testid="attachment-gallery-switcher"')
+    expect(script).toContain('function openAttachmentList(')
+    expect(script).toContain("activeTab.value = insight.value?.activeNutritionPlan ? 'plan' : 'profile'")
   })
 
   it('主蛋白只展示映射结果，不提供选择器', () => {

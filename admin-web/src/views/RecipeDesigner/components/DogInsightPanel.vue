@@ -1,5 +1,5 @@
 <template>
-  <div class="dog-insight-panel">
+  <div ref="dogPanelRef" class="dog-insight-panel">
     <div v-if="loading" v-loading="true" class="panel-loading" />
 
     <template v-else-if="insight">
@@ -9,7 +9,7 @@
       -->
 
       <!-- 顶部固定锚定区：爱犬名片 + 核心配餐指标 + 安全红线 + 下划线双页签 -->
-      <div class="dog-sticky-header">
+      <div ref="stickyHeaderRef" class="dog-sticky-header">
         <div class="dog-identity-head">
           <div class="dog-identity-main">
             <div class="dog-avatar" aria-hidden="true">{{ dogAvatarChar }}</div>
@@ -64,7 +64,7 @@
         <!-- 核心配餐双列指标条：主蛋白 + 每日目标能量/饭量 -->
         <div class="dog-specs-strip">
           <div class="dog-spec-cell">
-            <span class="dog-spec-label">本单主蛋白</span>
+            <span class="dog-spec-label">主蛋白</span>
             <span class="dog-spec-value" :title="proteinText">{{ proteinText }}</span>
           </div>
           <div class="dog-spec-cell dog-spec-cell--divider">
@@ -94,7 +94,7 @@
                 <circle cx="12" cy="12" r="10" />
                 <path d="m4.9 4.9 14.2 14.2" />
               </svg>
-              <span class="dog-redline-text">严禁：{{ allergyRedlineText }}</span>
+              <span class="dog-redline-text">过敏：{{ allergyRedlineText }}</span>
             </button>
             <span v-else class="dog-redline-placeholder">随单附件</span>
 
@@ -103,7 +103,7 @@
               type="button"
               class="dog-redline-attach-btn"
               title="点击预览顾客随单附件"
-              @click="openAttachment(orderAttachments[0] || '', '顾客附件 1')"
+              @click="openAttachmentList(orderAttachments, '顾客附件', 0)"
             >
               <svg class="inline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                 <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" />
@@ -133,7 +133,7 @@
             class="dog-tab-btn"
             :class="{ 'is-active': activeTab === 'plan' }"
             data-testid="dog-insight-tab-plan"
-            @click="activeTab = 'plan'"
+            @click="selectTab('plan')"
           >
             <span>营养方案</span>
             <span
@@ -150,7 +150,7 @@
             class="dog-tab-btn"
             :class="{ 'is-active': activeTab === 'profile' }"
             data-testid="dog-insight-tab-profile"
-            @click="activeTab = 'profile'"
+            @click="selectTab('profile')"
           >
             <span>本单与档案</span>
             <span v-if="profileTabBadgeCount > 0" class="dog-tab-count">
@@ -452,7 +452,7 @@
                 :key="url"
                 type="button"
                 class="attachment-chip"
-                @click="openAttachment(url, `顾客附件 ${index + 1}`)"
+                @click="openAttachmentList(orderAttachments, '顾客附件', index)"
               >
                 <svg class="inline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                   <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
@@ -747,6 +747,22 @@
       destroy-on-close
       class="attachment-preview-dialog"
     >
+      <div
+        v-if="attachmentGallery.length > 1"
+        class="attachment-gallery-switcher"
+        data-testid="attachment-gallery-switcher"
+      >
+        <button
+          v-for="(item, idx) in attachmentGallery"
+          :key="item.url"
+          type="button"
+          class="attachment-gallery-pill"
+          :class="{ 'is-active': idx === attachmentActiveIndex }"
+          @click="selectAttachmentIndex(idx)"
+        >
+          {{ item.title }}
+        </button>
+      </div>
       <div class="attachment-preview-body">
         <el-image
           v-if="attachmentKind === 'image'"
@@ -923,9 +939,22 @@ const emit = defineEmits<{
 }>()
 
 const activeTab = ref<'plan' | 'profile'>('plan')
+const userSelectedTab = ref(false)
 const rulesExpanded = ref(false)
+const dogPanelRef = ref<HTMLElement | null>(null)
+const stickyHeaderRef = ref<HTMLElement | null>(null)
 const orderReqSectionRef = ref<HTMLElement | null>(null)
 const allergySectionRef = ref<HTMLElement | null>(null)
+
+function getScrollContainer(): HTMLElement | null {
+  return (dogPanelRef.value?.closest('.dog-pane') as HTMLElement | null) ?? null
+}
+
+function selectTab(tab: 'plan' | 'profile') {
+  activeTab.value = tab
+  userSelectedTab.value = true
+  getScrollContainer()?.scrollTo({ top: 0 })
+}
 
 const clinicalPlanDialogVisible = ref(false)
 function handleClinicalPlanUpdated() {
@@ -1320,12 +1349,13 @@ const orderAllergyTextExtra = computed(() => {
 /* ---------- 顶部安全红线摘要（只汇总事实，不做二次判断） ---------- */
 
 const allergyRedlineText = computed(() => {
-  const activeNames = allergyDisplayItems.value
+  const parts: string[] = allergyDisplayItems.value
     .filter((item) => item.certaintyLabel !== '已排除')
     .map((item) => item.text)
-  if (activeNames.length > 0) return activeNames.join('、')
-  if (orderAllergyTextExtra.value) return orderAllergyTextExtra.value
-  return ''
+  if (orderAllergyTextExtra.value) {
+    parts.push(orderAllergyTextExtra.value)
+  }
+  return parts.join('、')
 })
 
 const cautionRedlineText = computed(() => {
@@ -1352,9 +1382,23 @@ const hasRedlineBanner = computed(() =>
 
 async function jumpToProfileSection(target: 'allergy' | 'order') {
   activeTab.value = 'profile'
+  userSelectedTab.value = true
   await nextTick()
   const el = target === 'allergy' ? allergySectionRef.value : orderReqSectionRef.value
-  el?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  if (!el) return
+  const container = getScrollContainer()
+  if (container) {
+    const stickyHeight = stickyHeaderRef.value?.offsetHeight ?? 0
+    const containerRect = container.getBoundingClientRect()
+    const elRect = el.getBoundingClientRect()
+    const targetTop = Math.max(
+      0,
+      container.scrollTop + (elRect.top - containerRect.top) - stickyHeight - 6
+    )
+    container.scrollTo({ top: targetTop, behavior: 'smooth' })
+    return
+  }
+  el.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
 /* ---------- 历史食谱与就诊体检 ---------- */
@@ -1525,6 +1569,8 @@ const attachmentDialogVisible = ref(false)
 const attachmentUrl = ref('')
 const attachmentTitle = ref('')
 const attachmentKind = ref<'image' | 'pdf' | 'other'>('other')
+const attachmentGallery = ref<Array<{ url: string; title: string }>>([])
+const attachmentActiveIndex = ref(0)
 
 function detectAttachmentKind(url: string): 'image' | 'pdf' | 'other' {
   const value = String(url || '').trim()
@@ -1547,9 +1593,34 @@ function detectAttachmentKind(url: string): 'image' | 'pdf' | 'other' {
 function openAttachment(url: string, title: string) {
   const value = String(url || '').trim()
   if (!value) return
+  attachmentGallery.value = [{ url: value, title }]
+  attachmentActiveIndex.value = 0
   attachmentUrl.value = value
   attachmentTitle.value = title
   attachmentKind.value = detectAttachmentKind(value)
+  attachmentDialogVisible.value = true
+}
+
+function selectAttachmentIndex(index: number) {
+  const target = attachmentGallery.value[index]
+  if (!target) return
+  attachmentActiveIndex.value = index
+  attachmentUrl.value = target.url
+  attachmentTitle.value = target.title
+  attachmentKind.value = detectAttachmentKind(target.url)
+}
+
+function openAttachmentList(urls: readonly string[], prefix: string, startIndex = 0) {
+  const gallery = urls
+    .map((raw, idx) => ({
+      url: String(raw || '').trim(),
+      title: `${prefix} ${idx + 1}`,
+    }))
+    .filter((item) => Boolean(item.url))
+  if (gallery.length === 0) return
+  const safeIdx = Math.min(Math.max(startIndex, 0), gallery.length - 1)
+  attachmentGallery.value = gallery
+  selectAttachmentIndex(safeIdx)
   attachmentDialogVisible.value = true
 }
 
@@ -1672,6 +1743,9 @@ async function loadInsight() {
       recentDays.value,
       props.draftId
     )
+    if (!userSelectedTab.value) {
+      activeTab.value = insight.value?.activeNutritionPlan ? 'plan' : 'profile'
+    }
   } catch {
     insight.value = null
   } finally {
@@ -1688,6 +1762,7 @@ watch(
   () => props.dogId,
   () => {
     activeTab.value = 'plan'
+    userSelectedTab.value = false
     rulesExpanded.value = false
     editingInternalNote.value = false
     internalNoteInput.value = ''
@@ -2310,9 +2385,8 @@ defineExpose({ loadInsight })
   align-items: flex-start;
   justify-content: space-between;
   gap: 6px;
-  padding: 6px 8px;
-  margin: 0 -8px;
-  width: calc(100% + 16px);
+  padding: 6px;
+  margin: 0;
   border: 0;
   border-radius: 8px;
   background: transparent;
@@ -3092,6 +3166,38 @@ defineExpose({ loadInsight })
 
 .history-macro-table tr:last-child td {
   border-bottom: 0;
+}
+
+.attachment-gallery-switcher {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid #ebeef5;
+}
+
+.attachment-gallery-pill {
+  padding: 4px 10px;
+  border: 1px solid #dcdfe6;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #606266;
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+}
+
+.attachment-gallery-pill:hover {
+  border-color: #c6e2ff;
+  color: #409eff;
+}
+
+.attachment-gallery-pill.is-active {
+  border-color: #409eff;
+  background: #ecf5ff;
+  color: #409eff;
+  font-weight: 600;
 }
 
 .attachment-preview-body {

@@ -255,7 +255,51 @@
               {{ row.dog?.name || '-' }}
             </template>
           </el-table-column>
-          <el-table-column prop="recipeSnapshot.name" label="食谱名称" width="200" />
+          <el-table-column prop="recipeSnapshot.name" label="食谱名称" min-width="200">
+            <template #default="{ row }">
+              <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                <span>{{ row.recipeSnapshot?.name || '-' }}</span>
+                <el-tag
+                  v-if="row.discountTag"
+                  size="small"
+                  type="warning"
+                  effect="light"
+                >
+                  已享{{ row.discountTag }}
+                </el-tag>
+                <el-tag
+                  v-if="isAftersaleSelectedItem(row.id)"
+                  size="small"
+                  type="danger"
+                >
+                  问题食谱
+                </el-tag>
+                <el-tag
+                  v-if="isItemAlreadyRemade(row.id)"
+                  size="small"
+                  type="info"
+                >
+                  已安排重做
+                </el-tag>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column label="实付成交价" width="130" align="right">
+            <template #default="{ row }">
+              <div v-if="row.itemDisplayTotal !== undefined && row.itemDisplayTotal !== null">
+                <div style="font-weight: 600; color: #303133;">
+                  ¥{{ Number(row.itemDisplayTotal).toFixed(2) }}
+                </div>
+                <div
+                  v-if="row.itemOriginalTotal && Number(row.itemOriginalTotal) > Number(row.itemDisplayTotal) + 0.005"
+                  style="font-size: 12px; color: #909399; text-decoration: line-through;"
+                >
+                  ¥{{ Number(row.itemOriginalTotal).toFixed(2) }}
+                </div>
+              </div>
+              <span v-else>-</span>
+            </template>
+          </el-table-column>
           <el-table-column label="版本号" width="80">
             <template #default="{ row }">
               {{ row.recipeSnapshot.version ? `v${row.recipeSnapshot.version}` : '-' }}
@@ -327,6 +371,14 @@
           </el-descriptions-item>
           <el-descriptions-item label="运费">
             ¥{{ order.pricingBreakdownSnapshot.shippingFee.toFixed(2) }}
+          </el-descriptions-item>
+          <el-descriptions-item
+            v-if="Number(order.pricingBreakdownSnapshot.discountAmount || 0) > 0"
+            label="周期阶梯优惠"
+          >
+            <span style="color: #e6a23c; font-weight: 600;">
+              -¥{{ Number(order.pricingBreakdownSnapshot.discountAmount).toFixed(2) }}
+            </span>
           </el-descriptions-item>
           <el-descriptions-item label="订单总价">
             <span v-if="order.isSelfUse" class="self-use-amount">
@@ -632,9 +684,143 @@
           <template v-else-if="order.status === OrderStatusEnum.CANCELLED">
             <el-button disabled>订单已取消</el-button>
           </template>
+
+          <!-- AFTERSALE状态：支持多食谱局部重做与按菜品部分退款 -->
+          <template v-else-if="order.status === OrderStatusEnum.AFTERSALE">
+            <el-button
+              v-if="order.aftersaleType === 'REMAKE'"
+              type="primary"
+              @click="openAftersaleDialog('remade')"
+            >
+              安排重做（支持仅重做所选食谱）
+            </el-button>
+            <el-button
+              v-if="isAdmin && order.aftersaleType === 'REFUND'"
+              type="danger"
+              @click="openAftersaleDialog('refunded')"
+            >
+              审核退款（支持按食谱部分退款）
+            </el-button>
+            <el-button @click="openAftersaleDialog('resolved')">
+              驳回 / 售后结案
+            </el-button>
+            <el-alert
+              :title="aftersaleSummaryBanner"
+              type="warning"
+              :closable="false"
+              style="margin-top: 10px"
+            />
+          </template>
         </div>
       </el-card>
     </div>
+
+    <!-- 局部售后处理对话框 -->
+    <el-dialog
+      v-model="aftersaleDialogVisible"
+      :title="aftersaleDialogTitle"
+      width="620px"
+      :close-on-click-modal="false"
+    >
+      <el-form v-if="order" label-width="110px">
+        <el-form-item label="顾客售后理由">
+          <div>{{ order.aftersaleReason || '-' }}</div>
+        </el-form-item>
+
+        <el-form-item
+          v-if="aftersaleForm.resolutionType !== 'resolved' && order.items.length > 1"
+          label="选择涉及食谱"
+        >
+          <el-checkbox-group
+            v-model="aftersaleForm.orderItemIds"
+            style="display: flex; flex-direction: column; gap: 8px; width: 100%;"
+            @change="onAftersaleItemsChange"
+          >
+            <el-checkbox
+              v-for="item in order.items"
+              :key="item.id"
+              :label="item.id"
+              :disabled="aftersaleForm.resolutionType === 'remade' && isItemAlreadyRemade(item.id)"
+            >
+              <span>
+                {{ item.recipeSnapshot?.name }}（{{ item.quantityG }}g / {{ item.packageCount }}袋）
+                <strong v-if="item.itemDisplayTotal !== undefined">
+                  · 实付 ¥{{ Number(item.itemDisplayTotal).toFixed(2) }}
+                </strong>
+                <el-tag
+                  v-if="isAftersaleSelectedItem(item.id)"
+                  size="small"
+                  type="danger"
+                  style="margin-left: 6px"
+                >
+                  顾客勾选
+                </el-tag>
+                <el-tag
+                  v-if="isItemAlreadyRemade(item.id)"
+                  size="small"
+                  type="info"
+                  style="margin-left: 6px"
+                >
+                  已重做
+                </el-tag>
+              </span>
+            </el-checkbox>
+          </el-checkbox-group>
+        </el-form-item>
+
+        <el-form-item
+          v-if="aftersaleForm.resolutionType === 'remade'"
+          label="重做制作日期"
+        >
+          <el-date-picker
+            v-model="aftersaleForm.targetProductionDate"
+            type="date"
+            value-format="YYYY-MM-DD"
+            placeholder="请选择重做单制作日期"
+          />
+        </el-form-item>
+
+        <template v-if="aftersaleForm.resolutionType === 'refunded'">
+          <el-form-item label="已退 / 剩余可退">
+            <span>
+              已退 ¥{{ Number(order.refundSummary?.totalRefunded || 0).toFixed(2) }}
+              / 剩余可退 <strong>¥{{ aftersaleRemainingRefundable.toFixed(2) }}</strong>
+            </span>
+          </el-form-item>
+          <el-form-item label="本次退款金额">
+            <el-input-number
+              v-model="aftersaleForm.refundAmount"
+              :min="0.01"
+              :max="aftersaleRemainingRefundable"
+              :precision="2"
+              :step="1"
+              controls-position="right"
+            />
+          </el-form-item>
+        </template>
+
+        <el-form-item label="处理备注">
+          <el-input
+            v-model="aftersaleForm.adminNote"
+            type="textarea"
+            :rows="3"
+            maxlength="300"
+            show-word-limit
+            placeholder="请输入处理说明"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="aftersaleDialogVisible = false">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="submittingAftersale"
+          @click="submitAftersaleResolve"
+        >
+          确认提交
+        </el-button>
+      </template>
+    </el-dialog>
 
     <!-- 对话框组件 -->
     <cancel-dialog
@@ -1424,6 +1610,160 @@ const handleClearRemark = async () => {
 const handleViewSnapshot = (snapshot: RecipeSnapshot) => {
   currentSnapshot.value = snapshot
   snapshotDialogVisible.value = true
+}
+
+// 局部售后处理
+const aftersaleDialogVisible = ref(false)
+const submittingAftersale = ref(false)
+const aftersaleForm = reactive<{
+  resolutionType: 'remade' | 'refunded' | 'resolved'
+  orderItemIds: string[]
+  targetProductionDate: string
+  refundAmount: number
+  adminNote: string
+}>({
+  resolutionType: 'remade',
+  orderItemIds: [],
+  targetProductionDate: '',
+  refundAmount: 0,
+  adminNote: ''
+})
+
+const isAftersaleSelectedItem = (itemId: string) => {
+  return Boolean(order.value?.aftersaleOrderItemIds?.includes(itemId))
+}
+
+const isItemAlreadyRemade = (itemId: string) => {
+  const remakes = order.value?.remakeOrders || []
+  return remakes.some((r) => {
+    if (!Array.isArray(r.remakeSourceOrderItemIds) || r.remakeSourceOrderItemIds.length === 0) {
+      return true
+    }
+    return r.remakeSourceOrderItemIds.includes(itemId)
+  })
+}
+
+const aftersaleRemainingRefundable = computed(() => {
+  if (!order.value) return 0
+  if (order.value.refundSummary) {
+    return Math.max(0, Number(order.value.refundSummary.remainingRefundable || 0))
+  }
+  return Math.max(0, Number(order.value.amountTotal || 0))
+})
+
+const aftersaleDialogTitle = computed(() => {
+  if (aftersaleForm.resolutionType === 'remade') return '安排免费重做（支持局部重做）'
+  if (aftersaleForm.resolutionType === 'refunded') return '审核通过并微信原路退款'
+  return '驳回申请 / 售后结案'
+})
+
+const aftersaleSummaryBanner = computed(() => {
+  if (!order.value) return '订单售后中'
+  const selectedIds = order.value.aftersaleOrderItemIds || []
+  const scopeText =
+    selectedIds.length > 0 && selectedIds.length < order.value.items.length
+      ? `顾客勾选了 ${selectedIds.length}/${order.value.items.length} 道问题食谱`
+      : '整单售后申请'
+  return `${scopeText} · 理由：${order.value.aftersaleReason || '-'}`
+})
+
+const calcSelectedItemsRefundAmount = (itemIds: string[]) => {
+  if (!order.value) return 0
+  const selectedSet = new Set(itemIds)
+  const sum = order.value.items
+    .filter((it) => selectedSet.has(it.id))
+    .reduce((acc, it) => acc + Number(it.itemDisplayTotal ?? 0), 0)
+  return Math.min(
+    aftersaleRemainingRefundable.value,
+    Math.round(sum * 100) / 100
+  )
+}
+
+const onAftersaleItemsChange = () => {
+  if (aftersaleForm.resolutionType === 'refunded') {
+    aftersaleForm.refundAmount =
+      aftersaleForm.orderItemIds.length > 0
+        ? calcSelectedItemsRefundAmount(aftersaleForm.orderItemIds)
+        : aftersaleRemainingRefundable.value
+  }
+}
+
+const openAftersaleDialog = (resolutionType: 'remade' | 'refunded' | 'resolved') => {
+  if (!order.value) return
+  aftersaleForm.resolutionType = resolutionType
+  aftersaleForm.adminNote = ''
+  const defaultIds =
+    order.value.aftersaleOrderItemIds && order.value.aftersaleOrderItemIds.length > 0
+      ? [...order.value.aftersaleOrderItemIds]
+      : order.value.items.map((it) => it.id)
+  aftersaleForm.orderItemIds =
+    resolutionType === 'remade'
+      ? defaultIds.filter((id) => !isItemAlreadyRemade(id))
+      : defaultIds
+  const tomorrow = new Date()
+  tomorrow.setDate(tomorrow.getDate() + 1)
+  aftersaleForm.targetProductionDate = tomorrow.toISOString().slice(0, 10)
+  aftersaleForm.refundAmount =
+    aftersaleForm.orderItemIds.length > 0 &&
+    aftersaleForm.orderItemIds.length < order.value.items.length
+      ? calcSelectedItemsRefundAmount(aftersaleForm.orderItemIds)
+      : aftersaleRemainingRefundable.value
+  aftersaleDialogVisible.value = true
+}
+
+const submitAftersaleResolve = async () => {
+  if (!order.value) return
+  if (
+    aftersaleForm.resolutionType !== 'resolved' &&
+    order.value.items.length > 1 &&
+    aftersaleForm.orderItemIds.length === 0
+  ) {
+    ElMessage.warning('请至少勾选 1 道需要处理的食谱')
+    return
+  }
+  if (aftersaleForm.resolutionType === 'refunded') {
+    if (!aftersaleForm.refundAmount || aftersaleForm.refundAmount <= 0) {
+      ElMessage.warning('请输入有效的退款金额')
+      return
+    }
+    try {
+      await ElMessageBox.confirm(
+        `确认原路退回 ¥${aftersaleForm.refundAmount.toFixed(2)}？该操作不可撤销。`,
+        '二次确认退款',
+        { type: 'warning', confirmButtonText: '确认退款', cancelButtonText: '取消' }
+      )
+    } catch {
+      return
+    }
+  }
+  submittingAftersale.value = true
+  try {
+    const res = await orderApi.resolveAftersale(order.value.id, {
+      resolutionType: aftersaleForm.resolutionType,
+      adminNote: aftersaleForm.adminNote.trim() || undefined,
+      ...(aftersaleForm.resolutionType === 'remade' && aftersaleForm.targetProductionDate
+        ? { targetProductionDate: aftersaleForm.targetProductionDate }
+        : {}),
+      ...(aftersaleForm.resolutionType !== 'resolved' && aftersaleForm.orderItemIds.length > 0
+        ? { orderItemIds: aftersaleForm.orderItemIds }
+        : {}),
+      ...(aftersaleForm.resolutionType === 'refunded'
+        ? { refundAmount: aftersaleForm.refundAmount }
+        : {})
+    })
+    if (aftersaleForm.resolutionType === 'remade' && res?.remakeOrderNo) {
+      ElMessage.success(`已生成 0 元重做单：${res.remakeOrderNo}`)
+    } else if (aftersaleForm.resolutionType === 'refunded') {
+      ElMessage.success(`退款 ¥${aftersaleForm.refundAmount.toFixed(2)} 已发起`)
+    } else {
+      ElMessage.success('售后工单已处理')
+    }
+    aftersaleDialogVisible.value = false
+    reloadAll()
+    emit('refresh')
+  } finally {
+    submittingAftersale.value = false
+  }
 }
 
 const reloadAll = () => {

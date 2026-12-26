@@ -81,6 +81,11 @@ export interface OrderItem {
     gender?: string
   }
   totalPrice?: number
+  itemDisplayTotal?: number
+  itemOriginalTotal?: number
+  discountRate?: number
+  discountTag?: string
+  discountAmount?: number
 }
 
 /**
@@ -93,6 +98,10 @@ export interface PricingBreakdown {
   costOverhead: number
   totalProductCost: number
   productPrice: number
+  originalProductPrice?: number
+  discountRate?: number
+  discountAmount?: number
+  originalTotalPrice?: number
   shippingFee: number
   totalPrice: number
 }
@@ -250,6 +259,19 @@ export interface Order {
   aftersaleReason?: string
   aftersaleSince?: string | null
   aftersalePhotos?: string[]
+  aftersaleOrderItemIds?: string[]
+  remakeOrders?: Array<{
+    id: string
+    orderNo: string | null
+    status: string
+    remakeSourceOrderItemIds: string[]
+    createdAt: string
+  }>
+  refundSummary?: {
+    totalRefunded: number
+    remainingRefundable: number
+    refundCount: number
+  }
 }
 
 /**

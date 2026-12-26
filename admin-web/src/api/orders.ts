@@ -219,6 +219,10 @@ export const orderApi = {
       targetProductionDate?: string
       /** 「免费补发」时可选：只补一部分时的套数，不传按原单套数全额补发 */
       reshipSets?: number
+      /** 多食谱局部售后勾选的问题食谱明细 ID 列表 */
+      orderItemIds?: string[]
+      /** 局部/核定退款金额（元） */
+      refundAmount?: number
     }
   ): Promise<
     Order & {

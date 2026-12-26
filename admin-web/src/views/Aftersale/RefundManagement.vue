@@ -119,16 +119,66 @@
           <div class="reason-text">{{ currentOrder?.aftersaleReason || '-' }}</div>
         </el-form-item>
         <el-form-item label="订单金额">
-          <span>¥{{ formatAmount(currentOrder?.amountTotal) }}</span>
+          <span>
+            ¥{{ formatAmount(currentOrder?.amountTotal) }}
+            <template v-if="currentOrder?.refundSummary && currentOrder.refundSummary.totalRefunded > 0">
+              （累计已退 ¥{{ formatAmount(currentOrder.refundSummary.totalRefunded) }}，剩余可退
+              <strong>¥{{ formatAmount(currentOrder.refundSummary.remainingRefundable) }}</strong>）
+            </template>
+          </span>
         </el-form-item>
 
         <template v-if="reviewMode === 'approve'">
+          <el-form-item
+            v-if="currentOrder && currentOrder.items && currentOrder.items.length > 1"
+            label="涉及食谱"
+          >
+            <el-checkbox-group
+              v-model="reviewForm.orderItemIds"
+              style="display: flex; flex-direction: column; gap: 6px; width: 100%;"
+              @change="recalcReviewRefundAmount"
+            >
+              <el-checkbox
+                v-for="item in currentOrder.items"
+                :key="item.id"
+                :label="item.id"
+              >
+                {{ item.recipeSnapshot?.name }}（{{ item.quantityG }}g / {{ item.packageCount }}袋）
+                <strong v-if="item.itemDisplayTotal !== undefined">
+                  · 实付 ¥{{ formatAmount(item.itemDisplayTotal) }}
+                </strong>
+                <el-tag
+                  v-if="currentOrder.aftersaleOrderItemIds?.includes(item.id)"
+                  size="small"
+                  type="danger"
+                  style="margin-left: 6px"
+                >
+                  顾客勾选
+                </el-tag>
+              </el-checkbox>
+            </el-checkbox-group>
+          </el-form-item>
+
+          <el-form-item label="本次退款金额">
+            <el-input-number
+              v-model="reviewForm.refundAmount"
+              :min="0.01"
+              :max="currentMaxRefundable"
+              :precision="2"
+              :step="1"
+              controls-position="right"
+            />
+            <span style="margin-left: 10px; font-size: 12px; color: #909399;">
+              可按勾选食谱实付价或实际受损袋数核定部分退款
+            </span>
+          </el-form-item>
+
           <el-alert
             class="refund-alert"
             type="warning"
             :closable="false"
             show-icon
-            title="确认通过后，系统会直接发起微信原路退款；只有微信返回成功记录时，系统才会显示钱款已退回。"
+            title="确认通过后，系统会直接发起微信原路退款；部分退款时原单完好菜品保留履约，后续仍可对其他菜品分次退款。"
           />
         </template>
 
@@ -259,8 +309,33 @@ const detailOrder = ref<RefundOrder | null>(null)
 
 const reviewForm = reactive({
   adminNote: '',
-  refundAmount: 0
+  refundAmount: 0,
+  orderItemIds: [] as string[]
 })
+
+const currentMaxRefundable = computed(() => {
+  if (!currentOrder.value) return 0
+  if (currentOrder.value.refundSummary) {
+    return Math.max(0, Number(currentOrder.value.refundSummary.remainingRefundable || 0))
+  }
+  return Math.max(0, Number(currentOrder.value.amountTotal || 0))
+})
+
+function recalcReviewRefundAmount() {
+  if (!currentOrder.value) return
+  if (!reviewForm.orderItemIds.length || reviewForm.orderItemIds.length >= currentOrder.value.items.length) {
+    reviewForm.refundAmount = currentMaxRefundable.value
+    return
+  }
+  const selectedSet = new Set(reviewForm.orderItemIds)
+  const sum = currentOrder.value.items
+    .filter((it) => selectedSet.has(it.id))
+    .reduce((acc, it) => acc + Number(it.itemDisplayTotal ?? 0), 0)
+  reviewForm.refundAmount = Math.min(
+    currentMaxRefundable.value,
+    Math.round(sum * 100) / 100
+  )
+}
 
 const wechatRefundCount = computed(() => {
   return refunds.value.filter((order) => order.paymentMethod === 'WECHAT_PAY').length
@@ -299,7 +374,11 @@ function openReview(row: RefundOrder, mode: 'approve' | 'reject') {
   currentOrder.value = row
   reviewMode.value = mode
   reviewForm.adminNote = ''
-  reviewForm.refundAmount = Number(row.amountTotal || 0)
+  reviewForm.orderItemIds =
+    row.aftersaleOrderItemIds && row.aftersaleOrderItemIds.length > 0
+      ? [...row.aftersaleOrderItemIds]
+      : (row.items || []).map((it) => it.id)
+  recalcReviewRefundAmount()
   reviewDialogVisible.value = true
 }
 
@@ -352,8 +431,12 @@ async function submitReview() {
     return
   }
   if (reviewMode.value === 'approve') {
+    if (!reviewForm.refundAmount || reviewForm.refundAmount <= 0) {
+      ElMessage.warning('请填写有效的退款金额')
+      return
+    }
     try {
-      await confirmRefundIrreversible(currentOrder.value)
+      await confirmRefundIrreversible(currentOrder.value, reviewForm.refundAmount)
     } catch {
       return
     }
@@ -362,7 +445,13 @@ async function submitReview() {
   try {
     await orderApi.resolveAftersale(currentOrder.value.id, {
       resolutionType: reviewMode.value === 'approve' ? 'refunded' : 'resolved',
-      adminNote: reviewForm.adminNote.trim() || (reviewMode.value === 'approve' ? '退款审核通过' : '退款申请已驳回')
+      adminNote: reviewForm.adminNote.trim() || (reviewMode.value === 'approve' ? '退款审核通过' : '退款申请已驳回'),
+      ...(reviewMode.value === 'approve' && reviewForm.orderItemIds.length > 0
+        ? { orderItemIds: reviewForm.orderItemIds }
+        : {}),
+      ...(reviewMode.value === 'approve'
+        ? { refundAmount: reviewForm.refundAmount }
+        : {})
     })
 
     ElMessage.success(reviewMode.value === 'approve' ? '退款审核已通过' : '退款申请已驳回')
@@ -373,7 +462,8 @@ async function submitReview() {
   }
 }
 
-async function confirmRefundIrreversible(order: RefundOrder) {
+async function confirmRefundIrreversible(order: RefundOrder, refundAmount?: number) {
+  const effectiveAmount = refundAmount ?? Number(order.amountTotal || 0)
   await ElMessageBox.confirm(
     [
       '该退款操作不可撤销。',
@@ -381,7 +471,7 @@ async function confirmRefundIrreversible(order: RefundOrder) {
       '只有微信返回成功通知后，系统才会显示已退款到账。',
       `订单：${order.id}`,
       `客户：${getCustomerName(order)} / ${getCustomerPhone(order)}`,
-      `金额：¥${formatAmount(order.amountTotal)}`
+      `本次退款金额：¥${formatAmount(effectiveAmount)}`
     ].join('\n'),
     '二次确认退款',
     {

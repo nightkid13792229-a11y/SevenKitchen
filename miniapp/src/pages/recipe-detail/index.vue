@@ -390,7 +390,7 @@
           source-type="PRODUCT"
           :product-id="selectedRecipeIdForActions"
           :product-name="recipe.name"
-          :image-url="normalizeImageUrl(recipe.coverImageUrl || '')"
+          :image-url="getRecipeShareImageUrl(recipe.coverImageUrl || '')"
           :title="`【食谱咨询】${recipe.name || '食谱'}`"
           :path="detailSharePath"
         />
@@ -501,7 +501,7 @@ export default {
 import { ref, computed, onMounted } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import { request, addFavorite, removeFavorite, checkFavorite, createRecipeShareToken, reviewApi, trackRecipeView } from '../../utils/api'
-import { normalizeImageUrl } from '../../utils/config'
+import { normalizeImageUrl, getRecipeShareImageUrl } from '../../utils/config'
 import { trackFunnelEvent } from '../../utils/funnel'
 import { buildDogCreateRoute, navigateToDogCreate } from '../../utils/dog-profile-entry'
 import { resolveCoverBadgeText } from '../../utils/cover-badge'
@@ -994,10 +994,10 @@ function loadRecipeDetail() {
         console.warn('[RecipeDetail] Failed to track recipe view:', error)
       })
 
-      // 更新分享信息（封面图URL需要经过normalizeImageUrl处理，确保分享卡片能正常加载）
+      // 更新分享信息（转为轻量非渐进式缩略图，确保微信分享卡片稳定加载不空白）
       updateShareInfo(
         res.data.name || '',
-        normalizeImageUrl(res.data.coverImageUrl) || '',
+        getRecipeShareImageUrl(res.data.coverImageUrl) || '',
         actionRecipeId,
         res.data.status,
         shareToken.value,
@@ -1067,10 +1067,10 @@ async function preGenerateShareToken() {
     const result = await createRecipeShareToken(selectedRecipeIdForActions.value)
     if (result?.token) {
       shareToken.value = result.token
-      // 更新分享信息中的token（封面图URL需要经过normalizeImageUrl处理）
+      // 更新分享信息中的token（封面图转为轻量非渐进式缩略图）
       updateShareInfo(
         recipe.value.name || '',
-        normalizeImageUrl(recipe.value.coverImageUrl) || '',
+        getRecipeShareImageUrl(recipe.value.coverImageUrl) || '',
         selectedRecipeIdForActions.value,
         recipe.value.status,
         result.token

@@ -3,12 +3,13 @@ import {
   appendRecipeCoverThumbnailParams,
   getOptimizedProductImageUrl,
   getRecipeCoverImageUrl,
+  getRecipeShareImageUrl,
   isKnownStaleRecipeCoverUrl,
   normalizeImageUrl,
 } from './config'
 
 describe('config image helpers', () => {
-  it('adds a lightweight thumbnail transform to recipe cover images', () => {
+  it('adds a lightweight thumbnail transform to recipe cover images under both /recipes/ and /recipes/covers/', () => {
     expect(
       appendRecipeCoverThumbnailParams(
         'https://img.sevenkitchen.cloud/recipes/covers/demo-cover.png',
@@ -16,6 +17,30 @@ describe('config image helpers', () => {
     ).toBe(
       'https://img.sevenkitchen.cloud/recipes/covers/demo-cover.png?imageMogr2/thumbnail/750x/format/jpg',
     )
+
+    expect(
+      appendRecipeCoverThumbnailParams(
+        'https://img.sevenkitchen.cloud/recipes/1798285628897-demo.jpg',
+      ),
+    ).toBe(
+      'https://img.sevenkitchen.cloud/recipes/1798285628897-demo.jpg?imageMogr2/thumbnail/750x/format/jpg',
+    )
+  })
+
+  it('builds a baseline lightweight JPEG thumbnail URL for WeChat share cards', () => {
+    expect(
+      getRecipeShareImageUrl(
+        'https://img.sevenkitchen.cloud/recipes/1798285628897-demo.jpg',
+      ),
+    ).toBe(
+      'https://img.sevenkitchen.cloud/recipes/1798285628897-demo.jpg?imageMogr2/thumbnail/600x/format/jpg/interlace/0/quality/80',
+    )
+
+    expect(
+      getRecipeShareImageUrl(
+        'https://img.sevenkitchen.cloud/recipes/covers/1774240957971-2792c7e2.png',
+      ),
+    ).toBe('')
   })
 
   it('leaves other image assets unchanged', () => {

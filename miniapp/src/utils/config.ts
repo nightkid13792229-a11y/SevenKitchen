@@ -239,6 +239,7 @@ export function normalizeImageUrl(imageUrl: string | undefined | null): string {
 }
 
 const RECIPE_COVER_THUMBNAIL_TRANSFORM = 'imageMogr2/thumbnail/750x/format/jpg'
+const RECIPE_SHARE_THUMBNAIL_TRANSFORM = 'imageMogr2/thumbnail/600x/format/jpg/interlace/0/quality/80'
 const PRODUCT_IMAGE_THUMBNAIL_TRANSFORM = 'imageMogr2/thumbnail/360x/format/jpg'
 const KNOWN_STALE_RECIPE_COVER_URLS = new Set([
   'https://img.sevenkitchen.cloud/recipes/covers/1774240957971-2792c7e2.png',
@@ -254,7 +255,7 @@ export function appendRecipeCoverThumbnailParams(imageUrl: string): string {
     return imageUrl
   }
 
-  if (!imageUrl.includes('img.sevenkitchen.cloud/recipes/covers/')) {
+  if (!imageUrl.includes('img.sevenkitchen.cloud/recipes/')) {
     return imageUrl
   }
 
@@ -264,6 +265,28 @@ export function appendRecipeCoverThumbnailParams(imageUrl: string): string {
 
   const separator = imageUrl.includes('?') ? '&' : '?'
   return `${imageUrl}${separator}${RECIPE_COVER_THUMBNAIL_TRANSFORM}`
+}
+
+/**
+ * 微信分享卡片封面专用地址：强制转为 600px 宽、非渐进式（baseline）标准 JPEG，
+ * 将单图体积稳控在 20-35KB 内，避免微信分享卡片因体积过大或渐进式编码出现空白。
+ */
+export function getRecipeShareImageUrl(imageUrl: string | undefined | null): string {
+  const normalized = normalizeImageUrl(imageUrl)
+  if (!normalized || KNOWN_STALE_RECIPE_COVER_URLS.has(normalized)) {
+    return ''
+  }
+
+  if (!normalized.includes('img.sevenkitchen.cloud/recipes/')) {
+    return normalized
+  }
+
+  if (normalized.includes('imageMogr2/')) {
+    return normalized
+  }
+
+  const separator = normalized.includes('?') ? '&' : '?'
+  return `${normalized}${separator}${RECIPE_SHARE_THUMBNAIL_TRANSFORM}`
 }
 
 export function getOptimizedRecipeCoverUrl(imageUrl: string | undefined | null): string {

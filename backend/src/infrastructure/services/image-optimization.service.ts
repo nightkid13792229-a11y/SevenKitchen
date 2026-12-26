@@ -22,9 +22,9 @@ interface ImagePresetConfig {
 const IMAGE_PRESETS: Record<ImageUploadPreset, ImagePresetConfig> = {
   'recipe-cover': {
     suffix: 'miniapp-cover',
-    width: 1080,
-    height: 608,
-    maxBytes: 240 * 1024,
+    width: 750,
+    height: 422,
+    maxBytes: 55 * 1024,
   },
   'home-header-bg': {
     suffix: 'home-header',
@@ -34,7 +34,7 @@ const IMAGE_PRESETS: Record<ImageUploadPreset, ImagePresetConfig> = {
   },
 };
 
-const JPEG_QUALITY_STEPS = [86, 80, 74, 68, 62, 56, 50, 44, 38];
+const JPEG_QUALITY_STEPS = [82, 76, 70, 64, 58, 52, 46, 40, 34];
 
 @Injectable()
 export class ImageOptimizationService {
@@ -112,8 +112,11 @@ export class ImageOptimizationService {
       })
       .jpeg({
         quality,
-        mozjpeg: true,
-        progressive: true,
+        // 注意：sharp 的 mozjpeg: true 会强制开启渐进式扫描，覆盖 progressive: false；
+        // 微信分享卡片缩略图解码器对渐进式 JPEG 兼容不佳，需禁用 mozjpeg 并输出标准 Baseline JPEG
+        mozjpeg: false,
+        progressive: false,
+        optimiseCoding: true,
       })
       .toBuffer({ resolveWithObject: true });
 

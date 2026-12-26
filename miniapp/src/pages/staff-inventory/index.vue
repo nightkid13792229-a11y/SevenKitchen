@@ -223,6 +223,7 @@
 import { computed, ref } from 'vue';
 import { onPullDownRefresh, onShow } from '@dcloudio/uni-app';
 import { getStoredUser } from '../../utils/account';
+import { matchesIngredientSearchKeyword } from '../../utils/staff-internal-use';
 import InventoryDrawer from './components/InventoryDrawer.vue';
 import AdjustmentSheet from './components/AdjustmentSheet.vue';
 import IngredientStockSettingSheet from './components/IngredientStockSettingSheet.vue';
@@ -277,12 +278,12 @@ const isNoPolicy = (item: InventoryHomeItem) =>
   isTracked(item) && item.stockStatus === 'NO_POLICY';
 
 const keywordItems = computed(() => {
-  const term = keyword.value.trim().toLowerCase();
-  if (!term) return items.value;
   return items.value.filter((item) =>
-    [item.name, item.purchaseChannel, item.productModel]
-      .filter(Boolean)
-      .some((value) => String(value).toLowerCase().includes(term)),
+    matchesIngredientSearchKeyword(keyword.value, [
+      item.name,
+      item.purchaseChannel,
+      item.productModel,
+    ]),
   );
 });
 

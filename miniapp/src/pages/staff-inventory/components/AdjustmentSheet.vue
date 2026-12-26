@@ -106,6 +106,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import { matchesIngredientSearchKeyword } from '../../../utils/staff-internal-use';
 import {
   createInventoryAdjustment,
   getInventoryOverview,
@@ -155,12 +156,12 @@ const selected = computed(() => {
 });
 
 const filtered = computed(() => {
-  const term = keyword.value.trim().toLowerCase();
-  if (!term) return overview.value;
   return overview.value.filter((item) =>
-    [item.name, item.purchaseChannel, item.productModel]
-      .filter(Boolean)
-      .some((value) => String(value).toLowerCase().includes(term)),
+    matchesIngredientSearchKeyword(keyword.value, [
+      item.name,
+      item.purchaseChannel,
+      item.productModel,
+    ]),
   );
 });
 const filteredNames = computed(() => filtered.value.map((item) => item.name));

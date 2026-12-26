@@ -106,5 +106,28 @@ describe('custom tab bar runtime regressions', () => {
     expect(source).toContain('getCurrentPages()')
     expect(source).toContain('$scope?.getTabBar?.()')
     expect(source).toContain('tabBar.refresh()')
+    expect(source).toContain('tabBar.setHidden(Boolean(hidden))')
+  })
+
+  it('supports temporarily hiding the custom tab bar when workbench drawers open', () => {
+    const tabBarJs = readFileSync(
+      resolve(process.cwd(), 'src/custom-tab-bar/index.js'),
+      'utf-8',
+    )
+    const tabBarWxml = readFileSync(
+      resolve(process.cwd(), 'src/custom-tab-bar/index.wxml'),
+      'utf-8',
+    )
+    const workbenchVue = readFileSync(
+      resolve(process.cwd(), 'src/pages/staff-workbench/index.vue'),
+      'utf-8',
+    )
+
+    expect(tabBarJs).toContain('hidden: false')
+    expect(tabBarJs).toContain('setHidden(hidden)')
+    expect(tabBarWxml).toContain('wx:if="{{!hidden}}"')
+    expect(workbenchVue).toContain('setCurrentTabBarHidden(open)')
+    expect(workbenchVue).toContain('onHide(')
+    expect(workbenchVue).toContain('onUnload(')
   })
 })

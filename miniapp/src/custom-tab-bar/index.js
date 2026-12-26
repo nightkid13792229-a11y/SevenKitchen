@@ -3,6 +3,7 @@ Component({
     selected: 0,
     isStaff: false,
     unreadCount: 0,
+    hidden: false,
     list: [
       {
         pagePath: "/pages/home/index",
@@ -107,7 +108,8 @@ Component({
         // 只在值变化时才更新
         if (this.data.selected !== newSelected) {
           this.setData({
-            selected: newSelected
+            selected: newSelected,
+            hidden: false
           });
         }
       } catch (error) {
@@ -181,6 +183,18 @@ Component({
           this.updateSelectedByCurrentPage();
         }
       });
+    },
+
+    /**
+     * 控制底部导航栏显隐（例如工作台全屏/半屏抽屉弹出时临时隐藏，避免遮挡抽屉底部操作区）
+     */
+    setHidden(hidden) {
+      const nextHidden = Boolean(hidden);
+      if (this.data.hidden !== nextHidden) {
+        this.setData({
+          hidden: nextHidden
+        });
+      }
     },
 
     /**

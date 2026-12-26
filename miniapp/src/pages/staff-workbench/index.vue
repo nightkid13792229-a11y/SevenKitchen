@@ -158,94 +158,96 @@
         </template>
 
         <!-- 第二步：专注填数量与用途 -->
-        <scroll-view v-else-if="selectedQuickUseItem" scroll-y class="drawer-fill-body">
-          <view class="drawer-selected-card">
-            <view class="drawer-selected-info">
-              <view class="catalog-row-main">
-                <text class="catalog-type-tag selected">{{ formatQuickUseTypeLabel(selectedQuickUseItem.type) }}</text>
-                <text class="drawer-selected-name">{{ selectedQuickUseItem.name }}</text>
+        <template v-else-if="selectedQuickUseItem">
+          <scroll-view scroll-y class="drawer-fill-body">
+            <view class="drawer-selected-card">
+              <view class="drawer-selected-info">
+                <view class="catalog-row-main">
+                  <text class="catalog-type-tag selected">{{ formatQuickUseTypeLabel(selectedQuickUseItem.type) }}</text>
+                  <text class="drawer-selected-name">{{ selectedQuickUseItem.name }}</text>
+                </view>
+                <view class="drawer-selected-meta">
+                  <text v-if="formatItemSpec(selectedQuickUseItem)" class="drawer-selected-spec">
+                    {{ formatItemSpec(selectedQuickUseItem) }} ·
+                  </text>
+                  <text class="drawer-selected-stock">
+                    当前余 {{ formatStockQty(selectedQuickUseItem.onHandQuantityG) }}{{ selectedQuickUseItem.stockUnitLabel }}
+                  </text>
+                </view>
               </view>
-              <view class="drawer-selected-meta">
-                <text v-if="formatItemSpec(selectedQuickUseItem)" class="drawer-selected-spec">
-                  {{ formatItemSpec(selectedQuickUseItem) }} ·
-                </text>
-                <text class="drawer-selected-stock">
-                  当前余 {{ formatStockQty(selectedQuickUseItem.onHandQuantityG) }}{{ selectedQuickUseItem.stockUnitLabel }}
-                </text>
-              </view>
+              <text class="drawer-change-btn" @tap="backToQuickUseSelect">换一个</text>
             </view>
-            <text class="drawer-change-btn" @tap="backToQuickUseSelect">换一个</text>
-          </view>
 
-          <view class="drawer-field-block">
-            <view class="drawer-field-head">
-              <text class="drawer-field-label">登记数量（基准单位：{{ selectedQuickUseItem.stockUnitLabel }}）</text>
-              <text v-if="estimatedQuickUseCost !== null" class="drawer-cost-hint">
-                参考成本约 ¥{{ estimatedQuickUseCost.toFixed(2) }}
-              </text>
+            <view class="drawer-field-block">
+              <view class="drawer-field-head">
+                <text class="drawer-field-label">登记数量（基准单位：{{ selectedQuickUseItem.stockUnitLabel }}）</text>
+                <text v-if="estimatedQuickUseCost !== null" class="drawer-cost-hint">
+                  参考成本约 ¥{{ estimatedQuickUseCost.toFixed(2) }}
+                </text>
+              </view>
+              <view class="drawer-qty-shell" :class="{ warn: willQuickUseGoNegative }">
+                <input
+                  v-model="quickUseAmount"
+                  class="drawer-amount-input"
+                  type="digit"
+                  placeholder="请输入数量"
+                />
+                <text class="drawer-unit">{{ selectedQuickUseItem.stockUnitLabel }}</text>
+              </view>
+              <view v-if="willQuickUseGoNegative" class="drawer-neg-warn">
+                <text class="drawer-neg-warn-icon">!</text>
+                <text class="drawer-neg-warn-text">
+                  扣完后账面将变成 {{ formatStockQty(quickUseBalanceAfter) }}{{ selectedQuickUseItem.stockUnitLabel }}（将标红待核实，仍可提交）
+                </text>
+              </view>
+
+              <view class="drawer-quick-vals">
+                <text class="drawer-quick-label">快填：</text>
+                <view
+                  v-for="val in selectedQuickFillValues"
+                  :key="'qv-' + val"
+                  class="drawer-quick-btn"
+                  :class="{ active: isQuickFillActive(val) }"
+                  @tap="setQuickUseAmount(val)"
+                >
+                  <text>{{ val }}{{ selectedQuickUseItem.stockUnitLabel }}</text>
+                </view>
+              </view>
             </view>
-            <view class="drawer-qty-shell" :class="{ warn: willQuickUseGoNegative }">
+
+            <view class="drawer-field-block">
+              <view class="drawer-field-head">
+                <text class="drawer-field-label">领用用途</text>
+                <text class="drawer-field-sub">均直接扣减，免审批</text>
+              </view>
+              <view class="drawer-purpose-grid">
+                <view
+                  v-for="purpose in USE_PURPOSES"
+                  :key="purpose.key"
+                  class="drawer-reason-chip"
+                  :class="{ active: quickUseCategory === purpose.category }"
+                  @tap="selectQuickUsePurpose(purpose)"
+                >
+                  <text>{{ purpose.key }}</text>
+                </view>
+              </view>
+            </view>
+
+            <view class="drawer-field-block">
+              <view class="drawer-field-head">
+                <text class="drawer-field-label">备注（选填）</text>
+                <text class="drawer-field-sub">
+                  {{ quickUseCategory === 'OTHER' ? '建议写明具体去向' : '有特殊说明可补一句' }}
+                </text>
+              </view>
               <input
-                v-model="quickUseAmount"
-                class="drawer-amount-input"
-                type="digit"
-                placeholder="请输入数量"
+                v-model="quickUseNote"
+                class="drawer-note-input"
+                maxlength="40"
+                placeholder="例如：掉落地面报损、临期处理、研发试菜…"
               />
-              <text class="drawer-unit">{{ selectedQuickUseItem.stockUnitLabel }}</text>
             </view>
-            <view v-if="willQuickUseGoNegative" class="drawer-neg-warn">
-              <text class="drawer-neg-warn-icon">!</text>
-              <text class="drawer-neg-warn-text">
-                扣完后账面将变成 {{ formatStockQty(quickUseBalanceAfter) }}{{ selectedQuickUseItem.stockUnitLabel }}（将标红待核实，仍可提交）
-              </text>
-            </view>
-
-            <view class="drawer-quick-vals">
-              <text class="drawer-quick-label">快填：</text>
-              <view
-                v-for="val in selectedQuickFillValues"
-                :key="'qv-' + val"
-                class="drawer-quick-btn"
-                :class="{ active: isQuickFillActive(val) }"
-                @tap="setQuickUseAmount(val)"
-              >
-                <text>{{ val }}{{ selectedQuickUseItem.stockUnitLabel }}</text>
-              </view>
-            </view>
-          </view>
-
-          <view class="drawer-field-block">
-            <view class="drawer-field-head">
-              <text class="drawer-field-label">领用用途</text>
-              <text class="drawer-field-sub">均直接扣减，免审批</text>
-            </view>
-            <view class="drawer-purpose-grid">
-              <view
-                v-for="purpose in USE_PURPOSES"
-                :key="purpose.key"
-                class="drawer-reason-chip"
-                :class="{ active: quickUseCategory === purpose.category }"
-                @tap="selectQuickUsePurpose(purpose)"
-              >
-                <text>{{ purpose.key }}</text>
-              </view>
-            </view>
-          </view>
-
-          <view class="drawer-field-block">
-            <view class="drawer-field-head">
-              <text class="drawer-field-label">备注（选填）</text>
-              <text class="drawer-field-sub">
-                {{ quickUseCategory === 'OTHER' ? '建议写明具体去向' : '有特殊说明可补一句' }}
-              </text>
-            </view>
-            <input
-              v-model="quickUseNote"
-              class="drawer-note-input"
-              maxlength="40"
-              placeholder="例如：掉落地面报损、临期处理、研发试菜…"
-            />
-          </view>
+          </scroll-view>
 
           <view class="drawer-actions-row">
             <button
@@ -269,18 +271,19 @@
               }}
             </button>
           </view>
-        </scroll-view>
+        </template>
       </view>
     </view>
   </view>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { onShow } from '@dcloudio/uni-app'
+import { computed, onMounted, ref, watch } from 'vue'
+import { onHide, onShow, onUnload } from '@dcloudio/uni-app'
 import { request } from '../../utils/api'
 import { getStoredUser } from '../../utils/account'
 import { refreshCurrentTabBar } from '../../utils/tabbar'
+import { setCurrentTabBarHidden } from '../../utils/tabbar'
 import {
   createInternalUseBatch,
   formatQuickUseTypeLabel,
@@ -288,6 +291,7 @@ import {
   generateInternalUseRequestId,
   getQuickFillValues,
   getQuickUseCatalog,
+  matchesIngredientSearchKeyword,
   undoInventoryAdjustment,
   USE_PURPOSES,
   type InternalUseRecordItem,
@@ -356,7 +360,6 @@ const frequentQuickUseItems = computed(() =>
 )
 
 const filteredQuickUseItems = computed(() => {
-  const kw = quickUseKeyword.value.trim().toLowerCase()
   return quickUseCatalog.value.filter((item) => {
     if (
       quickUseTypeFilter.value !== 'ALL' &&
@@ -364,11 +367,11 @@ const filteredQuickUseItems = computed(() => {
     ) {
       return false
     }
-    if (kw) {
-      const hay = `${item.name} ${item.brand || ''} ${item.productModel || ''}`.toLowerCase()
-      return hay.includes(kw)
-    }
-    return true
+    return matchesIngredientSearchKeyword(quickUseKeyword.value, [
+      item.name,
+      item.brand,
+      item.productModel,
+    ])
   })
 })
 
@@ -604,13 +607,28 @@ function goToAdjustments() {
   uni.navigateTo({ url: '/pages/staff-inventory/adjustments' })
 }
 
+watch(quickUseDrawerOpen, (open) => {
+  setCurrentTabBarHidden(open)
+})
+
 onMounted(() => {
   checkPermission()
 })
 
 onShow(() => {
   refreshCurrentTabBar()
+  if (quickUseDrawerOpen.value) {
+    setCurrentTabBarHidden(true)
+  }
   checkPermission()
+})
+
+onHide(() => {
+  setCurrentTabBarHidden(false)
+})
+
+onUnload(() => {
+  setCurrentTabBarHidden(false)
 })
 
 const checkPermission = () => {
@@ -1055,7 +1073,7 @@ const workbenchModules = computed<WorkbenchModule[]>(() => [
 .quick-use-mask {
   position: fixed;
   inset: 0;
-  z-index: 99;
+  z-index: 10000;
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
@@ -1066,7 +1084,7 @@ const workbenchModules = computed<WorkbenchModule[]>(() => [
   display: flex;
   flex-direction: column;
   max-height: 84vh;
-  padding: 16rpx 26rpx calc(28rpx + env(safe-area-inset-bottom));
+  padding: 16rpx 26rpx calc(32rpx + env(safe-area-inset-bottom));
   background: #fbfcf7;
   border-radius: 36rpx 36rpx 0 0;
   box-sizing: border-box;
@@ -1301,7 +1319,7 @@ const workbenchModules = computed<WorkbenchModule[]>(() => [
 }
 
 .drawer-fill-body {
-  max-height: 68vh;
+  max-height: 58vh;
 }
 
 .drawer-selected-card {
@@ -1495,8 +1513,9 @@ const workbenchModules = computed<WorkbenchModule[]>(() => [
 .drawer-actions-row {
   display: flex;
   gap: 16rpx;
-  padding-top: 8rpx;
-  padding-bottom: 10rpx;
+  padding-top: 16rpx;
+  padding-bottom: 6rpx;
+  flex-shrink: 0;
 }
 
 .drawer-continue-btn {

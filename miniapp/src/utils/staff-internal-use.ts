@@ -177,3 +177,77 @@ export function formatQuickUseTypeLabel(type?: string | null): string {
   if (type === 'PACKAGING') return '包材';
   return '原料';
 }
+
+const INGREDIENT_SEARCH_SYNONYM_GROUPS: ReadonlyArray<ReadonlyArray<string>> = [
+  ['西兰花', '西蓝花'],
+  ['花椰菜', '菜花', '花菜'],
+  ['西红柿', '番茄'],
+  ['土豆', '马铃薯'],
+  ['红薯', '地瓜', '番薯'],
+  ['卷心菜', '包菜', '圆白菜'],
+  ['白蘑菇', '口蘑'],
+  ['鲜香菇', '香菇'],
+  ['红甜椒', '甜椒', '彩椒'],
+  ['黑木耳', '木耳'],
+  ['蓝莓', '兰莓'],
+  ['西葫芦', '角瓜', '茭瓜'],
+  ['鸡蛋壳粉', '蛋壳粉'],
+  ['维生素e', '维e', 've'],
+  ['维生素d3', '维d3', '维d', 'vd3', 'vd'],
+  ['复合b族维生素', '维b', 'b族维生素', 'vb'],
+];
+
+const GENERIC_PREFIX_KEYWORDS = new Set(['维生', '维生素']);
+
+function normalizeSearchToken(value?: string | null): string {
+  return String(value || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, '');
+}
+
+/**
+ * 原料搜索匹配：支持忽略大小写与空格，并兼容常见异体字/俗称（如 西蓝花 ↔ 西兰花、番茄 ↔ 西红柿、维E ↔ 维生素E）。
+ */
+export function matchesIngredientSearchKeyword(
+  keyword: string,
+  fields: Array<string | null | undefined>,
+): boolean {
+  const kw = normalizeSearchToken(keyword);
+  if (!kw) return true;
+
+  const haystack = fields.map((f) => normalizeSearchToken(f)).filter(Boolean).join(' ');
+  if (!haystack) return false;
+  if (haystack.includes(kw)) return true;
+
+  const hasCjk = /[\u4e00-\u9fa5]/.test(kw);
+
+  for (const group of INGREDIENT_SEARCH_SYNONYM_GROUPS) {
+    const matchedTerm = group.find((term) => {
+      if (kw === term) return true;
+      if (term.length >= 2 && kw.includes(term)) return true;
+      if (
+        hasCjk &&
+        kw.length >= 2 &&
+        !GENERIC_PREFIX_KEYWORDS.has(kw) &&
+        term.startsWith(kw)
+      ) {
+        return true;
+      }
+      return false;
+    });
+
+    if (!matchedTerm) continue;
+
+    for (const alias of group) {
+      if (alias === matchedTerm) continue;
+      if (haystack.includes(alias)) return true;
+      if (kw.length > matchedTerm.length && kw.includes(matchedTerm)) {
+        const replaced = kw.replace(matchedTerm, alias);
+        if (haystack.includes(replaced)) return true;
+      }
+    }
+  }
+
+  return false;
+}

@@ -135,15 +135,16 @@ describe('customer service page placement regressions', () => {
     expect(source).toContain('text-overflow: ellipsis;')
   })
 
-  it('keeps the cart page and its shortcut removed from the mini program', () => {
+  it('keeps the legacy cart page removed while exposing the unified fresh-cart entry on Me page', () => {
     const pagesJson = readPage('src/pages.json')
 
     expect(pagesJson).not.toContain('pages/cart/index')
+    expect(pagesJson).toContain('pages/fresh-cart')
 
     const meSource = readPage('src/pages/me/index.vue')
     const meTemplateSource = meSource.slice(0, meSource.indexOf('<script setup'))
 
-    expect(meTemplateSource).not.toContain('购物车')
+    expect(meTemplateSource).toContain('鲜食购物车')
     expect(meTemplateSource).toContain('activeOrderShortcuts')
   })
 })

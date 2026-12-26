@@ -58,6 +58,7 @@ export interface MultiRecipeQuoteItemInput {
   packageCount: number;
   packageSpecG: number;
   packagePlan?: Array<{ packageSpecG: number; packageCount: number }>;
+  useBaselineEnergy?: boolean;
 }
 
 export interface MultiRecipeQuoteResponse {
@@ -65,10 +66,21 @@ export interface MultiRecipeQuoteResponse {
   minOrderMet: boolean;
   minOrderWeightG: number;
   totalNetFoodWeightG: number;
+  parcelCount?: number;
+  maxParcelCount?: number;
+  parcelLimitExceeded?: boolean;
+  originalAmountProduct?: number;
+  originalAmountShipping?: number;
+  originalAmountTotal?: number;
   amountProduct: number;
   amountShipping: number;
   amountTotal: number;
   totalDiscountAmount: number;
+  unavailableItems?: Array<{
+    recipeId: string;
+    recipeName: string | null;
+    reason: string;
+  }>;
   items: Array<{
     recipeId: string;
     recipeName: string;
@@ -76,9 +88,15 @@ export interface MultiRecipeQuoteResponse {
     quantityG: number;
     packageCount: number;
     packageSpecG: number;
+    packagePlan?: Array<{ packageSpecG: number; packageCount: number }>;
     dailyIntakeG: number;
+    minOrderMet?: boolean;
+    shortfallG?: number;
+    itemOriginalTotal?: number;
     discountRate: number;
     discountTag: string;
+    discountAmount?: number;
+    itemDisplayTotal?: number;
     itemSubtotal: number;
   }>;
 }
@@ -141,6 +159,8 @@ export function quoteTastingPack(params: {
 export function quoteMultiRecipeFreshFood(params: {
   dogId: string;
   addressId?: string | null;
+  useBaselineEnergy?: boolean;
+  repurchaseOrderId?: string;
   items: MultiRecipeQuoteItemInput[];
 }) {
   return request<MultiRecipeQuoteResponse>({

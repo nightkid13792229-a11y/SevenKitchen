@@ -29,6 +29,12 @@
     <view v-else class="recipe-list">
       <view class="list-header">
         <text class="list-summary">共收藏 {{ total || favorites.length }} 道食谱</text>
+        <view class="header-cart-link" @tap="goToFreshCart">
+          <image class="header-cart-icon" src="/static/ui-icons/cart-add.png" mode="aspectFit" />
+          <text class="header-cart-text">
+            鲜食购物车{{ freshCartCount > 0 ? ` (${freshCartCount})` : '' }}
+          </text>
+        </view>
       </view>
 
       <view
@@ -76,11 +82,25 @@
         <view class="recipe-action-row">
           <text v-if="!isItemUnpublished(item)" class="action-detail">查看详情 ›</text>
           <text v-else class="action-detail action-detail--muted">该食谱已下架</text>
-          <view
-            class="action-remove"
-            @tap.stop="removeFavorite(item.recipeId, item.recipe?.name)"
-          >
-            <text class="action-remove-text">取消收藏</text>
+          <view class="action-right-group">
+            <view
+              v-if="!isItemUnpublished(item)"
+              class="fav-cart-icon-btn"
+              :class="{ 'fav-cart-icon-btn--added': isFavoriteInCart(item) }"
+              @tap.stop="handleFavoriteAddToCart(item)"
+            >
+              <image
+                class="fav-cart-icon-img"
+                :src="isFavoriteInCart(item) ? '/static/ui-icons/cart-checked.png' : '/static/ui-icons/cart-add.png'"
+                mode="aspectFit"
+              />
+            </view>
+            <view
+              class="action-remove"
+              @tap.stop="removeFavorite(item.recipeId, item.recipe?.name)"
+            >
+              <text class="action-remove-text">取消收藏</text>
+            </view>
           </view>
         </view>
       </view>
@@ -117,6 +137,11 @@ import {
   request,
 } from '../../utils/api'
 import { normalizeImageUrl, CURRENT_SHARE_CONFIG } from '../../utils/config'
+import {
+  addFreshCartItem,
+  getFreshCart,
+  type FreshCartItem,
+} from '../../utils/fresh-cart'
 
 interface FavoriteItem {
   id: string
@@ -145,6 +170,51 @@ const pageSize = 20
 const total = ref(0)
 const hasMore = ref(false)
 const referencePriceMap = ref<Record<string, number>>({})
+const freshCartItems = ref<FreshCartItem[]>([])
+const freshCartCount = ref(0)
+
+function syncFavoriteCartState() {
+  freshCartItems.value = getFreshCart()
+  freshCartCount.value = freshCartItems.value.length
+}
+
+function isFavoriteInCart(item: FavoriteItem): boolean {
+  const id = item.recipe?.recipeId || item.recipe?.id || item.recipeId
+  if (!id) return false
+  return freshCartItems.value.some(
+    (c) => c.recipeId === id || c.baseRecipeId === id,
+  )
+}
+
+function handleFavoriteAddToCart(item: FavoriteItem) {
+  const recipe = item.recipe
+  const targetId = recipe?.recipeId || recipe?.id || item.recipeId
+  if (!targetId || isItemUnpublished(item)) return
+  if (isFavoriteInCart(item)) {
+    goToFreshCart()
+    return
+  }
+  const res = addFreshCartItem({
+    recipeId: targetId,
+    baseRecipeId: targetId,
+    name: recipe?.name || '鲜食食谱',
+    coverImageUrl: recipe?.coverImageUrl || null,
+    energyDensityKcalPerKg: Number(recipe?.energyDensityKcalPerKg) || 1200,
+    mode: 'cycle',
+    cycleDays: 7,
+    packagePlan: [],
+  })
+  if (res.reachedLimit) {
+    uni.showToast({ title: '购物车最多添加 12 道食谱', icon: 'none' })
+    return
+  }
+  syncFavoriteCartState()
+  uni.showToast({ title: '已加入鲜食购物车', icon: 'none' })
+}
+
+function goToFreshCart() {
+  uni.navigateTo({ url: '/pages/fresh-cart/index' })
+}
 
 const HOME_RECIPE_STATS_DIRTY_KEY = 'home_recipe_stats_dirty'
 let hasInitialized = false
@@ -358,11 +428,13 @@ function goToRecipeList(): void {
 
 onMounted(async () => {
   hasInitialized = true
+  syncFavoriteCartState()
   await loadFavorites(true)
 })
 
 // 页面显示时重新加载（从详情页返回时同步最新收藏状态）
 onShow(() => {
+  syncFavoriteCartState()
   if (!hasInitialized) return
   void loadFavorites(true)
 })
@@ -671,5 +743,60 @@ onShareTimeline(() => {
   font-size: 26rpx;
   font-weight: 600;
   color: #1e3a2f;
+}
+
+.list-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+}
+
+.header-cart-link {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  padding: 10rpx 20rpx;
+  border-radius: 999rpx;
+  background: #eef6f1;
+  border: 2rpx solid #cde3d6;
+}
+
+.header-cart-icon {
+  width: 28rpx;
+  height: 28rpx;
+}
+
+.header-cart-text {
+  font-size: 23rpx;
+  font-weight: 600;
+  color: #1e3a2f;
+}
+
+.action-right-group {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+}
+
+.fav-cart-icon-btn {
+  width: 56rpx;
+  height: 56rpx;
+  border-radius: 50%;
+  background: #eef6f1;
+  border: 2rpx solid #cde3d6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.fav-cart-icon-btn--added {
+  background: #d8efe2;
+  border-color: #2d6a4f;
+}
+
+.fav-cart-icon-img {
+  width: 30rpx;
+  height: 30rpx;
 }
 </style>

@@ -526,6 +526,20 @@
       ]
     },
     {
+      "root": "pages/fresh-cart",
+      "pages": [
+        {
+          "path": "index",
+          "style": {
+            "navigationBarTitleText": "鲜食购物车",
+            "navigationBarBackgroundColor": "#1E3A2F",
+            "navigationBarTextStyle": "white",
+            "backgroundColor": "#F7F8F5"
+          }
+        }
+      ]
+    },
+    {
       "root": "pages/tasting-pack",
       "pages": [
         {

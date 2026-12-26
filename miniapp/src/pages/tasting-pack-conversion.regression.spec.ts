@@ -31,7 +31,7 @@ describe('Task 10 · 试吃装订单详情页快速定位与转化闭环', () =>
     expect(detailSrc).toContain('去定制');
     expect(detailSrc).toContain('预定选中的');
     expect(detailSrc).toContain('/pages/recipe-order/index?id=');
-    expect(detailSrc).toContain('/pages/tasting-pack/multi-order');
+    expect(detailSrc).toContain('/pages/fresh-cart/index');
     expect(detailSrc).toContain('/pages/custom-recipe/index');
   });
 
@@ -50,7 +50,8 @@ describe('Task 10 · 试吃装订单详情页快速定位与转化闭环', () =>
     expect(detailSrc).toContain('每套 1 袋 × 100g');
     expect(detailSrc).toContain('canPickTastingDishes');
     expect(detailSrc).toContain('/pages/tasting-pack/index?packId=');
-    expect(detailSrc).toContain('/pages/tasting-pack/multi-order?recipeIds=');
+    expect(detailSrc).toContain('/pages/fresh-cart/index');
+    expect(detailSrc).toContain('importRecipesIntoFreshCart');
   });
 
   it('Task 4：我的订单列表增加试吃装徽标、鲜食子筛选、进度/ETA 透传、多食谱汇总与防重做/复购路由', () => {
@@ -66,53 +67,46 @@ describe('Task 10 · 试吃装订单详情页快速定位与转化闭环', () =>
     expect(listSrc).toContain('totalPackageCount');
     expect(listSrc).toContain('!isStockOrderRow(order) && canApplyRemake');
     expect(listSrc).toContain('/pages/tasting-pack/index?packId=');
-    expect(listSrc).toContain('/pages/tasting-pack/multi-order?recipeIds=');
+    expect(listSrc).toContain('/pages/fresh-cart/index');
   });
 });
 
-describe('Task 10 · 多食谱合并预定页（multi-order.vue）与结算页支持', () => {
-  const multiSrc = read('src/pages/tasting-pack/multi-order.vue');
+describe('鲜食购物车（fresh-cart/index.vue）与旧入口收口', () => {
+  const cartSrc = read('src/pages/fresh-cart/index.vue');
+  const multiRedirectSrc = read('src/pages/tasting-pack/multi-order.vue');
   const checkoutSrc = read('src/pages/checkout/index.vue');
 
-  it('multi-order.vue 支持选狗、按能量密度算每袋克重、单菜 7/15/30 天周期折扣、>=1000g 校验并调用 quoteMultiRecipeFreshFood', () => {
-    expect(multiSrc).toContain('DogContextPanel');
-    expect(multiSrc).toContain('quoteMultiRecipeFreshFood');
-    expect(multiSrc).toContain('15天');
-    expect(multiSrc).toContain('30天');
-    expect(multiSrc).toContain('98折');
-    expect(multiSrc).toContain('95折');
-    expect(multiSrc).toContain('aspect-ratio: 16 / 9');
-    expect(multiSrc).toContain('minOrderMet');
-    expect(multiSrc).toContain('mode=multiFreshBuy');
+  it('旧 multi-order.vue 收口重定向至统一鲜食购物车 /pages/fresh-cart/index', () => {
+    expect(multiRedirectSrc).toContain('importRecipesIntoFreshCart');
+    expect(multiRedirectSrc).toContain('/pages/fresh-cart/index');
   });
 
-  it('checkout/index.vue 支持 multiFreshBuy 多食谱合并结算模式', () => {
+  it('fresh-cart/index.vue 支持选狗、单道 1000g 起做、7/15/30 天独立周期折扣、多行自定义分装、下架容错、6 箱上限与防竞态守卫', () => {
+    expect(cartSrc).toContain('DogContextPanel');
+    expect(cartSrc).toContain('quoteMultiRecipeFreshFood');
+    expect(cartSrc).toContain('15天');
+    expect(cartSrc).toContain('30天');
+    expect(cartSrc).toContain('98折');
+    expect(cartSrc).toContain('95折');
+    expect(cartSrc).toContain('minOrderWeightG');
+    expect(cartSrc).toContain('boostRowToMinWeight');
+    expect(cartSrc).toContain('unavailableItems');
+    expect(cartSrc).toContain('parcelLimitExceeded');
+    expect(cartSrc).toContain('confirmLifeStageMismatch');
+    expect(cartSrc).toContain('allergyHits');
+    expect(cartSrc).toContain('isQuoteResponseCurrent');
+    expect(cartSrc).toContain('quoteToken');
+    expect(cartSrc).toContain('recipeLoadToken');
+    expect(cartSrc).toContain('if (token !== recipeLoadToken) return');
+    expect(cartSrc).toContain('按口味封袋分装');
+    expect(cartSrc).toContain('mode=multiFreshBuy');
+  });
+
+  it('checkout/index.vue 支持 multiFreshBuy 多食谱合并结算模式与按口味封袋分装说明', () => {
     expect(checkoutSrc).toContain('multiFreshBuy');
     expect(checkoutSrc).toContain('isMultiFreshOrder');
-  });
-
-  it('Task 6：multi-order.vue 串行先狗后菜、生命阶段匹配与高风险确认、自定义分装防归零、onShow 刷新狗狗与传 multiQuoteItems', () => {
-    expect(multiSrc).toContain('await loadDogs({ preferredDogId })');
-    expect(multiSrc).toContain('manual:');
-    expect(multiSrc).toContain('confirmLifeStageMismatch');
-    expect(multiSrc).toContain("mode: 'cycle' | 'custom'");
-    expect(multiSrc).toContain("row.mode === 'custom'");
-    expect(multiSrc).toContain('estimatedFeedDays');
-    expect(multiSrc).toContain('multiQuoteItems');
-    expect(multiSrc).not.toContain('if (dogs.value.length === 0) {\n    void loadDogs();');
-  });
-
-  it('Review Fix & QA Fix：multi-order.vue 防止换狗并发串单、报价过期覆盖、防双击、自定义输入失焦竞态与 30g 下限', () => {
-    expect(multiSrc).toContain('canProceedMultiOrder');
-    expect(multiSrc).toContain('isQuoteResponseCurrent');
-    expect(multiSrc).toContain('quoteToken');
-    expect(multiSrc).toContain('proceedingCheckout');
-    expect(multiSrc).toContain('flushPendingCustomInputs');
-    expect(multiSrc).toContain('recipesMatchedDogId');
-    expect(multiSrc).toContain('initialLoadDone');
-    expect(multiSrc).toContain('recipeLoadToken');
-    expect(multiSrc).toContain('if (token !== recipeLoadToken) return');
-    expect(multiSrc).toContain('parseUniqueRecipeIds');
+    expect(checkoutSrc).toContain('按口味封袋分装');
+    expect(checkoutSrc).toContain('removeFreshCartItems');
   });
 
   it('Task 6 & QA Fix：checkout/index.vue 多食谱去重分装明细、隐藏 0g 每日食量、续价调 quoteMultiRecipeFreshFood、跨截单 ETA 变更提醒、16:9 封面与专属取消说明', () => {

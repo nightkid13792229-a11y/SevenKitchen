@@ -299,16 +299,24 @@
           class="multi-item-row"
         >
           <view class="multi-item-info">
-            <text class="multi-item-name">{{ mItem.recipeName }}</text>
+            <view class="multi-item-name-line">
+              <text class="multi-item-name">{{ mItem.recipeName }}</text>
+              <text v-if="mItem.discountTag" class="multi-item-tag">
+                已享{{ mItem.discountTag }}
+              </text>
+            </view>
             <text class="multi-item-spec"
               >{{ mItem.packageSpecG }}g × {{ mItem.packageCount }}袋（{{
                 mItem.quantityG
               }}g）</text
             >
           </view>
-          <text v-if="mItem.discountTag" class="multi-item-tag">{{
-            mItem.discountTag
-          }}</text>
+          <text
+            v-if="mItem.itemDisplayTotal !== undefined || mItem.itemSubtotal !== undefined"
+            class="multi-item-price"
+          >
+            ¥{{ Number(mItem.itemDisplayTotal ?? mItem.itemSubtotal ?? 0).toFixed(2) }}
+          </text>
         </view>
       </view>
 
@@ -341,6 +349,10 @@
         <view class="prep-summary-row">
           <text class="prep-tag prep-tag--green">补剂</text>
           <text class="prep-text">已配齐配方全部补剂</text>
+        </view>
+        <view class="prep-summary-row">
+          <text class="prep-tag prep-tag--green">包装</text>
+          <text class="prep-text">按口味封袋分装</text>
         </view>
       </view>
 
@@ -593,7 +605,7 @@
             }}</text>
             <text v-if="orderConfig.dogName" class="selector-subtitle">{{
               isMultiFreshOrder
-                ? `${orderConfig.dogName} · 整单满 ${MIN_ORDER_WEIGHT_G}g 起订`
+                ? `${orderConfig.dogName} · 每道独立满 ${MIN_ORDER_WEIGHT_G}g 起做`
                 : `${orderConfig.dogName} · 推荐每日 ${Math.round(orderConfig.dailyIntakeG)}g（${orderConfig.mealsPerDay}餐/天）`
             }}</text>
           </view>
@@ -614,11 +626,18 @@
             >
               <view class="multi-draft-head">
                 <text class="multi-draft-name">{{ row.recipeName }}</text>
-                <text class="multi-draft-spec"
-                  >{{ row.packageSpecG }}g × {{ row.packageCount }}袋（{{
-                    row.quantityG
-                  }}g）</text
-                >
+                <view class="multi-draft-head-right">
+                  <text class="multi-draft-spec"
+                    >{{ row.packageSpecG }}g × {{ row.packageCount }}袋（{{
+                      row.quantityG
+                    }}g）</text
+                  >
+                  <text
+                    v-if="multiDraftRows.length > 1"
+                    class="multi-draft-remove"
+                    @tap="removeMultiDraftRow(rowIdx)"
+                  >移除</text>
+                </view>
               </view>
               <view class="multi-draft-days">
                 <view
@@ -765,6 +784,7 @@ import {
   quoteTastingPack,
   type MultiRecipeQuoteItemInput,
 } from '../../api/tastingPack';
+import { removeFreshCartItems } from '../../utils/fresh-cart';
 import { ensurePhoneBound, getStoredUser } from '../../utils/account';
 import CustomerServiceInlineButton from '../../components/CustomerServiceInlineButton.vue';
 import { trackFunnelEvent } from '../../utils/funnel';
@@ -1679,6 +1699,12 @@ function removeCustomDraftRow(rowIdx: number) {
   customDraftRows.value.splice(rowIdx, 1);
 }
 
+function removeMultiDraftRow(rowIdx: number) {
+  if (multiDraftRows.value.length <= 1) return;
+  configEditorError.value = '';
+  multiDraftRows.value.splice(rowIdx, 1);
+}
+
 function selectMultiDraftDays(rowIdx: number, days: number) {
   const row = multiDraftRows.value[rowIdx];
   if (!row) return;
@@ -1694,12 +1720,11 @@ async function confirmConfigEditor() {
   configEditorError.value = '';
 
   if (isMultiFreshOrder.value) {
-    const totalGrams = multiDraftRows.value.reduce(
-      (sum, row) => sum + row.quantityG,
-      0,
+    const underweightRow = multiDraftRows.value.find(
+      (row) => !isMinimumOrderMet(row.quantityG),
     );
-    if (!isMinimumOrderMet(totalGrams)) {
-      configEditorError.value = `整单需满 ${MIN_ORDER_WEIGHT_G}g 起订，当前 ${totalGrams}g`;
+    if (underweightRow) {
+      configEditorError.value = `「${underweightRow.recipeName}」当前 ${underweightRow.quantityG}g，每道食谱需独立满 ${MIN_ORDER_WEIGHT_G}g 起做`;
       return;
     }
 
@@ -1724,8 +1749,16 @@ async function confirmConfigEditor() {
         addressId: selectedAddress.value?.id,
         items: nextQuoteItems,
       });
-      if (res.code !== 0 || !res.data?.snapshotId) {
+      if (res.code !== 0 || !res.data) {
         throw new Error(res.message || '价格核算失败');
+      }
+      if (res.data.parcelLimitExceeded) {
+        throw new Error(
+          `当前菜品共需 ${res.data.parcelCount} 个冷链箱，单笔最多支持 ${res.data.maxParcelCount || 6} 箱`,
+        );
+      }
+      if (!res.data.snapshotId) {
+        throw new Error('存在未满起订量或已下架食谱，请调整后再试');
       }
 
       const nextTotalPackages = res.data.items.reduce(
@@ -1745,16 +1778,25 @@ async function confirmConfigEditor() {
       pricingSnapshotId.value = res.data.snapshotId;
       orderConfig.value.multiItems = res.data.items;
       orderConfig.value.multiQuoteItems = nextQuoteItems;
+      if (res.data.items.length > 0) {
+        const firstDish = res.data.items[0]!;
+        orderConfig.value.recipeName =
+          res.data.items.length > 1
+            ? `${firstDish.recipeName} 等${res.data.items.length}道`
+            : firstDish.recipeName;
+      }
       orderConfig.value.totalGrams = res.data.totalNetFoodWeightG;
       orderConfig.value.totalPackages = nextTotalPackages;
       orderConfig.value.estimatedFeedDays = nextFeedDays;
       directBuyPrice.value = {
         amountProduct: res.data.amountProduct,
         originalAmountProduct:
+          res.data.originalAmountProduct ??
           res.data.amountProduct + (res.data.totalDiscountAmount || 0),
         amountShipping: res.data.amountShipping,
         amountTotal: res.data.amountTotal,
         originalAmountTotal:
+          res.data.originalAmountTotal ??
           res.data.amountTotal + (res.data.totalDiscountAmount || 0),
         discountRate: 1,
         discountAmount: res.data.totalDiscountAmount || 0,
@@ -2430,6 +2472,18 @@ async function submitOrder(hasRefreshedSnapshot = false) {
       pendingCreatedOrderId.value = submittedOrderId;
       pendingOrderIsSelfUse.value =
         activeSelfUse.value || Boolean(createRes.data?.isSelfUse);
+
+      // 若本次从鲜食购物车下单，成功建单后清理已结算食谱
+      const storedCartCfg = (uni.getStorageSync('direct_buy_order_config') ||
+        {}) as Record<string, any>;
+      if (storedCartCfg.fromFreshCart) {
+        const settledIds: string[] = Array.isArray(storedCartCfg.cartRecipeIds)
+          ? storedCartCfg.cartRecipeIds
+          : (orderConfig.value.multiItems || []).map((it: any) => it.recipeId);
+        if (settledIds.length > 0) {
+          removeFreshCartItems(settledIds);
+        }
+      }
     }
 
     const orderId = submittedOrderId;
@@ -4206,5 +4260,31 @@ function goToEditAddress(addressId: string) {
 
 .btn-confirm-config[disabled] {
   opacity: 0.65;
+}
+
+.multi-item-name-line {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  flex-wrap: wrap;
+}
+
+.multi-item-price {
+  font-size: 27rpx;
+  font-weight: 700;
+  color: #1e3a2f;
+  flex-shrink: 0;
+}
+
+.multi-draft-head-right {
+  display: flex;
+  align-items: center;
+  gap: 14rpx;
+}
+
+.multi-draft-remove {
+  font-size: 22rpx;
+  color: #dc2626;
+  padding: 4rpx 8rpx;
 }
 </style>

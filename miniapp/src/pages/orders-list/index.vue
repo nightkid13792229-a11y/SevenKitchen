@@ -494,6 +494,10 @@ import { normalizeImageUrl } from '../../utils/config';
 import CustomerServiceInlineButton from '../../components/CustomerServiceInlineButton.vue';
 import OrderProgressSteps from '../../components/OrderProgressSteps.vue';
 import { buildBuyAgainQueryPairs as buildRepurchaseQueryPairs } from '../../utils/repurchase-config';
+import {
+  importRecipesIntoFreshCart,
+  setSelectedCartDogId,
+} from '../../utils/fresh-cart';
 
 const { ensure: ensureGoalOptions, labelOf: goalLabel } = useOptionSet(
   CUSTOM_RECIPE_GOAL_SET,
@@ -538,6 +542,15 @@ interface Order {
   totalAmount?: number;
   itemCount?: number;
   totalPackageCount?: number;
+  totalQuantityG?: number;
+  itemsSummary?: Array<{
+    recipeId: string;
+    recipeName: string;
+    quantityG: number;
+    packageCount: number;
+    packageSpecG: number;
+    packagePlan?: Array<{ packageSpecG: number; packageCount: number }> | null;
+  }>;
   tastingPackCode?: string | null;
   tastingPackSets?: number | null;
   multiRecipeIds?: string[];
@@ -1797,9 +1810,41 @@ async function buyAgain(order: FoodOrderRow) {
     order.multiRecipeIds.length > 1
   ) {
     const dogId = order.firstItem?.dogId || order.firstItem?.dog?.id || '';
+    if (dogId) {
+      setSelectedCartDogId(String(dogId));
+    }
+    if (Array.isArray(order.itemsSummary) && order.itemsSummary.length > 0) {
+      importRecipesIntoFreshCart(
+        order.itemsSummary
+          .filter((it) => Boolean(it.recipeId))
+          .map((it) => ({
+            recipeId: it.recipeId,
+            baseRecipeId: it.recipeId,
+            name: it.recipeName || '鲜食食谱',
+            mode: 'custom',
+            cycleDays: 7,
+            packagePlan:
+              Array.isArray(it.packagePlan) && it.packagePlan.length > 0
+                ? it.packagePlan
+                : [
+                    {
+                      packageSpecG: Math.max(30, Number(it.packageSpecG) || 100),
+                      packageCount: Math.max(1, Number(it.packageCount) || 10),
+                    },
+                  ],
+          })),
+      );
+      const dogQuery = dogId
+        ? `?dogId=${encodeURIComponent(String(dogId))}&repurchaseOrderId=${encodeURIComponent(order.id)}`
+        : `?repurchaseOrderId=${encodeURIComponent(order.id)}`;
+      uni.navigateTo({
+        url: `/pages/fresh-cart/index${dogQuery}`,
+      });
+      return;
+    }
     const dogQuery = dogId ? `&dogId=${encodeURIComponent(String(dogId))}` : '';
     uni.navigateTo({
-      url: `/pages/tasting-pack/multi-order?recipeIds=${encodeURIComponent(order.multiRecipeIds.join(','))}${dogQuery}`,
+      url: `/pages/fresh-cart/index?recipeIds=${encodeURIComponent(order.multiRecipeIds.join(','))}${dogQuery}`,
     });
     return;
   }
@@ -2076,6 +2121,9 @@ function getRecipeName(order: FoodOrderRow): string {
 }
 
 function getTotalMeals(order: FoodOrderRow): number {
+  if (Number(order.totalPackageCount) > 0) {
+    return Number(order.totalPackageCount);
+  }
   if (!order.firstItem) {
     return 0;
   }

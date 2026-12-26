@@ -239,10 +239,41 @@
             </view>
           </view>
 
-          <!-- 成品参考价 -->
-          <view v-if="referencePriceMap[recipe.id]" class="recipe-order-row">
-            <text class="recipe-price-label">成品参考价</text>
-            <text class="recipe-price-text">约¥{{ formatReferencePrice(referencePriceMap[recipe.id].priceByRecipeId[recipe.id] ?? referencePriceMap[recipe.id].minPricePer100g) }}/100g</text>
+          <!-- 成品参考价与纯图标收藏/加购操作行（不随参考价异步加载闪烁隐藏） -->
+          <view class="recipe-order-row">
+            <view class="recipe-price-block">
+              <template v-if="referencePriceMap[recipe.id]">
+                <text class="recipe-price-label">成品参考价</text>
+                <text class="recipe-price-text">约¥{{ formatReferencePrice(referencePriceMap[recipe.id].priceByRecipeId[recipe.id] ?? referencePriceMap[recipe.id].minPricePer100g) }}/100g</text>
+              </template>
+              <text v-else class="recipe-price-label">成品鲜食现做</text>
+            </view>
+            <view class="recipe-card-icon-actions" @tap.stop>
+              <view
+                class="card-icon-btn"
+                :class="{ 'card-icon-btn--active': isRecipeFavorited(recipe.id) }"
+                hover-class="tap-hover"
+                @tap.stop="toggleHomeRecipeFavorite(recipe)"
+              >
+                <image
+                  class="card-icon-img"
+                  :src="isRecipeFavorited(recipe.id) ? '/static/ui-icons/favorite-filled.png' : '/static/ui-icons/favorite-outline.png'"
+                  mode="aspectFit"
+                />
+              </view>
+              <view
+                class="card-icon-btn card-icon-btn--cart"
+                :class="{ 'card-icon-btn--cart-added': isRecipeInFreshCart(recipe.id) }"
+                hover-class="tap-hover"
+                @tap.stop="handleHomeCardCartTap(recipe)"
+              >
+                <image
+                  class="card-icon-img"
+                  :src="isRecipeInFreshCart(recipe.id) ? '/static/ui-icons/cart-checked.png' : '/static/ui-icons/cart-add.png'"
+                  mode="aspectFit"
+                />
+              </view>
+            </view>
           </view>
 
           <!-- 主要原料 (前6名) -->
@@ -273,6 +304,75 @@
         <view class="empty-title">暂无食谱</view>
         <view class="empty-subtitle">当前筛选条件下没有找到食谱</view>
         <button class="btn-reset" @tap="resetFilters">重置筛选</button>
+      </view>
+      <!-- 空车不占位；有菜时为底部悬浮配餐栏预留安全间距 -->
+      <view v-if="freshCartItems.length > 0" class="home-cart-safe-spacer" />
+    </view>
+
+    <!-- 方案 A：首页底部导航栏正上方悬浮配餐胶囊（空车自动隐藏） -->
+    <view
+      v-if="freshCartItems.length > 0 && !showQuickCartSheet && !shelfOpenSheet"
+      class="home-cart-capsule"
+      @tap="openQuickCartSheet"
+    >
+      <view class="home-cart-capsule__left">
+        <view class="home-cart-capsule__icon-wrap">
+          <image class="home-cart-capsule__icon" src="/static/ui-icons/cart-white.png" mode="aspectFit" />
+          <text class="home-cart-capsule__badge">{{ freshCartItems.length }}</text>
+        </view>
+        <view class="home-cart-capsule__copy">
+          <text class="home-cart-capsule__title">已选 {{ freshCartItems.length }} 道鲜食</text>
+          <text class="home-cart-capsule__sub">点击查看清单 · 每道满 1000g 起做</text>
+        </view>
+      </view>
+      <view class="home-cart-capsule__cta" @tap.stop="goToFreshCartPage">
+        <text class="home-cart-capsule__cta-text">去结算 ›</text>
+      </view>
+    </view>
+
+    <!-- 底部购物车快速清单弹层（弹出时临时隐藏 custom-tab-bar 防止遮挡按钮） -->
+    <view v-if="showQuickCartSheet" class="qc-mask" @tap="closeQuickCartSheet">
+      <view class="qc-sheet" @tap.stop>
+        <view class="qc-handle" />
+        <view class="qc-head">
+          <view class="qc-head-left">
+            <text class="qc-title">鲜食购物车</text>
+            <text class="qc-count">已选 {{ freshCartItems.length }} 道</text>
+          </view>
+          <view class="qc-head-right">
+            <text class="qc-clear" @tap="confirmClearQuickCart">清空</text>
+            <text class="qc-close" @tap="closeQuickCartSheet">×</text>
+          </view>
+        </view>
+        <scroll-view scroll-y class="qc-list">
+          <view
+            v-for="cItem in freshCartItems"
+            :key="cItem.recipeId"
+            class="qc-item"
+          >
+            <image
+              v-if="cItem.coverImageUrl"
+              class="qc-item-thumb"
+              :src="normalizeImageUrl(cItem.coverImageUrl)"
+              mode="aspectFill"
+            />
+            <view v-else class="qc-item-thumb qc-item-thumb--placeholder">
+              <text>{{ cItem.name.slice(0, 1) }}</text>
+            </view>
+            <view class="qc-item-info">
+              <text class="qc-item-name">{{ cItem.name }}</text>
+              <text class="qc-item-spec">
+                {{ cItem.mode === 'custom' && cItem.packagePlan.length ? '自定义分装规格' : `${cItem.cycleDays}天标准周期` }}
+              </text>
+            </view>
+            <text class="qc-item-remove" @tap="removeQuickCartItem(cItem.recipeId)">移除</text>
+          </view>
+        </scroll-view>
+        <view class="qc-footer">
+          <view class="qc-btn-primary" @tap="goToFreshCartPage">
+            进入购物车选份量结算
+          </view>
+        </view>
       </view>
     </view>
 
@@ -523,8 +623,15 @@
 <script setup lang="ts">
 import { ref, reactive, onMounted, onUnmounted, computed } from 'vue'
 import { fetchTastingPacks } from '../../api/tastingPack'
-import { onLoad, onShow, onPullDownRefresh, onReachBottom } from '@dcloudio/uni-app'
-import { AUTH_EXPIRED_EVENT, request, getToken } from '../../utils/api'
+import { onLoad, onShow, onHide, onPullDownRefresh, onReachBottom } from '@dcloudio/uni-app'
+import { AUTH_EXPIRED_EVENT, request, getToken, getFavoriteIds, addFavorite as apiAddFavorite, removeFavorite as apiRemoveFavorite } from '../../utils/api'
+import {
+  addFreshCartItem,
+  clearFreshCart,
+  getFreshCart,
+  removeFreshCartItem,
+  type FreshCartItem,
+} from '../../utils/fresh-cart'
 import { fetchUnreadMessageCount } from '@/api/messages'
 import { fetchPublicConfig } from '@/api/custom-recipe'
 import { formatAmount } from '@/utils/custom-recipe-order'
@@ -532,7 +639,7 @@ import { storeUnreadMessageCount } from '@/utils/unread-message-badge'
 import { getRecipeCoverImageUrl, isKnownStaleRecipeCoverUrl, normalizeImageUrl } from '../../utils/config'
 import { resolveDogProfileEntryRoute } from '../../utils/dog-profile-form'
 import { resolveDogAvatarSrc } from '../../utils/dog-avatar'
-import { refreshCurrentTabBar } from '../../utils/tabbar'
+import { refreshCurrentTabBar, setCurrentTabBarHidden } from '../../utils/tabbar'
 import { trackFunnelEvent } from '../../utils/funnel'
 import { navigateToDogCreate } from '../../utils/dog-profile-entry'
 import { resolveCoverBadgeText } from '../../utils/cover-badge'
@@ -613,6 +720,143 @@ const RECIPE_COVER_ORIGINAL_ONLY_STORAGE_KEY = 'home_recipe_cover_original_only_
 
 // 狗狗列表
 const dogs = ref<any[]>([])
+
+// 鲜食购物车与收藏状态
+const freshCartItems = ref<FreshCartItem[]>([])
+const showQuickCartSheet = ref(false)
+const favoriteRecipeIds = ref<Set<string>>(new Set())
+const favoriteBusyMap = ref<Record<string, boolean>>({})
+
+function syncHomeFreshCart() {
+  freshCartItems.value = getFreshCart()
+}
+
+function isRecipeInFreshCart(recipeId: string): boolean {
+  return freshCartItems.value.some(
+    (it) => it.recipeId === recipeId || it.baseRecipeId === recipeId,
+  )
+}
+
+function isRecipeFavorited(recipeId: string): boolean {
+  return favoriteRecipeIds.value.has(recipeId)
+}
+
+async function syncHomeFavoriteIds() {
+  if (!getToken()) {
+    favoriteRecipeIds.value = new Set()
+    return
+  }
+  const { recipeIds, businessRecipeIds } = await getFavoriteIds()
+  favoriteRecipeIds.value = new Set([...recipeIds, ...businessRecipeIds])
+}
+
+async function toggleHomeRecipeFavorite(recipe: Recipe) {
+  if (!getToken()) {
+    uni.showModal({
+      title: '请先登录',
+      content: '登录后即可收藏心仪食谱，随时在「我的」中查看',
+      confirmText: '去登录',
+      success: (res) => {
+        if (res.confirm) {
+          uni.navigateTo({ url: '/pages/login/index' })
+        }
+      },
+    })
+    return
+  }
+  if (favoriteBusyMap.value[recipe.id]) return
+  favoriteBusyMap.value = { ...favoriteBusyMap.value, [recipe.id]: true }
+  const currentlyFav = isRecipeFavorited(recipe.id)
+  const nextSet = new Set(favoriteRecipeIds.value)
+  if (currentlyFav) {
+    nextSet.delete(recipe.id)
+  } else {
+    nextSet.add(recipe.id)
+  }
+  favoriteRecipeIds.value = nextSet
+
+  try {
+    if (currentlyFav) {
+      await apiRemoveFavorite(recipe.id)
+      recipe.favoriteCount = Math.max(0, Number(recipe.favoriteCount || 0) - 1)
+      uni.showToast({ title: '已取消收藏', icon: 'none' })
+    } else {
+      await apiAddFavorite(recipe.id)
+      recipe.favoriteCount = Number(recipe.favoriteCount || 0) + 1
+      uni.showToast({ title: '已收藏食谱', icon: 'none' })
+    }
+  } catch (err: any) {
+    // 回滚状态
+    void syncHomeFavoriteIds()
+    uni.showToast({ title: err?.message || '操作失败', icon: 'none' })
+  } finally {
+    const copy = { ...favoriteBusyMap.value }
+    delete copy[recipe.id]
+    favoriteBusyMap.value = copy
+  }
+}
+
+function openQuickCartSheet() {
+  syncHomeFreshCart()
+  showQuickCartSheet.value = true
+  setCurrentTabBarHidden(true)
+}
+
+function closeQuickCartSheet() {
+  showQuickCartSheet.value = false
+  setCurrentTabBarHidden(false)
+}
+
+function handleHomeCardCartTap(recipe: Recipe) {
+  // 已加购时再次点击唤起底部购物车快速清单，不做静默删菜，防手滑误删
+  if (isRecipeInFreshCart(recipe.id)) {
+    openQuickCartSheet()
+    return
+  }
+  const result = addFreshCartItem({
+    recipeId: recipe.id,
+    baseRecipeId: recipe.id,
+    name: recipe.name,
+    coverImageUrl: recipe.coverImageUrl || recipe.displayCoverUrl || null,
+    energyDensityKcalPerKg: recipe.energyDensityKcalPerKg,
+    mode: 'cycle',
+    cycleDays: 7,
+    packagePlan: [],
+  })
+  if (result.reachedLimit) {
+    uni.showToast({ title: '购物车最多添加 12 道食谱', icon: 'none' })
+    return
+  }
+  freshCartItems.value = result.items
+  uni.showToast({ title: '已加入鲜食购物车', icon: 'none' })
+}
+
+function removeQuickCartItem(recipeId: string) {
+  freshCartItems.value = removeFreshCartItem(recipeId)
+  if (freshCartItems.value.length === 0) {
+    closeQuickCartSheet()
+  }
+}
+
+function confirmClearQuickCart() {
+  uni.showModal({
+    title: '清空购物车',
+    content: '确认清空鲜食购物车里的全部食谱吗？',
+    confirmColor: '#1e3a2f',
+    success: (res) => {
+      if (res.confirm) {
+        clearFreshCart()
+        freshCartItems.value = []
+        closeQuickCartSheet()
+      }
+    },
+  })
+}
+
+function goToFreshCartPage() {
+  closeQuickCartSheet()
+  uni.navigateTo({ url: '/pages/fresh-cart/index' })
+}
 
 // 食谱数据
 const customRecipeFee = ref<number | null>(null)
@@ -1528,10 +1772,23 @@ onUnmounted(() => {
   }
 })
 
+onHide(() => {
+  if (showQuickCartSheet.value) {
+    closeQuickCartSheet()
+  }
+})
+
 // 页面显示时重新检查登录状态（解决switchTab后不更新的问题）
 onShow(() => {
-  // 从后台/其它页面回到首页时，筛选弹层不应保持打开
+  // 从后台/其它页面回到首页时，筛选弹层与购物车弹层不应保持打开
   shelfOpenSheet.value = null
+  if (showQuickCartSheet.value) {
+    closeQuickCartSheet()
+  } else {
+    setCurrentTabBarHidden(false)
+  }
+  syncHomeFreshCart()
+  void syncHomeFavoriteIds()
   // 从未读页返回时铃铛红点要立刻变（失败静默给 0）
   void refreshUnreadMessages();
   void refreshVaccineReminderBanner();
@@ -4121,6 +4378,297 @@ defineOptions({
   background: linear-gradient(135deg, #24493a 0%, #1e3a2f 100%);
   color: #f3eddd;
   box-shadow: 0 10rpx 24rpx rgba(30, 58, 47, 0.24);
+}
+
+/* 首页卡片价格行 + 纯图标收藏/加购按钮 */
+.recipe-order-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+}
+
+.recipe-price-block {
+  display: flex;
+  align-items: baseline;
+  gap: 8rpx;
+  min-width: 0;
+  flex: 1;
+}
+
+.recipe-card-icon-actions {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  flex-shrink: 0;
+}
+
+.card-icon-btn {
+  width: 64rpx;
+  height: 64rpx;
+  border-radius: 50%;
+  background: #f5f7f1;
+  border: 2rpx solid #e4e9dc;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+}
+
+.card-icon-btn--active {
+  background: #fef2f2;
+  border-color: #fecaca;
+}
+
+.card-icon-btn--cart {
+  background: #eef6f1;
+  border-color: #cde3d6;
+}
+
+.card-icon-btn--cart-added {
+  background: #d8efe2;
+  border-color: #2d6a4f;
+}
+
+.card-icon-img {
+  width: 34rpx;
+  height: 34rpx;
+}
+
+.home-cart-safe-spacer {
+  height: 150rpx;
+}
+
+/* 方案 A：首页底部 TabBar 正上方悬浮配餐胶囊 */
+.home-cart-capsule {
+  position: fixed;
+  left: 28rpx;
+  right: 28rpx;
+  bottom: calc(116rpx + env(safe-area-inset-bottom));
+  z-index: 950;
+  background: linear-gradient(135deg, #1f4536 0%, #163328 100%);
+  border-radius: 999rpx;
+  padding: 14rpx 16rpx 14rpx 22rpx;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+  box-shadow: 0 12rpx 32rpx rgba(22, 51, 40, 0.28);
+}
+
+.home-cart-capsule__left {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  min-width: 0;
+  flex: 1;
+}
+
+.home-cart-capsule__icon-wrap {
+  position: relative;
+  width: 64rpx;
+  height: 64rpx;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.14);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.home-cart-capsule__icon {
+  width: 36rpx;
+  height: 36rpx;
+}
+
+.home-cart-capsule__badge {
+  position: absolute;
+  top: -6rpx;
+  right: -6rpx;
+  min-width: 32rpx;
+  height: 32rpx;
+  padding: 0 8rpx;
+  border-radius: 999rpx;
+  background: #d97706;
+  color: #ffffff;
+  font-size: 20rpx;
+  font-weight: 700;
+  line-height: 32rpx;
+  text-align: center;
+  box-sizing: border-box;
+}
+
+.home-cart-capsule__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2rpx;
+  min-width: 0;
+}
+
+.home-cart-capsule__title {
+  font-size: 27rpx;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.home-cart-capsule__sub {
+  font-size: 21rpx;
+  color: rgba(243, 237, 221, 0.8);
+}
+
+.home-cart-capsule__cta {
+  flex-shrink: 0;
+  padding: 16rpx 28rpx;
+  border-radius: 999rpx;
+  background: #f3eddd;
+}
+
+.home-cart-capsule__cta-text {
+  font-size: 25rpx;
+  font-weight: 700;
+  color: #163328;
+}
+
+/* 快速清单半屏抽屉 */
+.qc-mask {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 28, 22, 0.48);
+  z-index: 1200;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+.qc-sheet {
+  background: #ffffff;
+  border-radius: 32rpx 32rpx 0 0;
+  padding: 18rpx 28rpx calc(28rpx + env(safe-area-inset-bottom));
+  max-height: 75vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.qc-handle {
+  width: 72rpx;
+  height: 8rpx;
+  border-radius: 999rpx;
+  background: #dce1d4;
+  margin: 0 auto 18rpx;
+}
+
+.qc-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-bottom: 16rpx;
+  border-bottom: 2rpx solid #f0f2ea;
+}
+
+.qc-head-left {
+  display: flex;
+  align-items: baseline;
+  gap: 12rpx;
+}
+
+.qc-title {
+  font-size: 32rpx;
+  font-weight: 700;
+  color: #1a3c2f;
+}
+
+.qc-count {
+  font-size: 23rpx;
+  color: #6b7280;
+}
+
+.qc-head-right {
+  display: flex;
+  align-items: center;
+  gap: 24rpx;
+}
+
+.qc-clear {
+  font-size: 24rpx;
+  color: #9ca3af;
+}
+
+.qc-close {
+  font-size: 40rpx;
+  color: #6b7280;
+  line-height: 1;
+}
+
+.qc-list {
+  max-height: 46vh;
+  margin: 12rpx 0 20rpx;
+}
+
+.qc-item {
+  display: flex;
+  align-items: center;
+  gap: 18rpx;
+  padding: 16rpx 0;
+  border-bottom: 2rpx solid #f5f7f1;
+}
+
+.qc-item-thumb {
+  width: 88rpx;
+  height: 88rpx;
+  border-radius: 14rpx;
+  flex-shrink: 0;
+  background: #eef2e8;
+}
+
+.qc-item-thumb--placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 30rpx;
+  font-weight: 700;
+  color: #2d6a4f;
+}
+
+.qc-item-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+}
+
+.qc-item-name {
+  font-size: 28rpx;
+  font-weight: 600;
+  color: #1f2937;
+}
+
+.qc-item-spec {
+  font-size: 22rpx;
+  color: #6b7280;
+}
+
+.qc-item-remove {
+  font-size: 24rpx;
+  color: #dc2626;
+  padding: 8rpx 14rpx;
+}
+
+.qc-footer {
+  padding-top: 8rpx;
+}
+
+.qc-btn-primary {
+  width: 100%;
+  height: 88rpx;
+  border-radius: 999rpx;
+  background: linear-gradient(135deg, #24493a 0%, #1e3a2f 100%);
+  color: #ffffff;
+  font-size: 28rpx;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 </style>

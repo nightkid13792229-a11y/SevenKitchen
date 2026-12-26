@@ -85,6 +85,29 @@
           <view
             class="menu-row"
             hover-class="row-hover"
+            @tap="goToFreshCart"
+          >
+            <view class="menu-left">
+              <view class="menu-icon-shell">
+                <image
+                  class="menu-icon"
+                  src="/static/me-icons/menu-cart.png"
+                  mode="aspectFit"
+                />
+              </view>
+              <text class="menu-label">鲜食购物车</text>
+            </view>
+            <view class="menu-right">
+              <text class="menu-meta" :class="{ 'menu-meta--accent': freshCartCount > 0 }">
+                {{ freshCartCount > 0 ? `${freshCartCount}道食谱` : '去选菜' }}
+              </text>
+              <text class="arrow">›</text>
+            </view>
+          </view>
+
+          <view
+            class="menu-row"
+            hover-class="row-hover"
             @tap="handleContactService"
           >
             <view class="menu-left">
@@ -451,6 +474,29 @@
             <view
               class="menu-row"
               hover-class="row-hover"
+              @tap="goToFreshCart"
+            >
+              <view class="menu-left">
+                <view class="menu-icon-shell">
+                  <image
+                    class="menu-icon"
+                    src="/static/me-icons/menu-cart.png"
+                    mode="aspectFit"
+                  />
+                </view>
+                <text class="menu-label">鲜食购物车</text>
+              </view>
+              <view class="menu-right">
+                <text class="menu-meta" :class="{ 'menu-meta--accent': freshCartCount > 0 }">
+                  {{ freshCartCount > 0 ? `${freshCartCount}道食谱` : '去选菜' }}
+                </text>
+                <text class="arrow">›</text>
+              </view>
+            </view>
+
+            <view
+              class="menu-row"
+              hover-class="row-hover"
               @tap="goToDiySheetList"
             >
               <view class="menu-left">
@@ -625,6 +671,7 @@ import {
 } from "../../utils/api";
 import { resolveUserAvatarSrc } from "../../utils/user-profile";
 import { refreshCurrentTabBar } from '../../utils/tabbar';
+import { getFreshCartCount } from '../../utils/fresh-cart';
 import { fetchUnreadMessageCount } from "@/api/messages";
 import { storeUnreadMessageCount } from "@/utils/unread-message-badge";
 import { navigateToDogCreate } from "../../utils/dog-profile-entry";
@@ -974,6 +1021,14 @@ function goToDiySheetList() {
   });
 }
 
+const freshCartCount = ref(0);
+
+function goToFreshCart() {
+  uni.navigateTo({
+    url: '/pages/fresh-cart/index',
+  });
+}
+
 function goToFavoriteRecipes() {
   uni.navigateTo({
     url: "/pages/favorite-recipes/index",
@@ -1069,6 +1124,7 @@ onUnmounted(() => {
 });
 
 onShow(() => {
+  freshCartCount.value = getFreshCartCount();
   refreshCurrentTabBar();
   refreshCustomerTestModeState();
   void refreshUnreadMessages();

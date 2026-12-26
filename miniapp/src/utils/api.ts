@@ -609,6 +609,28 @@ export function trackRecipeView(recipeId: string, shareToken?: string): Promise<
  * @param page 页码
  * @param pageSize 每页数量
  */
+export function getFavoriteIds(): Promise<{
+  recipeIds: string[]
+  businessRecipeIds: string[]
+}> {
+  return request({
+    url: '/favorites/ids',
+    method: 'GET',
+    quiet: true,
+    suppressErrorToast: true,
+  }).then((res) => {
+    if (res.code === 0 && res.data) {
+      return {
+        recipeIds: Array.isArray(res.data.recipeIds) ? res.data.recipeIds : [],
+        businessRecipeIds: Array.isArray(res.data.businessRecipeIds)
+          ? res.data.businessRecipeIds
+          : [],
+      }
+    }
+    return { recipeIds: [], businessRecipeIds: [] }
+  }).catch(() => ({ recipeIds: [], businessRecipeIds: [] }))
+}
+
 export function getFavorites(page: number = 1, pageSize: number = 20): Promise<{
   list: Array<{
     id: string

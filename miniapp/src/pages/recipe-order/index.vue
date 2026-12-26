@@ -633,6 +633,15 @@
           :title="`【成品下单咨询】${recipe.name || '食谱'}${selectedCycleDays ? ` · ${selectedCycleDays}天周期` : ''}`"
         />
 
+        <!-- 购物车图标与角标入口 -->
+        <view class="bottom-cart-shortcut" @tap="goToFreshCartFromOrder">
+          <image class="bottom-cart-shortcut__icon" src="/static/ui-icons/cart-add.png" mode="aspectFit" />
+          <text v-if="freshCartCount > 0" class="bottom-cart-shortcut__badge">
+            {{ freshCartCount > 99 ? '99+' : freshCartCount }}
+          </text>
+          <text class="bottom-cart-shortcut__label">购物车</text>
+        </view>
+
         <view class="bottom-price">
           <block v-if="dogPanelState === 'empty'">
             <view v-if="activeGuestCycleTier && activeGuestCycleTier.minOrderMet && activeGuestCycleTier.amountTotal !== null" class="bottom-price-top">
@@ -675,22 +684,31 @@
           </block>
         </view>
 
-        <button
-          v-if="dogPanelState === 'empty'"
-          class="btn-buy-now button-reset"
-          @tap="goToCreateDog"
-        >
-          建档后下单
-        </button>
-        <button
-          v-else
-          class="btn-buy-now button-reset"
-          :class="{ 'btn-buy-now--disabled': !canBuyNow }"
-          :disabled="!canBuyNow"
-          @tap="buyNow"
-        >
-          {{ !minimumOrderMet && displayDailyIntakeG > 0 ? '未满 1000g' : '确认订单' }}
-        </button>
+        <view class="bottom-action-group">
+          <button
+            class="btn-add-cart button-reset"
+            @tap="handleAddCurrentToFreshCart"
+          >
+            加入购物车
+          </button>
+
+          <button
+            v-if="dogPanelState === 'empty'"
+            class="btn-buy-now button-reset"
+            @tap="goToCreateDog"
+          >
+            建档后下单
+          </button>
+          <button
+            v-else
+            class="btn-buy-now button-reset"
+            :class="{ 'btn-buy-now--disabled': !canBuyNow }"
+            :disabled="!canBuyNow"
+            @tap="buyNow"
+          >
+            {{ !minimumOrderMet && displayDailyIntakeG > 0 ? '未满 1000g' : '立即预定' }}
+          </button>
+        </view>
       </view>
     </block>
   </view>
@@ -700,6 +718,11 @@
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import { getToken, request } from '../../utils/api'
+import {
+  addFreshCartItem,
+  getFreshCartCount,
+  setSelectedCartDogId,
+} from '../../utils/fresh-cart'
 import {
   getNutritionStandardExplain,
   getNutritionStandardLabel,
@@ -2577,7 +2600,75 @@ onMounted(async () => {
   })
 })
 
+const freshCartCount = ref(0)
+
+function refreshOrderCartCount() {
+  freshCartCount.value = getFreshCartCount()
+}
+
+function goToFreshCartFromOrder() {
+  if (selectedDogId.value) {
+    setSelectedCartDogId(selectedDogId.value)
+  }
+  uni.navigateTo({ url: '/pages/fresh-cart/index' })
+}
+
+function handleAddCurrentToFreshCart() {
+  if (!recipeId.value) return
+  if (customState.value === 'editing') {
+    uni.showToast({ title: '请先点击「确认规格」保存自定义分装', icon: 'none' })
+    return
+  }
+  const isCustom =
+    customState.value === 'confirmed' ||
+    (Array.isArray(normalizedPackagePlan.value) &&
+      normalizedPackagePlan.value.length > 1) ||
+    ![7, 15, 30].includes(Number(selectedCycleDays.value))
+  const cycleDays: 7 | 15 | 30 =
+    selectedCycleDays.value === 15
+      ? 15
+      : selectedCycleDays.value === 30
+        ? 30
+        : 7
+  const planRows =
+    Array.isArray(normalizedPackagePlan.value) &&
+    normalizedPackagePlan.value.length > 0
+      ? normalizedPackagePlan.value.map((row) => ({
+          packageSpecG: Number(row.packageSpecG) || 100,
+          packageCount: Number(row.packageCount) || 10,
+        }))
+      : []
+
+  const res = addFreshCartItem(
+    {
+      recipeId: recipeId.value,
+      baseRecipeId: recipeId.value,
+      name: recipe.value?.name || '鲜食食谱',
+      coverImageUrl: recipe.value?.coverImageUrl || null,
+      energyDensityKcalPerKg: Number(recipe.value?.energyDensityKcalPerKg) || 1200,
+      mode: isCustom ? 'custom' : 'cycle',
+      cycleDays,
+      packagePlan: planRows,
+      useBaselineEnergy: Boolean(recalledWeightPlan.value),
+    },
+    { overwriteIfExists: true },
+  )
+  if (res.reachedLimit) {
+    uni.showToast({ title: '购物车最多添加 12 道食谱', icon: 'none' })
+    return
+  }
+  if (selectedDogId.value) {
+    setSelectedCartDogId(selectedDogId.value)
+  }
+  refreshOrderCartCount()
+  uni.showToast({
+    title: res.updated ? '已更新购物车规格' : '已加入鲜食购物车',
+    icon: 'none',
+  })
+}
+
 onShow(() => {
+  refreshOrderCartCount()
   orderEta.value = computeOrderEtaInfo()
   if (!recipeId.value || !dogListLoadedOnce) return
   if (dogs.value.length === 0 || pendingDogRefreshOnShow) {
@@ -4259,5 +4350,67 @@ onUnmounted(() => {
   background: #eef2e4;
   color: #968f6d;
   box-shadow: none;
+}
+
+.bottom-cart-shortcut {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 74rpx;
+  padding: 0 6rpx;
+  flex-shrink: 0;
+}
+
+.bottom-cart-shortcut__icon {
+  width: 40rpx;
+  height: 40rpx;
+}
+
+.bottom-cart-shortcut__label {
+  font-size: 20rpx;
+  color: #374151;
+  margin-top: 2rpx;
+}
+
+.bottom-cart-shortcut__badge {
+  position: absolute;
+  top: -6rpx;
+  right: 2rpx;
+  min-width: 28rpx;
+  height: 28rpx;
+  padding: 0 6rpx;
+  border-radius: 999rpx;
+  background: #d97706;
+  color: #ffffff;
+  font-size: 18rpx;
+  font-weight: 700;
+  line-height: 28rpx;
+  text-align: center;
+  box-sizing: border-box;
+}
+
+.bottom-action-group {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  flex-shrink: 0;
+}
+
+.btn-add-cart {
+  height: 80rpx;
+  padding: 0 24rpx;
+  border-radius: 999rpx;
+  background: #eef6f1;
+  border: 2rpx solid #2d6a4f;
+  color: #1e3a2f;
+  font-size: 25rpx;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 </style>

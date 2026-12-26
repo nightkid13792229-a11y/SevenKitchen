@@ -82,12 +82,23 @@
                     v-if="recipeVersionLabel(item)"
                     class="recipe-version"
                   >{{ recipeVersionLabel(item) }}</text>
+                  <text
+                    v-if="item.discountTag"
+                    class="recipe-discount-pill"
+                  >已享{{ item.discountTag }}</text>
                 </view>
                 <text class="product-sub">{{
                   productPackageSummary(item)
                 }}</text>
                 <text
-                  v-if="order.amountTotal && getTotalPackageCount()"
+                  v-if="item.itemDisplayTotal !== undefined && item.itemDisplayTotal !== null"
+                  class="product-unit-price"
+                >
+                  实付 ¥{{ Number(item.itemDisplayTotal).toFixed(2) }}
+                  <text v-if="item.packageCount > 0">（约 ¥{{ (Number(item.itemDisplayTotal) / item.packageCount).toFixed(2) }}/袋）</text>
+                </text>
+                <text
+                  v-else-if="order.amountTotal && getTotalPackageCount()"
                   class="product-unit-price"
                   >单价 ¥{{ calculatePricePerPackage() }}/袋</text
                 >
@@ -1115,6 +1126,10 @@ import {
   onShow,
 } from '@dcloudio/uni-app';
 import { request, requestSubscriptionMessage } from '../../utils/api';
+import {
+  importRecipesIntoFreshCart,
+  setSelectedCartDogId,
+} from '../../utils/fresh-cart';
 import { getLifeStageLabel } from '../../utils/label-mapping';
 import {
   bindOrderCustomerAddress as bindExistingOrderAddress,
@@ -1811,9 +1826,19 @@ function bookSelectedTastingDishes() {
     });
     return;
   }
-  const ids = picked.map((d) => encodeURIComponent(d.recipeId)).join(',');
+  importRecipesIntoFreshCart(
+    picked.map((d) => ({
+      recipeId: d.recipeId,
+      baseRecipeId: d.recipeId,
+      name: d.name || '鲜食食谱',
+      coverImageUrl: d.coverImageUrl || null,
+      mode: 'cycle',
+      cycleDays: 7,
+      packagePlan: [],
+    })),
+  );
   uni.navigateTo({
-    url: `/pages/tasting-pack/multi-order?recipeIds=${ids}`,
+    url: '/pages/fresh-cart/index',
   });
 }
 
@@ -3641,21 +3666,45 @@ async function buyAgain() {
   }
 
   if (order.value.type === 'FRESH_FOOD' && order.value.items.length > 1) {
-    const recipeIds = Array.from(
-      new Set(
-        order.value.items
-          .map((it) => {
-            const snap = (it.recipeSnapshot ?? {}) as Record<string, any>;
-            return snap.recipeId || snap.id || '';
-          })
-          .filter(Boolean),
-      ),
-    );
-    if (recipeIds.length > 1) {
+    const validItems = order.value.items
+      .map((it) => {
+        const snap = (it.recipeSnapshot ?? {}) as Record<string, any>;
+        const recipeId = String(snap.recipeId || snap.id || '');
+        if (!recipeId) return null;
+        return {
+          recipeId,
+          baseRecipeId: recipeId,
+          name: String(snap.name || '鲜食食谱'),
+          coverImageUrl: snap.coverImageUrl || null,
+          mode: 'custom' as const,
+          cycleDays: 7 as const,
+          packagePlan:
+            Array.isArray(it.packagePlan) && it.packagePlan.length > 0
+              ? it.packagePlan.map((p: any) => ({
+                  packageSpecG: Math.max(30, Number(p.packageSpecG) || 100),
+                  packageCount: Math.max(1, Number(p.packageCount) || 10),
+                }))
+              : [
+                  {
+                    packageSpecG: Math.max(30, Number(it.packageSpecG) || 100),
+                    packageCount: Math.max(1, Number(it.packageCount) || 10),
+                  },
+                ],
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => Boolean(x));
+
+    if (validItems.length > 1) {
       const dogId = firstItem.dogId || firstItem.dog?.id || '';
-      const dogQuery = dogId ? `&dogId=${encodeURIComponent(String(dogId))}` : '';
+      if (dogId) {
+        setSelectedCartDogId(String(dogId));
+      }
+      importRecipesIntoFreshCart(validItems);
+      const dogQuery = dogId
+        ? `?dogId=${encodeURIComponent(String(dogId))}&repurchaseOrderId=${encodeURIComponent(order.value.id)}`
+        : `?repurchaseOrderId=${encodeURIComponent(order.value.id)}`;
       uni.navigateTo({
-        url: `/pages/tasting-pack/multi-order?recipeIds=${encodeURIComponent(recipeIds.join(','))}${dogQuery}`,
+        url: `/pages/fresh-cart/index${dogQuery}`,
       });
       return;
     }
@@ -5932,5 +5981,14 @@ async function applyRefund() {
   color: #0f766e;
   background: #ccfbf1;
   border: 1rpx solid #5eead4;
+}
+
+.recipe-discount-pill {
+  padding: 2rpx 12rpx;
+  border-radius: 999rpx;
+  font-size: 20rpx;
+  font-weight: 600;
+  color: #b45309;
+  background: #fef3c7;
 }
 </style>

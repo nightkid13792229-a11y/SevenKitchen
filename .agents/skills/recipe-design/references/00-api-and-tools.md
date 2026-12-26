@@ -102,6 +102,9 @@ python3 .agents/skills/recipe-design/scripts/recipe_cli.py <子命令> [参数] 
 - **通用兜底请求**（遇到尚未封装的新接口时可直接调用，不限制扩展）：
   ```bash
   python3 .agents/skills/recipe-design/scripts/recipe_cli.py api GET "/recipe-designer/drafts/<id>/assessment-inputs" --pretty
+  # 核查补剂/原料的生产采购启用状态（procurementEnabled）与实时库存（选补剂前必查）
+  python3 .agents/skills/recipe-design/scripts/recipe_cli.py api GET "/admin/inventory" --pretty
+  python3 .agents/skills/recipe-design/scripts/recipe_cli.py api GET "/admin/ingredients?type=SUPPLEMENT" --pretty
   ```
 
 ## 3. `kb_search.py` 离线知识库检索
@@ -137,11 +140,11 @@ python3 .agents/skills/recipe-design/scripts/kb_search.py table "dry matter" --l
       { "key": "fat", "label": "脂肪", "unit": "PERCENT_DM", "min": 6, "max": 12 }
     ],
     "nonNutrient": [
-      { "rule": "避免高脂部位与动物内脏过量" }
+      { "label": "脂肪来源控制", "value": "避免高脂部位与动物内脏过量" }
     ]
   }
   ```
-- **`items-sync <draftId>`**（`preparationMethod` 在 `launch-readiness` 中会校验，食材类务必填写）：
+- **`items-sync <draftId>`**（`preparationMethod` 在 `launch-readiness` 中会校验，食材类务必填写；补剂项须附带对象数组 `supplementTargets`，EPA/DHA 拆分为 `fattyAcids.epa` 与 `fattyAcids.dha`）：
   ```json
   {
     "expectedIngredientsRevision": 3,
@@ -152,6 +155,15 @@ python3 .agents/skills/recipe-design/scripts/kb_search.py table "dry matter" --l
         "weightG": 300,
         "preparationMethod": "去皮去筋切丁",
         "includeInAssessment": true
+      },
+      {
+        "nutritionFoodId": "<supplement-food-id>",
+        "ingredientId": "<supplement-ingredient-id>",
+        "weightG": 4.5,
+        "includeInAssessment": true,
+        "supplementTargets": [
+          { "fieldPath": "minerals.calcium", "label": "钙", "unit": "g" }
+        ]
       }
     ]
   }

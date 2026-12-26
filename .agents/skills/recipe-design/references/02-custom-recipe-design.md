@@ -33,7 +33,7 @@
 
 ## 阶段 ③ · 原料清单与去重（停点 3）
 
-1. 使用 `ingredient-options` 筛选库内可用食材与补剂（严格排除过敏原与忌口）。
+1. 使用 `ingredient-options` 筛选库内可用食材与补剂（严格排除过敏原与忌口），并在敲定补剂与主力肉类/油脂前同步核查 `GET /admin/inventory` 与 `GET /admin/ingredients?type=SUPPLEMENT`，确认生产采购启用状态（`procurementEnabled`）与实时现货库存。
 2. **显式去重检查**：对照 `dog-insight` 返回的 **`sameOrderRecipes`**（同单已设计/其他槽位）与 **`historyRecipes`**（该犬历史已交付食谱），检查主蛋白、内脏/水产、碳水、蔬果是否过度重复。
 3. 列出每份的原料框架、预处理方式、补剂候选与去重说明。
 4. **停点 3**：请用户确认原料清单后再写入与精算。

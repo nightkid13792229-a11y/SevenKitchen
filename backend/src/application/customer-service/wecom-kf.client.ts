@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import axios from 'axios';
-import { createHash } from 'crypto';
+import { createHash, randomBytes } from 'crypto';
 
 export interface WecomKfAuth {
   corpId: string;
@@ -103,6 +103,20 @@ export interface WecomKfServiceStateResult {
   servicerUserId: string | null;
 }
 
+export interface WecomExternalContactProfile {
+  externalUserId: string;
+  name: string | null;
+  avatar: string | null;
+  gender: number | null;
+  unionid: string | null;
+}
+
+export interface WecomJsapiSignature {
+  timestamp: number;
+  nonceStr: string;
+  signature: string;
+}
+
 interface CachedAccessToken {
   token: string;
   expiresAt: number;
@@ -114,6 +128,8 @@ const TOKEN_EXPIRED_ERRCODES = new Set([40014, 42001, 40001]);
 export class WecomKfClient {
   private readonly logger = new Logger(WecomKfClient.name);
   private readonly tokenCache = new Map<string, CachedAccessToken>();
+  private readonly corpTicketCache = new Map<string, CachedAccessToken>();
+  private readonly agentTicketCache = new Map<string, CachedAccessToken>();
 
   private cacheKey(auth: WecomKfAuth): string {
     const secretHash = createHash('sha256')
@@ -376,5 +392,153 @@ export class WecomKfClient {
     return {
       msgCode: data.msg_code ? String(data.msg_code) : null,
     };
+  }
+
+  async getCorpJsapiTicket(auth: WecomKfAuth, forceRefresh = false): Promise<string> {
+    const key = this.cacheKey(auth);
+    const cached = this.corpTicketCache.get(key);
+    if (!forceRefresh && cached && Date.now() < cached.expiresAt) {
+      return cached.token;
+    }
+
+    const data = await this.requestWithTokenRetry<any>(auth, async (accessToken) => {
+      const response = await axios.get(
+        `https://qyapi.weixin.qq.com/cgi-bin/get_jsapi_ticket?access_token=${encodeURIComponent(
+          accessToken,
+        )}`,
+        { timeout: 10000 },
+      );
+      return response.data;
+    });
+
+    if (!data || Number(data.errcode) !== 0 || !data.ticket) {
+      throw new Error(
+        `获取企业 JS-SDK 票据失败（${data?.errcode ?? 'unknown'}）：${
+          data?.errmsg || '未知错误'
+        }`,
+      );
+    }
+
+    const expiresIn = Math.max(60, Number(data.expires_in || 7200) - 300);
+    const ticket = String(data.ticket);
+    this.corpTicketCache.set(key, {
+      token: ticket,
+      expiresAt: Date.now() + expiresIn * 1000,
+    });
+    return ticket;
+  }
+
+  async getAgentJsapiTicket(auth: WecomKfAuth, forceRefresh = false): Promise<string> {
+    const key = this.cacheKey(auth);
+    const cached = this.agentTicketCache.get(key);
+    if (!forceRefresh && cached && Date.now() < cached.expiresAt) {
+      return cached.token;
+    }
+
+    const data = await this.requestWithTokenRetry<any>(auth, async (accessToken) => {
+      const response = await axios.get(
+        `https://qyapi.weixin.qq.com/cgi-bin/ticket/get?access_token=${encodeURIComponent(
+          accessToken,
+        )}&type=agent_config`,
+        { timeout: 10000 },
+      );
+      return response.data;
+    });
+
+    if (!data || Number(data.errcode) !== 0 || !data.ticket) {
+      throw new Error(
+        `获取应用 JS-SDK 票据失败（${data?.errcode ?? 'unknown'}）：${
+          data?.errmsg || '未知错误'
+        }`,
+      );
+    }
+
+    const expiresIn = Math.max(60, Number(data.expires_in || 7200) - 300);
+    const ticket = String(data.ticket);
+    this.agentTicketCache.set(key, {
+      token: ticket,
+      expiresAt: Date.now() + expiresIn * 1000,
+    });
+    return ticket;
+  }
+
+  signJsapiTicket(ticket: string, rawUrl: string): WecomJsapiSignature {
+    const url = rawUrl.split('#')[0];
+    const timestamp = Math.floor(Date.now() / 1000);
+    const nonceStr = randomBytes(8).toString('hex');
+    const plain = `jsapi_ticket=${ticket}&noncestr=${nonceStr}&timestamp=${timestamp}&url=${url}`;
+    const signature = createHash('sha1').update(plain).digest('hex');
+    return { timestamp, nonceStr, signature };
+  }
+
+  async getOAuthUserInfo(
+    auth: WecomKfAuth,
+    code: string,
+  ): Promise<{ userId: string | null; openId: string | null }> {
+    const data = await this.requestWithTokenRetry<any>(auth, async (accessToken) => {
+      const response = await axios.get(
+        `https://qyapi.weixin.qq.com/cgi-bin/auth/getuserinfo?access_token=${encodeURIComponent(
+          accessToken,
+        )}&code=${encodeURIComponent(code)}`,
+        { timeout: 10000 },
+      );
+      return response.data;
+    });
+
+    if (!data || Number(data.errcode) !== 0) {
+      throw new Error(
+        `企业微信身份校验失败（${data?.errcode ?? 'unknown'}）：${
+          data?.errmsg || '请重新进入页面'
+        }`,
+      );
+    }
+
+    const userId = data.userid || data.UserId || null;
+    const openId = data.openid || data.OpenId || null;
+    return {
+      userId: userId ? String(userId) : null,
+      openId: openId ? String(openId) : null,
+    };
+  }
+
+  async getExternalContact(
+    auth: WecomKfAuth,
+    externalUserId: string,
+  ): Promise<WecomExternalContactProfile | null> {
+    const trimmed = externalUserId.trim();
+    if (!trimmed) return null;
+
+    try {
+      const data = await this.requestWithTokenRetry<any>(auth, async (accessToken) => {
+        const response = await axios.get(
+          `https://qyapi.weixin.qq.com/cgi-bin/externalcontact/get?access_token=${encodeURIComponent(
+            accessToken,
+          )}&external_userid=${encodeURIComponent(trimmed)}`,
+          { timeout: 10000 },
+        );
+        return response.data;
+      });
+
+      if (!data || Number(data.errcode) !== 0 || !data.external_contact) {
+        this.logger.warn(
+          `[WecomKfClient] externalcontact/get failed (${data?.errcode}): ${data?.errmsg}`,
+        );
+        return null;
+      }
+
+      const contact = data.external_contact;
+      return {
+        externalUserId: String(contact.external_userid || trimmed),
+        name: contact.name ? String(contact.name) : null,
+        avatar: contact.avatar ? String(contact.avatar) : null,
+        gender: typeof contact.gender === 'number' ? contact.gender : null,
+        unionid: contact.unionid ? String(contact.unionid) : null,
+      };
+    } catch (error: any) {
+      this.logger.warn(
+        `[WecomKfClient] externalcontact/get exception: ${error?.message || error}`,
+      );
+      return null;
+    }
   }
 }

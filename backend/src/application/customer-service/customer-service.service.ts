@@ -157,6 +157,21 @@ export class CustomerServiceService {
       };
     }
 
+    // 企微系统级授权/管理事件（如 kf_account_auth_change / FromUserName=sys）不应生成顾客会话
+    if (
+      payload.eventType === 'kf_account_auth_change' ||
+      payload.externalUserId === 'sys'
+    ) {
+      this.logger.log(
+        `[CustomerService] Ignored system callback event: ${payload.eventType || 'sys'}`,
+      );
+      return {
+        ok: true,
+        ignored: true,
+        eventType: payload.eventType || 'sys',
+      };
+    }
+
     const now = new Date();
     const externalConversationId = this.buildExternalConversationId(payload);
     const source = this.resolveSource(payload);
@@ -566,7 +581,11 @@ export class CustomerServiceService {
     if (query.onlyRealChat) {
       andConditions.push({
         NOT: {
-          externalConversationId: { startsWith: 'miniapp-context:' },
+          OR: [
+            { externalConversationId: { startsWith: 'miniapp-context:' } },
+            { externalConversationId: { startsWith: 'sidebar-bind:' } },
+            { externalUserId: 'sys' },
+          ],
         },
       });
     }
@@ -665,7 +684,11 @@ export class CustomerServiceService {
     if (query.onlyRealChat !== false) {
       andConditions.push({
         NOT: {
-          externalConversationId: { startsWith: 'miniapp-context:' },
+          OR: [
+            { externalConversationId: { startsWith: 'miniapp-context:' } },
+            { externalConversationId: { startsWith: 'sidebar-bind:' } },
+            { externalUserId: 'sys' },
+          ],
         },
       });
     }
@@ -891,14 +914,12 @@ export class CustomerServiceService {
     });
 
     const isCustomerMessage = origin === 3;
-    const isEnterSession =
-      item.msgtype === 'event' && item.event?.event_type === 'enter_session';
 
     return {
       conversationId: conversation.id,
       created: createRes.created,
-      // 仅对本次新同步进来的客户消息或进入会话事件尝试自动转接，避免历史重拉反复打接口
-      shouldAutoAssign: createRes.created && (isCustomerMessage || isEnterSession),
+      // 仅对本次新同步进来的顾客消息尝试自动转接，避免 enter_session（未发消息时状态为4）触发无意义 95013 告警
+      shouldAutoAssign: createRes.created && isCustomerMessage,
       openKfid: openKfid || null,
       externalUserId,
     };
@@ -958,6 +979,11 @@ export class CustomerServiceService {
               },
             });
           }
+          continue;
+        }
+
+        // 4=已结束状态无法直接转接人工，跳过避免 95013 报错
+        if (currentState.serviceState === 4) {
           continue;
         }
 

@@ -70,6 +70,19 @@
           <div class="field-help">获取位置：企业微信管理后台 -> 我的企业 -> 企业信息 -> 企业 ID。</div>
         </el-form-item>
 
+        <el-form-item label="企微应用 AgentId">
+          <el-input v-model="form.wecomAgentId" class="field-control short" placeholder="例如 1000002" clearable autocomplete="off" />
+          <div class="field-help">获取位置：企业微信管理后台 -> 应用管理 -> Setar客服助手 -> AgentId。用于企业微信侧边栏免登与自动识别顾客。</div>
+        </el-form-item>
+
+        <el-form-item label="企微侧边栏地址">
+          <div class="field-row">
+            <el-input class="field-control" :model-value="recommendedSidebarUrl" readonly />
+            <el-button @click="copySidebarUrl">复制</el-button>
+          </div>
+          <div class="field-help">配置到企业微信「微信客服 -> 工具 -> 聊天工具栏」和「Setar客服助手 -> 聊天工具栏」后，聊天时点右侧即可查看顾客狗狗档案、订单与浏览记录。</div>
+        </el-form-item>
+
         <el-form-item label="客服账号 open_kfid">
           <el-input v-model="form.openKfid" class="field-control" placeholder="例如 wkxxxxxxxx" clearable autocomplete="off" />
           <div class="field-help">获取位置：企业微信管理后台 -> 应用管理 -> 微信客服 -> 客服账号，也可通过微信客服 API 查询。</div>
@@ -399,6 +412,7 @@ const form = reactive({
   enabled: false,
   provider: 'WECHAT_CUSTOMER_SERVICE',
   corpId: '',
+  wecomAgentId: '',
   openKfid: '',
   customerServiceUrl: '',
   orderCardTitleTemplate: '订单 {orderNo}',
@@ -435,6 +449,10 @@ const recommendedCallbackUrl = computed(() => {
   return `${window.location.origin}/api/v1/customer-service/wechat/callback`;
 });
 
+const recommendedSidebarUrl = computed(() => {
+  return `${window.location.origin}/wecom-sidebar`;
+});
+
 const readinessItems = computed(() => [
   {
     key: 'corpId',
@@ -466,6 +484,7 @@ const applyConfig = (data: CustomerServiceConfig) => {
   form.enabled = data.enabled;
   form.provider = data.provider;
   form.corpId = data.corpId || '';
+  form.wecomAgentId = data.wecomAgentId || '';
   form.openKfid = data.openKfid || '';
   form.customerServiceUrl = data.customerServiceUrl || '';
   form.orderCardTitleTemplate = data.orderCardTitleTemplate || '订单 {orderNo}';
@@ -512,6 +531,7 @@ const saveConfig = async () => {
     const payload: CustomerServiceConfigUpdate = {
       ...form,
       corpId: form.corpId || null,
+      wecomAgentId: form.wecomAgentId || null,
       openKfid: form.openKfid || null,
       customerServiceUrl: form.customerServiceUrl || null,
       floatingButtonIconUrl: form.floatingButtonIconUrl || null,
@@ -623,6 +643,15 @@ const copyCallbackUrl = async () => {
     ElMessage.success('回调 URL 已复制');
   } catch {
     ElMessage.warning('复制失败，请手动选中回调 URL');
+  }
+};
+
+const copySidebarUrl = async () => {
+  try {
+    await navigator.clipboard.writeText(recommendedSidebarUrl.value);
+    ElMessage.success('企微侧边栏地址已复制');
+  } catch {
+    ElMessage.warning('复制失败，请手动选中侧边栏地址');
   }
 };
 

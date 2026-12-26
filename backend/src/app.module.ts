@@ -373,8 +373,10 @@ import {
   CustomerServiceController,
 } from './interfaces/controllers/customer-service.controller';
 import { StaffCustomerServiceController } from './interfaces/controllers/staff-customer-service.controller';
+import { WecomSidebarController } from './interfaces/controllers/wecom-sidebar.controller';
 import { CustomerServiceService } from './application/customer-service/customer-service.service';
 import { WecomKfClient } from './application/customer-service/wecom-kf.client';
+import { WecomSidebarService } from './application/customer-service/wecom-sidebar.service';
 import {
   AdminWechatRefundController,
   WechatPayController,
@@ -544,6 +546,7 @@ validatePrismaConfig();
     CustomerServiceController,
     AdminCustomerServiceController,
     StaffCustomerServiceController,
+    WecomSidebarController,
     WechatPayController,
     AdminWechatRefundController,
     ...(isPrismaEnabled()
@@ -1107,6 +1110,7 @@ validatePrismaConfig();
     PlatformConfigService,
     WecomKfClient,
     CustomerServiceService,
+    WecomSidebarService,
     WechatPaymentService,
   ],
 })

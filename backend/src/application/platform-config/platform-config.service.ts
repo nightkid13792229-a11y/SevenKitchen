@@ -43,6 +43,7 @@ export interface CustomerServiceConfigResponse {
   enabled: boolean;
   provider: string;
   corpId: string | null;
+  wecomAgentId: string | null;
   openKfid: string | null;
   customerServiceUrl: string | null;
   orderCardTitleTemplate: string;
@@ -81,6 +82,7 @@ export interface UpdateCustomerServiceConfigInput {
   enabled?: boolean;
   provider?: string;
   corpId?: string | null;
+  wecomAgentId?: string | null;
   openKfid?: string | null;
   customerServiceUrl?: string | null;
   customerServiceSecret?: string | null;
@@ -183,6 +185,11 @@ export class PlatformConfigService {
     this.assignIfDefined(data, 'enabled', input.enabled);
     this.assignIfDefined(data, 'provider', input.provider);
     this.assignIfDefined(data, 'corpId', this.normalizeNullable(input.corpId));
+    this.assignIfDefined(
+      data,
+      'wecomAgentId',
+      this.normalizeNullable(input.wecomAgentId),
+    );
     this.assignIfDefined(data, 'openKfid', this.normalizeNullable(input.openKfid));
     this.assignIfDefined(
       data,
@@ -358,6 +365,7 @@ export class PlatformConfigService {
       enabled: config.enabled,
       provider: config.provider,
       corpId: config.corpId,
+      wecomAgentId: config.wecomAgentId ?? null,
       openKfid: config.openKfid,
       customerServiceUrl: config.customerServiceUrl,
       orderCardTitleTemplate: config.orderCardTitleTemplate,

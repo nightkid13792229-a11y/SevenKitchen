@@ -75,6 +75,10 @@ export class UpdateCustomerServiceConfigDto {
 
   @IsOptional()
   @IsString()
+  wecomAgentId?: string | null;
+
+  @IsOptional()
+  @IsString()
   openKfid?: string | null;
 
   @IsOptional()

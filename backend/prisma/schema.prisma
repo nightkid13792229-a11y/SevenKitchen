@@ -2618,6 +2618,7 @@ model CustomerServiceConfig {
   enabled                  Boolean  @default(false) @map("enabled")
   provider                 String   @default("WECHAT_CUSTOMER_SERVICE") @map("provider") @db.VarChar(60)
   corpId                   String?  @map("corp_id") @db.VarChar(80)
+  wecomAgentId             String?  @map("wecom_agent_id") @db.VarChar(40)
   openKfid                 String?  @map("open_kfid") @db.VarChar(120)
   customerServiceUrl       String?  @map("customer_service_url") @db.VarChar(500)
   customerServiceSecret    String?  @map("customer_service_secret") @db.VarChar(255)

@@ -22,6 +22,13 @@ const routes: RouteRecordRaw[] = [
     meta: { requiresAuth: false },
   },
   {
+    // 企业微信聊天工具栏侧边栏（顾客全貌工作台 · 手机/电脑企微免登）
+    path: "/wecom-sidebar",
+    name: "WecomSidebar",
+    component: () => import("@/views/WecomSidebar/index.vue"),
+    meta: { requiresAuth: false, title: "顾客全貌" },
+  },
+  {
     path: "/",
     component: () => import("@/layouts/MainLayout.vue"),
     redirect: "/dashboard",

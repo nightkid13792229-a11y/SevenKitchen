@@ -1,0 +1,1237 @@
+import { Injectable, Logger } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
+import { PrismaService } from '../../infrastructure/prisma.service';
+import { JwtAuthService } from '../../interfaces/auth/jwt.service';
+import { WecomKfClient, type WecomKfAuth } from './wecom-kf.client';
+
+export interface WecomSidebarBootstrap {
+  corpId: string | null;
+  agentId: string | null;
+  ready: boolean;
+  missingFields: string[];
+}
+
+export interface WecomSidebarJsSdkConfig {
+  corpId: string;
+  agentId: string;
+  corpSignature: {
+    timestamp: number;
+    nonceStr: string;
+    signature: string;
+  };
+  agentSignature: {
+    timestamp: number;
+    nonceStr: string;
+    signature: string;
+  };
+}
+
+export interface SidebarOrderItemView {
+  id: string;
+  orderNo: string;
+  category: 'FRESH_FOOD' | 'TASTING_PACK' | 'CUSTOM_RECIPE' | 'SUPPLEMENT';
+  categoryLabel: string;
+  status: string;
+  statusLabel: string;
+  statusTone: 'primary' | 'success' | 'warning' | 'danger' | 'info';
+  amountTotal: number;
+  dogName: string | null;
+  summary: string;
+  trackingNumber: string | null;
+  carrierCode: string | null;
+  scheduleDate: string | null;
+  aftersaleType: string | null;
+  createdAt: string;
+}
+
+export interface SidebarBrowsingEventView {
+  id: string;
+  source: 'FUNNEL' | 'DOG_PROFILE';
+  label: string;
+  detail: string | null;
+  recipeId: string | null;
+  recipeName: string | null;
+  createdAt: string;
+}
+
+const PROVIDER_WECOM_KF = 'WECHAT_CUSTOMER_SERVICE';
+const PAID_ORDER_STATUSES = new Set([
+  'PAID',
+  'ALLOCATED',
+  'IN_PRODUCTION',
+  'PRODUCTION_COMPLETED',
+  'FREEZING',
+  'SHIPPED',
+  'COMPLETED',
+  'AFTERSALE',
+]);
+const PAID_CUSTOM_STATUSES = new Set([
+  'PAID',
+  'DESIGNING',
+  'REVIEWING',
+  'DELIVERED',
+  'COMPLETED',
+  'AFTERSALE',
+]);
+const PAID_SUPPLEMENT_STATUSES = new Set([
+  'PAID',
+  'PACKING',
+  'SHIPPED',
+  'COMPLETED',
+  'AFTERSALE',
+]);
+
+@Injectable()
+export class WecomSidebarService {
+  private readonly logger = new Logger(WecomSidebarService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly wecomKfClient: WecomKfClient,
+    private readonly jwtAuthService: JwtAuthService,
+  ) {}
+
+  async getBootstrapConfig(): Promise<WecomSidebarBootstrap> {
+    const config = await this.getWecomConfig();
+    const missingFields: string[] = [];
+    if (!config.corpId) missingFields.push('企业 ID（CorpID）');
+    if (!config.agentId) missingFields.push('企微应用 AgentId');
+    if (!config.secret) missingFields.push('客服 Secret');
+
+    return {
+      corpId: config.corpId,
+      agentId: config.agentId,
+      ready: missingFields.length === 0,
+      missingFields,
+    };
+  }
+
+  async exchangeOAuthCode(code: string) {
+    const trimmedCode = code?.trim();
+    if (!trimmedCode) {
+      throw new Error('缺少企业微信授权码');
+    }
+
+    const config = await this.getWecomConfig();
+    if (!config.corpId || !config.secret) {
+      throw new Error('尚未配置企业微信 CorpID 或 Secret');
+    }
+
+    const auth: WecomKfAuth = { corpId: config.corpId, secret: config.secret };
+    const info = await this.wecomKfClient.getOAuthUserInfo(auth, trimmedCode);
+
+    if (!info.userId) {
+      throw new Error('仅限本企业微信成员使用侧边栏工作台');
+    }
+
+    const token = this.jwtAuthService.generateTokenForUser(
+      `wecom:${info.userId}`,
+      'STAFF',
+    );
+    return {
+      token,
+      wecomUserId: info.userId,
+      role: 'STAFF',
+    };
+  }
+
+  async getJsSdkConfig(rawUrl: string): Promise<WecomSidebarJsSdkConfig> {
+    const url = rawUrl?.trim();
+    if (!url || !/^https?:\/\//i.test(url)) {
+      throw new Error('缺少有效的当前页面地址');
+    }
+
+    const config = await this.getWecomConfig();
+    if (!config.corpId || !config.secret || !config.agentId) {
+      throw new Error('请先在后台「客服配置」中补齐企业 ID、AgentId 和应用 Secret');
+    }
+
+    const auth: WecomKfAuth = { corpId: config.corpId, secret: config.secret };
+    const [corpTicket, agentTicket] = await Promise.all([
+      this.wecomKfClient.getCorpJsapiTicket(auth),
+      this.wecomKfClient.getAgentJsapiTicket(auth),
+    ]);
+
+    return {
+      corpId: config.corpId,
+      agentId: config.agentId,
+      corpSignature: this.wecomKfClient.signJsapiTicket(corpTicket, url),
+      agentSignature: this.wecomKfClient.signJsapiTicket(agentTicket, url),
+    };
+  }
+
+  async getCustomerProfile(params: {
+    externalUserId?: string;
+    entry?: string;
+    customerId?: string;
+  }) {
+    const externalUserId = this.normalize(params.externalUserId) || null;
+    const entry = this.normalize(params.entry) || 'manual';
+    const explicitCustomerId = this.normalize(params.customerId) || null;
+
+    let resolvedCustomerId: string | null = explicitCustomerId;
+    let matchedBy: 'MANUAL' | 'BOUND' | 'UNIONID' | null = explicitCustomerId
+      ? 'MANUAL'
+      : null;
+
+    let wechatProfile: {
+      externalUserId: string | null;
+      nickname: string | null;
+      avatar: string | null;
+      unionid: string | null;
+      entry: string;
+    } = {
+      externalUserId,
+      nickname: null,
+      avatar: null,
+      unionid: null,
+      entry,
+    };
+
+    let recentMessages: Array<{
+      id: string;
+      direction: string;
+      messageType: string | null;
+      content: string | null;
+      createdAt: string;
+    }> = [];
+
+    if (externalUserId) {
+      const conversations = await this.prisma.customerServiceConversation.findMany({
+        where: { externalUserId },
+        orderBy: [{ lastMessageAt: 'desc' }, { updatedAt: 'desc' }],
+        take: 5,
+        include: {
+          messages: {
+            orderBy: { createdAt: 'desc' },
+            take: 10,
+          },
+        },
+      });
+
+      const boundConv = conversations.find((c) => Boolean(c.customerId));
+      const unionidConv = conversations.find((c) => Boolean(c.customerUnionid));
+
+      for (const conv of conversations) {
+        const meta = this.asPlainObject(conv.metadata);
+        const wp = this.asPlainObject(meta.wechatProfile);
+        if (!wechatProfile.nickname && wp.nickname) {
+          wechatProfile.nickname = String(wp.nickname);
+        }
+        if (!wechatProfile.avatar && wp.avatar) {
+          wechatProfile.avatar = String(wp.avatar);
+        }
+      }
+      if (unionidConv?.customerUnionid) {
+        wechatProfile.unionid = unionidConv.customerUnionid;
+      }
+
+      if (!resolvedCustomerId && boundConv?.customerId) {
+        resolvedCustomerId = boundConv.customerId;
+        matchedBy = 'BOUND';
+      }
+
+      // 合并最近 10 条真实聊天消息
+      recentMessages = conversations
+        .flatMap((c) => c.messages || [])
+        .filter((m) => m.direction === 'INBOUND' || m.direction === 'OUTBOUND')
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+        .slice(0, 10)
+        .reverse()
+        .map((m) => ({
+          id: m.id,
+          direction: m.direction,
+          messageType: m.messageType ?? null,
+          content: m.content ?? null,
+          createdAt: m.createdAt.toISOString(),
+        }));
+
+      // 如果还没拿到昵称/unionid 或还没匹配到顾客，向企微实时拉取访客资料
+      if (!resolvedCustomerId || !wechatProfile.nickname || !wechatProfile.unionid) {
+        const remote = await this.fetchRemoteWecomProfile(externalUserId, entry);
+        if (remote) {
+          wechatProfile.nickname = remote.nickname || wechatProfile.nickname;
+          wechatProfile.avatar = remote.avatar || wechatProfile.avatar;
+          wechatProfile.unionid = remote.unionid || wechatProfile.unionid;
+        }
+      }
+
+      // 尝试通过 unionid 匹配小程序顾客并自动回填历史会话
+      if (!resolvedCustomerId && wechatProfile.unionid) {
+        const matchedUserId = await this.findCustomerIdByUnionid(
+          wechatProfile.unionid,
+        );
+        if (matchedUserId) {
+          resolvedCustomerId = matchedUserId;
+          matchedBy = 'UNIONID';
+          await this.prisma.customerServiceConversation.updateMany({
+            where: { externalUserId, customerId: null },
+            data: {
+              customerId: matchedUserId,
+              customerUnionid: wechatProfile.unionid,
+            },
+          });
+        }
+      }
+    }
+
+    if (!resolvedCustomerId) {
+      return {
+        matched: false,
+        matchedBy: null,
+        wechatProfile,
+        customer: null,
+        stats: null,
+        dogs: [],
+        orders: [],
+        browsingHistory: [],
+        recentMessages,
+      };
+    }
+
+    const fullProfile = await this.loadCustomerFullProfile(resolvedCustomerId);
+    if (!fullProfile) {
+      return {
+        matched: false,
+        matchedBy: null,
+        wechatProfile,
+        customer: null,
+        stats: null,
+        dogs: [],
+        orders: [],
+        browsingHistory: [],
+        recentMessages,
+      };
+    }
+
+    return {
+      matched: true,
+      matchedBy,
+      wechatProfile,
+      ...fullProfile,
+      recentMessages,
+    };
+  }
+
+  async searchCustomers(keyword: string) {
+    const q = this.normalize(keyword);
+    if (!q) return [];
+
+    // 同时支持按订单号反查顾客
+    const orderCustomerIds = new Set<string>();
+    if (q.length >= 4) {
+      const [matchedOrders, matchedCustomOrders, matchedSupplementOrders] =
+        await Promise.all([
+          this.prisma.order.findMany({
+            where: {
+              OR: [
+                { orderNo: { contains: q, mode: 'insensitive' } },
+                { id: { startsWith: q } },
+              ],
+            },
+            select: { customerId: true },
+            take: 10,
+          }),
+          this.prisma.customRecipeOrder.findMany({
+            where: { orderId: { contains: q, mode: 'insensitive' } },
+            select: { customerId: true },
+            take: 10,
+          }),
+          this.prisma.supplementOrder.findMany({
+            where: { orderNo: { contains: q, mode: 'insensitive' } },
+            select: { userId: true },
+            take: 10,
+          }),
+        ]);
+      matchedOrders.forEach((o) => orderCustomerIds.add(o.customerId));
+      matchedCustomOrders.forEach((o) => orderCustomerIds.add(o.customerId));
+      matchedSupplementOrders.forEach((o) => orderCustomerIds.add(o.userId));
+    }
+
+    const orConditions: Prisma.UserWhereInput[] = [
+      { nickname: { contains: q, mode: 'insensitive' } },
+      { phone: { contains: q } },
+      { guestContactName: { contains: q, mode: 'insensitive' } },
+      { guestContactPhone: { contains: q } },
+      {
+        dogs: {
+          some: { name: { contains: q, mode: 'insensitive' } },
+        },
+      },
+    ];
+    if (orderCustomerIds.size > 0) {
+      orConditions.push({ id: { in: Array.from(orderCustomerIds) } });
+    }
+
+    const users = await this.prisma.user.findMany({
+      where: {
+        role: 'CUSTOMER',
+        OR: orConditions,
+      },
+      orderBy: [{ lastLoginAt: 'desc' }, { createdAt: 'desc' }],
+      take: 20,
+      select: {
+        id: true,
+        nickname: true,
+        phone: true,
+        avatarUrl: true,
+        isGuest: true,
+        guestContactName: true,
+        guestContactPhone: true,
+        dogs: {
+          select: {
+            id: true,
+            name: true,
+            breedId: true,
+            customBreedName: true,
+          },
+          orderBy: { createdAt: 'asc' },
+          take: 5,
+        },
+        _count: {
+          select: {
+            orders: true,
+            customRecipeOrders: true,
+            supplementOrders: true,
+          },
+        },
+      },
+    });
+
+    const breedIds = Array.from(
+      new Set(
+        users
+          .flatMap((u) => u.dogs.map((d) => d.breedId))
+          .filter((id): id is string => Boolean(id)),
+      ),
+    );
+    const breeds = breedIds.length
+      ? await this.prisma.dogBreed.findMany({
+          where: { id: { in: breedIds } },
+          select: { id: true, name: true },
+        })
+      : [];
+    const breedMap = new Map(breeds.map((b) => [b.id, b.name]));
+
+    return users.map((user) => ({
+      id: user.id,
+      nickname: user.nickname || user.guestContactName || '未命名顾客',
+      phone: user.phone || user.guestContactPhone || null,
+      avatarUrl: user.avatarUrl || null,
+      isGuest: user.isGuest,
+      totalOrders:
+        user._count.orders +
+        user._count.customRecipeOrders +
+        user._count.supplementOrders,
+      dogs: user.dogs.map((d) => ({
+        id: d.id,
+        name: d.name,
+        breedName: d.customBreedName || breedMap.get(d.breedId) || null,
+      })),
+    }));
+  }
+
+  async bindExternalUserToCustomer(input: {
+    externalUserId: string;
+    customerId: string;
+    entry?: string;
+    wechatNickname?: string | null;
+    wechatAvatar?: string | null;
+  }) {
+    const externalUserId = this.normalize(input.externalUserId);
+    const customerId = this.normalize(input.customerId);
+    if (!externalUserId) {
+      throw new Error('缺少当前微信访客标识');
+    }
+    if (!customerId) {
+      throw new Error('请选择要关联的顾客');
+    }
+
+    const customer = await this.prisma.user.findUnique({
+      where: { id: customerId },
+      select: { id: true },
+    });
+    if (!customer) {
+      throw new Error('目标顾客不存在');
+    }
+
+    const updated = await this.prisma.customerServiceConversation.updateMany({
+      where: { externalUserId },
+      data: { customerId },
+    });
+
+    // 若该企微外部联系人从未通过微信客服聊过（例如企微好友 1v1），创建一条映射记录持久化关联
+    if (updated.count === 0) {
+      const externalConversationId = `sidebar-bind:${externalUserId}`;
+      const wechatProfileMeta =
+        input.wechatNickname || input.wechatAvatar
+          ? {
+              wechatProfile: {
+                nickname: input.wechatNickname || null,
+                avatar: input.wechatAvatar || null,
+              },
+            }
+          : {};
+      await this.prisma.customerServiceConversation.upsert({
+        where: {
+          provider_externalConversationId: {
+            provider: PROVIDER_WECOM_KF,
+            externalConversationId,
+          },
+        },
+        create: {
+          provider: PROVIDER_WECOM_KF,
+          externalConversationId,
+          externalUserId,
+          customerId,
+          sourceType: 'GENERAL',
+          sourceTitle: '企微侧边栏手动关联',
+          status: 'CLOSED',
+          metadata: {
+            boundVia: 'WECOM_SIDEBAR',
+            entry: input.entry || 'manual',
+            ...wechatProfileMeta,
+          },
+        },
+        update: {
+          customerId,
+          metadata: {
+            boundVia: 'WECOM_SIDEBAR',
+            entry: input.entry || 'manual',
+            ...wechatProfileMeta,
+          },
+        },
+      });
+    }
+
+    return this.getCustomerProfile({
+      externalUserId,
+      entry: input.entry || 'manual',
+    });
+  }
+
+  private async loadCustomerFullProfile(customerId: string) {
+    const [
+      user,
+      dogs,
+      orders,
+      customOrders,
+      supplementOrders,
+      funnelEvents,
+      dogProfileEvents,
+    ] = await Promise.all([
+      this.prisma.user.findUnique({
+        where: { id: customerId },
+        select: {
+          id: true,
+          nickname: true,
+          phone: true,
+          avatarUrl: true,
+          createdAt: true,
+          lastLoginAt: true,
+          isGuest: true,
+          guestContactName: true,
+          guestContactPhone: true,
+          requiresSousVide: true,
+          addresses: {
+            orderBy: [{ isDefault: 'desc' }],
+            take: 1,
+            select: {
+              recipientName: true,
+              phone: true,
+              region: true,
+              detail: true,
+            },
+          },
+        },
+      }),
+      this.prisma.dog.findMany({
+        where: { ownerId: customerId },
+        orderBy: { createdAt: 'asc' },
+        select: {
+          id: true,
+          name: true,
+          breedId: true,
+          customBreedName: true,
+          birthday: true,
+          gender: true,
+          isNeutered: true,
+          currentWeightKg: true,
+          bcsScore: true,
+          activityLevel: true,
+          mealsPerDay: true,
+          cachedTargetFoodKcal: true,
+          avatarUrl: true,
+          allergyFoods: true,
+          pickyFoods: true,
+          preferredFoods: true,
+          medicalHistory: true,
+          internalDesignNote: true,
+          allergyRecords: {
+            orderBy: { updatedAt: 'desc' },
+            take: 15,
+            select: {
+              id: true,
+              allergen: true,
+              certainty: true,
+              notes: true,
+              source: true,
+            },
+          },
+          weightGoalPlans: {
+            where: { status: { in: ['ACTIVE', 'MAINTENANCE', 'PAUSED'] } },
+            orderBy: { updatedAt: 'desc' },
+            take: 1,
+            select: {
+              id: true,
+              direction: true,
+              status: true,
+              startWeightKg: true,
+              targetWeightKg: true,
+              currentKcal: true,
+            },
+          },
+          medicalRecords: {
+            orderBy: { visitDate: 'desc' },
+            take: 3,
+            select: {
+              id: true,
+              visitDate: true,
+              chiefComplaint: true,
+              diagnosis: true,
+              status: true,
+              medications: true,
+              hospitalName: true,
+            },
+          },
+          checkupRecords: {
+            orderBy: { checkupDate: 'desc' },
+            take: 2,
+            select: {
+              id: true,
+              checkupDate: true,
+              checkupType: true,
+              findings: true,
+              hospitalName: true,
+            },
+          },
+          vaccineRecords: {
+            orderBy: { vaccinationDate: 'desc' },
+            take: 3,
+            select: {
+              id: true,
+              vaccinationDate: true,
+              vaccineName: true,
+              reactionLevel: true,
+              reactionTags: true,
+            },
+          },
+        },
+      }),
+      this.prisma.order.findMany({
+        where: { customerId },
+        orderBy: { createdAt: 'desc' },
+        take: 20,
+        select: {
+          id: true,
+          orderNo: true,
+          status: true,
+          type: true,
+          amountTotal: true,
+          trackingNumber: true,
+          carrierCode: true,
+          targetProductionDate: true,
+          promisedShippingDate: true,
+          aftersaleType: true,
+          createdAt: true,
+          dog: { select: { name: true } },
+          items: {
+            select: {
+              recipeSnapshot: true,
+              quantityG: true,
+              packageCount: true,
+              packageSpecG: true,
+            },
+          },
+        },
+      }),
+      this.prisma.customRecipeOrder.findMany({
+        where: { customerId },
+        orderBy: { createdAt: 'desc' },
+        take: 10,
+        select: {
+          id: true,
+          orderId: true,
+          targetGoal: true,
+          status: true,
+          subStage: true,
+          amount: true,
+          recipeQuantity: true,
+          scheduledDate: true,
+          estimatedDeliveryDate: true,
+          createdAt: true,
+          dog: { select: { name: true } },
+        },
+      }),
+      this.prisma.supplementOrder.findMany({
+        where: { userId: customerId },
+        orderBy: { createdAt: 'desc' },
+        take: 10,
+        select: {
+          id: true,
+          orderNo: true,
+          status: true,
+          bagCount: true,
+          totalDays: true,
+          amountTotal: true,
+          recipeName: true,
+          dogName: true,
+          packingDate: true,
+          trackingNumber: true,
+          carrierCode: true,
+          createdAt: true,
+        },
+      }),
+      this.prisma.productFunnelEvent.findMany({
+        where: { customerId },
+        orderBy: { createdAt: 'desc' },
+        take: 25,
+        select: {
+          id: true,
+          eventName: true,
+          step: true,
+          recipeId: true,
+          dogId: true,
+          orderId: true,
+          entrySource: true,
+          properties: true,
+          createdAt: true,
+        },
+      }),
+      this.prisma.dogProfileEvent.findMany({
+        where: { customerId },
+        orderBy: { createdAt: 'desc' },
+        take: 15,
+        select: {
+          id: true,
+          eventName: true,
+          mode: true,
+          stepName: true,
+          moduleName: true,
+          entrySource: true,
+          createdAt: true,
+        },
+      }),
+    ]);
+
+    if (!user) return null;
+
+    // 批量查品种名与食谱名
+    const breedIds = Array.from(
+      new Set(dogs.map((d) => d.breedId).filter((id): id is string => Boolean(id))),
+    );
+    const recipeIds = Array.from(
+      new Set(
+        funnelEvents
+          .map((e) => e.recipeId)
+          .filter((id): id is string => Boolean(id)),
+      ),
+    );
+    const [breeds, recipes] = await Promise.all([
+      breedIds.length
+        ? this.prisma.dogBreed.findMany({
+            where: { id: { in: breedIds } },
+            select: { id: true, name: true },
+          })
+        : Promise.resolve([]),
+      recipeIds.length
+        ? this.prisma.recipe.findMany({
+            where: {
+              OR: [{ id: { in: recipeIds } }, { recipeId: { in: recipeIds } }],
+            },
+            select: { id: true, recipeId: true, name: true },
+          })
+        : Promise.resolve([]),
+    ]);
+    const breedMap = new Map(breeds.map((b) => [b.id, b.name]));
+    const recipeNameMap = new Map<string, string>();
+    for (const r of recipes) {
+      recipeNameMap.set(r.id, r.name);
+      if (r.recipeId) recipeNameMap.set(r.recipeId, r.name);
+    }
+
+    // 组装订单列表
+    const unifiedOrders: SidebarOrderItemView[] = [];
+    let paidOrderCount = 0;
+    let totalSpentYuan = 0;
+
+    for (const o of orders) {
+      const amount = Number(o.amountTotal || 0);
+      if (PAID_ORDER_STATUSES.has(o.status)) {
+        paidOrderCount += 1;
+        totalSpentYuan += amount;
+      }
+      const isTasting = o.type === 'TASTING_PACK';
+      const itemNames = (o.items || [])
+        .map((item) => {
+          const snap = this.asPlainObject(item.recipeSnapshot);
+          const name = snap.name ? String(snap.name) : '鲜食';
+          return item.packageCount
+            ? `${name} × ${item.packageCount}袋`
+            : name;
+        })
+        .filter(Boolean);
+      const statusMeta = this.formatFreshOrderStatus(o.status);
+      unifiedOrders.push({
+        id: o.id,
+        orderNo: o.orderNo || o.id.slice(0, 8),
+        category: isTasting ? 'TASTING_PACK' : 'FRESH_FOOD',
+        categoryLabel: isTasting ? '试吃装' : '鲜食',
+        status: o.status,
+        statusLabel: statusMeta.label,
+        statusTone: statusMeta.tone,
+        amountTotal: amount,
+        dogName: o.dog?.name || null,
+        summary: itemNames.join('、') || (isTasting ? '鲜食试吃装' : '鲜食订单'),
+        trackingNumber: o.trackingNumber || null,
+        carrierCode: o.carrierCode || null,
+        scheduleDate: (o.promisedShippingDate || o.targetProductionDate)
+          ? (o.promisedShippingDate || o.targetProductionDate)!.toISOString().slice(0, 10)
+          : null,
+        aftersaleType: o.aftersaleType || null,
+        createdAt: o.createdAt.toISOString(),
+      });
+    }
+
+    for (const co of customOrders) {
+      const amount = Number(co.amount || 0);
+      if (PAID_CUSTOM_STATUSES.has(co.status)) {
+        paidOrderCount += 1;
+        totalSpentYuan += amount;
+      }
+      const statusMeta = this.formatCustomOrderStatus(co.status);
+      const goalLabel = this.formatTargetGoal(co.targetGoal);
+      unifiedOrders.push({
+        id: co.id,
+        orderNo: co.orderId,
+        category: 'CUSTOM_RECIPE',
+        categoryLabel: '食谱定制',
+        status: co.status,
+        statusLabel: statusMeta.label,
+        statusTone: statusMeta.tone,
+        amountTotal: amount,
+        dogName: co.dog?.name || null,
+        summary: `${co.recipeQuantity}份定制食谱（${goalLabel}）`,
+        trackingNumber: null,
+        carrierCode: null,
+        scheduleDate: (co.estimatedDeliveryDate || co.scheduledDate)
+          ? (co.estimatedDeliveryDate || co.scheduledDate)!.toISOString().slice(0, 10)
+          : null,
+        aftersaleType: null,
+        createdAt: co.createdAt.toISOString(),
+      });
+    }
+
+    for (const so of supplementOrders) {
+      const amount = Number(so.amountTotal || 0);
+      if (PAID_SUPPLEMENT_STATUSES.has(so.status)) {
+        paidOrderCount += 1;
+        totalSpentYuan += amount;
+      }
+      const statusMeta = this.formatSupplementOrderStatus(so.status);
+      const parts = [
+        so.recipeName ? `搭配「${so.recipeName}」` : '补剂分装',
+        so.bagCount ? `${so.bagCount}袋` : null,
+        so.totalDays ? `${so.totalDays}天` : null,
+      ].filter(Boolean);
+      unifiedOrders.push({
+        id: so.id,
+        orderNo: so.orderNo,
+        category: 'SUPPLEMENT',
+        categoryLabel: '补剂分装',
+        status: so.status,
+        statusLabel: statusMeta.label,
+        statusTone: statusMeta.tone,
+        amountTotal: amount,
+        dogName: so.dogName || null,
+        summary: parts.join(' · '),
+        trackingNumber: so.trackingNumber || null,
+        carrierCode: so.carrierCode || null,
+        scheduleDate: so.packingDate
+          ? so.packingDate.toISOString().slice(0, 10)
+          : null,
+        aftersaleType: null,
+        createdAt: so.createdAt.toISOString(),
+      });
+    }
+
+    unifiedOrders.sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+    );
+
+    // 组装近期浏览行为时间轴
+    const browsingHistory: SidebarBrowsingEventView[] = [
+      ...funnelEvents.map((e) => {
+        const recipeName = e.recipeId
+          ? recipeNameMap.get(e.recipeId) || null
+          : null;
+        return {
+          id: e.id,
+          source: 'FUNNEL' as const,
+          label: this.formatFunnelEventLabel(e.eventName, recipeName),
+          detail: e.entrySource ? `来源：${e.entrySource}` : null,
+          recipeId: e.recipeId || null,
+          recipeName,
+          createdAt: e.createdAt.toISOString(),
+        };
+      }),
+      ...dogProfileEvents.map((e) => ({
+        id: e.id,
+        source: 'DOG_PROFILE' as const,
+        label: this.formatDogProfileEventLabel(e.eventName, e.mode, e.stepName),
+        detail: e.moduleName ? `模块：${e.moduleName}` : null,
+        recipeId: null,
+        recipeName: null,
+        createdAt: e.createdAt.toISOString(),
+      })),
+    ]
+      .sort(
+        (a, b) =>
+          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+      )
+      .slice(0, 25);
+
+    const defaultAddr = user.addresses?.[0] || null;
+    const addressSummary = defaultAddr
+      ? this.formatAddressSummary(defaultAddr)
+      : null;
+
+    return {
+      customer: {
+        id: user.id,
+        nickname: user.nickname || user.guestContactName || '未命名顾客',
+        phone: user.phone || user.guestContactPhone || null,
+        avatarUrl: user.avatarUrl || null,
+        isGuest: user.isGuest,
+        requiresSousVide: user.requiresSousVide,
+        addressSummary,
+        createdAt: user.createdAt.toISOString(),
+        lastLoginAt: user.lastLoginAt ? user.lastLoginAt.toISOString() : null,
+      },
+      stats: {
+        totalOrderCount: unifiedOrders.length,
+        paidOrderCount,
+        totalSpentYuan: Math.round(totalSpentYuan * 100) / 100,
+        dogCount: dogs.length,
+        recentOrderAt: unifiedOrders[0]?.createdAt || null,
+      },
+      dogs: dogs.map((dog) => {
+        const activePlan = dog.weightGoalPlans?.[0] || null;
+        return {
+          id: dog.id,
+          name: dog.name,
+          breedName: dog.customBreedName || breedMap.get(dog.breedId) || '未知品种',
+          genderLabel: dog.gender === 'MALE' ? '公' : '母',
+          isNeutered: dog.isNeutered,
+          ageText: this.formatAgeText(dog.birthday),
+          birthday: dog.birthday.toISOString().slice(0, 10),
+          currentWeightKg: dog.currentWeightKg,
+          bcsScore: dog.bcsScore,
+          activityLevelLabel: this.formatActivityLevel(dog.activityLevel),
+          mealsPerDay: dog.mealsPerDay,
+          cachedTargetFoodKcal: dog.cachedTargetFoodKcal,
+          avatarUrl: dog.avatarUrl || null,
+          allergyFoods: dog.allergyFoods || null,
+          pickyFoods: dog.pickyFoods || null,
+          preferredFoods: dog.preferredFoods || null,
+          medicalHistory: dog.medicalHistory || null,
+          internalDesignNote: dog.internalDesignNote || null,
+          allergyRecords: dog.allergyRecords.map((a) => ({
+            id: a.id,
+            allergen: a.allergen,
+            certainty: a.certainty,
+            notes: a.notes || null,
+          })),
+          activeWeightPlan: activePlan
+            ? {
+                directionLabel: activePlan.direction === 'LOSS' ? '减重' : '增重',
+                status: activePlan.status,
+                startWeightKg: activePlan.startWeightKg,
+                targetWeightKg: activePlan.targetWeightKg,
+                currentKcal: activePlan.currentKcal,
+              }
+            : null,
+          recentMedicalRecords: dog.medicalRecords.map((m) => ({
+            id: m.id,
+            visitDate: m.visitDate.toISOString().slice(0, 10),
+            chiefComplaint: m.chiefComplaint,
+            diagnosis: m.diagnosis,
+            status: m.status,
+            medications: m.medications || [],
+            hospitalName: m.hospitalName || null,
+          })),
+          recentCheckupRecords: dog.checkupRecords.map((c) => ({
+            id: c.id,
+            checkupDate: c.checkupDate.toISOString().slice(0, 10),
+            checkupType: c.checkupType,
+            findings: c.findings || null,
+            hospitalName: c.hospitalName || null,
+          })),
+          recentVaccines: dog.vaccineRecords.map((v) => ({
+            id: v.id,
+            vaccinationDate: v.vaccinationDate.toISOString().slice(0, 10),
+            vaccineName: v.vaccineName,
+            reactionLevel: v.reactionLevel,
+            reactionTags: v.reactionTags || [],
+          })),
+        };
+      }),
+      orders: unifiedOrders.slice(0, 15),
+      browsingHistory,
+    };
+  }
+
+  private async fetchRemoteWecomProfile(
+    externalUserId: string,
+    entry: string,
+  ): Promise<{
+    nickname: string | null;
+    avatar: string | null;
+    unionid: string | null;
+  } | null> {
+    const config = await this.getWecomConfig();
+    if (!config.corpId || !config.secret) return null;
+    const auth: WecomKfAuth = { corpId: config.corpId, secret: config.secret };
+
+    const tryKf = async () => {
+      const map = await this.wecomKfClient.batchGetCustomers(auth, [externalUserId]);
+      const item = map.get(externalUserId);
+      if (!item) return null;
+      return {
+        nickname: item.nickname,
+        avatar: item.avatar,
+        unionid: item.unionid,
+      };
+    };
+
+    const tryExternalContact = async () => {
+      const contact = await this.wecomKfClient.getExternalContact(
+        auth,
+        externalUserId,
+      );
+      if (!contact) return null;
+      return {
+        nickname: contact.name,
+        avatar: contact.avatar,
+        unionid: contact.unionid,
+      };
+    };
+
+    try {
+      if (entry === 'single_chat_tools' || entry === 'contact_profile') {
+        return (await tryExternalContact()) || (await tryKf());
+      }
+      return (await tryKf()) || (await tryExternalContact());
+    } catch (error: any) {
+      this.logger.warn(
+        `[WecomSidebar] Failed to fetch remote profile for ${externalUserId}: ${
+          error?.message || error
+        }`,
+      );
+      return null;
+    }
+  }
+
+  private async findCustomerIdByUnionid(unionid: string): Promise<string | null> {
+    const user = await this.prisma.user.findFirst({
+      where: { wechatUnionid: unionid },
+      select: { id: true },
+    });
+    if (user?.id) return user.id;
+
+    const identity = await this.prisma.userWechatIdentity.findFirst({
+      where: { unionid },
+      select: { userId: true },
+    });
+    return identity?.userId || null;
+  }
+
+  private async getWecomConfig() {
+    const config = await this.prisma.customerServiceConfig.upsert({
+      where: { id: 'singleton' },
+      create: {},
+      update: {},
+    });
+    return {
+      corpId: this.normalize(config.corpId) || null,
+      agentId:
+        this.normalize(config.wecomAgentId || process.env.WECOM_AGENT_ID) || null,
+      secret: this.normalize(config.customerServiceSecret) || null,
+      openKfid: this.normalize(config.openKfid) || null,
+    };
+  }
+
+  private formatAgeText(birthday: Date): string {
+    const now = new Date();
+    const diffMonths =
+      (now.getFullYear() - birthday.getFullYear()) * 12 +
+      (now.getMonth() - birthday.getMonth());
+    if (diffMonths < 1) return '不足 1 个月';
+    if (diffMonths < 12) return `${diffMonths} 个月`;
+    const years = Math.floor(diffMonths / 12);
+    const months = diffMonths % 12;
+    return months > 0 ? `${years} 岁 ${months} 个月` : `${years} 岁`;
+  }
+
+  private formatActivityLevel(level: string): string {
+    const map: Record<string, string> = {
+      LOW: '低运动量',
+      MODERATE: '中等运动量',
+      HIGH: '高运动量',
+      VERY_HIGH: '极高运动量',
+    };
+    return map[level] || level;
+  }
+
+  private formatTargetGoal(goal: string): string {
+    const map: Record<string, string> = {
+      MAINTAIN: '维持体重',
+      LOSE_WEIGHT: '减重',
+      GAIN_WEIGHT: '增重',
+      HEALTH_SUPPORT: '健康调理',
+    };
+    return map[goal] || goal;
+  }
+
+  private formatFreshOrderStatus(status: string): {
+    label: string;
+    tone: 'primary' | 'success' | 'warning' | 'danger' | 'info';
+  } {
+    const map: Record<
+      string,
+      { label: string; tone: 'primary' | 'success' | 'warning' | 'danger' | 'info' }
+    > = {
+      PENDING_PAYMENT: { label: '待付款', tone: 'warning' },
+      PAID: { label: '已付款', tone: 'primary' },
+      ALLOCATED: { label: '已排产', tone: 'primary' },
+      IN_PRODUCTION: { label: '制作中', tone: 'primary' },
+      PRODUCTION_COMPLETED: { label: '制作完成', tone: 'primary' },
+      FREEZING: { label: '急冻中', tone: 'primary' },
+      SHIPPED: { label: '已发货', tone: 'success' },
+      COMPLETED: { label: '已完成', tone: 'success' },
+      CANCELLED: { label: '已取消', tone: 'info' },
+      AFTERSALE: { label: '售后中', tone: 'danger' },
+    };
+    return map[status] || { label: status, tone: 'info' };
+  }
+
+  private formatCustomOrderStatus(status: string): {
+    label: string;
+    tone: 'primary' | 'success' | 'warning' | 'danger' | 'info';
+  } {
+    const map: Record<
+      string,
+      { label: string; tone: 'primary' | 'success' | 'warning' | 'danger' | 'info' }
+    > = {
+      PENDING_PAYMENT: { label: '待付款', tone: 'warning' },
+      PAID: { label: '已付款待设计', tone: 'primary' },
+      DESIGNING: { label: '设计中', tone: 'primary' },
+      REVIEWING: { label: '审核中', tone: 'primary' },
+      DELIVERED: { label: '已交付', tone: 'success' },
+      COMPLETED: { label: '已完成', tone: 'success' },
+      CANCELLED: { label: '已取消', tone: 'info' },
+      REFUNDED: { label: '已退款', tone: 'info' },
+      AFTERSALE: { label: '售后中', tone: 'danger' },
+    };
+    return map[status] || { label: status, tone: 'info' };
+  }
+
+  private formatSupplementOrderStatus(status: string): {
+    label: string;
+    tone: 'primary' | 'success' | 'warning' | 'danger' | 'info';
+  } {
+    const map: Record<
+      string,
+      { label: string; tone: 'primary' | 'success' | 'warning' | 'danger' | 'info' }
+    > = {
+      PENDING_PAYMENT: { label: '待付款', tone: 'warning' },
+      PAID: { label: '已付款待分装', tone: 'primary' },
+      PACKING: { label: '分装中', tone: 'primary' },
+      SHIPPED: { label: '已发货', tone: 'success' },
+      COMPLETED: { label: '已完成', tone: 'success' },
+      CANCELLED: { label: '已取消', tone: 'info' },
+      REFUNDED: { label: '已退款', tone: 'info' },
+      AFTERSALE: { label: '售后中', tone: 'danger' },
+    };
+    return map[status] || { label: status, tone: 'info' };
+  }
+
+  private formatFunnelEventLabel(
+    eventName: string,
+    recipeName: string | null,
+  ): string {
+    const suffix = recipeName ? `「${recipeName}」` : '';
+    const map: Record<string, string> = {
+      home_view: '浏览了小程序首页',
+      detail_view: `查看了食谱详情${suffix}`,
+      tap_buy: `点击了购买${suffix}`,
+      tap_diy: `查看了自制配方${suffix}`,
+      tap_custom_recipe: '点击了定制食谱入口',
+      order_page_view: `进入鲜食订购页${suffix}`,
+      price_ready: `查看了报价测算${suffix}`,
+      checkout_view: '进入了订单结算页',
+      order_submitted: '提交了订单',
+      tap_create_dog: '点击了新建狗狗档案',
+      dog_profile_started: '开始填写狗狗档案',
+      dog_profile_created: '完成了狗狗建档',
+      dog_profile_abandoned: '中途退出了狗狗建档',
+      login_done: '登录了小程序',
+      login_prompt_shown: '触发了登录弹窗',
+      life_stage_bar_shown: `查看了生命阶段适配提示${suffix}`,
+      life_stage_version_switched: `切换了生命阶段版本${suffix}`,
+      life_stage_confirm_result: `确认了生命阶段提示${suffix}`,
+    };
+    return map[eventName] || `小程序操作：${eventName}${suffix}`;
+  }
+
+  private formatDogProfileEventLabel(
+    eventName: string,
+    mode: string,
+    stepName: string | null,
+  ): string {
+    const modeLabel = mode === 'edit' ? '编辑档案' : '新建档案';
+    const stepText = stepName ? `（${stepName}）` : '';
+    const map: Record<string, string> = {
+      dog_profile_create_started: '开始创建狗狗档案',
+      dog_profile_basic_completed: '填完狗狗基础信息',
+      dog_profile_calc_succeeded: '完成每日热量测算',
+      dog_profile_submitted: `${modeLabel}并保存成功`,
+      dog_profile_module_opened: `打开档案编辑模块${stepText}`,
+    };
+    return map[eventName] || `${modeLabel}${stepText}`;
+  }
+
+  private formatAddressSummary(addr: {
+    recipientName: string;
+    phone: string;
+    region: unknown;
+    detail: string;
+  }): string {
+    const region = this.asPlainObject(addr.region);
+    const regionText = [region.province, region.city, region.district]
+      .filter(Boolean)
+      .join('');
+    return [addr.recipientName, regionText, addr.detail].filter(Boolean).join(' · ');
+  }
+
+  private asPlainObject(value: unknown): Record<string, any> {
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      return value as Record<string, any>;
+    }
+    return {};
+  }
+
+  private normalize(value?: string | null): string {
+    return value?.trim() || '';
+  }
+}

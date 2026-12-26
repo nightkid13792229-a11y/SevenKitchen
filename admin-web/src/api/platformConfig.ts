@@ -42,6 +42,7 @@ export interface CustomerServiceConfig {
   enabled: boolean;
   provider: string;
   corpId: string | null;
+  wecomAgentId: string | null;
   openKfid: string | null;
   customerServiceUrl: string | null;
   orderCardTitleTemplate: string;
@@ -80,6 +81,7 @@ export interface CustomerServiceConfigUpdate {
   enabled?: boolean;
   provider?: string;
   corpId?: string | null;
+  wecomAgentId?: string | null;
   openKfid?: string | null;
   customerServiceUrl?: string | null;
   customerServiceSecret?: string | null;

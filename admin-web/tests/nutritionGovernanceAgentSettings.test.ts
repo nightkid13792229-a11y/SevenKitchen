@@ -19,7 +19,7 @@ test('AgentConfig settings drawer emits the current form payload on test', () =>
   assert.match(drawerSource, /reviewModel:\s*form\.reviewModel\.trim\(\)/)
 })
 
-test('AgentConfig page delegates connection testing to nutritionGovernanceApi with purpose', () => {
+test('AgentConfig page saves the current payload before calling testAgentSettings', () => {
   const pageSource = readFileSync(
     join(root, 'src/views/AgentConfig/index.vue'),
     'utf8'
@@ -34,5 +34,12 @@ test('AgentConfig page delegates connection testing to nutritionGovernanceApi wi
     handlerEnd === -1 ? undefined : handlerEnd
   )
 
-  assert.match(handlerSource, /nutritionGovernanceApi\.testAgentSettings\(drawerPurpose\.value\)/)
+  assert.match(handlerSource, /payload:\s*UpdateAgentProviderSettingsPayload/)
+  const saveIdx = handlerSource.indexOf(
+    'updateAgentSettings(payload, drawerPurpose.value)'
+  )
+  const testIdx = handlerSource.indexOf('testAgentSettings(drawerPurpose.value)')
+  assert.notEqual(saveIdx, -1, 'handleTest must save unsaved settings first')
+  assert.notEqual(testIdx, -1, 'handleTest must call testAgentSettings')
+  assert.ok(saveIdx < testIdx, 'settings must be saved before the connection test runs')
 })

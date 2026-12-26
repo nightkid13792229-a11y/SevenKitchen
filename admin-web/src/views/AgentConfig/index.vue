@@ -202,8 +202,11 @@ async function handleSave(payload: UpdateAgentProviderSettingsPayload) {
 async function handleTest(payload: UpdateAgentProviderSettingsPayload) {
   drawerTesting.value = true
   try {
+    const saved = await nutritionGovernanceApi.updateAgentSettings(payload, drawerPurpose.value)
+    drawerSettings.value = saved
     await nutritionGovernanceApi.testAgentSettings(drawerPurpose.value)
     ElMessage.success('连接测试通过')
+    await loadAll()
   } catch {
     ElMessage.error('连接测试失败')
   } finally {
@@ -256,32 +259,5 @@ onMounted(() => {
   color: #606266;
   font-size: 12.5px;
   line-height: 1.5;
-}
-.zhipu-hint {
-  margin: 0 0 14px;
-  color: #606266;
-  font-size: 12.5px;
-  line-height: 1.6;
-}
-.recipe-cover-status {
-  display: flex;
-  gap: 20px;
-  margin: 0 0 14px;
-  color: #606266;
-  font-size: 13px;
-}
-.zhipu-form {
-  max-width: 720px;
-}
-.zhipu-form .el-input {
-  max-width: 420px;
-}
-.zhipu-key-actions {
-  margin-top: 4px;
-}
-.zhipu-note {
-  margin-left: 10px;
-  color: #909399;
-  font-size: 12px;
 }
 </style>

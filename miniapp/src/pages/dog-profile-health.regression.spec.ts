@@ -657,7 +657,7 @@ describe('dog-profile-health · 新增入口（2026-10-03 起：AI 走底部、�
     )
 
     // 体重：内嵌 + 编辑/新增入口关闭 → 半屏抽屉不渲染
-    expect(weight).toContain('v-if="editorVisible" class="wm-sheet-mask"')
+    expect(weight).toContain('v-if="editorVisible && !typoConfirm" class="wm-sheet-mask"')
     // 过敏扫描块：没有待确认候选时不显示候选区（只留入口本身）
     // 2026-10-05：候选区改成只列**食物类**（foodCandidates），环境类那一段
     // 单独判 skipped —— 两条都不成立时仍然不会留下空卡片
@@ -696,7 +696,7 @@ describe('dog-profile-health · 新增入口（2026-10-03 起：AI 走底部、�
     expect(vaccine).not.toContain('health-section__action')
     expect(vaccine).toContain('hide-trigger')
     // 体重板块：输入抽屉统一挂在 editorVisible 上（含新增和修改记录两种状态）
-    expect(weight).toContain('v-if="editorVisible" class="wm-sheet-mask"')
+    expect(weight).toContain('v-if="editorVisible && !typoConfirm" class="wm-sheet-mask"')
   })
 })
 

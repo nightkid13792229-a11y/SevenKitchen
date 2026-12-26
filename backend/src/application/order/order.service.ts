@@ -3785,6 +3785,7 @@ export class OrderService {
       baselineFinalFoodKcal: intakeDetail?.baselineFinalFoodKcal ?? null,
       energySource: intakeDetail?.energySource ?? 'ALGORITHM',
       planKcal: intakeDetail?.planKcal ?? null,
+      planMode: intakeDetail?.planMode ?? 'STANDARD',
       planDirection: intakeDetail?.planDirection ?? null,
       planStatus: intakeDetail?.planStatus ?? null,
       mealsPerDay,
@@ -4015,6 +4016,7 @@ export class OrderService {
     baselineFinalFoodKcal: number;
     energySource: 'PLAN' | 'ALGORITHM';
     planKcal: number | null;
+    planMode: string | null;
     planDirection: string | null;
     planStatus: string | null;
   } | null> {
@@ -4051,6 +4053,7 @@ export class OrderService {
           baselineFinalFoodKcal: Math.round(baselineFinalFoodKcal),
           energySource: 'ALGORITHM',
           planKcal: null,
+          planMode: null,
           planDirection: null,
           planStatus: null,
         };
@@ -4076,6 +4079,7 @@ export class OrderService {
         baselineFinalFoodKcal: Math.round(baselineFinalFoodKcal),
         energySource: override.source,
         planKcal: override.planKcal,
+        planMode: override.planMode ?? 'STANDARD',
         planDirection: override.direction ?? null,
         planStatus: override.status ?? null,
       };

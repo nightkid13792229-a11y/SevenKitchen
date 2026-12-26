@@ -15233,6 +15233,50 @@ export class RecipeDesignerService {
       }
     }
 
+    let activeWeightGoalPlan: DogDesignInsight['activeWeightGoalPlan'] = null;
+    if (typeof this.prisma.weightGoalPlan?.findFirst === 'function') {
+      try {
+        const openPlan = await this.prisma.weightGoalPlan.findFirst({
+          where: {
+            dogId,
+            status: { in: ['ACTIVE', 'MAINTENANCE', 'PAUSED'] },
+          },
+          orderBy: { createdAt: 'desc' },
+        });
+        if (openPlan) {
+          const pending =
+            openPlan.pendingAdjustment &&
+            typeof openPlan.pendingAdjustment === 'object' &&
+            !Array.isArray(openPlan.pendingAdjustment)
+              ? (openPlan.pendingAdjustment as Record<string, any>)
+              : null;
+          activeWeightGoalPlan = {
+            id: openPlan.id,
+            direction: openPlan.direction,
+            planMode: (openPlan as any).planMode || 'STANDARD',
+            status: openPlan.status,
+            isApplied: Boolean(openPlan.isApplied),
+            startWeightKg: openPlan.startWeightKg,
+            targetWeightKg: openPlan.targetWeightKg,
+            currentKcal: openPlan.currentKcal,
+            hasPendingAdjustment: Boolean(pending && pending.status === 'pending'),
+            pendingTag:
+              pending && typeof pending.tag === 'string' ? pending.tag : null,
+            lastBcsReviewAt:
+              (openPlan as any).lastBcsReviewAt instanceof Date
+                ? (openPlan as any).lastBcsReviewAt.toISOString()
+                : null,
+            nextReviewDate:
+              openPlan.nextReviewDate instanceof Date
+                ? openPlan.nextReviewDate.toISOString()
+                : null,
+          };
+        }
+      } catch {
+        activeWeightGoalPlan = null;
+      }
+    }
+
     const insight = buildDogDesignInsight({
       dog: dogForLifeStage,
       seriesList,
@@ -15246,6 +15290,7 @@ export class RecipeDesignerService {
       customRecipeOrders: customRecipeHistoryOrders,
       sameOrderRecipes,
       activeNutritionPlan,
+      activeWeightGoalPlan,
       customRecipeOrder: customOrder
         ? {
             orderId: customOrder.orderId,

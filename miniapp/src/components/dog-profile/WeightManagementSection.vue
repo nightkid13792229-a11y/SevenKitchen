@@ -1,7 +1,13 @@
 <template>
   <view v-if="dogId" class="wm-wrap">
     <!-- ==================== 卡片 1：核心体重与计划卡（单焦点 · 大留白） ==================== -->
-    <view v-if="plan" class="wm-surface wm-hero-card">
+    <view v-if="planLoading && !plan" class="wm-surface wm-hero-card wm-hero-card--loading">
+      <view class="wm-skeleton-line wm-skeleton-line--sm" />
+      <view class="wm-skeleton-line wm-skeleton-line--lg" />
+      <view class="wm-skeleton-line wm-skeleton-line--md" />
+    </view>
+
+    <view v-else-if="plan" class="wm-surface wm-hero-card">
       <!-- 顶部状态行 + 右上角唯一低频「管理」入口 -->
       <view class="wm-hero-head">
         <view class="wm-hero-head__left">
@@ -57,9 +63,18 @@
         </view>
       </view>
 
-      <view v-else-if="isPuppyMode && plan.status === 'ACTIVE'" class="wm-inline-strip" @tap="openBcsSheet(true)">
-        <text class="wm-inline-strip__text">每 14 天摸肋骨复评体态</text>
-        <text class="wm-inline-strip__cta">去复评 ›</text>
+      <view
+        v-else-if="isPuppyMode && plan.status === 'ACTIVE'"
+        class="wm-inline-strip"
+        :class="{ 'wm-inline-strip--quiet': !plan.needsBcsRecheck }"
+        @tap="openBcsSheet(true)"
+      >
+        <text class="wm-inline-strip__text">
+          {{ plan.needsBcsRecheck ? '已满 14 天，摸肋骨复评一次体态' : puppyNextReviewLabel }}
+        </text>
+        <text class="wm-inline-strip__cta">
+          {{ plan.needsBcsRecheck ? '去复评 ›' : '提前复评 ›' }}
+        </text>
       </view>
 
       <view v-else-if="plan.status === 'ACTIVE'" class="wm-progress">
@@ -185,7 +200,7 @@
     <view v-if="records.length > 0" class="wm-surface wm-history-card">
       <view class="wm-section-head">
         <text class="wm-section-title">记录</text>
-        <text class="wm-history-count">{{ records.length }} 条</text>
+        <text class="wm-history-count">{{ totalRecordsCount }} 条</text>
       </view>
 
       <view class="wm-record-list">
@@ -225,8 +240,8 @@
     </view>
 
     <!-- ==================== 半屏抽屉 1：极简「记体重 / 修改记录」 ==================== -->
-    <view v-if="editorVisible" class="wm-sheet-mask" @tap="cancelEditor" @touchmove.stop.prevent="">
-      <view class="wm-sheet" @tap.stop="">
+    <view v-if="editorVisible && !typoConfirm" class="wm-sheet-mask" @tap="cancelEditor">
+      <view class="wm-sheet wm-sheet--scroll" @tap.stop="">
         <view class="wm-sheet__handle" />
         <view class="wm-sheet__head">
           <text class="wm-sheet__title">{{ editingRecordId ? '修改体重' : '记体重' }}</text>
@@ -239,6 +254,7 @@
             <text class="wm-sheet__close" @tap="cancelEditor">取消</text>
           </view>
         </view>
+        <scroll-view scroll-y class="wm-sheet__body">
 
         <view class="wm-weigh-center">
           <view class="wm-seg weight-unit-toggle">
@@ -286,11 +302,12 @@
         <view v-if="editingRecordId" class="wm-sheet__delete-wrap">
           <text class="wm-sheet__delete" @tap="deleteRecord(editingRecordId)">删除这条记录</text>
         </view>
+        </scroll-view>
       </view>
     </view>
 
     <!-- ==================== 半屏抽屉 1B：斤/公斤输反一键纠偏确认 ==================== -->
-    <view v-if="typoConfirm" class="wm-sheet-mask" @tap="typoConfirm = null" @touchmove.stop.prevent="">
+    <view v-if="typoConfirm" class="wm-sheet-mask" @tap="typoConfirm = null">
       <view class="wm-sheet" @tap.stop="">
         <view class="wm-sheet__handle" />
         <text class="wm-sheet__title wm-sheet__title--center">确认一下单位？</text>
@@ -457,14 +474,15 @@
     </view>
 
     <!-- ==================== 半屏抽屉 3：当页 30 秒摸肋骨测体态 ==================== -->
-    <view v-if="showBcsSheet" class="wm-sheet-mask" @tap="showBcsSheet = false" @touchmove.stop.prevent="">
-      <view class="wm-sheet" @tap.stop="">
+    <view v-if="showBcsSheet" class="wm-sheet-mask" @tap="showBcsSheet = false">
+      <view class="wm-sheet wm-sheet--scroll" @tap.stop="">
         <view class="wm-sheet__handle" />
         <view class="wm-sheet__head">
           <text class="wm-sheet__title">{{ bcsSheetIsPuppyReview ? '复评肋骨手感' : '摸一摸胸侧肋骨' }}</text>
           <text class="wm-sheet__close" @tap="showBcsSheet = false">关闭</text>
         </view>
 
+        <scroll-view scroll-y class="wm-sheet__body">
         <image
           v-if="bcsGuideImage && !bcsImageFailed"
           class="wm-bcs-guide-img"
@@ -484,11 +502,12 @@
             <text class="wm-bcs-option__tag">{{ bcsOptionTag(opt.bcs) }}</text>
           </view>
         </view>
+        </scroll-view>
       </view>
     </view>
 
     <!-- ==================== 半屏抽屉 4：理想体态方向自选 ==================== -->
-    <view v-if="showDirectionSheet" class="wm-sheet-mask" @tap="showDirectionSheet = false" @touchmove.stop.prevent="">
+    <view v-if="showDirectionSheet" class="wm-sheet-mask" @tap="showDirectionSheet = false">
       <view class="wm-sheet" @tap.stop="">
         <view class="wm-sheet__handle" />
         <view class="wm-sheet__head">
@@ -538,6 +557,7 @@ import {
   getWeightDeltaBadge,
   getWeightSyncSignalKey,
   getWeightSyncValueKey,
+  sampleWeightChartPoints,
   type WeightChartRange,
 } from '../../utils/weight-management'
 import {
@@ -688,9 +708,18 @@ function formatHour(hour: number) {
   return `${String(Math.min(23, Math.max(0, Math.round(hour)))).padStart(2, '0')}:00`
 }
 
+const puppyNextReviewLabel = computed(() => {
+  const next = plan.value?.nextReviewDate
+  if (!next) return '每 14 天摸肋骨复评一次体态'
+  const dt = new Date(next)
+  if (Number.isNaN(dt.getTime())) return '每 14 天摸肋骨复评一次体态'
+  return `下次肋骨复评：${dt.getMonth() + 1}月${dt.getDate()}日`
+})
+
 function bcsOptionTag(rawBcs: number): string {
   const mapped = applyBcsScoreMap(rawBcs, props.dogProfile?.bcsScoreMap, bcsOptions) ?? rawBcs
-  if (mapped <= 3) return '偏瘦'
+  if (mapped <= 2) return '过瘦'
+  if (mapped === 3) return '偏瘦'
   if (mapped <= 5) return '理想'
   if (mapped === 6) return '微胖'
   if (mapped <= 7) return '偏胖'
@@ -1022,7 +1051,28 @@ async function handlePickBcsOption(rawBcs: number) {
 
     if (plan.value) {
       await loadPlan()
-      uni.showToast({ title: `已更新体态：${getBcsLabel(mappedBcs)}`, icon: 'none' })
+      const currentPlan = plan.value
+      const reachedIdealAdult =
+        currentPlan &&
+        currentPlan.planMode !== 'PUPPY_BODY_CONDITION' &&
+        currentPlan.status === 'ACTIVE' &&
+        ((currentPlan.direction === 'LOSS' && mappedBcs <= 5) ||
+          (currentPlan.direction === 'GAIN' && mappedBcs >= 4))
+      if (reachedIdealAdult) {
+        uni.showModal({
+          title: '体态已回到理想状态',
+          content: `当前体重 ${formatNum(currentPlan.currentWeightKg)} kg 已摸到理想肋骨手感，可把目标体重调整为当前体重并转入维持巩固。`,
+          cancelText: '继续原计划',
+          confirmText: '去调目标',
+          success: (modalRes) => {
+            if (modalRes.confirm) {
+              goToAdjustPlan()
+            }
+          },
+        })
+      } else {
+        uni.showToast({ title: `已更新体态：${getBcsLabel(mappedBcs)}`, icon: 'none' })
+      }
       return
     }
 
@@ -1050,6 +1100,7 @@ const componentInstance = getCurrentInstance()?.proxy as any
 const weightInputFocused = ref(false)
 
 const records = ref<WeightRecord[]>([])
+const totalRecordsCount = ref(0)
 const recordsLoaded = ref(false)
 const isSavingRecord = ref(false)
 
@@ -1239,11 +1290,13 @@ async function loadRecords() {
   if (!props.dogId) return
   try {
     const res = await request({
-      url: `/dogs/${props.dogId}/weight-records`,
+      url: `/dogs/${props.dogId}/weight-records?limit=200`,
       method: 'GET',
     })
     if (res.code === 0 && res.data) {
       records.value = res.data.records || []
+      totalRecordsCount.value =
+        typeof res.data.total === 'number' ? res.data.total : records.value.length
       if (records.value.length > 0 && !hasAnyModalOpen.value) {
         await nextTick()
         drawChartWithRetry()
@@ -1309,8 +1362,11 @@ async function confirmTypoOriginal() {
 }
 
 async function persistWeightRecord(weightKg: number) {
-  const latestRecordDate = records.value[0]?.recordDate || ''
-  const isLatest = !latestRecordDate || formData.value.recordDate >= latestRecordDate
+  const latestOtherDate =
+    (editingRecordId.value
+      ? records.value.find((r) => r.id !== editingRecordId.value)?.recordDate
+      : records.value[0]?.recordDate) || ''
+  const isLatest = !latestOtherDate || formData.value.recordDate >= latestOtherDate
   const renewTask = renewWechatSubscribeIfEnabled()
 
   isSavingRecord.value = true
@@ -1427,7 +1483,7 @@ function drawChart() {
   const padding = { left: 16, right: 20, top: 24, bottom: 22 }
 
   const filtered = filterWeightRecordsByRange(records.value, chartRange.value)
-  const chartData = filtered.slice(0, 16).reverse()
+  const chartData = sampleWeightChartPoints([...filtered].reverse(), 24)
   if (chartData.length === 0) return
 
   const weights = chartData.map((r) => r.weightKg)
@@ -1600,6 +1656,45 @@ function drawChart() {
   align-items: center;
   justify-content: space-between;
   margin-bottom: 28rpx;
+}
+
+.wm-hero-card--loading {
+  display: flex;
+  flex-direction: column;
+  gap: 20rpx;
+}
+
+.wm-skeleton-line {
+  border-radius: 14rpx;
+  background: #eff1ed;
+}
+
+.wm-skeleton-line--sm {
+  width: 36%;
+  height: 28rpx;
+}
+
+.wm-skeleton-line--lg {
+  width: 62%;
+  height: 60rpx;
+}
+
+.wm-skeleton-line--md {
+  width: 100%;
+  height: 24rpx;
+}
+
+.wm-inline-strip--quiet {
+  background: #f7f8f6;
+}
+
+.wm-inline-strip--quiet .wm-inline-strip__text {
+  color: #6e766c;
+}
+
+.wm-inline-strip--quiet .wm-inline-strip__cta {
+  color: #6e766c;
+  font-weight: 600;
 }
 
 .wm-hero-head__left {

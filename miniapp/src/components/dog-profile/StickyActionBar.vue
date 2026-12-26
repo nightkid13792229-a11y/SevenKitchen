@@ -171,6 +171,6 @@ const emit = defineEmits<{
   background: linear-gradient(135deg, #0c6a3f 0%, #128a54 100%);
 }
 .sticky-bar__button--primary--weight {
-  background: linear-gradient(135deg, #0b6069 0%, #12808b 100%);
+  background: #1e3a2f;
 }
 </style>

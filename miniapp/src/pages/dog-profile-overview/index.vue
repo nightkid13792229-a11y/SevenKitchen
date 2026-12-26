@@ -542,7 +542,13 @@
           <text class="energy-summary-bar__main">
             每日主食参考约 <text class="energy-summary-bar__kcal">{{ collapsedMainFoodKcalText }}</text>
             <text v-if="calcResult?.energySource === 'PLAN'" class="energy-plan-tag">
-              {{ calcResult?.planDirection === 'GAIN' ? '增重计划' : '减重计划' }}
+              {{
+                calcResult?.planMode === 'PUPPY_BODY_CONDITION'
+                  ? '幼犬控体态'
+                  : calcResult?.planDirection === 'GAIN'
+                    ? '增重计划'
+                    : '减重计划'
+              }}
             </text>
           </text>
           <text class="energy-summary-bar__link">点展开看明细 ›</text>

@@ -937,6 +937,21 @@ export interface DogDesignInsight {
   medicalRecords?: DogLatestMedicalRecord[]
   /** 最近 5 条体检记录（时间倒序）。 */
   checkupRecords?: DogLatestCheckupRecord[]
+  /** 狗狗当前进行中的体重管理计划（供营养师配餐参考） */
+  activeWeightGoalPlan?: {
+    id: string
+    direction: string
+    planMode: string
+    status: string
+    isApplied: boolean
+    startWeightKg: number
+    targetWeightKg: number
+    currentKcal: number
+    hasPendingAdjustment: boolean
+    pendingTag: string | null
+    lastBcsReviewAt: string | null
+    nextReviewDate: string | null
+  } | null
   /** 当前草稿生效中的 AI 营养方案（若有）。 */
   activeNutritionPlan?: {
     summary: string

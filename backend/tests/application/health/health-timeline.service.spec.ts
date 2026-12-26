@@ -255,6 +255,44 @@ describe('HealthTimelineService', () => {
       expect(result.counts.weight).toBe(0)
     })
 
+    it('手动暂停体重计划在健康时间线只展示一条「已暂停」，不再额外出现矛盾的「手动调整热量」事件', async () => {
+      const prisma = createPrisma()
+      prisma.weightGoalPlan = {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: 'plan-paused',
+            direction: 'LOSS',
+            planMode: 'STANDARD',
+            status: 'PAUSED',
+            startWeightKg: 15,
+            targetWeightKg: 12,
+            currentKcal: 445,
+            startDate: new Date('2026-10-01T00:00:00.000Z'),
+            pausedAt: new Date('2026-10-15T08:00:00.000Z'),
+            pausedReason: '家长手动暂停',
+            createdAt: new Date('2026-10-01T00:00:00.000Z'),
+            adjustments: [
+              {
+                id: 'adj-pause',
+                reason: 'MANUAL',
+                energyBefore: 445,
+                energyAfter: 445,
+                weightKg: 14.5,
+                note: '暂停计划（家长手动暂停），期间恢复日常维持饭量',
+                createdAt: new Date('2026-10-15T08:00:00.000Z'),
+              },
+            ],
+          },
+        ]),
+      }
+
+      const service = new HealthTimelineService(prisma)
+      const result = await service.getTimeline(CUSTOMER_ID, DOG_ID)
+      const oct15Events = result.events.filter((e) => e.date === '2026-10-15')
+      expect(oct15Events).toHaveLength(1)
+      expect(oct15Events[0].title).toBe('减重计划已暂停')
+    })
+
     it('没有饮食变更时时间线里也没有饮食事件', async () => {
       const service = new HealthTimelineService(createPrisma())
       const result = await service.getTimeline(CUSTOMER_ID, DOG_ID)

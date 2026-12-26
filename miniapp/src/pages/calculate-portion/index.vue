@@ -466,8 +466,11 @@ interface EnergyCalculation {
   der: number
   finalFoodKcal: number
   baselineFinalFoodKcal?: number
+  baselineGrossKcal?: number
+  baselineTreatDeduction?: number
   energySource?: 'PLAN' | 'ALGORITHM'
   planKcal?: number | null
+  planMode?: string | null
   planDirection?: 'LOSS' | 'GAIN' | null
   planStatus?: string | null
   treatDeduction: number
@@ -565,9 +568,18 @@ const selectedStoreRecipe = computed<StoreRecipeSummary | null>(() => {
 
 const isPlanApplied = computed(() => energyCalculation.value?.energySource === 'PLAN')
 
+const isPuppyBodyConditionPlan = computed(
+  () =>
+    energyCalculation.value?.energySource === 'PLAN' &&
+    energyCalculation.value?.planMode === 'PUPPY_BODY_CONDITION',
+)
+
 const planHeroBadgeText = computed(() => {
   if (!energyCalculation.value) return '档案热量'
   if (energyCalculation.value.energySource === 'PLAN') {
+    if (energyCalculation.value.planMode === 'PUPPY_BODY_CONDITION') {
+      return '幼犬控体态 · 零零食'
+    }
     if (energyCalculation.value.planStatus === 'MAINTENANCE') return '维持计划生效'
     return energyCalculation.value.planDirection === 'GAIN' ? '增重计划生效' : '减重计划生效'
   }
@@ -581,7 +593,13 @@ const baselineDiffText = computed(() => {
   if (!ec || ec.energySource !== 'PLAN' || typeof ec.baselineFinalFoodKcal !== 'number') {
     return ''
   }
-  const baselineGross = ec.baselineFinalFoodKcal + (ec.treatDeduction || 0)
+  if (ec.planMode === 'PUPPY_BODY_CONDITION') {
+    return '正餐足量 · 零食已清零'
+  }
+  const baselineGross =
+    typeof ec.baselineGrossKcal === 'number' && ec.baselineGrossKcal > 0
+      ? ec.baselineGrossKcal
+      : ec.baselineFinalFoodKcal + (ec.baselineTreatDeduction ?? ec.treatDeduction ?? 0)
   const diff = Math.round((ec.der || 0) - baselineGross)
   if (diff === 0) return '与原维持量持平'
   return `较原维持 ${diff > 0 ? `+${diff}` : diff} kcal`
@@ -845,6 +863,13 @@ async function loadEnergyCalculation(): Promise<void> {
     })
     if (res.code === 0 && res.data && selectedDog.value?.id === dogId) {
       energyCalculation.value = res.data
+      // 幼犬温和控体态模式自动把零食配额置为 0%（不减正餐、只砍零食）
+      if (
+        res.data.energySource === 'PLAN' &&
+        res.data.planMode === 'PUPPY_BODY_CONDITION'
+      ) {
+        treatMode.value = 'NONE'
+      }
     }
   } catch (err) {
     console.error('[CalculatePortion] Failed to load energy calculation:', err)

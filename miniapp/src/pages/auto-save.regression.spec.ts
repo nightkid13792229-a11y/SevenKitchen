@@ -198,7 +198,7 @@ describe('实时保存 · 契约', () => {
   it('体重：新增与编辑共用独立可取消半屏抽屉，关闭时不渲染空卡片', () => {
     const source = weight()
 
-    expect(source).toContain('v-if="editorVisible" class="wm-sheet-mask"')
+    expect(source).toContain('v-if="editorVisible && !typoConfirm" class="wm-sheet-mask"')
   })
 
   it('体重：去掉失焦静默提交，改为抽屉内显式保存按钮', () => {

@@ -1702,6 +1702,10 @@ export class DogsController {
       der: override.grossKcal,
       finalFoodKcal: override.finalFoodKcal,
       baselineFinalFoodKcal: calcResult.finalFoodKcal,
+      baselineGrossKcal: Math.round(
+        calcResult.finalFoodKcal + (calcResult.treatDeduction || 0),
+      ),
+      baselineTreatDeduction: calcResult.treatDeduction,
       // 告诉前端这个数字是哪来的，页面才能显示「按减重计划」
       energySource: override.source,
       planKcal: override.planKcal,

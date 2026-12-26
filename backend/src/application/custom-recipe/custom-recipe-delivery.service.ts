@@ -1708,6 +1708,7 @@ export class CustomRecipeDeliveryService {
     cycleDays: number | null;
     energySource?: 'PLAN' | 'ALGORITHM' | null;
     planKcal?: number | null;
+    planMode?: string | null;
     baselineDailyIntakeG?: number | null;
     planDirection?: string | null;
     planStatus?: string | null;
@@ -1740,6 +1741,7 @@ export class CustomRecipeDeliveryService {
       let finalKcal: number | null = null;
       let energySource: 'PLAN' | 'ALGORITHM' = 'ALGORITHM';
       let planKcal: number | null = null;
+      let planMode: string | null = null;
       let planDirection: string | null = null;
       let planStatus: string | null = null;
 
@@ -1820,6 +1822,7 @@ export class CustomRecipeDeliveryService {
           finalKcal = override.finalFoodKcal;
           energySource = override.source;
           planKcal = override.planKcal;
+          planMode = override.planMode ?? 'STANDARD';
           planDirection = override.direction ?? null;
           planStatus = override.status ?? null;
         } else {
@@ -1844,6 +1847,7 @@ export class CustomRecipeDeliveryService {
             finalKcal = override.finalFoodKcal;
             energySource = override.source;
             planKcal = override.planKcal;
+            planMode = override.planMode ?? 'STANDARD';
             planDirection = override.direction ?? null;
             planStatus = override.status ?? null;
           } else {
@@ -1884,6 +1888,7 @@ export class CustomRecipeDeliveryService {
         cycleDays,
         energySource,
         planKcal,
+        planMode,
         baselineDailyIntakeG,
         planDirection,
         planStatus,

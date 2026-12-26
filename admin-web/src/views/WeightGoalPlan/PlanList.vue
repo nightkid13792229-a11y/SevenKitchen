@@ -23,9 +23,10 @@
         </el-form-item>
 
         <el-form-item label="方向">
-          <el-select v-model="filters.direction" clearable placeholder="全部" style="width: 120px">
+          <el-select v-model="filters.direction" clearable placeholder="全部" style="width: 150px">
             <el-option label="减重" value="LOSS" />
             <el-option label="增重" value="GAIN" />
+            <el-option label="幼犬控体态" value="PUPPY_BODY_CONDITION" />
           </el-select>
         </el-form-item>
 
@@ -124,9 +125,15 @@
           </template>
         </el-table-column>
 
-        <el-table-column label="最近称重" width="110">
+        <el-table-column label="最近称重 / 复评" width="135">
           <template #default="{ row }">
-            {{ formatDate(row.lastWeighInDate) }}
+            <template v-if="row.planMode === 'PUPPY_BODY_CONDITION'">
+              <div>{{ formatDate(row.lastBcsReviewAt || row.lastWeighInDate) }}</div>
+              <div v-if="row.lastBcsReviewAt" class="cell-sub">肋骨复评</div>
+            </template>
+            <template v-else>
+              {{ formatDate(row.lastWeighInDate) }}
+            </template>
           </template>
         </el-table-column>
 
@@ -244,6 +251,9 @@
             </el-descriptions-item>
             <el-descriptions-item label="最近称重">
               {{ formatDate(detail.lastWeighInDate) }}
+            </el-descriptions-item>
+            <el-descriptions-item v-if="detail.planMode === 'PUPPY_BODY_CONDITION'" label="最近肋骨复评">
+              {{ formatDate(detail.lastBcsReviewAt || null) }}
             </el-descriptions-item>
             <el-descriptions-item label="下次复查">
               {{ formatDate(detail.nextReviewDate) }}
@@ -429,10 +439,11 @@ function formatRate(rate: number | null) {
 function rateClass(row: any) {
   const rate = row.lastRatePercentPerWeek
   if (rate === null || rate === undefined) return 'cell-muted'
-  // 朝目标推进的速率：减重时掉重（负）才是好事
+  // 朝目标推进的速率：减重时掉重（负）才是好事；老年犬护肌上限为 1.5%/周
   const progress = row.direction === 'LOSS' ? -rate : rate
+  const maxSafeRate = row.isSenior ? 1.5 : 2
   if (progress < 0.5) return 'rate-slow'
-  if (progress > 2) return 'rate-fast'
+  if (progress > maxSafeRate) return 'rate-fast'
   return 'rate-normal'
 }
 

@@ -555,6 +555,31 @@
                 <span class="energy-value">{{ energyText }}</span>
                 <span v-if="energyPerDayG" class="energy-detail">≈ {{ energyPerDayG }} g/天</span>
               </div>
+              <div v-if="activeWeightGoalPlan" class="weight-plan-card">
+                <div class="weight-plan-card__head">
+                  <el-tag
+                    size="small"
+                    :type="activeWeightGoalPlan.planMode === 'PUPPY_BODY_CONDITION' ? 'success' : activeWeightGoalPlan.direction === 'LOSS' ? 'warning' : 'success'"
+                  >
+                    {{ weightGoalPlanTitle }}
+                  </el-tag>
+                  <el-tag size="small" type="info">{{ weightGoalPlanStatusText }}</el-tag>
+                </div>
+                <div class="weight-plan-card__meta">
+                  <template v-if="activeWeightGoalPlan.planMode === 'PUPPY_BODY_CONDITION'">
+                    正餐随生长期足量供应 · 零食清零（每 14 天肋骨复评）
+                  </template>
+                  <template v-else>
+                    目标 {{ activeWeightGoalPlan.targetWeightKg }} kg · 计划热量 {{ activeWeightGoalPlan.currentKcal }} kcal/天
+                  </template>
+                </div>
+                <div
+                  v-if="activeWeightGoalPlan.hasPendingAdjustment"
+                  class="weight-plan-card__pending"
+                >
+                  待顾客确认调粮：{{ activeWeightGoalPlan.pendingTag || '有新的称重调整建议' }}
+                </div>
+              </div>
             </el-collapse-item>
 
             <el-collapse-item
@@ -1021,6 +1046,19 @@ const { ensure: ensureStomachOptions, labelOf: stomachLabel } =
   useOptionSet('custom_recipe_stomach')
 
 const activePlan = computed(() => insight.value?.activeNutritionPlan ?? null)
+const activeWeightGoalPlan = computed(() => insight.value?.activeWeightGoalPlan ?? null)
+const weightGoalPlanTitle = computed(() => {
+  const wp = activeWeightGoalPlan.value
+  if (!wp) return ''
+  if (wp.planMode === 'PUPPY_BODY_CONDITION') return '幼犬体态管理 · 零零食'
+  return wp.direction === 'GAIN' ? '增重计划' : '减重计划'
+})
+const weightGoalPlanStatusText = computed(() => {
+  const status = activeWeightGoalPlan.value?.status
+  if (status === 'MAINTENANCE') return '维持期'
+  if (status === 'PAUSED') return '已暂停'
+  return '进行中'
+})
 
 const planOverviewVisible = ref(false)
 const constraintDetailVisible = ref(false)
@@ -2835,6 +2873,36 @@ defineExpose({ loadInsight })
 .energy-detail {
   font-size: 12px;
   color: #606266;
+}
+
+.weight-plan-card {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #f4f7f5;
+  border: 1px solid #dce6df;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.weight-plan-card__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.weight-plan-card__meta {
+  font-size: 12px;
+  color: #303133;
+  line-height: 1.45;
+}
+
+.weight-plan-card__pending {
+  font-size: 11px;
+  color: #b88230;
+  font-weight: 600;
 }
 
 /* 历史订单食谱 */

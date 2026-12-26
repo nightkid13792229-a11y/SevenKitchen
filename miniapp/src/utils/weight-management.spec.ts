@@ -13,6 +13,7 @@ import {
   getWeightSyncSignalKey,
   getWeightSyncValueKey,
   getWeightChartDateTickIndexes,
+  sampleWeightChartPoints,
   shouldDefaultSyncCurrentWeightRecord,
   shouldPersistProfileWeightRecord,
 } from './weight-management'
@@ -194,5 +195,18 @@ describe('weight-management', () => {
     })
     // JIN mode entering 25 jin (= 12.5 kg) when previous was 12.5 kg -> silent
     expect(detectWeightUnitTypo({ inputValue: 25, unit: 'JIN', previousWeightKg: 12.5 })).toBeNull()
+  })
+
+  it('evenly downsamples large weight history while preserving first, last, min and max points', () => {
+    const dense = Array.from({ length: 60 }, (_, idx) => ({
+      recordDate: `2026-01-${String(idx + 1).padStart(2, '0')}`,
+      weightKg: idx === 17 ? 8.2 : idx === 42 ? 15.8 : 11 + (idx % 3) * 0.2,
+    }))
+    const sampled = sampleWeightChartPoints(dense, 24)
+    expect(sampled.length).toBe(24)
+    expect(sampled[0]).toEqual(dense[0])
+    expect(sampled[sampled.length - 1]).toEqual(dense[59])
+    expect(sampled.some((p) => p.weightKg === 8.2)).toBe(true)
+    expect(sampled.some((p) => p.weightKg === 15.8)).toBe(true)
   })
 })

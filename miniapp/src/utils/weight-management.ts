@@ -210,20 +210,59 @@ export interface WeightDateLike {
   recordDate: string
 }
 
-export function filterWeightRecordsByRange<T extends WeightDateLike>(
-  records: T[],
+export function filterWeightRecordsByRange(
+  records: any[],
   range: WeightChartRange,
-  now: Date = new Date(),
-): T[] {
+  now?: Date,
+): any[] {
   if (!Array.isArray(records) || records.length === 0) return []
   if (range === 'all') return records
+  const refDate = now ?? new Date()
   const days = range === '3m' ? 92 : 366
-  const cutoffMs = now.getTime() - days * 24 * 60 * 60 * 1000
+  const cutoffMs = refDate.getTime() - days * 24 * 60 * 60 * 1000
   const filtered = records.filter((item) => {
     const ms = new Date(item.recordDate).getTime()
     return Number.isFinite(ms) && ms >= cutoffMs
   })
   return filtered.length > 0 ? filtered : records.slice(0, 10)
+}
+
+export interface WeightPointLike {
+  recordDate: string
+  weightKg: number
+}
+
+/**
+ * 趋势图大跨度等距抽样：当近 1 年 / 全部记录超过 maxPoints 时，
+ * 按时间顺序均匀保留首尾点、极小/极大值点与中间节点，避免截断早期历史。
+ */
+export function sampleWeightChartPoints(
+  recordsAsc: any[],
+  maxPoints = 24,
+): any[] {
+  if (!Array.isArray(recordsAsc) || recordsAsc.length <= maxPoints) {
+    return recordsAsc || []
+  }
+  const n = recordsAsc.length
+  const picked = new Set<number>([0, n - 1])
+  let minIdx = 0
+  let maxIdx = 0
+  for (let i = 1; i < n; i++) {
+    if (recordsAsc[i].weightKg < recordsAsc[minIdx].weightKg) minIdx = i
+    if (recordsAsc[i].weightKg > recordsAsc[maxIdx].weightKg) maxIdx = i
+  }
+  picked.add(minIdx)
+  picked.add(maxIdx)
+
+  const step = (n - 1) / (maxPoints - 1)
+  for (let slot = 1; slot < maxPoints - 1; slot++) {
+    if (picked.size >= maxPoints) break
+    picked.add(Math.round(slot * step))
+  }
+  return Array.from(picked)
+    .sort((a, b) => a - b)
+    .slice(0, maxPoints)
+    .map((idx) => recordsAsc[idx])
 }
 
 export interface WeightTypoWarning {

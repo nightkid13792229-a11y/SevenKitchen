@@ -60,6 +60,7 @@
     <WeightSynergyBanner
       :visible="weightBannerVisible"
       :recalled="recalledWeightPlan"
+      :plan-mode="dogCalcResult?.planMode"
       :direction="dogCalcResult?.planDirection"
       :plan-kcal="dogCalcResult?.planKcal"
       :applied-daily-g="dogCalcResult?.dailyIntakeG"

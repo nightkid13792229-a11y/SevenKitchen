@@ -12,6 +12,7 @@
       <WeightSynergyBanner
         :visible="weightPlanBanner.visible"
         :recalled="recalledWeightPlan"
+        :plan-mode="weightPlanBanner.planMode"
         :direction="weightPlanBanner.direction"
         :plan-kcal="weightPlanBanner.planKcal"
         :applied-daily-g="weightPlanBanner.appliedDailyG"
@@ -948,12 +949,14 @@ const cycleTiersLoading = ref(false)
 const recalledWeightPlan = ref(false)
 const weightPlanBanner = ref<{
   visible: boolean
+  planMode: string | null
   direction: string | null
   planKcal: number | null
   appliedDailyG: number | null
   baselineDailyG: number | null
 }>({
   visible: false,
+  planMode: null,
   direction: null,
   planKcal: null,
   appliedDailyG: null,
@@ -2129,6 +2132,7 @@ async function loadDogCalcAndCycles(dogId: string) {
             : res.data.baselineDailyIntakeG ?? res.data.dailyIntakeG
         weightPlanBanner.value = {
           visible: true,
+          planMode: res.data.planMode ?? null,
           direction: res.data.planDirection ?? null,
           planKcal: res.data.planKcal ?? null,
           appliedDailyG: recalledWeightPlan.value

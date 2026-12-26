@@ -142,7 +142,7 @@
                 @tap="pickCreateIntensity(level)"
               >
                 <text class="intensity-option__label">{{ level.label }}</text>
-                <text class="intensity-option__kcal">{{ level.kcal }} kcal</text>
+                <text class="intensity-option__kcal">{{ level.kcalText }}</text>
               </view>
             </view>
             <text class="field__hint">{{
@@ -403,26 +403,82 @@ const targetHint = computed(() => {
   return ''
 })
 
+const isTargetMatchingSuggestion = computed(() => {
+  if (!suggestion.value || !targetWeightKg.value) return true
+  return Math.abs(targetWeightKg.value - suggestion.value.targetWeightKg) < 0.05
+})
+
 const estimatedText = computed(() => {
-  const date = suggestion.value?.estimatedGoalDate
+  const sug = suggestion.value
+  if (!sug) return '—'
+  if (
+    targetWeightKg.value &&
+    sug.currentWeightKg > 0 &&
+    sug.targetRatePercentPerWeek > 0 &&
+    !isTargetMatchingSuggestion.value
+  ) {
+    const kgToChange = Math.abs(sug.currentWeightKg - targetWeightKg.value)
+    const weeklyKg = sug.currentWeightKg * (sug.targetRatePercentPerWeek / 100)
+    if (kgToChange > 0 && weeklyKg > 0) {
+      const weeks = Math.max(1, Math.ceil(kgToChange / weeklyKg))
+      const estDate = new Date(Date.now() + weeks * 7 * 24 * 60 * 60 * 1000)
+      return formatDate(estDate.toISOString())
+    }
+  }
+  const date = sug.estimatedGoalDate
   if (!date) return '—'
   return formatDate(date)
 })
 
 const suggestionIntensities = computed(() => {
   if (!suggestion.value) return []
-  const isLoss = suggestion.value.direction === 'LOSS'
-  const lockGainStandard = !isLoss && Boolean(suggestion.value.isLargeOrGiantPuppy)
+  const sug = suggestion.value
+  const isLoss = sug.direction === 'LOSS'
+  const lockGainStandard = !isLoss && Boolean(sug.isLargeOrGiantPuppy)
+  const clampKcal = (raw: number) =>
+    Math.min(sug.ceilingKcal, Math.max(sug.floorKcal, Math.round(raw)))
+  const showExactKcal = isTargetMatchingSuggestion.value
+
   return isLoss
     ? [
-        { key: 'STANDARD', label: '标准', kcal: suggestion.value.currentKcal, disabled: false },
-        { key: 'GENTLE', label: '温和', kcal: Math.round(suggestion.value.currentKcal * 1.1), disabled: false },
-        { key: 'GENTLER', label: '更温和', kcal: Math.round(suggestion.value.currentKcal * 1.2), disabled: false },
+        {
+          key: 'STANDARD',
+          label: '标准',
+          kcalText: showExactKcal ? `${clampKcal(sug.currentKcal)} kcal` : '推荐节奏',
+          disabled: false,
+        },
+        {
+          key: 'GENTLE',
+          label: '温和',
+          kcalText: showExactKcal ? `${clampKcal(sug.currentKcal * 1.1)} kcal` : '温和护肌',
+          disabled: false,
+        },
+        {
+          key: 'GENTLER',
+          label: '更温和',
+          kcalText: showExactKcal ? `${clampKcal(sug.currentKcal * 1.2)} kcal` : '舒缓过渡',
+          disabled: false,
+        },
       ]
     : [
-        { key: 'STANDARD', label: '标准', kcal: suggestion.value.currentKcal, disabled: false },
-        { key: 'GENTLE', label: '加快', kcal: Math.round(suggestion.value.currentKcal * 1.09), disabled: lockGainStandard },
-        { key: 'GENTLER', label: '更快', kcal: Math.round(suggestion.value.currentKcal * 1.18), disabled: lockGainStandard },
+        {
+          key: 'STANDARD',
+          label: '标准',
+          kcalText: showExactKcal ? `${clampKcal(sug.currentKcal)} kcal` : '平稳增重',
+          disabled: false,
+        },
+        {
+          key: 'GENTLE',
+          label: '加快',
+          kcalText: showExactKcal ? `${clampKcal(sug.currentKcal * 1.09)} kcal` : '略快增重',
+          disabled: lockGainStandard,
+        },
+        {
+          key: 'GENTLER',
+          label: '更快',
+          kcalText: showExactKcal ? `${clampKcal(sug.currentKcal * 1.18)} kcal` : '积极增重',
+          disabled: lockGainStandard,
+        },
       ]
 })
 
@@ -700,9 +756,13 @@ function confirmCancel() {
       if (!res.confirm || submitting.value) return
       submitting.value = true
       try {
-        const result = await weightGoalPlanApi.cancel(dogId.value)
+        const shouldComplete =
+          plan.value?.status === 'MAINTENANCE' || Boolean(plan.value?.goalReached)
+        const result = shouldComplete
+          ? await weightGoalPlanApi.end(dogId.value)
+          : await weightGoalPlanApi.cancel(dogId.value)
         if (result.code === 0) {
-          uni.showToast({ title: '计划已终止', icon: 'none' })
+          uni.showToast({ title: shouldComplete ? '计划已完成' : '计划已终止', icon: 'none' })
           setTimeout(() => uni.navigateBack(), 700)
         } else {
           uni.showToast({ title: result.message || '操作失败', icon: 'none' })

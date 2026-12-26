@@ -599,8 +599,12 @@ export function buildDogOverviewEnergySection(
 
   const badges = calcResult.isTreatCapped ? ['零食已封顶'] : []
   if (calcResult.energySource === 'PLAN') {
-    const dir = calcResult.planDirection === 'GAIN' ? '增重' : '减重'
-    badges.unshift(`${dir}计划生效中`)
+    if (calcResult.planMode === 'PUPPY_BODY_CONDITION') {
+      badges.unshift('幼犬控体态生效中')
+    } else {
+      const dir = calcResult.planDirection === 'GAIN' ? '增重' : '减重'
+      badges.unshift(`${dir}计划生效中`)
+    }
   }
 
   const metrics = summary.cards.map(card => ({
@@ -612,6 +616,7 @@ export function buildDogOverviewEnergySection(
 
   if (
     calcResult.energySource === 'PLAN' &&
+    calcResult.planMode !== 'PUPPY_BODY_CONDITION' &&
     typeof calcResult.baselineFinalFoodKcal === 'number' &&
     typeof calcResult.finalFoodKcal === 'number'
   ) {

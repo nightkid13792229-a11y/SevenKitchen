@@ -218,6 +218,21 @@ export interface DogDesignInsight {
       confirmedAt: string;
     } | null;
   } | null;
+  /** 狗狗当前进行中的体重管理计划（供营养师配餐参考，含幼犬体态管理与待确认调粮） */
+  activeWeightGoalPlan?: {
+    id: string;
+    direction: string;
+    planMode: string;
+    status: string;
+    isApplied: boolean;
+    startWeightKg: number;
+    targetWeightKg: number;
+    currentKcal: number;
+    hasPendingAdjustment: boolean;
+    pendingTag: string | null;
+    lastBcsReviewAt: string | null;
+    nextReviewDate: string | null;
+  } | null;
   /**
    * 顾客最近一笔「食谱定制」订单里填的内容。
    *
@@ -1148,6 +1163,7 @@ export function buildDogDesignInsight(input: {
   /** 当前订单其他食谱；由编辑器传入 draftId 时注入 */
   sameOrderRecipes?: readonly SameOrderRecipeInput[] | null;
   activeNutritionPlan?: DogDesignInsight['activeNutritionPlan'];
+  activeWeightGoalPlan?: DogDesignInsight['activeWeightGoalPlan'];
 }): DogDesignInsight {
   const dog = input.dog;
   const breedName = firstString(
@@ -1244,6 +1260,9 @@ export function buildDogDesignInsight(input: {
     checkupRecords: sortedCheckup,
     ...(input.activeNutritionPlan !== undefined
       ? { activeNutritionPlan: input.activeNutritionPlan }
+      : {}),
+    ...(input.activeWeightGoalPlan !== undefined
+      ? { activeWeightGoalPlan: input.activeWeightGoalPlan }
       : {}),
     customRecipeOrder: input.customRecipeOrder
       ? {

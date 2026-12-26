@@ -201,7 +201,19 @@ export class WeightGoalReminderService {
         const dog = plan.dog;
         if (!dog?.ownerId) continue;
 
-        const anchorDate = plan.lastWeighInDate ?? plan.startDate;
+        const isPuppyMode = (plan as any).planMode === 'PUPPY_BODY_CONDITION';
+        const lastBcsReviewAt: Date | null =
+          (plan as any).lastBcsReviewAt instanceof Date
+            ? (plan as any).lastBcsReviewAt
+            : null;
+        // 幼犬温和控体态模式每 14 天做肋骨复评也属于有效活跃打卡，防止被误判连续 8 周停更暂停
+        const baseAnchor = plan.lastWeighInDate ?? plan.startDate;
+        const anchorDate =
+          isPuppyMode &&
+          lastBcsReviewAt &&
+          (!baseAnchor || lastBcsReviewAt.getTime() > baseAnchor.getTime())
+            ? lastBcsReviewAt
+            : baseAnchor;
         const cycleDays = resolveWeighInCycleDays(plan.status, (plan as any).planMode);
 
         // 1. 维持期满 3 个月 -> 自动结束，并发送祝贺站内信与写结项记录

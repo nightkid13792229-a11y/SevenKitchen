@@ -21,7 +21,8 @@
         </template>
         <template v-else>
           <text v-if="!recalled" class="synergy-banner__text">
-            已按{{ dirText }}计划<template v-if="planKcal">（{{ planKcal }} kcal/天）</template>：每日 {{ Math.round(appliedDailyG || 0) }}g<template v-if="baselineDailyG && Math.round(baselineDailyG) !== Math.round(appliedDailyG || 0)"> · {{ baselineCompareLabel }} {{ Math.round(baselineDailyG) }}g</template>
+            <template v-if="isPuppyMode">已按幼犬体态管理（正餐足量 · 零零食）：每日 {{ Math.round(appliedDailyG || 0) }}g</template>
+            <template v-else>已按{{ dirText }}计划<template v-if="planKcal">（{{ planKcal }} kcal/天）</template>：每日 {{ Math.round(appliedDailyG || 0) }}g<template v-if="baselineDailyG && Math.round(baselineDailyG) !== Math.round(appliedDailyG || 0)"> · {{ baselineCompareLabel }} {{ Math.round(baselineDailyG) }}g</template></template>
           </text>
           <text v-else class="synergy-banner__text">
             已暂按{{ baselineHint }}（每日 {{ Math.round(baselineDailyG || 0) }}g）计算，未应用体重计划<template v-if="showPlanOnRecalled && appliedDailyG && Math.round(appliedDailyG) !== Math.round(baselineDailyG || 0)">（当前计划 {{ Math.round(appliedDailyG) }}g）</template>
@@ -58,6 +59,7 @@ const props = withDefaults(
     visible: boolean
     recalled: boolean
     mode?: 'PLAN' | 'RESTORED_ALGORITHM'
+    planMode?: string | null
     direction?: string | null
     planKcal?: number | null
     appliedDailyG?: number | null
@@ -91,6 +93,7 @@ function onRestoreTap() {
   emit('restore')
 }
 
+const isPuppyMode = computed(() => props.planMode === 'PUPPY_BODY_CONDITION')
 const dirText = computed(() => (props.direction === 'GAIN' ? '增重' : '减重'))
 </script>
 

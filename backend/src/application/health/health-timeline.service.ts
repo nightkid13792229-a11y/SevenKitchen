@@ -932,7 +932,11 @@ function formatWeightAdjustmentTitle(
   reason: string,
   dirLabel: string,
   energyAfter: number,
+  note?: string | null,
 ): string {
+  if (reason === 'MANUAL' && note && /暂停/.test(note)) {
+    return `暂停${dirLabel}计划`;
+  }
   switch (reason) {
     case 'RATE_TOO_SLOW':
       return `调整${dirLabel}热量至 ${energyAfter} 千卡`;
@@ -989,9 +993,23 @@ export function buildWeightPlanTimelineEvents(plans: any[]): HealthTimelineEvent
       });
     }
 
+    const pausedDateText =
+      plan.status === 'PAUSED' && plan.pausedAt ? toDateText(plan.pausedAt) : null;
+
     for (const adj of plan.adjustments || []) {
       const adjDateText = toDateText(adj.createdAt);
       if (!adjDateText) continue;
+      // 当天已处于 PAUSED 且由下方 wgp-pause 事件展示时，跳过同日手动暂停日志，避免时间线重复两条
+      if (
+        pausedDateText &&
+        adjDateText === pausedDateText &&
+        adj.reason === 'MANUAL' &&
+        adj.energyBefore === adj.energyAfter &&
+        adj.note &&
+        /暂停/.test(String(adj.note))
+      ) {
+        continue;
+      }
       const kcalDetail =
         adj.energyBefore != null && adj.energyBefore !== adj.energyAfter
           ? `${adj.energyBefore} → ${adj.energyAfter} 千卡`
@@ -1000,7 +1018,12 @@ export function buildWeightPlanTimelineEvents(plans: any[]): HealthTimelineEvent
         id: `wgp-adj-${adj.id}`,
         type: 'weight',
         date: adjDateText,
-        title: formatWeightAdjustmentTitle(adj.reason, dirLabel, adj.energyAfter),
+        title: formatWeightAdjustmentTitle(
+          adj.reason,
+          dirLabel,
+          adj.energyAfter,
+          adj.note,
+        ),
         detail: [
           kcalDetail,
           adj.weightKg != null ? `体重 ${adj.weightKg} kg` : '',

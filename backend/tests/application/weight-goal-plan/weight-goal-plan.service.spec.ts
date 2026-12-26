@@ -594,23 +594,19 @@ describe('WeightGoalPlanService · 称重后自动校正（B1-5）', () => {
     expect(data.pendingAdjustment.suggestedKcal).toBeLessThan(960);
   });
 
-  it('连续 8 周未称重 → 转暂停，并关闭全站覆盖', async () => {
+  it('满 8 周未称重当天家长主动记最新体重 → 不反手暂停，而是刷新 lastWeighInDate 并继续评估', async () => {
     const mocks = createMocks();
     setupWeighIn(mocks, {
       lastWeighInDate: new Date('2026-06-01T00:00:00Z'),
     });
 
-    await build(mocks).applyWeighIn(
-      'dog-1',
-      19.5,
-      new Date('2026-09-15T00:00:00Z'),
-    );
+    const freshDate = new Date('2026-09-15T00:00:00Z');
+    await build(mocks).applyWeighIn('dog-1', 19.5, freshDate);
 
     const data = mocks.prisma.weightGoalPlan.update.mock.calls[0][0].data;
-    expect(data.status).toBe(WeightGoalPlanStatus.PAUSED);
-    expect(data.isApplied).toBe(false);
-    expect(data.pausedReason).toContain('8 周');
-    expect(data.currentKcal).toBeUndefined();
+    expect(data.status).toBeUndefined();
+    expect(data.isApplied).toBeUndefined();
+    expect(data.lastWeighInDate).toEqual(freshDate);
   });
 
   it('维持期满 3 个月 → 自动结束', async () => {

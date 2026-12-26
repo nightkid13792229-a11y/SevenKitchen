@@ -338,4 +338,24 @@ describe('WeightGoalReminderService', () => {
     expect(customerMessageService.send).not.toHaveBeenCalled();
     expect(prisma.weightGoalReminderLog.create).not.toHaveBeenCalled();
   });
+
+  it('幼犬温和控体态按期做 14 天肋骨复评（lastBcsReviewAt 较新），即使超 8 周未称重也不会被误判停更暂停', async () => {
+    const { prisma, customerMessageService, wechatService, service } = createHarness([
+      makePlan({
+        planMode: 'PUPPY_BODY_CONDITION',
+        // 上次称重在 70 天前，但 5 天前刚做过 14 天肋骨复评
+        lastWeighInDate: new Date(BEIJING_9AM.getTime() - 70 * DAY),
+        lastBcsReviewAt: new Date(BEIJING_9AM.getTime() - 5 * DAY),
+        lastReminderSentAt: null,
+      }),
+    ]);
+
+    const res = await service.runHourlyChecks({ now: BEIJING_9AM });
+
+    expect(res.autoPaused).toBe(0);
+    expect(res.triggered).toBe(0);
+    expect(prisma.weightGoalPlan.update).not.toHaveBeenCalled();
+    expect(customerMessageService.send).not.toHaveBeenCalled();
+    expect(wechatService.sendSubscriptionMessage).not.toHaveBeenCalled();
+  });
 });

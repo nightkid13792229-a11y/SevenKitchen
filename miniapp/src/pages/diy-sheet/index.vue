@@ -5,6 +5,7 @@
       :visible="weightBannerVisible"
       :recalled="recalledWeightPlan"
       :mode="weightBannerMode"
+      :plan-mode="weightBannerPlanMode"
       :direction="weightBannerDirection"
       :plan-kcal="weightBannerPlanKcal"
       :applied-daily-g="weightBannerAppliedDailyG"
@@ -819,6 +820,7 @@ const recalledWeightPlan = ref(false)
 const weightBannerVisible = ref(false)
 const weightBannerMode = ref<'PLAN' | 'RESTORED_ALGORITHM'>('PLAN')
 const weightBannerDirection = ref<string | null>(null)
+const weightBannerPlanMode = ref<string | null>(null)
 const weightBannerPlanKcal = ref<number | null>(null)
 const weightBannerAppliedDailyG = ref<number | null>(null)
 const weightBannerBaselineDailyG = ref<number | null>(null)
@@ -1620,6 +1622,7 @@ async function applyLivePlanOnSheetLoad() {
     }
 
     weightBannerMode.value = 'PLAN'
+    weightBannerPlanMode.value = calc.planMode || null
     weightBannerDirection.value = calc.planDirection || null
     weightBannerPlanKcal.value = calc.planKcal ?? null
 

@@ -77,7 +77,7 @@ python3 .agents/skills/procurement-and-inventory/scripts/kb_search.py \
 
 > 旧浏览器 `/ingredients/supplement-drafts` AI 起草页已于 2026-12-26 下线。
 
-按 [ingredient-lifecycle](../../ingredient-lifecycle/SKILL.md) 规范，通过官方接口 `POST /api/v1/admin/ingredient-proposals`（`action: "CREATE"`, `ingredientType: "SUPPLEMENT"`, `source: "EXTERNAL_AGENT"`, `submitForReview: true`）一次性带上主档、单位口径（`PCS↔粒/片/滴`、`ML↔ml`、`G↔g`）、**`servingUnitsPerDose`**（每份含多少粒/滴/g/ml）、按每 1 基准单位折算的营养数据、原厂保质期与储存条件、三开关矩阵、安全库存、合规目录名、过敏原、`equivalenceOps` 及高清证据图 URL / `labelText`。
+按 [ingredient-lifecycle](../../ingredient-lifecycle/SKILL.md) 规范，通过官方接口 `POST /api/v1/admin/ingredient-proposals`（必填 `title`，并传 `action: "CREATE"`, `ingredientType: "SUPPLEMENT"`, `source: "EXTERNAL_AGENT"`, `submitForReview: true`）一次性带上 `payload`（主档、单位口径 `PCS↔粒/片/滴` / `ML↔ml` / `G↔g`、`physicalForm` 枚举、按每 1 基准单位折算的 `nutritionProfileOps`、原厂保质期与储存条件、三开关矩阵、安全库存、`properties.label_category` + `properties.label_names`、`allergenTagOps`、`equivalenceGroupId` / `equivalencePriority`）以及 `evidence`（**`servingUnitsPerDose`** 须 > 0 才会持久化整条标签证据记录、高清正面图/标签图 URL、`labelText`、`productUrl`、`productName`）。
 
 **三类用途开关标准矩阵**：
 
@@ -109,12 +109,12 @@ python3 .agents/skills/procurement-and-inventory/scripts/kb_search.py \
    - 向用户输出完整建档核对清单并等待确认，清单必含：
      - **基础与单位**：标准原料名、基准单位（通常 `G` / `ML`）与展示单位；
      - **营养档案来源**：权威数据源及生/熟状态（**生/熟双态优先配齐**，避免仅录单态导致后续食谱提示不完整；食材**无需**录入原厂保质期）；
-     - **至少 1 条采购商品（硬门禁）**：商品名称、包装规格、采购单位、换算倍数、渠道与参考单价；
+     - **采购商品（按开关触发）**：仅当 `procurementEnabled = true` 时才强制要求至少 1 条采购商品（名称、包装规格、采购单位、换算倍数、渠道与参考单价）；关闭采购开关时允许 0 条（审核工作台会给提醒但不阻断）；
      - **合规标签**：标签类型（`饲料原料` / `饲料添加剂`）与官方目录规范名；
      - **过敏原标签**：凡属禽肉、畜肉、鱼虾贝、蛋奶、谷物、豆类、坚果等潜在致敏食材，必须同步列出拟标注的过敏原标签；
      - **库存与安全库存默认口径**：除饮用水等特殊不盘点项外，**新建食材统一默认「需要入库（`inventoryTracked = true`）」**——商超当日达稳定可买的统一设安全库存为 **`0`**（有剩自动抵扣、扔弃由车间在完工页顺手登记「废料」，极易坏叶菜日后可由员工在小程序库存/盘点页一键切为「无需入库」）；必须走线上快递备货的按「物流天数 + 2～3 天缓冲」设初始安全库存；
      - **DIY 推荐商品（按需）**：如希望在家庭 DIY 制作单展示购买链接与主图，一并确认。
-2. **提交统一提案（旧 `/admin/ingredient-creation/foods/*` 已下线）**：用户确认清单后，按 [ingredient-lifecycle](../../ingredient-lifecycle/SKILL.md) 调用 `POST /api/v1/admin/ingredient-proposals`（`action: "CREATE"`, `ingredientType: "FOOD"`, `source: "EXTERNAL_AGENT"`, `submitForReview: true`），一次性把主档、生/熟营养档案、采购商品、`procurementEnabled`、`inventoryTracked`、`safetyStock`、合规目录名、过敏原及可选 DIY 推荐完整写入提案并给出 Web 审核直达链接 `http://1.14.3.2/ingredients/proposals?id=<proposalId>`。
+2. **提交统一提案（旧 `/admin/ingredient-creation/foods/*` 已下线）**：用户确认清单后，按 [ingredient-lifecycle](../../ingredient-lifecycle/SKILL.md) 调用 `POST /api/v1/admin/ingredient-proposals`（必填 `title`，传 `action: "CREATE"`, `ingredientType: "FOOD"`, `source: "EXTERNAL_AGENT"`, `submitForReview: true`），一次性把主档（注意食材 `CREATE` 禁止填大于 0 的 `currentPricePerPurchaseUnit`）、生/熟 `nutritionProfileOps`、`procurementSkuOps`、`procurementEnabled`、`inventoryTracked`、`safetyStock`、`properties.edible_yield_rate`、`properties.label_category` + `properties.label_names`、`allergenTagOps` 及可选 `recommendedProductOps` 完整写入提案并给出 Web 审核直达链接 `http://1.14.3.2/ingredients/proposals?id=<proposalId>`。
 3. **审核通过与体检收口**：管理员在审核工作台点击通过后单事务落库并自动回查（无需再做二次补齐）。如需复核可调用 `GET /admin/ingredients/health-audit?keyword=<原料名>`。
 
 ---
@@ -129,5 +129,5 @@ python3 .agents/skills/procurement-and-inventory/scripts/kb_search.py \
    - 先查现有包材档案避免重复建档；
    - 向用户输出核对清单并确认：标准包材名、品牌与规格、采购渠道、采购单位、换算倍数、参考单价、**单件自重（克，`weightG`，必填）**、泡沫箱等外箱类**最大承重/容量（克，`maxCapacityG`，必填）**、以及按线上快递周期拟定的初始安全库存；**消耗品类型默认固定为「消耗品（`is_consumable = true`）」**，不再询问用户是否固定资产。
 2. **提交统一提案与挂载提醒**：
-   - 用户确认后，按 [ingredient-lifecycle](../../ingredient-lifecycle/SKILL.md) 调用 `POST /api/v1/admin/ingredient-proposals`（`action: "CREATE"`, `ingredientType: "PACKAGING"`, `source: "EXTERNAL_AGENT"`, `submitForReview: true`），带上 `procurementEnabled: true`、`inventoryTracked: true`、`isConsumable: true`、`safetyStock`、`weightG`（外箱必带 `maxCapacityG`）及采购信息，并将 `http://1.14.3.2/ingredients/proposals?id=<proposalId>` 交管理员审核通过；
+   - 用户确认后，按 [ingredient-lifecycle](../../ingredient-lifecycle/SKILL.md) 调用 `POST /api/v1/admin/ingredient-proposals`（必填 `title`，传 `action: "CREATE"`, `ingredientType: "PACKAGING"`, `source: "EXTERNAL_AGENT"`, `submitForReview: true`），`payload` 带上 `procurementEnabled: true`、`inventoryTracked: true`、`properties: { is_consumable: true }`、`safetyStock`、`weightG`（外箱必带 `maxCapacityG`）及采购信息，并将 `http://1.14.3.2/ingredients/proposals?id=<proposalId>` 交管理员审核通过；
    - **必核自动扣减挂载**：提醒并协助用户在审核通过后将新包材挂载到「全局配置 → 包材自动扣减」对应槽位或「补剂商城 → 补剂包材规则」（未挂载则发货时不会自动扣减库存）。

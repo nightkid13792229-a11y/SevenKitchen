@@ -2,7 +2,7 @@
 name: procurement-and-inventory
 description: >-
   SevenKitchen's single unified skill for end-to-end inventory management, daily fresh procurement,
-  multi-channel safety-stock replenishment, ingredient & supplement selection/onboarding, in-transit
+  multi-channel safety-stock replenishment, supplement market selection & procurement SKU onboarding for existing ingredients, in-transit
   logistics tracking, unboxing-confirmed inbound receiving, outbound/stocktake adjustments, returns/refunds,
   reimbursement, and non-inventory daily operating procurement & finance bookkeeping
   (例如「帮我生成今天的日采清单」「按我勾的食材帮我加购」「帮我核实盒马订单并提交报销」

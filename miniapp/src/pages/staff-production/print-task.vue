@@ -27,6 +27,9 @@
                   <text class="dog-label">狗狗：</text>
                   <text class="dog-name">{{ singleOrder.dogName }}</text>
                 </view>
+                <view v-else-if="printData.isTastingPackTask || validStockPortionPlan" class="single-dog-line">
+                  <text class="dog-name">试吃装备货</text>
+                </view>
               </view>
 
               <view class="header-boxes">
@@ -172,6 +175,8 @@ interface PrintData {
   createdAt: string;
   completedAt?: string;
   orderItems: PrintOrderItem[];
+  isTastingPackTask?: boolean;
+  stockPortionPlan?: { packageSpecG: number; packageCount: number } | null;
   recipeSnapshot: any;
   createdBy?: string;
 }
@@ -194,6 +199,18 @@ const navBarHeight = ref(44);
 
 const isSingleOrder = computed(() => (printData.value.orderItems || []).length === 1);
 const singleOrder = computed(() => (isSingleOrder.value ? printData.value.orderItems[0] : null));
+const validStockPortionPlan = computed(() => {
+  const plan = printData.value.stockPortionPlan;
+  if (
+    (printData.value.orderItems || []).length === 0 &&
+    plan &&
+    Number(plan.packageSpecG) > 0 &&
+    Number(plan.packageCount) > 0
+  ) {
+    return plan;
+  }
+  return null;
+});
 const sousVideCount = computed(
   () => (printData.value.orderItems || []).filter((o) => Boolean(o.requiresSousVide)).length,
 );
@@ -203,11 +220,18 @@ const totalPotNetWeight = computed(() => {
     (sum, o) => sum + getOrderTotalNetWeight(o),
     0,
   );
-  return Math.round(fromOrders > 0 ? fromOrders : Number(printData.value.totalProductionG || 0));
+  if (fromOrders > 0) return Math.round(fromOrders);
+  if (validStockPortionPlan.value) {
+    return Math.round(
+      Number(validStockPortionPlan.value.packageSpecG) *
+        Number(validStockPortionPlan.value.packageCount),
+    );
+  }
+  return Math.round(Number(printData.value.totalProductionG || 0));
 });
 
 const topSpecLabel = computed(() =>
-  isSingleOrder.value
+  isSingleOrder.value || validStockPortionPlan.value
     ? `本锅分装 · 总净重 ${formatThousands(totalPotNetWeight.value)}g`
     : '本锅总净重',
 );
@@ -215,7 +239,9 @@ const topSpecLabel = computed(() =>
 const topSpecValue = computed(() =>
   isSingleOrder.value && singleOrder.value
     ? formatPackagePlan(singleOrder.value)
-    : `${formatThousands(totalPotNetWeight.value)}g`,
+    : validStockPortionPlan.value
+      ? `${validStockPortionPlan.value.packageSpecG}g×${validStockPortionPlan.value.packageCount}袋`
+      : `${formatThousands(totalPotNetWeight.value)}g`,
 );
 
 const parsedIngredients = computed(() => {
@@ -490,6 +516,8 @@ const handlePrint = async () => {
       createdAt: printData.value.createdAt,
       completedAt: printData.value.completedAt,
       orderItems: printData.value.orderItems || [],
+      isTastingPackTask: Boolean(printData.value.isTastingPackTask),
+      stockPortionPlan: printData.value.stockPortionPlan ?? null,
       parsedIngredients: parsedIngredients.value,
       createdBy: printData.value.createdBy || '厨房管理员',
     };

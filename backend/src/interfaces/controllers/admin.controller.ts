@@ -2294,6 +2294,7 @@ export class AdminController {
    * PATCH /admin/orders/:orderId/sous-vide - Update order sous-vide requirement
    */
   @Patch('orders/:orderId/sous-vide')
+  @UseGuards(AuthGuard, AdminGuard)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Update order sous-vide cooking requirement' })
   @ApiParam({ name: 'orderId', description: 'Order ID' })

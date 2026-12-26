@@ -153,6 +153,7 @@ export interface OrderCenterItem {
   isGift?: boolean
   /** 管理员内部自用单（2026-12-15）：0 元、不计商业营收、完工/交付自动完成 */
   isSelfUse?: boolean
+  requiresSousVide?: boolean
   createdAt: string
   paidAt: string | null
   scheduledDate: string | null

@@ -127,7 +127,7 @@
           <div class="card-header-with-action">
             <span class="card-title">管理员备注与制作工艺</span>
             <div class="remark-actions">
-              <div class="sous-vide-inline">
+              <div v-if="isAdmin" class="sous-vide-inline">
                 <span class="sous-vide-label">需要低温慢煮</span>
                 <el-switch
                   :model-value="Boolean(order.requiresSousVide)"
@@ -135,6 +135,14 @@
                   @change="handleToggleSousVide"
                 />
               </div>
+              <el-tag
+                v-else-if="order.requiresSousVide"
+                type="warning"
+                effect="plain"
+                size="small"
+              >
+                ★ 低温慢煮
+              </el-tag>
               <el-button
                 :disabled="savingRemark || !remarkDraft.trim()"
                 @click="handleClearRemark"

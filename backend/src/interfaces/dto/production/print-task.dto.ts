@@ -153,6 +153,17 @@ export class PrintTaskDto {
   @IsString()
   @IsOptional()
   createdBy?: string;
+
+  /** 试吃装备货生产单标识与分装计划（无订单时用于展示本锅分装规格） */
+  @IsBoolean()
+  @IsOptional()
+  isTastingPackTask?: boolean;
+
+  @IsOptional()
+  stockPortionPlan?: {
+    packageSpecG: number;
+    packageCount: number;
+  } | null;
 }
 
 export class PrintTaskResponseDto {

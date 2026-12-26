@@ -1760,6 +1760,8 @@ const printTask = () => {
     createdAt: taskDetail.value.createdAt,
     completedAt: taskDetail.value.completedAt,
     orderItems: taskDetail.value.orderItems || [],
+    isTastingPackTask: Boolean((taskDetail.value as any).isTastingPackTask),
+    stockPortionPlan: (taskDetail.value as any).stockPortionPlan ?? null,
     recipeSnapshot: taskDetail.value.recipeSnapshot,
     // 后端算好的用量表一起带去打印页，保证屏幕与纸质单据同源
     plannedIngredientsUsage: (taskDetail.value as any)

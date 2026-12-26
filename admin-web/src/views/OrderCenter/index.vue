@@ -300,6 +300,14 @@
               >
                 {{ INTERNAL_CUSTOMER_BADGE }}
               </el-tag>
+              <el-tag
+                v-if="row.requiresSousVide"
+                size="small"
+                type="warning"
+                effect="plain"
+              >
+                低温慢煮
+              </el-tag>
             </div>
             <div class="muted mono-num">{{ row.customerPhone || '' }}</div>
           </template>

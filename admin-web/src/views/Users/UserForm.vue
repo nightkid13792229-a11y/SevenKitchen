@@ -53,8 +53,8 @@
         <el-form-item label="姓名" prop="nickname">
           <el-input
             v-model="formData.nickname"
-            placeholder="请输入姓名"
-            maxlength="20"
+            placeholder="请输入姓名或顾客昵称"
+            maxlength="100"
             show-word-limit
           />
         </el-form-item>
@@ -89,7 +89,7 @@
         <el-form-item label="需要低温慢煮">
           <el-switch v-model="formData.requiresSousVide" />
           <div class="form-tip">
-            开启后，该顾客后续下单的鲜食制作单会自动醒目标注「低温慢煮」工序。
+            开启后，该顾客后续新下单的鲜食制作单会自动醒目标注「低温慢煮」；已下单的旧订单请在订单详情中单独开启。
           </div>
         </el-form-item>
       </template>
@@ -152,8 +152,8 @@ const formData = ref<UserFormModel>({
   requiresSousVide: false,
 })
 
-// 表单验证规则
-const formRules: FormRules = {
+// 表单验证规则：创建员工严格校验姓名 2~20 字；编辑已有顾客时放宽昵称限制，避免单字/空/超长微信昵称拦住低温慢煮保存
+const formRules = computed<FormRules>(() => ({
   phone: [
     { required: true, message: '请输入手机号', trigger: 'blur' },
     {
@@ -162,10 +162,12 @@ const formRules: FormRules = {
       trigger: 'blur',
     },
   ],
-  nickname: [
-    { required: true, message: '请输入姓名', trigger: 'blur' },
-    { min: 2, max: 20, message: '姓名长度在2到20个字符', trigger: 'blur' },
-  ],
+  nickname: isEditMode.value
+    ? [{ max: 100, message: '昵称长度不能超过100个字符', trigger: 'blur' }]
+    : [
+        { required: true, message: '请输入姓名', trigger: 'blur' },
+        { min: 2, max: 20, message: '姓名长度在2到20个字符', trigger: 'blur' },
+      ],
   department: [
     { required: true, message: '请选择部门', trigger: 'change' },
   ],
@@ -175,7 +177,7 @@ const formRules: FormRules = {
   role: [
     { required: true, message: '请选择角色', trigger: 'change' },
   ],
-}
+}))
 
 // 监听用户变化，初始化表单
 watch(
@@ -226,9 +228,12 @@ const handleSubmit = async () => {
     submitting.value = true
 
     if (isEditMode.value) {
-      // 编辑用户
+      // 编辑用户：昵称未修改时不回传，避免覆盖空/特殊原昵称
+      const originalNickname = props.user!.nickname ?? ''
       const updatePayload: UpdateUserForm = {
-        nickname: formData.value.nickname,
+        ...(formData.value.nickname !== originalNickname
+          ? { nickname: formData.value.nickname }
+          : {}),
         status: formData.value.status,
         role: formData.value.role,
         requiresSousVide: formData.value.requiresSousVide,

@@ -197,6 +197,8 @@ export interface OrderCenterItem {
   isGift?: boolean;
   /** 管理员内部自用单（2026-12-15）：0 元直达已付款、完工/交付自动完成 */
   isSelfUse?: boolean;
+  /** 鲜食单是否需要低温慢煮工序（2026-12-26） */
+  requiresSousVide?: boolean;
   createdAt: string;
   paidAt: string | null;
   scheduledDate: string | null;
@@ -565,6 +567,7 @@ export class OrderCenterService {
               paymentMethod: true,
               amountTotal: true,
               isSelfUse: true,
+              requiresSousVide: true,
               createdAt: true,
               paidAt: true,
               shippedAt: true,
@@ -1144,6 +1147,7 @@ export class OrderCenterService {
           }> | null) ?? null),
       paymentMethod: row.paymentMethod ?? null,
       isSelfUse: row.isSelfUse === true,
+      requiresSousVide: row.requiresSousVide === true,
       shipping,
     });
   }
@@ -1385,6 +1389,7 @@ export class OrderCenterService {
     needsRefundReview?: boolean;
     isGift?: boolean;
     isSelfUse?: boolean;
+    requiresSousVide?: boolean;
     itemId: string | null;
     recipeId: string | null;
     recipeName: string | null;
@@ -1431,6 +1436,7 @@ export class OrderCenterService {
       refundState: refund.refundState,
       isGift: input.isGift === true,
       isSelfUse: input.isSelfUse === true,
+      requiresSousVide: input.requiresSousVide === true,
       createdAt: input.row.createdAt.toISOString(),
       paidAt:
         input.row.paidAt?.toISOString?.() ??

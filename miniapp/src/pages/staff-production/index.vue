@@ -124,6 +124,7 @@
                 <view class="recipe-title">
                   <text class="recipe-name">{{ task.recipeName }} v{{ task.recipeVersion }}</text>
                   <text v-if="isTastingTask(task)" class="tasting-badge">试吃装制作单</text>
+                  <text v-if="hasSousVideOrder(task)" class="sous-vide-badge">低温慢煮</text>
                   <text
                     v-if="isCarryoverTask(task) || isOverdueTask(task)"
                     class="carryover-badge"
@@ -340,6 +341,8 @@ const hasAnyNote = (task: any) =>
   (task?.orderItems || []).some((item: any) => Boolean(item?.customerNote));
 const hasAllergyNote = (task: any) =>
   (task?.orderItems || []).some((item: any) => hasAllergyText(item?.customerNote));
+const hasSousVideOrder = (task: any) =>
+  (task?.orderItems || []).some((item: any) => Boolean(item?.requiresSousVide));
 
 const isTastingTask = (task: any) =>
   Boolean(task?.isTastingPackTask || task?.batchSource === 'STOCK');
@@ -1231,6 +1234,18 @@ const handleDelete = async (task: any) => {
         color: #b4453a;
         background-color: #f8e8e2;
       }
+    }
+
+    .sous-vide-badge {
+      font-size: 24rpx;
+      font-weight: 700;
+      color: #1e3a2f;
+      background-color: #ffffff;
+      border: 2rpx solid #1e3a2f;
+      border-radius: 8rpx;
+      padding: 2rpx 10rpx;
+      line-height: 1.3;
+      white-space: nowrap;
     }
 
     .pot-info {

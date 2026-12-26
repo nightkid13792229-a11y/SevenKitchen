@@ -119,6 +119,13 @@ export class PdfGeneratorService {
 
     const orders = Array.isArray(data.orderItems) ? data.orderItems : [];
     const isSingleOrder = orders.length === 1;
+    const stockPlan =
+      orders.length === 0 &&
+      data.stockPortionPlan &&
+      Number(data.stockPortionPlan.packageSpecG) > 0 &&
+      Number(data.stockPortionPlan.packageCount) > 0
+        ? data.stockPortionPlan
+        : null;
     const totalNetWeight = this.computePotNetWeight(data);
 
     // 右侧两个方框：锅次框 + 分装/总净重框
@@ -129,7 +136,7 @@ export class PdfGeneratorService {
     const potBoxX = right - potBoxW;
     const specBoxX = potBoxX - boxGap - specBoxW;
 
-    // 1. 左上：食谱名（无版本号）+ 单单时显示狗狗名
+    // 1. 左上：食谱名（无版本号）+ 单单时显示狗狗名（备货单显示试吃装备货）
     const titleMaxW = specBoxX - left - 12;
     const recipeTitle = (data.recipeName || '').trim() || '制作单';
 
@@ -152,15 +159,23 @@ export class PdfGeneratorService {
       doc.font('CNB').fontSize(11).fillColor(BLACK);
       doc.text(dogName, { width: titleMaxW - 36, lineBreak: false });
       leftBottomY = dogY + 14;
+    } else if (data.isTastingPackTask || stockPlan) {
+      const subY = leftBottomY + 3;
+      doc.font('CNB').fontSize(10.5).fillColor(DARK_GRAY);
+      doc.text('试吃装备货', left, subY, { width: titleMaxW, lineBreak: false });
+      leftBottomY = subY + 14;
     }
 
     // 2. 右上左框：整合分装规格与总净重（无重复）
-    const specLabel = isSingleOrder
-      ? `本锅分装 · 总净重 ${this.formatThousands(totalNetWeight)}g`
-      : '本锅总净重';
+    const specLabel =
+      isSingleOrder || stockPlan
+        ? `本锅分装 · 总净重 ${this.formatThousands(totalNetWeight)}g`
+        : '本锅总净重';
     const specValue = isSingleOrder
       ? this.getOrderPackagePlanSummary(orders[0]).summary
-      : `${this.formatThousands(totalNetWeight)}g`;
+      : stockPlan
+        ? `${stockPlan.packageSpecG}g×${stockPlan.packageCount}袋`
+        : `${this.formatThousands(totalNetWeight)}g`;
 
     doc
       .rect(specBoxX, top, specBoxW, boxH)
@@ -315,7 +330,7 @@ export class PdfGeneratorService {
       lineBreak: false,
     });
 
-    // 右侧小框「顾客指定」
+    // 右侧小框「顾客指定」（光学垂直居中微调）
     const tagW = 54;
     const tagH = 14;
     const tagX = left + width - tagW - 10;
@@ -326,7 +341,7 @@ export class PdfGeneratorService {
       .lineWidth(0.9)
       .stroke();
     doc.font('CNB').fontSize(8.2).fillColor(BLACK);
-    doc.text('顾客指定', tagX, tagY + 2, {
+    doc.text('顾客指定', tagX, tagY + 1, {
       width: tagW,
       align: 'center',
       lineBreak: false,
@@ -407,7 +422,7 @@ export class PdfGeneratorService {
         .lineWidth(1.2)
         .stroke();
       doc.font('CNB').fontSize(8.5).fillColor(BLACK);
-      doc.text('★ 低温慢煮', badgeX, y + 1.5, {
+      doc.text('★ 低温慢煮', badgeX, y + 0.4, {
         width: badgeW,
         align: 'center',
         lineBreak: false,
@@ -692,15 +707,15 @@ export class PdfGeneratorService {
       doc.font('CNB').fontSize(8.2).fillColor(BLACK);
       const pillTextW = doc.widthOfString(row.formLabel);
       const pillW = pillTextW + 8;
-      const pillH = 13.5;
+      const pillH = 14;
       const pillX = Math.min(cursorX + 6, maxNameRight - pillW);
-      const pillY = textY + 0.5;
+      const pillY = textY + 0.3;
       doc
         .rect(pillX, pillY, pillW, pillH)
         .strokeColor(BLACK)
         .lineWidth(0.9)
         .stroke();
-      doc.text(row.formLabel, pillX, pillY + 2, {
+      doc.text(row.formLabel, pillX, pillY + 1, {
         width: pillW,
         align: 'center',
         lineBreak: false,
@@ -802,6 +817,16 @@ export class PdfGeneratorService {
       0,
     );
     if (fromOrders > 0) return Math.round(fromOrders);
+    if (
+      data.stockPortionPlan &&
+      Number(data.stockPortionPlan.packageSpecG) > 0 &&
+      Number(data.stockPortionPlan.packageCount) > 0
+    ) {
+      return Math.round(
+        Number(data.stockPortionPlan.packageSpecG) *
+          Number(data.stockPortionPlan.packageCount),
+      );
+    }
     return Math.round(Number(data.totalProductionG || 0));
   }
 

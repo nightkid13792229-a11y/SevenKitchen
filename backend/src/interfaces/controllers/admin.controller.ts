@@ -3128,11 +3128,71 @@ export class AdminController {
      * 老板全退完，详情页和列表一样写着「已付款」。
      */
     const refundStatus = await this.orderService.getOrderRefundStatus(order.id);
+    const refundRecords =
+      this.orderService.getOrderRefundRecords
+        ? await this.orderService.getOrderRefundRecords(order.id)
+        : [];
+    const totalRefunded =
+      Math.round(
+        refundRecords
+          .filter((r: any) => r.success)
+          .reduce((sum: number, r: any) => sum + (Number(r.amount) || 0), 0) *
+          100,
+      ) / 100;
+    const refundSummary = {
+      totalRefunded,
+      remainingRefundable: Math.max(
+        0,
+        Math.round((Number(order.amountTotal ?? 0) - totalRefunded) * 100) / 100,
+      ),
+      refundCount: refundRecords.filter((r: any) => r.success).length,
+    };
+    let remakeOrders: Array<{
+      id: string;
+      orderNo: string | null;
+      status: string;
+      remakeSourceOrderItemIds: string[];
+      createdAt: string;
+    }> = [];
+    if (this.prisma.order?.findMany) {
+      try {
+        const rows = await this.prisma.order.findMany({
+          where: {
+            remakeFromOrderId: order.id,
+            status: { not: 'CANCELLED' as any },
+          },
+          select: {
+            id: true,
+            orderNo: true,
+            status: true,
+            remakeSourceOrderItemIds: true,
+            createdAt: true,
+          },
+          orderBy: { createdAt: 'asc' },
+        });
+        remakeOrders = rows.map((r: any) => ({
+          id: r.id,
+          orderNo: r.orderNo ?? null,
+          status: String(r.status),
+          remakeSourceOrderItemIds: Array.isArray(r.remakeSourceOrderItemIds)
+            ? r.remakeSourceOrderItemIds
+            : [],
+          createdAt: r.createdAt
+            ? new Date(r.createdAt).toISOString()
+            : new Date().toISOString(),
+        }));
+      } catch {
+        remakeOrders = [];
+      }
+    }
 
     return {
       id: order.id,
       orderNo: order.orderNo ?? null,
       refundStatus,
+      refundRecords,
+      refundSummary,
+      remakeOrders,
       customerId: order.customerId,
       customer,
       dogId: order.dogId,
@@ -3197,6 +3257,13 @@ export class AdminController {
       transactionId: order.transactionId ?? null,
       paidAt: order.paidAt ? order.paidAt.toISOString() : null,
       paymentStatus: order.paymentStatus ?? null,
+      aftersaleType: order.aftersaleType ?? null,
+      aftersaleReason: order.aftersaleReason ?? null,
+      aftersaleSince: order.aftersaleSince
+        ? order.aftersaleSince.toISOString()
+        : null,
+      aftersalePhotos: order.aftersalePhotos ?? [],
+      aftersaleOrderItemIds: order.aftersaleOrderItemIds ?? [],
       createdAt: order.createdAt.toISOString(),
       adminRemark: order.adminRemark ?? null,
       requiresSousVide: Boolean(order.requiresSousVide),

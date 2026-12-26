@@ -4,6 +4,8 @@ import {
   IsOptional,
   IsDateString,
   IsInt,
+  IsArray,
+  IsNumber,
   Min,
 } from 'class-validator';
 
@@ -38,4 +40,21 @@ export class ResolveAftersaleDto {
   @Min(1, { message: '补发套数至少为 1' })
   @IsOptional()
   reshipSets?: number;
+
+  /**
+   * 多食谱局部售后指定要重做或退款的食谱明细 ID 列表。
+   * 不传时默认取顾客申请售后时勾选的 aftersaleOrderItemIds，若仍为空则按整单处理。
+   */
+  @IsArray()
+  @IsString({ each: true })
+  @IsOptional()
+  orderItemIds?: string[];
+
+  /**
+   * 局部/核定退款金额（元）。不传时按所选食谱实付成交价之和（或整单剩余可退额）退款。
+   */
+  @IsNumber()
+  @Min(0.01, { message: '退款金额至少为 0.01 元' })
+  @IsOptional()
+  refundAmount?: number;
 }

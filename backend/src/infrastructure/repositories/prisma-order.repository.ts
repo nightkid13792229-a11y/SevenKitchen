@@ -140,6 +140,7 @@ export class PrismaOrderRepository implements OrderRepository {
             adminRemark: order.adminRemark ?? null,
             // 售后重做：本单指向的原单（正常订单为 null）
             remakeFromOrderId: order.remakeFromOrderId ?? null,
+            remakeSourceOrderItemIds: order.remakeSourceOrderItemIds ?? [],
             // 免费补发：本单指向的原单（正常订单为 null）
             reshipFromOrderId: order.reshipFromOrderId ?? null,
             // 无需发货（2026-10-31）：自用单，不邮寄
@@ -154,6 +155,7 @@ export class PrismaOrderRepository implements OrderRepository {
             aftersaleSince: order.aftersaleSince ?? null,
             aftersaleReason: order.aftersaleReason ?? null,
             aftersalePhotos: order.aftersalePhotos ?? [],
+            aftersaleOrderItemIds: order.aftersaleOrderItemIds ?? [],
           },
         } as any);
 
@@ -239,6 +241,8 @@ export class PrismaOrderRepository implements OrderRepository {
           aftersaleSince: order.aftersaleSince ?? null,
           aftersaleReason: order.aftersaleReason ?? null,
           aftersalePhotos: order.aftersalePhotos ?? [],
+          aftersaleOrderItemIds: order.aftersaleOrderItemIds ?? [],
+          remakeSourceOrderItemIds: order.remakeSourceOrderItemIds ?? [],
         },
       } as any);
     }
@@ -383,6 +387,16 @@ export class PrismaOrderRepository implements OrderRepository {
     order.payerAccount = (record as any).payerAccount ?? null;
     order.isSelfUse = Boolean((record as any).isSelfUse);
     order.requiresSousVide = Boolean((record as any).requiresSousVide);
+    order.aftersaleOrderItemIds = Array.isArray(
+      (record as any).aftersaleOrderItemIds,
+    )
+      ? (record as any).aftersaleOrderItemIds
+      : [];
+    order.remakeSourceOrderItemIds = Array.isArray(
+      (record as any).remakeSourceOrderItemIds,
+    )
+      ? (record as any).remakeSourceOrderItemIds
+      : [];
     return order;
   }
 

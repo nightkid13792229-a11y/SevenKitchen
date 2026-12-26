@@ -143,9 +143,9 @@ async function main() {
     check('子 → 父 可追溯', child?.remakeFromOrderId === original.id, `指向 ${child?.remakeFromOrder?.orderNo}`);
     const parent = await prisma.order.findUnique({
       where: { id: original.id },
-      select: { remakeOrder: { select: { orderNo: true } } },
+      select: { remakeOrders: { select: { orderNo: true } } },
     });
-    check('父 → 子 可追溯', parent?.remakeOrder?.orderNo === remake.orderNo, `指向 ${parent?.remakeOrder?.orderNo}`);
+    check('父 → 子 可追溯', Boolean(parent?.remakeOrders?.some((r) => r.orderNo === remake.orderNo)), `指向 ${parent?.remakeOrders?.map((r) => r.orderNo).join('、')}`);
 
     // ---------- 6) 防重复 ----------
     console.log('\n【6】防重复');

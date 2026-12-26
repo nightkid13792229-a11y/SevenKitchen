@@ -25,4 +25,13 @@ export class CreateAftersaleDto {
   @IsString({ each: true })
   @IsOptional()
   photos?: string[];
+
+  /**
+   * 局部售后勾选的问题食谱明细 ID 列表（OrderItem.id[]）。
+   * 不传或为空表示整单售后。
+   */
+  @IsArray()
+  @IsString({ each: true })
+  @IsOptional()
+  orderItemIds?: string[];
 }

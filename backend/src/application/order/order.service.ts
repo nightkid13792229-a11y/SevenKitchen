@@ -6062,6 +6062,7 @@ export class OrderService {
     type: any,
     reason: string,
     photos: string[] = [],
+    orderItemIds?: string[],
   ): Promise<Order> {
     const order = await this.orderRepository.findById(orderId);
     if (!order) {
@@ -6076,7 +6077,7 @@ export class OrderService {
     }
 
     const fromStatus = order.status;
-    order.applyForAftersale(type, reason, photos);
+    order.applyForAftersale(type, reason, photos, orderItemIds);
     const savedOrder = await this.orderRepository.save(order);
 
     // Log status transition
@@ -6086,7 +6087,12 @@ export class OrderService {
       OrderStatus.AFTERSALE,
       'customer',
       customerId,
-      { type, reason, photoCount: photos.length },
+      {
+        type,
+        reason,
+        photoCount: photos.length,
+        orderItemIds: savedOrder.aftersaleOrderItemIds ?? [],
+      },
     );
 
     return savedOrder;
@@ -6116,6 +6122,7 @@ export class OrderService {
     originalOrderId: string,
     actorId: string,
     targetProductionDate: Date,
+    orderItemIds?: string[],
   ): Promise<Order> {
     const original = await this.orderRepository.findById(originalOrderId);
     if (!original) {
@@ -6133,24 +6140,81 @@ export class OrderService {
       throw new BadRequestException('原订单没有可复制的条目，无法安排重做');
     }
 
-    // 防重复：数据库唯一索引之外，先给出可读的错误提示
-    const existingRemake = await this.prisma.order.findFirst({
-      where: { remakeFromOrderId: originalOrderId },
-      select: { id: true, orderNo: true },
-    });
-    if (existingRemake) {
-      throw new BadRequestException(
-        `该订单已安排过重做（重做单 ${existingRemake.orderNo || existingRemake.id}），请勿重复操作`,
-      );
+    // 确定本次要重做的食谱明细：
+    // 优先级：客服本次指定 orderItemIds → 顾客申请售后勾选的 aftersaleOrderItemIds → 整单全部食谱
+    const requestedItemIds =
+      Array.isArray(orderItemIds) && orderItemIds.length > 0
+        ? Array.from(new Set(orderItemIds.map((id) => String(id).trim()).filter(Boolean)))
+        : Array.isArray(original.aftersaleOrderItemIds) &&
+            original.aftersaleOrderItemIds.length > 0
+          ? Array.from(new Set(original.aftersaleOrderItemIds))
+          : original.items.map((it) => it.id);
+
+    const itemById = new Map(original.items.map((it) => [it.id, it]));
+    const targetItems: OrderItem[] = [];
+    for (const itemId of requestedItemIds) {
+      const found = itemById.get(itemId);
+      if (!found) {
+        throw new BadRequestException('所选重做食谱不属于当前原单，请刷新重试');
+      }
+      targetItems.push(found);
+    }
+    if (targetItems.length === 0) {
+      throw new BadRequestException('请至少选择 1 道需要重做的食谱');
+    }
+
+    // 按食谱维度防重复重做：
+    // 允许同一笔多食谱原单针对不同问题食谱分别安排重做，但禁止对已重做过的同一道食谱重复下重做单
+    const existingRemakes = this.prisma?.order?.findMany
+      ? await this.prisma.order.findMany({
+          where: {
+            remakeFromOrderId: originalOrderId,
+            status: { not: OrderStatus.CANCELLED },
+          },
+          select: {
+            id: true,
+            orderNo: true,
+            remakeSourceOrderItemIds: true,
+          },
+        })
+      : await (async () => {
+          const single = await this.prisma?.order?.findFirst?.({
+            where: { remakeFromOrderId: originalOrderId },
+            select: { id: true, orderNo: true },
+          });
+          return single ? [{ ...single, remakeSourceOrderItemIds: [] }] : [];
+        })();
+
+    for (const existing of existingRemakes) {
+      const coveredIds: string[] = Array.isArray(
+        (existing as any).remakeSourceOrderItemIds,
+      )
+        ? (existing as any).remakeSourceOrderItemIds
+        : [];
+      // 历史整单重做单（remakeSourceOrderItemIds 为空）覆盖原单所有明细
+      if (coveredIds.length === 0) {
+        throw new BadRequestException(
+          `该订单已安排过重做（重做单 ${existing.orderNo || existing.id}），请勿重复操作`,
+        );
+      }
+      const coveredSet = new Set(coveredIds);
+      const duplicateItem = targetItems.find((it) => coveredSet.has(it.id));
+      if (duplicateItem) {
+        const recipeName = duplicateItem.recipeSnapshot?.name || duplicateItem.id;
+        throw new BadRequestException(
+          `食谱「${recipeName}」已安排过重做（重做单 ${existing.orderNo || existing.id}），请勿重复操作`,
+        );
+      }
     }
 
     const now = new Date();
     const remakeOrderId = randomUUID();
+    const isPartialRemake = targetItems.length < original.items.length;
 
-    // 复制条目：新条目的 productionBatchId 天然为空，可被正常分配到新批次。
+    // 仅复制勾选的问题食谱条目：新条目的 productionBatchId 天然为空，可被正常分配到新批次。
     // recipeSnapshot 一并复制 —— 重做的语义是"同样的东西再做一份"，
     // 即使食谱此后改过版本，也要还原原单当时的那一版。
-    const remakeItems = original.items.map(
+    const remakeItems = targetItems.map(
       (item) =>
         new OrderItem(
           randomUUID(),
@@ -6195,9 +6259,14 @@ export class OrderService {
     remakeOrder.shippingAddressSnapshot =
       original.shippingAddressSnapshot ?? null;
     remakeOrder.remakeFromOrderId = original.id;
-    remakeOrder.adminRemark = `售后重做单（原单 ${
-      original.orderNo || original.id
-    }）`;
+    remakeOrder.remakeSourceOrderItemIds = targetItems.map((it) => it.id);
+    const dishNames = targetItems
+      .map((it) => it.recipeSnapshot?.name)
+      .filter(Boolean)
+      .join('、');
+    remakeOrder.adminRemark = isPartialRemake
+      ? `售后局部重做单（原单 ${original.orderNo || original.id}，重做 ${targetItems.length}/${original.items.length} 道：${dishNames}）`
+      : `售后重做单（原单 ${original.orderNo || original.id}）`;
 
     await this.orderRepository.save(remakeOrder);
 
@@ -6208,14 +6277,15 @@ export class OrderService {
       'admin',
       actorId,
       {
-        source: 'AFTERSALE_REMAKE',
+        source: isPartialRemake ? 'AFTERSALE_PARTIAL_REMAKE' : 'AFTERSALE_REMAKE',
         originalOrderId: original.id,
         originalOrderNo: original.orderNo,
+        remakeSourceOrderItemIds: remakeOrder.remakeSourceOrderItemIds,
       },
     );
 
     this.logger.log(
-      `[Remake] Created remake order ${remakeOrder.orderNo} (${remakeOrder.id}) for original ${original.orderNo} (${original.id}), targetProductionDate=${targetProductionDate.toISOString()}`,
+      `[Remake] Created remake order ${remakeOrder.orderNo} (${remakeOrder.id}) for original ${original.orderNo} (${original.id}), items=${remakeItems.length}/${original.items.length}, targetProductionDate=${targetProductionDate.toISOString()}`,
     );
 
     return remakeOrder;
@@ -6533,6 +6603,11 @@ export class OrderService {
     actorRole?: string,
     targetProductionDate?: Date,
     reshipSets?: number,
+    options?: {
+      orderItemIds?: string[];
+      isPartialRefund?: boolean;
+      refundAmount?: number;
+    },
   ): Promise<Order> {
     const order = await this.orderRepository.findById(orderId);
     if (!order) {
@@ -6543,7 +6618,7 @@ export class OrderService {
       throw new ForbiddenException('退款申请仅管理员可以审核');
     }
 
-    // 「重做」不走"改原单状态"这条路，而是新建一张 0 元重做单。
+    // 「重做」不走"改原单状态"这条路，而是新建一张 0 元重做单（支持仅重做勾选的问题食谱）。
     // 原单保持 AFTERSALE（顾客在那里看到"重做进行中"），
     // 待重做单送达并完成后由 completeOrder 自动把原单结案。
     if (resolutionType === 'remade') {
@@ -6551,6 +6626,7 @@ export class OrderService {
         orderId,
         actorId,
         targetProductionDate ?? this.resolveDefaultRemakeProductionDate(),
+        options?.orderItemIds,
       );
 
       await this.logStatusTransition(
@@ -6564,6 +6640,7 @@ export class OrderService {
           adminNote,
           remakeOrderId: remakeOrder.id,
           remakeOrderNo: remakeOrder.orderNo,
+          remakeSourceOrderItemIds: remakeOrder.remakeSourceOrderItemIds,
         },
       );
 
@@ -6608,8 +6685,15 @@ export class OrderService {
       return order;
     }
 
+    // 局部退款（未退满整单）：原单恢复为售后前的履约状态（如 SHIPPED / COMPLETED），
+    // 不把整单置为 CANCELLED，保留完好菜品的履约记录并允许后续对其他菜品再次发起售后。
+    const effectiveEntityResolution: 'refunded' | 'remade' | 'resolved' =
+      resolutionType === 'refunded' && options?.isPartialRefund
+        ? 'resolved'
+        : resolutionType;
+
     let targetStatus: OrderStatus;
-    switch (resolutionType) {
+    switch (effectiveEntityResolution) {
       case 'refunded':
         targetStatus = OrderStatus.CANCELLED;
         break;
@@ -6621,8 +6705,15 @@ export class OrderService {
     }
 
     const fromStatus = order.status;
-    order.resolveAftersale(resolutionType, targetStatus);
+    order.resolveAftersale(effectiveEntityResolution, targetStatus);
     const savedOrder = await this.orderRepository.save(order);
+
+    const effectiveItemIds =
+      options?.orderItemIds && options.orderItemIds.length > 0
+        ? options.orderItemIds
+        : order.aftersaleOrderItemIds && order.aftersaleOrderItemIds.length > 0
+          ? order.aftersaleOrderItemIds
+          : undefined;
 
     // Log status transition
     await this.logStatusTransition(
@@ -6631,7 +6722,15 @@ export class OrderService {
       targetStatus,
       'admin',
       actorId,
-      { resolutionType, adminNote },
+      {
+        resolutionType,
+        adminNote,
+        ...(options?.isPartialRefund ? { isPartialRefund: true } : {}),
+        ...(options?.refundAmount !== undefined
+          ? { refundAmount: options.refundAmount }
+          : {}),
+        ...(effectiveItemIds ? { orderItemIds: effectiveItemIds } : {}),
+      },
     );
 
     return savedOrder;

@@ -530,6 +530,32 @@ export class OrderDto {
   aftersalePhotos?: string[];
 
   @ApiPropertyOptional({
+    description: 'OrderItem IDs selected for partial aftersale (empty means whole order)',
+    type: [String],
+  })
+  aftersaleOrderItemIds?: string[];
+
+  @ApiPropertyOptional({
+    description: 'Derived remake orders for this original order (supports partial remake tracking)',
+  })
+  remakeOrders?: Array<{
+    id: string;
+    orderNo: string | null;
+    status: string;
+    remakeSourceOrderItemIds: string[];
+    createdAt: string;
+  }>;
+
+  @ApiPropertyOptional({
+    description: 'Cumulative refund summary for multi-partial refunds',
+  })
+  refundSummary?: {
+    totalRefunded: number;
+    remainingRefundable: number;
+    refundCount: number;
+  };
+
+  @ApiPropertyOptional({
     description: 'Wechat refund status. Only success=true means money has been returned.',
     nullable: true,
     type: OrderRefundStatusResponseDto,

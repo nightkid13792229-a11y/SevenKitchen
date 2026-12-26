@@ -56,6 +56,8 @@ model Order {
   aftersaleSince               DateTime?                   @map("aftersale_since")
   aftersaleReason              String?                     @map("aftersale_reason")
   aftersalePhotos              String[]                    @default([]) @map("aftersale_photos")
+  /// 局部售后勾选的问题食谱明细 ID 列表（OrderItem.id[]）；空数组表示整单
+  aftersaleOrderItemIds        String[]                    @default([]) @map("aftersale_order_item_ids")
   originalTargetProductionDate DateTime?                   @map("original_target_production_date") @db.Timestamp(6)
   address                      Address?                    @relation(fields: [addressId], references: [id])
   customer                     User                        @relation(fields: [customerId], references: [id], onDelete: Cascade)
@@ -73,11 +75,14 @@ model Order {
   photoShareTokens PhotoShareToken[]
 
   /// 本单是"某张订单的重做"：指向原单；为空表示这是一张正常订单。
-  /// @unique 保证一张原单最多被重做一次（数据库级防重复）。
-  remakeFromOrderId            String?                     @unique @map("remake_from_order_id")
+  /// 2026-12-27 起放开 @unique，支持多食谱订单按不同问题食谱分别生成局部重做单；
+  /// 同道食谱防重复重做由 remakeSourceOrderItemIds 在应用层校验。
+  remakeFromOrderId            String?                     @map("remake_from_order_id")
+  /// 本张重做单覆盖原单的哪些 OrderItem.id（空数组表示历史整单重做）
+  remakeSourceOrderItemIds     String[]                    @default([]) @map("remake_source_order_item_ids")
   remakeFromOrder              Order?                      @relation("OrderRemake", fields: [remakeFromOrderId], references: [id], onDelete: SetNull)
-  /// 原单反向指向它的重做单
-  remakeOrder                  Order?                      @relation("OrderRemake")
+  /// 原单反向指向它关联的重做单（多食谱局部重做时可能有多张）
+  remakeOrders                 Order[]                     @relation("OrderRemake")
   /// 本单是"某张现货订单的免费补发"：指向原单；为空表示这是一张正常订单。
   /// 与重做单的区别：重做要走采购→排产→生产，补发是直接从成品库存里再拿一套寄出。
   ///

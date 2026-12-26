@@ -597,12 +597,18 @@ export class Order {
     this.transitionTo(OrderStatus.FREEZING);
   }
 
+  /** 局部售后勾选的问题食谱明细 ID 列表（空数组表示整单） */
+  public aftersaleOrderItemIds: string[] = [];
+  /** 本张重做单对应原单的哪些食谱明细 ID（空数组表示整单重做） */
+  public remakeSourceOrderItemIds: string[] = [];
+
   /**
    * Apply for aftersale (申请售后)
    * Phase 9.1: Aftersale request from customer
    * @param type Type of aftersale (REFUND, REMAKE, COMPLAINT)
    * @param reason Customer reason for aftersale
    * @param photos Optional array of photo URLs
+   * @param orderItemIds Optional subset of order item IDs for multi-recipe partial aftersale
    * @throws InvalidStateTransitionError if order is not in eligible status
    * @throws ValidationError if reason is not provided
    */
@@ -610,6 +616,7 @@ export class Order {
     type: AftersaleType,
     reason: string,
     photos: string[] = [],
+    orderItemIds?: string[],
   ): void {
     // ===== 2026-09-19 售后窗口重新划分（与小程序 utils/order-aftersale.ts 保持一致）=====
     //
@@ -677,6 +684,20 @@ export class Order {
           '订单确认收货已超过 7 天，无法申请退款或重做；如有问题可提交投诉建议。',
         );
       }
+    }
+
+    if (Array.isArray(orderItemIds) && orderItemIds.length > 0) {
+      const validIds = new Set((this.items ?? []).map((it) => it.id));
+      const deduped = Array.from(
+        new Set(orderItemIds.map((id) => String(id).trim()).filter(Boolean)),
+      );
+      const invalid = deduped.filter((id) => !validIds.has(id));
+      if (invalid.length > 0) {
+        throw new ValidationError('所选售后食谱不属于当前订单，请刷新后重试');
+      }
+      this.aftersaleOrderItemIds = deduped;
+    } else {
+      this.aftersaleOrderItemIds = [];
     }
 
     this.aftersaleType = type;

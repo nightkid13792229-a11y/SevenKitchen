@@ -374,49 +374,49 @@ export class WechatPaymentService {
       }
     }
 
+    // 累计已成功微信原路退款金额（2026-12-27：支持同一笔多食谱订单分次部分退款，
+    // 累计退款额不可超过订单总额）
     const existingSuccess = await this.prisma.orderRefundRecord.findFirst({
       where: { orderId: order.id, success: true },
       orderBy: { createdAt: 'desc' },
     });
+    let settledOnline = 0;
     if (existingSuccess) {
-      if (
-        input.source === 'CUSTOMER_CANCEL' ||
-        input.source === 'ADMIN_CANCEL'
-      ) {
-        const onlineAgg = await this.prisma.orderRefundRecord.aggregate?.({
-          where: { orderId: order.id, success: true },
-          _sum: { amount: true },
-        });
-        const settledOnline = this.toMoneyNumber(
-          onlineAgg?._sum?.amount ?? existingSuccess.amount ?? 0,
-        );
-        if (settledOnline + 0.005 < orderAmount) {
-          if (input.source === 'ADMIN_CANCEL') {
-            const remaining = Math.max(0, orderAmount - settledOnline);
-            throw new BadRequestException(
-              `当前每单仅支持自动发起一次微信原路退款，请先到微信商户平台退完剩余 ¥${remaining.toFixed(2)} 后再处理`,
-            );
-          }
-          throw new BadRequestException(
-            '该订单已有部分退款记录，无法自助取消，请联系客服处理',
-          );
-        }
+      const onlineAgg = await this.prisma.orderRefundRecord.aggregate?.({
+        where: { orderId: order.id, success: true },
+        _sum: { amount: true },
+      });
+      settledOnline = this.toMoneyNumber(
+        onlineAgg?._sum?.amount ?? existingSuccess.amount ?? 0,
+      );
+      const remainingOnline = Math.max(
+        0,
+        Math.round((orderAmount - settledOnline) * 100) / 100,
+      );
+
+      if (remainingOnline <= 0.005) {
+        /**
+         * 已经全额退完：钱不动，但如果这次明确要求停单，
+         * 且累计退款已经覆盖整单且订单处于可取消阶段，仍然把单停掉。
+         */
+        const orderStopped = input.cancelOrder
+          ? await this.stopOrderAfterFullRefund(
+              order.id,
+              input.reason,
+              input.adminId,
+            )
+          : false;
+        return {
+          ...this.mapRefundRecordResult(existingSuccess, true),
+          orderStopped,
+        };
       }
-      /**
-       * 已经退过款（不允许再退第二笔）：钱不动，但如果这次明确要求停单，
-       * 且累计退款已经覆盖整单且订单处于可取消阶段，仍然把单停掉。
-       */
-      const orderStopped = input.cancelOrder
-        ? await this.stopOrderAfterFullRefund(
-            order.id,
-            input.reason,
-            input.adminId,
-          )
-        : false;
-      return {
-        ...this.mapRefundRecordResult(existingSuccess, true),
-        orderStopped,
-      };
+
+      if (input.source === 'CUSTOMER_CANCEL') {
+        throw new BadRequestException(
+          '该订单已有部分退款记录，无法自助取消，请联系客服处理',
+        );
+      }
     }
 
     const latestRecord = await this.prisma.orderRefundRecord.findFirst({
@@ -432,24 +432,38 @@ export class WechatPaymentService {
       return this.mapRefundRecordResult(latestRecord, true);
     }
 
-    const legacySuccess = await this.prisma.orderSettlementAdjustment.findFirst({
-      where: {
-        orderId: order.id,
-        sourceType: 'WECHAT_REFUND',
-        status: 'SETTLED',
-      },
-      orderBy: { createdAt: 'desc' },
-    });
-    if (legacySuccess) {
-      const metadata = (legacySuccess.metadata as Record<string, any> | null) ?? {};
-      return {
-        outRefundNo: String(legacySuccess.sourceId || metadata.outRefundNo || ''),
-        refundId: metadata.refundId ?? null,
-        status: metadata.refundStatus ?? metadata.wechatStatus ?? legacySuccess.status,
-        adjustmentId: legacySuccess.id,
-        recordId: null,
-        reused: true,
-      };
+    // 仅在尚未有任何 orderRefundRecord 时检查旧版仅写 adjustment 的全额退款记录
+    if (!existingSuccess) {
+      const legacySuccess =
+        await this.prisma.orderSettlementAdjustment.findFirst({
+          where: {
+            orderId: order.id,
+            sourceType: 'WECHAT_REFUND',
+            status: 'SETTLED',
+          },
+          orderBy: { createdAt: 'desc' },
+        });
+      if (legacySuccess) {
+        const metadata =
+          (legacySuccess.metadata as Record<string, any> | null) ?? {};
+        const legacyAmt = Math.abs(this.toMoneyNumber(legacySuccess.amount));
+        if (legacyAmt + 0.005 >= orderAmount) {
+          return {
+            outRefundNo: String(
+              legacySuccess.sourceId || metadata.outRefundNo || '',
+            ),
+            refundId: metadata.refundId ?? null,
+            status:
+              metadata.refundStatus ??
+              metadata.wechatStatus ??
+              legacySuccess.status,
+            adjustmentId: legacySuccess.id,
+            recordId: null,
+            reused: true,
+          };
+        }
+        settledOnline = Math.max(settledOnline, legacyAmt);
+      }
     }
 
     const isResolvedRefundOrder =
@@ -584,17 +598,37 @@ export class WechatPaymentService {
       throw new BadRequestException('退款金额不能超过订单金额');
     }
 
-    if (isLockedFreshFoodStage && input.source !== 'AFTERSALE_APPROVE') {
-      const offlineAgg = await this.prisma.orderOfflineRefund?.aggregate?.({
-        where: { orderId: order.id, voidedAt: null },
-        _sum: { amount: true },
-      });
-      const settledOfflineCents = Math.round(
-        this.toMoneyNumber(offlineAgg?._sum?.amount ?? 0) * 100,
+    const settledOnlineCents = Math.round(settledOnline * 100);
+    const refundCents = Math.round(refundAmount * 100);
+    const orderCents = Math.round(orderAmount * 100);
+    const remainingOnlineCents = Math.max(0, orderCents - settledOnlineCents);
+
+    if (settledOnlineCents > 0 && refundCents > remainingOnlineCents) {
+      throw new BadRequestException(
+        `本次退款金额 ¥${refundAmount.toFixed(2)} 超过剩余可退金额 ¥${(remainingOnlineCents / 100).toFixed(2)}`,
       );
-      const refundCents = Math.round(refundAmount * 100);
-      const orderCents = Math.round(orderAmount * 100);
-      if (settledOfflineCents + refundCents >= orderCents) {
+    }
+
+    const offlineAgg = await this.prisma.orderOfflineRefund?.aggregate?.({
+      where: { orderId: order.id, voidedAt: null },
+      _sum: { amount: true },
+    });
+    const settledOfflineCents = Math.round(
+      this.toMoneyNumber(offlineAgg?._sum?.amount ?? 0) * 100,
+    );
+
+    if (settledOnlineCents + settledOfflineCents + refundCents > orderCents) {
+      const remainingTotal = Math.max(
+        0,
+        (orderCents - settledOnlineCents - settledOfflineCents) / 100,
+      );
+      throw new BadRequestException(
+        `累计退款金额不能超过订单总额（剩余可退 ¥${remainingTotal.toFixed(2)}）`,
+      );
+    }
+
+    if (isLockedFreshFoodStage && input.source !== 'AFTERSALE_APPROVE') {
+      if (settledOnlineCents + settledOfflineCents + refundCents >= orderCents) {
         throw new BadRequestException(
           '进入采购后仅支持退差价（部分退款）；整单全额退款停单请走售后审批',
         );

@@ -1441,6 +1441,58 @@ export class OrdersController {
     const refundRecords = refundStatus
       ? await this.orderService.getOrderRefundRecords(order.id)
       : [];
+    const totalRefunded =
+      Math.round(
+        refundRecords
+          .filter((r) => r.success)
+          .reduce((sum, r) => sum + (Number(r.amount) || 0), 0) * 100,
+      ) / 100;
+    const refundSummary = {
+      totalRefunded,
+      remainingRefundable: Math.max(
+        0,
+        Math.round((Number(order.amountTotal ?? 0) - totalRefunded) * 100) / 100,
+      ),
+      refundCount: refundRecords.filter((r) => r.success).length,
+    };
+    let remakeOrders: Array<{
+      id: string;
+      orderNo: string | null;
+      status: string;
+      remakeSourceOrderItemIds: string[];
+      createdAt: string;
+    }> = [];
+    if (this.prisma?.order?.findMany) {
+      try {
+        const rows = await this.prisma.order.findMany({
+          where: {
+            remakeFromOrderId: order.id,
+            status: { not: OrderStatus.CANCELLED },
+          },
+          select: {
+            id: true,
+            orderNo: true,
+            status: true,
+            remakeSourceOrderItemIds: true,
+            createdAt: true,
+          },
+          orderBy: { createdAt: 'asc' },
+        });
+        remakeOrders = rows.map((r: any) => ({
+          id: r.id,
+          orderNo: r.orderNo ?? null,
+          status: String(r.status),
+          remakeSourceOrderItemIds: Array.isArray(r.remakeSourceOrderItemIds)
+            ? r.remakeSourceOrderItemIds
+            : [],
+          createdAt: r.createdAt
+            ? new Date(r.createdAt).toISOString()
+            : new Date().toISOString(),
+        }));
+      } catch {
+        remakeOrders = [];
+      }
+    }
 
     return {
       id: order.id,
@@ -1522,6 +1574,9 @@ export class OrdersController {
         ? order.aftersaleSince.toISOString()
         : null,
       aftersalePhotos: order.aftersalePhotos ?? [],
+      aftersaleOrderItemIds: order.aftersaleOrderItemIds ?? [],
+      remakeOrders,
+      refundSummary,
       // 免费补发：本单是哪张原单的补发单（普通订单为 null）。
       // 顾客与客服都要能一眼看出"这是一份补寄，不是新买的一单"。
       reshipFromOrderId: order.reshipFromOrderId ?? null,
@@ -2028,6 +2083,7 @@ export class OrdersController {
         dto.type as any,
         dto.reason,
         dto.photos || [],
+        dto.orderItemIds,
       );
       return ApiResponseDto.success(await this.mapOrderToDto(order));
     } catch (error) {
@@ -2067,6 +2123,8 @@ export class OrdersController {
   ) {
     try {
       let adminNote = dto.adminNote;
+      let isPartialRefund = false;
+      let effectiveRefundAmount: number | undefined;
       if (dto.resolutionType === 'refunded') {
         if (user.role !== 'ADMIN') {
           return ApiResponseDto.error(403, '退款申请仅管理员可以审核');
@@ -2075,14 +2133,63 @@ export class OrdersController {
         if (!order) {
           return ApiResponseDto.error(404, `Order not found: ${orderId}`);
         }
+
+        // 计算已成功退款额，支持多食谱订单分次部分退款
+        const existingRefundRecords =
+          await this.orderService.getOrderRefundRecords(orderId);
+        const alreadyRefunded =
+          Math.round(
+            existingRefundRecords
+              .filter((r) => r.success)
+              .reduce((sum, r) => sum + (Number(r.amount) || 0), 0) * 100,
+          ) / 100;
+        const remainingRefundable = Math.max(
+          0,
+          Math.round((Number(order.amountTotal) - alreadyRefunded) * 100) / 100,
+        );
+
+        const targetOrderItemIds =
+          Array.isArray(dto.orderItemIds) && dto.orderItemIds.length > 0
+            ? dto.orderItemIds
+            : Array.isArray(order.aftersaleOrderItemIds) &&
+                order.aftersaleOrderItemIds.length > 0
+              ? order.aftersaleOrderItemIds
+              : [];
+
+        if (dto.refundAmount !== undefined && dto.refundAmount !== null) {
+          effectiveRefundAmount = Number(dto.refundAmount);
+        } else if (
+          targetOrderItemIds.length > 0 &&
+          targetOrderItemIds.length < order.items.length
+        ) {
+          const itemPricingMap = resolveOrderItemPricingMap(order);
+          const selectedSum =
+            Math.round(
+              targetOrderItemIds.reduce(
+                (sum, id) =>
+                  sum + (itemPricingMap.get(id)?.itemDisplayTotal ?? 0),
+                0,
+              ) * 100,
+            ) / 100;
+          effectiveRefundAmount = Math.min(remainingRefundable, selectedSum);
+        } else {
+          effectiveRefundAmount =
+            alreadyRefunded > 0 ? remainingRefundable : order.amountTotal;
+        }
+
         const refund = await this.wechatPaymentService.createRefund({
           orderId,
-          amount: order.amountTotal,
+          amount: effectiveRefundAmount,
           reason: dto.adminNote || order.aftersaleReason || '售后退款',
           adminId: user.userId,
           source: 'AFTERSALE_APPROVE',
         });
-        const refundNote = `微信原路退款已发起；退款单号：${refund.outRefundNo}`;
+        const cumulativeAfterThis =
+          Math.round((alreadyRefunded + effectiveRefundAmount) * 100) / 100;
+        isPartialRefund = cumulativeAfterThis + 0.005 < Number(order.amountTotal);
+        const refundNote = isPartialRefund
+          ? `微信原路部分退款已发起（¥${effectiveRefundAmount.toFixed(2)}）；退款单号：${refund.outRefundNo}`
+          : `微信原路退款已发起；退款单号：${refund.outRefundNo}`;
         adminNote = [dto.adminNote, refundNote].filter(Boolean).join('\n');
       }
 
@@ -2096,6 +2203,11 @@ export class OrdersController {
           ? new Date(`${dto.targetProductionDate}T00:00:00`)
           : undefined,
         dto.reshipSets,
+        {
+          orderItemIds: dto.orderItemIds,
+          isPartialRefund,
+          refundAmount: effectiveRefundAmount,
+        },
       );
 
       // 「安排重做」会新建一张 0 元重做单，单号要回传给后台展示

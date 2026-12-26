@@ -639,7 +639,7 @@
                   :loading="actionBusy"
                   @click="handleApproveClick"
                 >
-                  通过并看下一条
+                  审核通过
                 </el-button>
               </span>
             </el-tooltip>

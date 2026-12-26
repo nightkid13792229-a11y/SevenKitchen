@@ -14,6 +14,13 @@ import {
   toVaccineDecisionMap,
   type VaccinePlanView,
 } from '../../domain/health/vaccine/engine';
+import {
+  hasActiveMedicationOnDate,
+  isMedicalRecordCurrentlyActive,
+  toBeijingDateText,
+  toCalendarDateText,
+} from '../../domain/health/medical-activity';
+import { isCustomOrderPlaceholderMedicalRecord } from '../../domain/health/structured-lab';
 
 /**
  * 疫苗计划服务（2026-10-15 重做）。
@@ -53,9 +60,7 @@ export class VaccinePlanService {
   async getPlan(customerId: string, dogId: string): Promise<VaccinePlanView> {
     const dog = await this.requireOwnedDog(customerId, dogId);
 
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const fourteenDaysAgoMs = today.getTime() - 14 * DAY_MS;
+    const todayText = toBeijingDateText();
 
     const [records, decisions, antibodyTests, recentMedicals] = await Promise.all([
       this.prisma.vaccineRecord.findMany({
@@ -67,52 +72,37 @@ export class VaccinePlanService {
         where: { dogId },
         orderBy: { testedAt: 'desc' },
       }),
-      // 做法 B：兼顾 30 天内在治、未到期复诊、以及 180 天内开具的长疗程用药（超过 30 天且无有效疗程/复诊的旧病仍不触发）
+      // 兼顾近 14 天看病、未到期复诊、慢性病、以及任意时间开具的长期维持用药（排除已康复与占位记录）
       this.prisma.medicalRecord?.findMany
         ? this.prisma.medicalRecord.findMany({
             where: {
               dogId,
-              OR: [
-                { visitDate: { gte: new Date(today.getTime() - 180 * DAY_MS) } },
-                { followUpDate: { gte: today } },
-              ],
+              status: { not: 'RECOVERED' },
             },
             orderBy: { visitDate: 'desc' },
-            take: 30,
+            take: 50,
           })
         : Promise.resolve([]),
     ]);
 
     const recentMedicalAlert = (() => {
       for (const m of recentMedicals) {
-        const visitDateText = toDateText(m.visitDate);
-        const visitMs = m.visitDate.getTime();
-        const followUpDateText = m.followUpDate ? toDateText(m.followUpDate) : null;
-        const hasUpcomingFollowUp = Boolean(m.followUpDate && m.followUpDate.getTime() >= today.getTime());
-        const hasActiveMedication = (() => {
-          if (!Array.isArray(m.medicationItems)) return false;
-          return m.medicationItems.some((item: any) => {
-            if (!item || typeof item !== 'object') return false;
-            const days = Number(item.days || 0);
-            const start = parseDateText(item.startDate || visitDateText);
-            if (!start || days <= 0) return false;
-            const endMs = start.getTime() + days * DAY_MS;
-            return endMs >= today.getTime();
-          });
-        })();
-        const isRecentVisit =
-          String(m.status || '').toUpperCase() !== 'RECOVERED' &&
-          visitMs >= fourteenDaysAgoMs;
-        if (isRecentVisit || hasActiveMedication || hasUpcomingFollowUp) {
-          return {
-            recordId: m.id,
-            date: visitDateText,
-            diagnosis: String(m.diagnosis || '近期就诊').trim(),
-            status: String(m.status || ''),
-            hasActiveMedication,
-            followUpDate: followUpDateText,
-          };
-        }
+        if (isCustomOrderPlaceholderMedicalRecord(m)) continue;
+        if (String(m.status || '').toUpperCase() === 'RECOVERED') continue;
+        if (!isMedicalRecordCurrentlyActive(m, todayText)) continue;
+        const visitDateText = toCalendarDateText(m.visitDate);
+        const followUpDateText = m.followUpDate
+          ? toCalendarDateText(m.followUpDate)
+          : null;
+        const hasActiveMedication = hasActiveMedicationOnDate(m, todayText);
+        return {
+          recordId: m.id,
+          date: visitDateText,
+          diagnosis: String(m.diagnosis || m.chiefComplaint || '近期就诊').trim(),
+          status: String(m.status || ''),
+          hasActiveMedication,
+          followUpDate: followUpDateText,
+        };
       }
       return null;
     })();

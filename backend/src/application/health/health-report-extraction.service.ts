@@ -1582,11 +1582,9 @@ export function normalizeDrafts(
         const labValues =
           rawLabText || formatStructuredLabItemsToText(labItems);
         const notes = normalizeDraftText(item?.notes, 2000);
-        const rawStatus = String(item?.status || '').trim().toUpperCase();
-        const status =
-          rawStatus === 'CHRONIC' || rawStatus === 'RECOVERED'
-            ? rawStatus
-            : 'TREATING';
+        // 2026-12-26 去手动状态管理升级：AI 不再静默写入家长看不见也改不了的 RECOVERED/CHRONIC 隐藏状态，
+        // 统一按客观复诊日期、用药疗程（含 LONG_TERM）与近 14 天活跃度自动驱动。
+        const status = 'TREATING' as const;
         const visitDate = normalizeDraftDate(item?.visitDate);
         const rawMedNames = Array.isArray(item?.medications)
           ? item.medications
@@ -3142,12 +3140,7 @@ export class HealthReportExtractionService {
             hospitalName: firstHospital,
             notes,
             patientName: firstPatient,
-            status:
-              pageDraftPairs.find((p) => p.draft?.status === 'CHRONIC')?.draft
-                ?.status ||
-              pageDraftPairs.find((p) => p.draft?.status === 'RECOVERED')?.draft
-                ?.status ||
-              'TREATING',
+            status: 'TREATING',
             attachments: [],
           }
         : {

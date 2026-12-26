@@ -14,7 +14,28 @@ import {
   toBeijingDateText,
 } from './vaccine-reminder.service';
 import { isCustomOrderPlaceholderMedicalRecord } from './health.service';
-import { toDateText } from './health-timeline.service';
+import {
+  shiftDateTextDays,
+  toCalendarDateText,
+} from '../../domain/health/medical-activity';
+
+function sanitizeWechatThing(value: unknown, fallback: string, maxChars = 20): string {
+  const cleaned = String(value ?? '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const base = cleaned || fallback;
+  return Array.from(base).slice(0, maxChars).join('') || fallback;
+}
+
+function formatFollowUpThing2(diagnosisLabel: string, actionWord: string): string {
+  const cleaned = diagnosisLabel.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!cleaned) return actionWord;
+  if (cleaned.endsWith('复诊') || cleaned.endsWith('复查')) {
+    return sanitizeWechatThing(cleaned, actionWord);
+  }
+  return sanitizeWechatThing(`${cleaned}${actionWord}`, actionWord);
+}
 
 export type FollowUpReminderTriggerType = 'BEFORE_1D' | 'DUE_DAY';
 export type FollowUpReminderRecordKind = 'MEDICAL' | 'CHECKUP';
@@ -138,7 +159,7 @@ export class FollowUpReminderService {
     for (const dog of dogs) {
       for (const rec of (dog.medicalRecords || []) as any[]) {
         if (isCustomOrderPlaceholderMedicalRecord(rec)) continue;
-        const followUpDate = toDateText(rec.followUpDate);
+        const followUpDate = toCalendarDateText(rec.followUpDate);
         if (!followUpDate) continue;
         const daysUntil = diffDateTextDays(followUpDate, todayText);
         if (daysUntil < -7) continue;
@@ -161,7 +182,7 @@ export class FollowUpReminderService {
         });
       }
       for (const rec of ((dog as any).checkupRecords || []) as any[]) {
-        const followUpDate = toDateText(rec.followUpDate);
+        const followUpDate = toCalendarDateText(rec.followUpDate);
         if (!followUpDate) continue;
         const daysUntil = diffDateTextDays(followUpDate, todayText);
         // 体检无「已痊愈」状态：逾期超过 7 天自动退出待跟进与提醒
@@ -258,12 +279,14 @@ export class FollowUpReminderService {
   }> {
     const now = options?.now ?? new Date();
     const todayText = toBeijingDateText(now);
+    const windowStart = new Date(`${shiftDateTextDays(todayText, -2)}T00:00:00.000Z`);
+    const windowEnd = new Date(`${shiftDateTextDays(todayText, 2)}T23:59:59.999Z`);
     const templateId = await this.resolveTemplateId();
 
     const [medicalRecords, checkupRecords] = await Promise.all([
       this.prisma.medicalRecord.findMany({
         where: {
-          followUpDate: { not: null },
+          followUpDate: { not: null, gte: windowStart, lte: windowEnd },
           status: { not: 'RECOVERED' },
           ...(options?.dogId ? { dogId: options.dogId } : {}),
           ...(options?.customerId ? { dog: { ownerId: options.customerId } } : {}),
@@ -279,7 +302,7 @@ export class FollowUpReminderService {
       this.prisma.checkupRecord?.findMany
         ? this.prisma.checkupRecord.findMany({
             where: {
-              followUpDate: { not: null },
+              followUpDate: { not: null, gte: windowStart, lte: windowEnd },
               ...(options?.dogId ? { dogId: options.dogId } : {}),
               ...(options?.customerId
                 ? { dog: { ownerId: options.customerId } }
@@ -320,7 +343,7 @@ export class FollowUpReminderService {
       if (!dog?.ownerId) continue;
 
       try {
-        const followUpDateText = toDateText(rec.followUpDate);
+        const followUpDateText = toCalendarDateText(rec.followUpDate);
         if (!followUpDateText) continue;
         const daysUntil = diffDateTextDays(followUpDateText, todayText);
 
@@ -423,17 +446,18 @@ export class FollowUpReminderService {
               template_id: activeTemplateId,
               page: `pages/dog-profile-health/index?dogId=${dog.id}&tab=medical&recordId=${rec.id}`,
               data: {
-                thing1: { value: dog.name.slice(0, 20) || '宝贝' },
+                thing1: { value: sanitizeWechatThing(dog.name, '宝贝') },
                 thing2: {
-                  value: `${diagnosisLabel}${actionWord}`.slice(0, 20),
+                  value: formatFollowUpThing2(diagnosisLabel, actionWord),
                 },
                 time3: { value: `${followUpDateText} 09:00:00` },
                 thing4: {
-                  value: (
+                  value: sanitizeWechatThing(
                     isTomorrow
                       ? `明天${actionWord}，记得带既往报告`
-                      : `今天${actionWord}，请按时前往`
-                  ).slice(0, 20),
+                      : `今天${actionWord}，请按时前往`,
+                    `按时${actionWord}`,
+                  ),
                 },
               },
             });
@@ -459,6 +483,12 @@ export class FollowUpReminderService {
             }
           } catch (wechatErr: any) {
             wechatError = String(wechatErr?.message || wechatErr).slice(0, 240);
+            if (isWechatSubscriptionRejected(wechatError) && sub) {
+              await this.prisma.followUpReminderSubscription.update({
+                where: { id: sub.id },
+                data: { remainingQuota: 0 },
+              });
+            }
           }
         }
 

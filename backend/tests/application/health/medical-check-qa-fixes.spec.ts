@@ -14,6 +14,12 @@ import { TencentCosService } from '../../../src/infrastructure/services/tencent-
 import { HealthReportExtractionService } from '../../../src/application/health/health-report-extraction.service';
 import { FollowUpReminderService } from '../../../src/application/health/followup-reminder.service';
 import { StaffDogHealthService } from '../../../src/application/health/staff-dog-health.service';
+import { VaccinePlanService } from '../../../src/application/health/vaccine-plan.service';
+import {
+  isMedicalRecordCurrentlyActive,
+  shiftDateTextDays,
+  toBeijingDateText,
+} from '../../../src/domain/health/medical-activity';
 
 describe('看病/检查与分享质检修复 · 后端回归测试集', () => {
   const DOG_ID = '11111111-1111-4111-8111-111111111111';
@@ -861,11 +867,235 @@ describe('看病/检查与分享质检修复 · 后端回归测试集', () => {
       const activeMeds = ((preview as any).activeMedications || (preview as any).snapshot?.activeMedications || []) as any[];
       const byId = new Map(feed.map((item) => [item.id, item]));
       expect(byId.get('m-old-cold')?.isOngoing).toBe(false);
+      expect(byId.get('m-old-cold')?.statusLabel).toBe('');
       expect(byId.get('m-active-followup')?.isOngoing).toBe(true);
       expect(byId.get('m-long-term')?.isOngoing).toBe(true);
       expect(activeMeds.map((m) => m.name)).toEqual([
         '匹莫苯丹',
       ]);
+    });
+
+    it('当天用两段式极简表单记下的急病（无复诊无用药）在分享单和照护卡中自动算作 isOngoing', async () => {
+      const todayText = toBeijingDateText();
+      const prisma: any = {
+        dog: {
+          findUnique: jest.fn().mockResolvedValue({
+            id: DOG_ID,
+            ownerId: CUSTOMER_ID,
+            name: '豆包',
+          }),
+        },
+        medicalRecord: {
+          findMany: jest.fn().mockResolvedValue([
+            {
+              id: 'm-today-acute',
+              visitDate: new Date(`${todayText}T00:00:00.000Z`),
+              status: 'TREATING',
+              chiefComplaint: '呕吐黄水、软便',
+              diagnosis: '',
+              medications: [],
+              medicationItems: [],
+              followUpDate: null,
+              attachments: [],
+            },
+          ]),
+        },
+        checkupRecord: { findMany: jest.fn().mockResolvedValue([]) },
+        vaccineRecord: { findMany: jest.fn().mockResolvedValue([]) },
+        allergyRecord: { findMany: jest.fn().mockResolvedValue([]) },
+        allergyReport: { findMany: jest.fn().mockResolvedValue([]) },
+      };
+      const timelineStub: any = {
+        getVisitSummary: jest.fn().mockResolvedValue({
+          dog: { id: DOG_ID, name: '豆包' },
+          allergies: [],
+          ongoingConditions: [],
+          recentVisits: [],
+          recentCheckups: [],
+        }),
+      };
+
+      const shareSvc = new HealthShareService(prisma, timelineStub);
+      const preview = await shareSvc.previewShare(CUSTOMER_ID, DOG_ID, {
+        audienceMode: 'FRIEND',
+        scopeMode: 'ALL',
+        contentMode: 'BOTH',
+        sections: ['ongoing'],
+      });
+      const feed = ((preview as any).clinicalFeed || []) as any[];
+      expect(feed).toHaveLength(1);
+      expect(feed[0].id).toBe('m-today-acute');
+      expect(feed[0].isOngoing).toBe(true);
+    });
+
+    it('VaccinePlanService 命中 200 天前开具的 LONG_TERM 长期药，且过滤 IN_CLINIC / RECOVERED / 超期 1 天的疗程', async () => {
+      const todayText = toBeijingDateText();
+      const old200 = new Date(`${shiftDateTextDays(todayText, -200)}T00:00:00.000Z`);
+      const finished6DaysAgo = shiftDateTextDays(todayText, -20);
+      const baseDog = {
+        id: DOG_ID,
+        ownerId: CUSTOMER_ID,
+        name: '豆包',
+        birthday: new Date('2023-01-01T00:00:00.000Z'),
+      };
+      const makePlan = async (medicalRecords: any[]) => {
+        const prisma: any = {
+          dog: { findUnique: jest.fn().mockResolvedValue(baseDog) },
+          vaccineRecord: { findMany: jest.fn().mockResolvedValue([]) },
+          vaccineDecision: { findMany: jest.fn().mockResolvedValue([]) },
+          antibodyTestRecord: { findMany: jest.fn().mockResolvedValue([]) },
+          medicalRecord: { findMany: jest.fn().mockResolvedValue(medicalRecords) },
+        };
+        const svc = new VaccinePlanService(prisma);
+        return svc.getPlan(CUSTOMER_ID, DOG_ID);
+      };
+
+      // 1) 200 天前的长期维持用药（泼尼松）必须触发疫苗安全提醒
+      const withLongTerm = await makePlan([
+        {
+          id: 'm-steroid',
+          visitDate: old200,
+          status: 'TREATING',
+          diagnosis: '免疫介导皮肤病',
+          medicationItems: [{ name: '泼尼松', mode: 'LONG_TERM' }],
+        },
+      ]);
+      expect(withLongTerm.safetyAlerts.recentMedical).toMatchObject({
+        recordId: 'm-steroid',
+        hasActiveMedication: true,
+      });
+
+      // 2) 仅院内单次打针、已康复带未来复诊、或 5 天疗程已过第 6 天的记录不触发
+      const withNonActive = await makePlan([
+        {
+          id: 'm-in-clinic',
+          visitDate: old200,
+          status: 'TREATING',
+          diagnosis: '皮肤止痒针',
+          medicationItems: [{ name: '塞妥维', mode: 'IN_CLINIC', startDate: shiftDateTextDays(todayText, -200), days: 300 }],
+        },
+        {
+          id: 'm-recovered-future',
+          visitDate: old200,
+          status: 'RECOVERED',
+          diagnosis: '旧病已康复',
+          followUpDate: new Date(`${shiftDateTextDays(todayText, 5)}T00:00:00.000Z`),
+          medicationItems: [],
+        },
+        {
+          id: 'm-ended-course',
+          visitDate: new Date(`${finished6DaysAgo}T00:00:00.000Z`),
+          status: 'TREATING',
+          diagnosis: '已结束疗程',
+          medicationItems: [{ name: '阿莫西林', mode: 'DAILY', startDate: finished6DaysAgo, days: 5 }],
+        },
+      ]);
+      expect(withNonActive.safetyAlerts.recentMedical).toBeNull();
+    });
+
+    it('北京时间跨午夜判定（UTC 20:00 = 北京次日 04:00）与闭区间疗程边界精准无偏移', () => {
+      // UTC 2026-12-26 20:00:00 = 北京时间 2026-12-27 04:00:00
+      const utcLateNight = new Date('2026-12-26T20:00:00.000Z');
+      expect(toBeijingDateText(utcLateNight)).toBe('2026-12-27');
+
+      // 5 天疗程从 2026-12-01 开始：第 5 天 (12-05) 活跃，第 6 天 (12-06) 若已过 14 天近访则结束
+      const rec = {
+        visitDate: new Date('2026-11-10T00:00:00.000Z'),
+        status: 'TREATING',
+        medicationItems: [{ name: '药A', mode: 'DAILY', startDate: '2026-12-01', days: 5 }],
+      };
+      expect(isMedicalRecordCurrentlyActive(rec, '2026-12-05')).toBe(true);
+      expect(isMedicalRecordCurrentlyActive(rec, '2026-12-06')).toBe(false);
+    });
+
+    it('FollowUpReminderService 防重复拼接“检查复查复查”、安全折叠多行文字并在异常 43101 时归零额度', async () => {
+      const now = new Date('2026-12-26T01:35:00.000Z'); // 北京 2026-12-26 09:35
+      const tomorrow = new Date('2026-12-27T00:00:00.000Z');
+      const subUpdate = jest.fn().mockResolvedValue({});
+      const sendSubscriptionMessage = jest
+        .fn()
+        .mockResolvedValueOnce({ success: true })
+        .mockRejectedValueOnce(new Error('43101 user refuse to accept the msg'));
+
+      const prisma: any = {
+        globalConfig: {
+          findUnique: jest.fn().mockResolvedValue({
+            wechatTemplateFollowUpReminder: 'tpl-fu-1',
+          }),
+        },
+        supplementShopConfig: {
+          findUnique: jest.fn().mockResolvedValue({
+            wechatTemplateScheduled: 'tpl-fu-1',
+          }),
+        },
+        medicalRecord: {
+          findMany: jest.fn().mockResolvedValue([
+            {
+              id: 'm-1',
+              diagnosis: '急性胃肠炎\n需禁食观察\n复查血常规是否恢复正常指标确认',
+              followUpDate: tomorrow,
+              dog: {
+                id: DOG_ID,
+                name: '  豆包  ',
+                ownerId: CUSTOMER_ID,
+                owner: { id: CUSTOMER_ID, wechatOpenid: 'openid-1' },
+              },
+            },
+          ]),
+        },
+        checkupRecord: {
+          findMany: jest.fn().mockResolvedValue([
+            {
+              id: 'c-1',
+              findings: '',
+              followUpDate: tomorrow,
+              dog: {
+                id: DOG_ID,
+                name: '豆包',
+                ownerId: CUSTOMER_ID,
+                owner: { id: CUSTOMER_ID, wechatOpenid: 'openid-1' },
+              },
+            },
+          ]),
+        },
+        followUpReminderLog: {
+          findUnique: jest.fn().mockResolvedValue(null),
+          create: jest.fn().mockResolvedValue({ id: 'log-1' }),
+          update: jest.fn().mockResolvedValue({}),
+        },
+        followUpReminderSubscription: {
+          findUnique: jest.fn().mockResolvedValue({
+            id: 'sub-1',
+            remainingQuota: 2,
+            templateId: 'tpl-fu-1',
+          }),
+          update: subUpdate,
+        },
+      };
+
+      const msgSvc: any = { send: jest.fn().mockResolvedValue(true) };
+      const wechatSvc: any = { sendSubscriptionMessage };
+      const svc = new FollowUpReminderService(prisma, msgSvc, wechatSvc);
+
+      await svc.runDailyReminders({ now });
+
+      // 第 1 条（medical）：换行被折叠成单空格且截断到 <= 20 字符；名称去首尾空白
+      const call1Data = sendSubscriptionMessage.mock.calls[0][0].data;
+      expect(call1Data.thing1.value).toBe('豆包');
+      expect(call1Data.thing2.value).not.toMatch(/[\r\n]/);
+      expect(Array.from(call1Data.thing2.value).length).toBeLessThanOrEqual(20);
+
+      // 第 2 条（checkup 空 findings）：不会拼出“检查复查复查”
+      const call2Data = sendSubscriptionMessage.mock.calls[1][0].data;
+      expect(call2Data.thing2.value).toBe('检查复查');
+
+      // 第 2 条抛出 43101 异常后，remainingQuota 被归零
+      expect(subUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'sub-1' },
+          data: { remainingQuota: 0 },
+        }),
+      );
     });
   });
 });

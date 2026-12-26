@@ -7,6 +7,12 @@ import {
 } from '../../domain/health/structured-lab';
 import { isCustomOrderPlaceholderMedicalRecord } from './health.service';
 import {
+  isMedicalRecordCurrentlyActive,
+  resolveEffectiveMedicalStatusLabel,
+  toBeijingDateText,
+  toCalendarDateText,
+} from '../../domain/health/medical-activity';
+import {
   VACCINE_COMPONENT_LABELS,
   classifyRecordKinds,
   normalizeVaccineComponent,
@@ -267,6 +273,7 @@ export class HealthTimelineService {
     const medical = rawMedical.filter(
       (record) => !isCustomOrderPlaceholderMedicalRecord(record),
     );
+    const todayText = toBeijingDateText();
 
     const events: HealthTimelineEvent[] = [
       ...medical.map((record: any) => {
@@ -275,14 +282,18 @@ export class HealthTimelineService {
           record.labValues,
         );
         const statusLabel = record.status
-          ? formatMedicalStatus(record.status)
+          ? resolveEffectiveMedicalStatusLabel(
+              record,
+              formatMedicalStatus,
+              todayText,
+            )
           : '';
         const abnormalText =
           labSummary.abnormalCount > 0 ? labSummary.previewText : '';
         return {
           id: record.id,
           type: 'visit' as const,
-          date: toDateText(record.visitDate),
+          date: toCalendarDateText(record.visitDate),
           title: record.diagnosis || record.chiefComplaint || '就诊记录',
           detail: [
             statusLabel,
@@ -462,42 +473,10 @@ export class HealthTimelineService {
           (record) => !isCustomOrderPlaceholderMedicalRecord(record),
         );
 
-    // 「当前仍需关注的问题」= 客观活跃（2026-12-26 去人工状态管理升级）：
-    //   · 明确标为 CHRONIC 的慢性病；
-    //   · 或未标为 RECOVERED 且满足以下任一：未过期复诊日、仍在疗程/长期维持用药、或近 14 天内新看病。
-    const todayText = toDateText(new Date());
-    const fourteenDaysAgo = new Date();
-    fourteenDaysAgo.setUTCDate(fourteenDaysAgo.getUTCDate() - 14);
-    const fourteenDaysAgoText = toDateText(fourteenDaysAgo);
-    const isRecordCurrentlyOngoing = (record: any): boolean => {
-      const st = String(record?.status || '').toUpperCase();
-      if (st === 'RECOVERED') return false;
-      if (st === 'CHRONIC') return true;
-      const followUp = record?.followUpDate ? toDateText(record.followUpDate) : '';
-      if (followUp && followUp >= todayText) return true;
-      const vDate = toDateText(record?.visitDate);
-      if (Array.isArray(record?.medicationItems)) {
-        for (const item of record.medicationItems) {
-          if (!item || typeof item !== 'object') continue;
-          const mode = String(item.mode || '').toUpperCase();
-          if (mode === 'IN_CLINIC') continue;
-          if (mode === 'LONG_TERM') return true;
-          const start = String(item.startDate || vDate || '').slice(0, 10);
-          const days = Number(item.days || 0);
-          if (start && days > 0) {
-            const startMs = Date.parse(`${start}T00:00:00Z`);
-            const todayMs = Date.parse(`${todayText}T00:00:00Z`);
-            if (Number.isFinite(startMs) && Number.isFinite(todayMs) && todayMs <= startMs + (days - 1) * 86400000) {
-              return true;
-            }
-          }
-        }
-      }
-      if (vDate && vDate >= fourteenDaysAgoText) return true;
-      return false;
-    };
+    // 「当前仍需关注的问题」= 统一客观活跃度判定（见 domain/health/medical-activity.ts）
+    const todayText = toBeijingDateText();
     const ongoingConditions = medical
-      .filter((record) => isRecordCurrentlyOngoing(record))
+      .filter((record) => isMedicalRecordCurrentlyActive(record, todayText))
       .map((record: any) => {
         const labSummary = summarizeStructuredLabItems(
           record.labItems,
@@ -505,7 +484,7 @@ export class HealthTimelineService {
         );
         return {
           id: record.id,
-          date: toDateText(record.visitDate),
+          date: toCalendarDateText(record.visitDate),
           diagnosis: record.diagnosis,
           chiefComplaint: record.chiefComplaint || '',
           labValues: record.labValues || '',
@@ -513,12 +492,18 @@ export class HealthTimelineService {
           labSummary,
           medications: record.medications || [],
           notes: record.notes || '',
-          status: formatMedicalStatus(record.status),
+          status: resolveEffectiveMedicalStatusLabel(
+            record,
+            formatMedicalStatus,
+            todayText,
+          ),
           treatment: record.treatment || '',
           exams: record.exams || '',
           vitals: record.vitals || '',
           hospitalName: record.hospitalName || undefined,
-          followUpDate: record.followUpDate ? toDateText(record.followUpDate) : null,
+          followUpDate: record.followUpDate
+            ? toCalendarDateText(record.followUpDate)
+            : null,
           attachmentCount: Array.isArray(record.attachments)
             ? record.attachments.length
             : 0,
@@ -567,9 +552,15 @@ export class HealthTimelineService {
         medications: record.medications || [],
         notes: record.notes || '',
         hospitalName: record.hospitalName || undefined,
-        followUpDate: record.followUpDate ? toDateText(record.followUpDate) : null,
-        /** 结局（治疗中/慢性/已康复/未标注），员工端就靠它标"还没好" */
-        status: formatMedicalStatus(record.status),
+        followUpDate: record.followUpDate
+          ? toCalendarDateText(record.followUpDate)
+          : null,
+        /** 有效状态展示：平静旧记录不再永久标为「治疗中」 */
+        status: resolveEffectiveMedicalStatusLabel(
+          record,
+          formatMedicalStatus,
+          todayText,
+        ),
         veterinarian: record.veterinarian || '',
         attachmentCount: record.attachments.length,
       })),

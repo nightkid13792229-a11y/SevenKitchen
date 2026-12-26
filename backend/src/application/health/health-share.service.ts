@@ -31,8 +31,14 @@ import {
   HealthTimelineService,
   formatCheckupType,
   formatMedicalStatus,
-  toDateText,
 } from './health-timeline.service';
+import {
+  isMedicalRecordCurrentlyActive,
+  resolveEffectiveMedicalStatusLabel,
+  shiftDateTextDays,
+  toBeijingDateText,
+  toCalendarDateText,
+} from '../../domain/health/medical-activity';
 import { isCustomOrderPlaceholderMedicalRecord } from './health.service';
 
 /** 分享形态 */
@@ -719,52 +725,12 @@ export class HealthShareService {
         : Promise.resolve([]),
     ]);
 
-    const todayText = toDateText(new Date());
-    const year1Cutoff = (() => {
-      const d = new Date();
-      d.setUTCDate(d.getUTCDate() - 365);
-      return toDateText(d);
-    })();
-
-    /**
-     * 客观活跃度判定（2026-12-26 去人工状态管理升级）：
-     * 家长几乎不会在狗狗病好后手动把记录改成「已痊愈」，因此改按客观事实判断：
-     *   1. 明确标为 CHRONIC 的慢性病 → 活跃
-     *   2. 有未过期的复诊日期（>= 今天）→ 活跃
-     *   3. 有仍在疗程内或长期维持（LONG_TERM）的非院内打针用药 → 活跃
-     * 其余旧看病记录即便默认 status=TREATING，也自动归入平静历史病历。
-     */
-    const isMedicalRecordCurrentlyActive = (record: any): boolean => {
-      const st = String(record?.status || '').toUpperCase();
-      if (st === 'RECOVERED') return false;
-      if (st === 'CHRONIC') return true;
-      const followUp = record?.followUpDate ? toDateText(record.followUpDate) : '';
-      if (followUp && followUp >= todayText) return true;
-      const vDate = toDateText(record?.visitDate);
-      const meds = normalizeStructuredMedicationItems(
-        record?.medicationItems,
-        record?.medications,
-        vDate || undefined,
-      );
-      for (const med of meds) {
-        if (med.mode === 'IN_CLINIC') continue;
-        if (med.mode === 'LONG_TERM') return true;
-        const start = med.startDate || vDate;
-        if (start && med.days && med.days > 0) {
-          const startMs = Date.parse(`${start}T00:00:00Z`);
-          const todayMs = Date.parse(`${todayText}T00:00:00Z`);
-          if (Number.isFinite(startMs) && Number.isFinite(todayMs)) {
-            const endMs = startMs + (med.days - 1) * 86400000;
-            if (todayMs <= endMs) return true;
-          }
-        }
-      }
-      return false;
-    };
+    const todayText = toBeijingDateText();
+    const year1Cutoff = shiftDateTextDays(todayText, -365);
 
     const filteredMedical = (rawMedical as any[]).filter((record) => {
       if (isCustomOrderPlaceholderMedicalRecord(record)) return false;
-      const isOngoing = isMedicalRecordCurrentlyActive(record);
+      const isOngoing = isMedicalRecordCurrentlyActive(record, todayText);
       if (!picked.has('visits') && picked.has('ongoing') && !isOngoing) {
         return false;
       }
@@ -772,7 +738,7 @@ export class HealthShareService {
         return selectedIdSet.has(String(record.id));
       }
       if (scopeMode === 'YEAR_1') {
-        const d = toDateText(record.visitDate);
+        const d = toCalendarDateText(record.visitDate);
         return isOngoing || !d || d >= year1Cutoff;
       }
       return true;
@@ -783,7 +749,7 @@ export class HealthShareService {
         return selectedIdSet.has(String(record.id));
       }
       if (scopeMode === 'YEAR_1') {
-        const d = toDateText(record.checkupDate);
+        const d = toCalendarDateText(record.checkupDate);
         const isGenetic =
           String(record.checkupType || '').toUpperCase() === 'GENETIC';
         return isGenetic || !d || d >= year1Cutoff;
@@ -800,12 +766,12 @@ export class HealthShareService {
     > = [
       ...filteredMedical.map((record) => ({
         kind: 'medical' as const,
-        date: toDateText(record.visitDate),
+        date: toCalendarDateText(record.visitDate),
         record,
       })),
       ...filteredCheckups.map((record) => ({
         kind: 'checkup' as const,
-        date: toDateText(record.checkupDate),
+        date: toCalendarDateText(record.checkupDate),
         record,
       })),
     ].sort((a, b) => {
@@ -863,7 +829,7 @@ export class HealthShareService {
           entry.date || undefined,
         );
         const statusCode = String(r.status || 'TREATING');
-        const isOngoing = isMedicalRecordCurrentlyActive(r);
+        const isOngoing = isMedicalRecordCurrentlyActive(r, todayText);
         const entrySource: 'REPORT_AI' | 'MIXED' | 'OWNER' =
           r.entrySource === 'REPORT_AI' || r.entrySource === 'MIXED'
             ? r.entrySource
@@ -871,7 +837,11 @@ export class HealthShareService {
               ? 'MIXED'
               : 'OWNER';
 
-        const statusLabel = formatMedicalStatus(statusCode);
+        const statusLabel = resolveEffectiveMedicalStatusLabel(
+          r,
+          formatMedicalStatus,
+          todayText,
+        );
         clinicalFeed.push({
           id: String(r.id),
           kind: 'medical',
@@ -890,7 +860,7 @@ export class HealthShareService {
           vitals: String(r.vitals || ''),
           medications: medicationItems.map((m) => m.name),
           medicationItems,
-          followUpDate: r.followUpDate ? toDateText(r.followUpDate) : null,
+          followUpDate: r.followUpDate ? toCalendarDateText(r.followUpDate) : null,
           notes: String(r.notes || ''),
           labValues: String(r.labValues || ''),
           labItems,
@@ -965,7 +935,7 @@ export class HealthShareService {
           checkupTypeLabel: typeLabel,
           findings: String(r.findings || ''),
           recommendations: String(r.recommendations || ''),
-          followUpDate: r.followUpDate ? toDateText(r.followUpDate) : null,
+          followUpDate: r.followUpDate ? toCalendarDateText(r.followUpDate) : null,
           notes: String(r.notes || ''),
           labValues: String(r.labValues || ''),
           labItems,
@@ -988,7 +958,7 @@ export class HealthShareService {
             section: 'vaccines',
             category: 'SPECIAL_REPORT',
             categoryLabel: '疫苗本',
-            label: `疫苗 ${toDateText(record.vaccinationDate)} · ${record.vaccineName || '疫苗记录'}`,
+            label: `疫苗 ${toCalendarDateText(record.vaccinationDate)} · ${record.vaccineName || '疫苗记录'}`,
             name: buildShareAttachmentDisplayName('疫苗本', index, fileType),
             fileType,
             sourceUrl: url,
@@ -1010,7 +980,7 @@ export class HealthShareService {
             section: 'vaccines',
             category: 'SPECIAL_REPORT',
             categoryLabel: '抗体报告',
-            label: `抗体检测 ${toDateText(record.testedAt)} · ${targetText}`,
+            label: `抗体检测 ${toCalendarDateText(record.testedAt)} · ${targetText}`,
             name: buildShareAttachmentDisplayName('检测报告', index, fileType),
             fileType,
             sourceUrl: url,
@@ -1038,7 +1008,7 @@ export class HealthShareService {
             section: 'allergies',
             category: 'SPECIAL_REPORT',
             categoryLabel: '过敏报告',
-            label: `过敏检测 ${report.testDate ? toDateText(report.testDate) : ''} · ${report.institution || report.summary || '过敏报告'}`.trim(),
+            label: `过敏检测 ${report.testDate ? toCalendarDateText(report.testDate) : ''} · ${report.institution || report.summary || '过敏报告'}`.trim(),
             name: buildShareAttachmentDisplayName('过敏报告', index, fileType),
             fileType,
             sourceUrl: url,
@@ -1098,7 +1068,7 @@ export class HealthShareService {
           if (outcome === 'HIGH_RISK' || Boolean(noteText)) {
             geneticAlerts.push({
               recordId: String(chk.id),
-              date: toDateText(chk.checkupDate),
+              date: toCalendarDateText(chk.checkupDate),
               gene: String(item.gene || item.label || '基因警示'),
               label: String(item.label || item.gene || '基因突变警示'),
               outcome: outcome || 'HIGH_RISK',
@@ -1119,12 +1089,12 @@ export class HealthShareService {
     // 当前在吃或长期维持的药物清单（排除 RECOVERED 与院内单次打针 IN_CLINIC）
     const activeMedications: SharedActiveMedication[] = [];
     if (needMedical) {
-      const today = toDateText(new Date());
+      const today = todayText;
       const seenMedNames = new Set<string>();
       for (const rec of filteredMedical) {
-        const st = String(rec.status || 'TREATING');
+        const st = String(rec.status || 'TREATING').toUpperCase();
         if (st === 'RECOVERED') continue;
-        const vDate = toDateText(rec.visitDate);
+        const vDate = toCalendarDateText(rec.visitDate);
         const meds = normalizeStructuredMedicationItems(
           rec.medicationItems,
           rec.medications,
@@ -1134,7 +1104,7 @@ export class HealthShareService {
           if (med.mode === 'IN_CLINIC') continue;
           const isActive = (() => {
             if (med.mode === 'LONG_TERM') return true;
-            const start = med.startDate || vDate;
+            const start = toCalendarDateText(med.startDate) || vDate;
             if (start && med.days && med.days > 0) {
               const startMs = Date.parse(`${start}T00:00:00Z`);
               const todayMs = Date.parse(`${today}T00:00:00Z`);
@@ -1157,12 +1127,10 @@ export class HealthShareService {
           const dedupeKey = med.name.trim().toLowerCase();
           if (seenMedNames.has(dedupeKey)) continue;
           seenMedNames.add(dedupeKey);
-          const medStartDate = med.startDate || vDate || undefined;
+          const medStartDate = toCalendarDateText(med.startDate) || vDate || undefined;
           const medEndDate = (() => {
             if (!medStartDate || !med.days || med.days <= 0) return undefined;
-            const startMs = Date.parse(`${medStartDate}T00:00:00Z`);
-            if (!Number.isFinite(startMs)) return undefined;
-            return toDateText(new Date(startMs + (med.days - 1) * 86400000));
+            return shiftDateTextDays(medStartDate, med.days - 1);
           })();
           activeMedications.push({
             recordId: String(rec.id),

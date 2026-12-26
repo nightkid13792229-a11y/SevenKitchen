@@ -397,15 +397,32 @@ export class LabelV10Service {
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
 
-    // 品牌 + 狗名
-    if (labelData.dogName) {
-      ctx.font = `bold ${mm(this.F.brand)}px "Chinese-Bold"`;
-      ctx.fillText(labelData.dogName, left, y);
-    }
+    // 品牌 + 狗名（超长狗名自动缩字/截断，绝不与右上角品牌名重叠）
     ctx.font = `${mm(this.F.brand)}px "Chinese"`;
-    ctx.textAlign = 'right';
-    ctx.fillText(labelData.brandName, right, y);
-    ctx.textAlign = 'left';
+    const brandW = labelData.brandName
+      ? Math.ceil(ctx.measureText(labelData.brandName).width)
+      : 0;
+    if (labelData.brandName) {
+      ctx.textAlign = 'right';
+      ctx.fillText(labelData.brandName, right, y);
+      ctx.textAlign = 'left';
+    }
+    if (labelData.dogName) {
+      const dogMaxW = Math.max(
+        mm(12),
+        contentW - brandW - (brandW > 0 ? mm(2) : 0),
+      );
+      const fittedDog = this.fitSingleLine(
+        ctx,
+        labelData.dogName,
+        dogMaxW,
+        this.F.brand,
+        1.8,
+        'Chinese-Bold',
+      );
+      ctx.font = `bold ${mm(fittedDog.sizeMm)}px "Chinese-Bold"`;
+      ctx.fillText(fittedDog.text, left, y);
+    }
     y += lh(this.F.brand);
 
     // 食谱名（太长就缩字号，绝不画出纸外）

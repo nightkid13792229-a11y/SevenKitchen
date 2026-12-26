@@ -252,7 +252,7 @@ describe('recipe diy regressions', () => {
   })
 
   /**
-   * 2026-10-24 改口径：底栏 = 「找 Seven爸爸」（紧凑）+「生成制作单」，
+   * 底栏 = 「客服」（紧凑）+「生成制作单」，
    * 仍然只有**一颗主按钮**；客服入口只放一个，不做第二处。
    */
   it('keeps one primary action plus one compact service entry', () => {

@@ -31,7 +31,7 @@ function createLabel(
     sourceExpiryDate: '2027-09-18',
     recipeSpecText: '经典牛肉鲜食 · 150g×14袋(共2100g)',
     usageText: '本批需用：整袋加入',
-    packerName: '赛文的食堂',
+    packerName: 'Setar赛文的食堂',
     disclaimer: REAL_DISCLAIMER,
     ...overrides,
   };
@@ -79,11 +79,11 @@ describe('补剂分装标签 · 文案拼装（2026-12-19 改版）', () => {
     const lines = buildSupplementLabelLines(
       createLabel(),
       'SO202612180012',
-      '赛文的食堂',
+      'Setar赛文的食堂',
     );
 
     expect(textsOf(lines)).toEqual([
-      '赛文的食堂',
+      'Setar赛文的食堂',
       '海藻粉',
       '分装 23平勺',
       'NOW FOODS · 227g/瓶',
@@ -97,7 +97,7 @@ describe('补剂分装标签 · 文案拼装（2026-12-19 改版）', () => {
 
     expect(lines[0]).toMatchObject({
       kind: 'header',
-      text: '赛文的食堂',
+      text: 'Setar赛文的食堂',
       rightText: '预分装补剂',
       bold: true,
     });
@@ -117,7 +117,7 @@ describe('补剂分装标签 · 文案拼装（2026-12-19 改版）', () => {
     const single = buildSupplementLabelLines(
       createLabel({ bagIndex: 1, bagTotal: 1 }),
       'SO202612180012',
-      '赛文的食堂',
+      'Setar赛文的食堂',
     );
     const singleBadge = single.find((l) => l.kind === 'badgeRow');
     expect(singleBadge?.rightText).toBe('单套全量');
@@ -125,12 +125,12 @@ describe('补剂分装标签 · 文案拼装（2026-12-19 改版）', () => {
     const first = buildSupplementLabelLines(
       createLabel({ bagIndex: 1, bagTotal: 3 }),
       'SO202612180012',
-      '赛文的食堂',
+      'Setar赛文的食堂',
     );
     const third = buildSupplementLabelLines(
       createLabel({ bagIndex: 3, bagTotal: 3 }),
       'SO202612180012',
-      '赛文的食堂',
+      'Setar赛文的食堂',
     );
     expect(first.find((l) => l.kind === 'badgeRow')?.rightText).toBe('第 1/3 套');
     expect(third.find((l) => l.kind === 'badgeRow')?.rightText).toBe('第 3/3 套');
@@ -158,7 +158,7 @@ describe('补剂分装标签 · 文案拼装（2026-12-19 改版）', () => {
         sourceProduct: 'Jarrow Formulas · B-Right',
       }),
       'SO202612230008',
-      '赛文的食堂',
+      'Setar赛文的食堂',
     );
 
     expect(lines.find((l) => l.kind === 'badgeRow')).toMatchObject({
@@ -182,7 +182,7 @@ describe('补剂分装标签 · 文案拼装（2026-12-19 改版）', () => {
         actualUsageHint: '',
       }),
       'SO202612230008',
-      '赛文的食堂',
+      'Setar赛文的食堂',
     );
 
     const usageBox = lines.find((l) => l.kind === 'usageBox');
@@ -204,7 +204,7 @@ describe('补剂分装标签 · 图片渲染（2026-12-19 改版）', () => {
         recipeSpecText: '经典牛肉鲜食 · 150g×14袋(共2100g)',
       }),
       'SO202612180012',
-      '赛文的食堂',
+      'Setar赛文的食堂',
     );
 
     expect(mmToPx(1)).toBe(8);
@@ -229,12 +229,12 @@ describe('补剂分装标签 · 图片渲染（2026-12-19 改版）', () => {
     const firstBag = service.generateLabelImage(
       createLabel({ labelId: 'item-kelp#1', bagIndex: 1, bagTotal: 3 }),
       'SO202612180012',
-      '赛文的食堂',
+      'Setar赛文的食堂',
     );
     const secondBag = service.generateLabelImage(
       createLabel({ labelId: 'item-kelp#2', bagIndex: 2, bagTotal: 3 }),
       'SO202612180012',
-      '赛文的食堂',
+      'Setar赛文的食堂',
     );
 
     expect(secondBag).not.toBe(firstBag);
@@ -255,7 +255,7 @@ describe('补剂分装标签 · 图片渲染（2026-12-19 改版）', () => {
           '分装小样，非直接食用，按标示用量添加；内含干燥剂，请勿食用',
       }),
       'SO202612180012',
-      '赛文的食堂',
+      'Setar赛文的食堂',
     );
 
     const ink = await measureInk(imageBase64);
@@ -282,7 +282,7 @@ describe('补剂分装标签 · 图片渲染（2026-12-19 改版）', () => {
         coverItems,
       }),
       'SP20261224-008',
-      '赛文的食堂',
+      'Setar赛文的食堂',
       '北京朝阳区小豆包妈妈代收超长昵称测试',
     );
 

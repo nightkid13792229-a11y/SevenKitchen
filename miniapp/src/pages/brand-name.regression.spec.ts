@@ -6,9 +6,11 @@ const read = (p: string) =>
   readFileSync(resolve(process.cwd(), p), 'utf-8');
 
 describe('brand name unification (Setar赛文的食堂)', () => {
-  const customerFacingFiles = [
+  const fullBrandFiles = [
     'src/pages/login/index.vue',
     'src/pages/home/index.vue',
+    'src/pages/me/index.vue',
+    'src/pages/account-settings/index.vue',
     'src/pages/favorite-recipes/index.vue',
     'src/pages/recipe-detail/index.vue',
     'src/pages/recipe-designer/publish.vue',
@@ -17,27 +19,62 @@ describe('brand name unification (Setar赛文的食堂)', () => {
     'src/pages/privacy/index.vue',
     'src/pages/terms/index.vue',
     'src/pages/diy-sheet/index.vue',
-    'src/utils/customer-service.ts',
+    'src/pages/custom-recipe/index.vue',
+    'src/pages/supplement-order-detail/index.vue',
+    'src/pages/staff-orders/detail.vue',
     'src/pages/staff-production/utils/canvas-printer.ts',
     'src/pages/staff-production/print-label.vue',
+    'src/utils/customer-service.ts',
+    'src/utils/vaccine-reminder.ts',
+    'src/utils/weight-reminder.ts',
+    'src/pages.json',
+    'src/manifest.json',
+  ];
+
+  const negativeGuardFiles = [
+    ...fullBrandFiles,
+    'src/pages/calculate-portion/index.vue',
+    'src/pages/orders-list/index.vue',
+    'src/pages/aftersale-apply/index.vue',
+    'src/pages/diy-sheet-list/index.vue',
+    'src/pages/recipe-diy/index.vue',
+    'src/pages/recipe-nutrition-report/index.vue',
+    'src/pages/supplement-order/index.vue',
+    'src/pages/supplement-aftersale/index.vue',
+    'src/pages/custom-recipe/confirm.vue',
+    'src/pages/custom-recipe/delivery.vue',
+    'src/pages/custom-recipe/order-detail.vue',
+    'src/pages/custom-recipe/aftersale.vue',
+    'src/pages/custom-recipe/refund.vue',
+    'src/components/CustomerServiceInlineButton.vue',
   ];
 
   it('uses Setar赛文的食堂 across customer-facing surfaces without extra space', () => {
-    for (const file of customerFacingFiles) {
+    for (const file of fullBrandFiles) {
       const content = read(file);
       expect(content).toContain('Setar赛文的食堂');
       expect(content).not.toContain('Setar 赛文的食堂');
     }
   });
 
-  it('no longer exposes Seven的厨房, seven的厨房, 七号厨房, 七厨房, or Seven爸 to customers', () => {
-    for (const file of customerFacingFiles) {
+  it('no longer exposes legacy brand names or Seven爸 across all guarded pages and utils', () => {
+    const bannedTokens = [
+      'SevenKitchen',
+      'Seven的厨房',
+      'seven的厨房',
+      '七号厨房',
+      '七厨房',
+      '赛文鲜食',
+      'Setar 赛文的食堂',
+      'Seven爸',
+    ];
+    for (const file of negativeGuardFiles) {
       const content = read(file);
-      expect(content).not.toContain('Seven的厨房');
-      expect(content).not.toContain('seven的厨房');
-      expect(content).not.toContain('七号厨房');
-      expect(content).not.toContain('七厨房');
-      expect(content).not.toContain('Seven爸');
+      for (const token of bannedTokens) {
+        expect(content, `${file} should not contain "${token}"`).not.toContain(
+          token,
+        );
+      }
     }
   });
 

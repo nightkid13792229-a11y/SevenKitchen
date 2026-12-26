@@ -49,7 +49,7 @@ function config(
     oilShelfLifeMonths: 6,
     minRemainingShelfLifeDays: 90,
     aftersalePolicy: null,
-    labelBrandName: '赛文的食堂',
+    labelBrandName: 'Setar赛文的食堂',
     labelIncludeDesiccantNotice: true,
     updatedAt: null,
     ...overrides,
@@ -177,7 +177,7 @@ describe('AdminSupplementShopController · 分装标签图片', () => {
     expect(response.code).toBe(0);
     expect(response.message).toBe('Success');
     expect(response.data?.orderNo).toBe('SP20260918-004');
-    expect(response.data?.brandName).toBe('赛文的食堂');
+    expect(response.data?.brandName).toBe('Setar赛文的食堂');
     expect(response.data?.receiverName).toBe('赵晨');
 
     const images = response.data?.labels ?? [];

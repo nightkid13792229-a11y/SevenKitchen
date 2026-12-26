@@ -141,7 +141,7 @@ describe('补剂订单 · 售后（退款 / 免费补发）', () => {
     oilShelfLifeMonths: 6,
       minRemainingShelfLifeDays: 90,
       aftersalePolicy: null,
-      labelBrandName: '赛文的食堂',
+      labelBrandName: 'Setar赛文的食堂',
     labelIncludeDesiccantNotice: true,
       updatedAt: null,
     });

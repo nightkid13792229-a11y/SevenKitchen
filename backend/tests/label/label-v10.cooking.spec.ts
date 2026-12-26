@@ -19,7 +19,7 @@ describe('LabelV10Service · 烹饪说明', () => {
 
   const data = (plan: Array<{ packageSpecG: number; packageCount: number }>): LabelDataDto =>
     ({
-      brandName: 'seven的厨房',
+      brandName: 'Setar赛文的食堂',
       recipeName: '鸡肉南瓜鲜食',
       nutritionStandard: 'FEDIAF_2021',
       lifeStages: [],
@@ -156,6 +156,29 @@ describe('LabelV10Service · 烹饪说明', () => {
       ]);
       label.recipeName = '深海鱼与禽肉全营养鲜食（大包装）';
       expect(() => service.generate(label)).not.toThrow();
+    });
+
+    it('超长狗名与「Setar赛文的食堂」并排时自动缩字/截断，不会互相重叠', () => {
+      const label = data([{ packageSpecG: 150, packageCount: 4 }]);
+      label.dogName = '超级无敌可爱长名字金毛大宝贝旺财小朋友一号加长版测试名称';
+      expect(() => service.generate(label)).not.toThrow();
+
+      const testCtx = createCanvas(559, 799).getContext('2d');
+      testCtx.font = `${mm(2.35)}px "Chinese"`;
+      const brandW = Math.ceil(testCtx.measureText(label.brandName).width);
+      const dogMaxW = 559 - mm(8) - brandW - mm(2);
+      const fitted = (service as any).fitSingleLine(
+        testCtx,
+        label.dogName,
+        dogMaxW,
+        2.35,
+        1.8,
+        'Chinese-Bold',
+      );
+      testCtx.font = `bold ${mm(fitted.sizeMm)}px "Chinese-Bold"`;
+      expect(fitted.sizeMm).toBeLessThan(2.35);
+      expect(testCtx.measureText(fitted.text).width).toBeLessThanOrEqual(dogMaxW + 1);
+      expect(fitted.text.endsWith('…')).toBe(true);
     });
   });
 });

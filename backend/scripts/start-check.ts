@@ -69,7 +69,7 @@ async function checkByBooting(): Promise<boolean> {
 
   // Minimal Swagger setup
   const config = new DocumentBuilder()
-    .setTitle('SevenKitchen API')
+    .setTitle('Setar赛文的食堂 API')
     .setVersion('1.0')
     .build();
   const document = SwaggerModule.createDocument(app, config);

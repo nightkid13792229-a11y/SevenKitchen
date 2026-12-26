@@ -129,7 +129,7 @@
           :title="`【试吃装咨询】${pack.name}（¥${unitPrice}）`"
           :path="tastingPackServicePath"
           :staff-target="tastingPackStaffTarget"
-          :image-url="pack.coverImageUrl || ''"
+          :image-url="getRecipeShareImageUrl(pack.coverImageUrl || '')"
         />
         <view class="footer-price">
           <text class="footer-amount">¥{{ amountTotal }}</text>
@@ -190,6 +190,7 @@ import {
   type TastingPackDish,
 } from '../../api/tastingPack';
 import CustomerServiceInlineButton from '../../components/CustomerServiceInlineButton.vue';
+import { getRecipeShareImageUrl } from '../../utils/config';
 
 const loading = ref(true);
 const submitting = ref(false);

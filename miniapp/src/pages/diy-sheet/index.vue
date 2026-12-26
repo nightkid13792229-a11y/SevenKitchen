@@ -363,7 +363,7 @@
         :order-no="orderId"
         :title="customerServiceCardTitle"
         :path="customerServiceCardPath"
-        :image-url="normalizeImageUrl(recipe.coverImageUrl || '')"
+        :image-url="getRecipeShareImageUrl(recipe.coverImageUrl || '')"
       />
 
       <button
@@ -692,7 +692,7 @@ import ImagePreviewModal from '../../components/ImagePreviewModal.vue'
 import CustomerServiceInlineButton from '../../components/CustomerServiceInlineButton.vue'
 import WeightSynergyBanner from '../../components/common/WeightSynergyBanner.vue'
 import { buildFinishedFoodOrderUrl } from '../../utils/custom-recipe-delivery'
-import { normalizeImageUrl, getOptimizedProductImageUrl } from '../../utils/config'
+import { normalizeImageUrl, getOptimizedProductImageUrl, getRecipeShareImageUrl } from '../../utils/config'
 import { formatSupplementAmountWithDisplayUnit } from '../../utils/diy-sheet-format'
 import { getPackagePlanTotal, type PackagePlanItem } from '../../utils/order-package-plan'
 import { getNutritionStandardExplain, getNutritionStandardLabel } from '../../utils/label-mapping'
@@ -2811,7 +2811,7 @@ onShareAppMessage(() => {
   return {
     title: shareTitle.value,
     path: sharePath.value,
-    imageUrl: normalizeImageUrl(recipe.value.coverImageUrl) || '',
+    imageUrl: getRecipeShareImageUrl(recipe.value.coverImageUrl) || '',
     success: () => {
       console.log('[DIYSheet] 分享成功')
     },
@@ -2826,7 +2826,7 @@ onShareTimeline(() => {
   return {
     title: shareTitle.value,
     query: `recipeId=${recipeId.value}&dogId=${dogId.value}&perMealG=${perMealG.value}&dailyIntakeG=${dailyIntakeG.value}&${packagePlanQueryParam.value}${shareTokenQueryParam.value}`,
-    imageUrl: normalizeImageUrl(recipe.value.coverImageUrl) || ''
+    imageUrl: getRecipeShareImageUrl(recipe.value.coverImageUrl) || ''
   }
 })
 </script>

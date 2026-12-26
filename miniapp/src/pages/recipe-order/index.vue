@@ -629,7 +629,7 @@
           source-type="PRODUCT"
           :product-id="recipeId"
           :product-name="recipe.name"
-          :image-url="normalizeImageUrl(recipe.coverImageUrl || '')"
+          :image-url="getRecipeShareImageUrl(recipe.coverImageUrl || '')"
           :title="`【成品下单咨询】${recipe.name || '食谱'}${selectedCycleDays ? ` · ${selectedCycleDays}天周期` : ''}`"
         />
 
@@ -704,7 +704,7 @@ import {
   getNutritionStandardExplain,
   getNutritionStandardLabel,
 } from '../../utils/label-mapping'
-import { normalizeImageUrl } from '../../utils/config'
+import { normalizeImageUrl, getRecipeShareImageUrl } from '../../utils/config'
 import {
   confirmLifeStageMismatch,
   getLifeStageLabel,

@@ -246,7 +246,7 @@
           :order-no="orderId"
           :product-id="recipeId"
           :product-name="recipe.name"
-          :image-url="normalizeImageUrl(recipe.coverImageUrl || '')"
+          :image-url="getRecipeShareImageUrl(recipe.coverImageUrl || '')"
           :title="orderId ? `【DIY 配置咨询】定制订单 ${orderId}` : `【DIY 配置咨询】${recipe.name || '食谱'}${selectedDog?.name ? ` · ${selectedDog.name}` : ''}`"
           path="/pages/recipe-diy/index"
         />
@@ -266,7 +266,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { onLoad, onShow } from '@dcloudio/uni-app'
 import { request } from '../../utils/api'
-import { normalizeImageUrl } from '../../utils/config'
+import { normalizeImageUrl, getRecipeShareImageUrl } from '../../utils/config'
 import { trackFunnelEvent } from '../../utils/funnel'
 import { navigateToDogCreate } from '../../utils/dog-profile-entry'
 import { getNutritionStandardExplain, getNutritionStandardLabel } from '../../utils/label-mapping'

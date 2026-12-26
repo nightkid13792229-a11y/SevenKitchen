@@ -17,6 +17,8 @@ interface ImagePresetConfig {
   width: number;
   height: number;
   maxBytes: number;
+  /** 微信分享卡片缩略图解码器对渐进式 JPEG 兼容不佳，需强制输出标准 Baseline JPEG */
+  baselineOnly: boolean;
 }
 
 const IMAGE_PRESETS: Record<ImageUploadPreset, ImagePresetConfig> = {
@@ -25,16 +27,18 @@ const IMAGE_PRESETS: Record<ImageUploadPreset, ImagePresetConfig> = {
     width: 750,
     height: 422,
     maxBytes: 55 * 1024,
+    baselineOnly: true,
   },
   'home-header-bg': {
     suffix: 'home-header',
     width: 1125,
     height: 600,
     maxBytes: 220 * 1024,
+    baselineOnly: false,
   },
 };
 
-const JPEG_QUALITY_STEPS = [82, 76, 70, 64, 58, 52, 46, 40, 34];
+const JPEG_QUALITY_STEPS = [82, 76, 70, 64, 58, 52, 46, 40, 34, 28, 22];
 
 @Injectable()
 export class ImageOptimizationService {
@@ -110,14 +114,22 @@ export class ImageOptimizationService {
         fit: 'cover',
         position: 'centre',
       })
-      .jpeg({
-        quality,
-        // 注意：sharp 的 mozjpeg: true 会强制开启渐进式扫描，覆盖 progressive: false；
-        // 微信分享卡片缩略图解码器对渐进式 JPEG 兼容不佳，需禁用 mozjpeg 并输出标准 Baseline JPEG
-        mozjpeg: false,
-        progressive: false,
-        optimiseCoding: true,
-      })
+      .jpeg(
+        config.baselineOnly
+          ? {
+              quality,
+              // 注意：sharp 的 mozjpeg: true 会强制开启渐进式扫描，覆盖 progressive: false；
+              // 仅对需要微信分享兼容的食谱封面禁用 mozjpeg 并输出标准 Baseline JPEG
+              mozjpeg: false,
+              progressive: false,
+              optimiseCoding: true,
+            }
+          : {
+              quality,
+              mozjpeg: true,
+              progressive: true,
+            },
+      )
       .toBuffer({ resolveWithObject: true });
 
     return {

@@ -279,6 +279,12 @@ export class AuthController {
         unionid: wechatUser.unionid,
         sessionKey: wechatUser.sessionKey,
       });
+      if (wechatUser.unionid) {
+        await this.backfillCustomerServiceConversationsByUnionid(
+          user.id,
+          wechatUser.unionid,
+        );
+      }
       const legacyMigration = await this.buildLegacyMigrationState(user.id);
 
       // Verify user is actually in database
@@ -1299,6 +1305,128 @@ export class AuthController {
         lastLoginAt: new Date(),
       },
     });
+  }
+
+  @Post('wechat/sync-unionid')
+  @UseGuards(AuthGuard)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Silently backfill WeChat unionid for already-logged-in miniapp users',
+  })
+  async syncWechatUnionid(
+    @Body() body: { code?: string; appId?: string },
+    @CurrentUser() requestUser: RequestUser,
+  ) {
+    const code = body?.code?.trim();
+    if (!code) {
+      return ApiResponseDto.success({ synced: false, reason: 'missing_code' });
+    }
+
+    const user = await this.prisma.user.findUnique({
+      where: { id: requestUser.userId },
+    });
+    if (!user || user.status !== 'ACTIVE') {
+      return ApiResponseDto.success({ synced: false, reason: 'inactive_user' });
+    }
+    if (user.wechatUnionid) {
+      await this.backfillCustomerServiceConversationsByUnionid(
+        user.id,
+        user.wechatUnionid,
+      );
+      return ApiResponseDto.success({ synced: true, alreadyBound: true });
+    }
+
+    try {
+      const wechatUser = await this.wechatService.code2Session(
+        code,
+        this.normalizeAppId(body?.appId),
+      );
+      const appId = wechatUser.appId || this.normalizeAppId(body?.appId) || '';
+      const unionid = wechatUser.unionid?.trim();
+      if (!unionid) {
+        return ApiResponseDto.success({
+          synced: false,
+          reason: 'unionid_unavailable',
+        });
+      }
+
+      // 安全校验：确认该 openid 确实归属当前用户（或尚未归属其他活跃用户），防止串号
+      const existingIdentity = appId
+        ? await this.prisma.userWechatIdentity.findUnique({
+            where: {
+              appId_openid: {
+                appId,
+                openid: wechatUser.openid,
+              },
+            },
+            include: { user: { select: { id: true, status: true } } },
+          })
+        : null;
+      if (
+        existingIdentity &&
+        existingIdentity.userId !== user.id &&
+        existingIdentity.user?.status === 'ACTIVE'
+      ) {
+        return ApiResponseDto.success({
+          synced: false,
+          reason: 'openid_belongs_to_other_user',
+        });
+      }
+      if (
+        user.wechatOpenid &&
+        user.wechatOpenid !== wechatUser.openid &&
+        existingIdentity?.userId !== user.id
+      ) {
+        return ApiResponseDto.success({
+          synced: false,
+          reason: 'openid_mismatch',
+        });
+      }
+
+      // 确认 unionid 没被其他账号占用，避免唯一键冲突
+      const existingUnionOwner = await this.prisma.user.findUnique({
+        where: { wechatUnionid: unionid },
+        select: { id: true },
+      });
+      if (existingUnionOwner && existingUnionOwner.id !== user.id) {
+        return ApiResponseDto.success({
+          synced: false,
+          reason: 'unionid_already_bound',
+        });
+      }
+
+      await this.attachWechatIdentity(user, {
+        appId,
+        openid: wechatUser.openid,
+        unionid,
+        sessionKey: wechatUser.sessionKey,
+      });
+      await this.backfillCustomerServiceConversationsByUnionid(user.id, unionid);
+
+      return ApiResponseDto.success({ synced: true, alreadyBound: false });
+    } catch (error: any) {
+      return ApiResponseDto.success({
+        synced: false,
+        reason: error?.message || 'sync_failed',
+      });
+    }
+  }
+
+  private async backfillCustomerServiceConversationsByUnionid(
+    userId: string,
+    unionid: string,
+  ) {
+    try {
+      await this.prisma.customerServiceConversation.updateMany({
+        where: {
+          customerUnionid: unionid,
+          customerId: null,
+        },
+        data: { customerId: userId },
+      });
+    } catch {
+      // 旁路回填失败不影响登录主流程
+    }
   }
 
   private userSummaryInclude() {

@@ -392,6 +392,12 @@
               <div class="sr-name">
                 {{ item.nickname }}
                 <span v-if="item.phone" class="sr-phone">{{ item.phone }}</span>
+                <span
+                  v-if="item.formerNicknames && item.formerNicknames.length > 0"
+                  class="mini-tag warn"
+                >
+                  原昵称：{{ item.formerNicknames.join(' / ') }}
+                </span>
               </div>
               <div class="sr-sub">
                 <span>订单 {{ item.totalOrders }} 单</span>

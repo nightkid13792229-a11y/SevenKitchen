@@ -137,16 +137,64 @@ onLaunch(() => {
    */
   const token = getToken();
   if (token) {
-    void request({
+    void request<{ hasWechatUnionid?: boolean }>({
       url: "/users/me",
       method: "GET",
       quiet: true,
       suppressErrorToast: true,
-    }).catch(() => undefined);
+    })
+      .then((me) => {
+        if (me && me.hasWechatUnionid === false) {
+          silentlySyncWechatUnionid();
+        }
+      })
+      .catch(() => undefined);
   }
   // 无论有没有 token 都标记 ready，让页面可以正常加载
   markTokenReady();
 });
+
+let unionidSyncTriggered = false;
+
+/**
+ * 老顾客打开小程序时静默补全微信统一标识（UnionID）：
+ * 仅在后端返回 hasWechatUnionid === false 时触发一次，不弹窗、不阻塞任何页面流程，
+ * 补齐后即可在企业微信客服侧边栏自动识别该顾客。
+ */
+function silentlySyncWechatUnionid() {
+  if (unionidSyncTriggered) return;
+  unionidSyncTriggered = true;
+  // #ifdef MP-WEIXIN
+  try {
+    let appId = "";
+    try {
+      const accountInfo = uni.getAccountInfoSync?.();
+      appId = accountInfo?.miniProgram?.appId || "";
+    } catch {
+      appId = "";
+    }
+    uni.login({
+      provider: "weixin",
+      success: (loginRes) => {
+        if (!loginRes?.code) return;
+        void request({
+          url: "/auth/wechat/sync-unionid",
+          method: "POST",
+          data: {
+            code: loginRes.code,
+            ...(appId ? { appId } : {}),
+          },
+          quiet: true,
+          suppressErrorToast: true,
+        }).catch(() => undefined);
+      },
+      fail: () => undefined,
+    });
+  } catch {
+    // 静默兜底，不影响正常使用
+  }
+  // #endif
+}
 
 onShow(() => {
   if (!hasShownOnce) {

@@ -5,6 +5,7 @@ export class UserResponseDto {
   id!: string;
   phone?: string;
   phoneBound?: boolean;
+  hasWechatUnionid?: boolean;
   legacyMigrationStatus?: string;
   legacyMigrationCompleted?: boolean;
   nickname?: string;

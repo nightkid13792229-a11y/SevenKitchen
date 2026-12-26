@@ -98,6 +98,7 @@ export class UsersController {
       id: userData.id,
       phone: userData.phone ?? undefined,
       phoneBound: !!userData.phone,
+      hasWechatUnionid: !!userData.wechatUnionid,
       legacyMigrationStatus: migrationStatus,
       legacyMigrationCompleted: migrationStatus === 'CONFIRMED',
       nickname: userData.nickname ?? undefined,

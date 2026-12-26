@@ -210,6 +210,7 @@ export interface SidebarCustomerSearchItem {
   phone: string | null;
   avatarUrl: string | null;
   isGuest: boolean;
+  formerNicknames?: string[];
   totalOrders: number;
   dogs: Array<{
     id: string;

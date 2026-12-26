@@ -24,6 +24,10 @@ describe('WecomSidebarService', () => {
         findUnique: jest.fn().mockResolvedValue(null),
         findMany: jest.fn().mockResolvedValue([]),
       },
+      accountMigration: {
+        findMany: jest.fn().mockResolvedValue([]),
+        findFirst: jest.fn().mockResolvedValue(null),
+      },
       userWechatIdentity: {
         findFirst: jest.fn().mockResolvedValue(null),
       },
@@ -306,5 +310,44 @@ describe('WecomSidebarService', () => {
     );
     expect(res.matched).toBe(true);
     expect(res.customer?.id).toBe('cust-2');
+  });
+
+  it('hides inactive merged shell accounts and resolves active target account via former nickname', async () => {
+    const { prisma, service } = buildMocks();
+    prisma.user.findMany
+      .mockResolvedValueOnce([
+        {
+          id: 'old-shell-1',
+          nickname: '小豆包(已合并)',
+          guestContactName: null,
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          id: 'active-main-1',
+          nickname: '微信用户',
+          phone: '15910686679',
+          avatarUrl: null,
+          isGuest: false,
+          guestContactName: null,
+          guestContactPhone: null,
+          dogs: [{ id: 'dog-x', name: '豆包', breedId: 'b1', customBreedName: '比熊' }],
+          _count: {
+            orders: 0,
+            customRecipeOrders: 0,
+            supplementOrders: 4,
+          },
+        },
+      ]);
+    prisma.accountMigration.findMany.mockResolvedValue([
+      { sourceUserId: 'old-shell-1', targetUserId: 'active-main-1' },
+    ]);
+
+    const items = await service.searchCustomers('小豆包');
+    expect(items).toHaveLength(1);
+    expect(items[0].id).toBe('active-main-1');
+    expect(items[0].phone).toBe('15910686679');
+    expect(items[0].totalOrders).toBe(4);
+    expect(items[0].formerNicknames).toEqual(['小豆包']);
   });
 });

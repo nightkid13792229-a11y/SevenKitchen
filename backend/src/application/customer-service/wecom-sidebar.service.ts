@@ -317,7 +317,7 @@ export class WecomSidebarService {
     const q = this.normalize(keyword);
     if (!q) return [];
 
-    // 同时支持按订单号反查顾客
+    // 1. 支持按订单号反查顾客
     const orderCustomerIds = new Set<string>();
     if (q.length >= 4) {
       const [matchedOrders, matchedCustomOrders, matchedSupplementOrders] =
@@ -348,6 +348,49 @@ export class WecomSidebarService {
       matchedSupplementOrders.forEach((o) => orderCustomerIds.add(o.userId));
     }
 
+    // 2. 支持按已合并旧账号的曾用昵称反查合并后的现用主账号（避免搜“小豆包”只搜到 0 单旧空壳）
+    const formerNicknamesByTarget = new Map<string, Set<string>>();
+    const inactiveMatches = await this.prisma.user.findMany({
+      where: {
+        role: 'CUSTOMER',
+        status: { not: 'ACTIVE' },
+        OR: [
+          { nickname: { contains: q, mode: 'insensitive' } },
+          { guestContactName: { contains: q, mode: 'insensitive' } },
+        ],
+      },
+      select: { id: true, nickname: true, guestContactName: true },
+      take: 20,
+    });
+
+    if (inactiveMatches.length > 0) {
+      const migrations = await this.prisma.accountMigration.findMany({
+        where: {
+          sourceUserId: { in: inactiveMatches.map((u) => u.id) },
+          status: 'CONFIRMED',
+          targetUserId: { not: null },
+        },
+        select: { sourceUserId: true, targetUserId: true },
+      });
+
+      for (const m of migrations) {
+        if (!m.targetUserId) continue;
+        const resolvedTargetId = await this.resolveActiveTargetUserId(
+          m.targetUserId,
+        );
+        const src = inactiveMatches.find((u) => u.id === m.sourceUserId);
+        const rawFormer = (src?.nickname || src?.guestContactName || '')
+          .replace(/[（(]已合并[)）]\s*$/u, '')
+          .trim();
+        if (!formerNicknamesByTarget.has(resolvedTargetId)) {
+          formerNicknamesByTarget.set(resolvedTargetId, new Set());
+        }
+        if (rawFormer) {
+          formerNicknamesByTarget.get(resolvedTargetId)!.add(rawFormer);
+        }
+      }
+    }
+
     const orConditions: Prisma.UserWhereInput[] = [
       { nickname: { contains: q, mode: 'insensitive' } },
       { phone: { contains: q } },
@@ -362,10 +405,14 @@ export class WecomSidebarService {
     if (orderCustomerIds.size > 0) {
       orConditions.push({ id: { in: Array.from(orderCustomerIds) } });
     }
+    if (formerNicknamesByTarget.size > 0) {
+      orConditions.push({ id: { in: Array.from(formerNicknamesByTarget.keys()) } });
+    }
 
     const users = await this.prisma.user.findMany({
       where: {
         role: 'CUSTOMER',
+        status: 'ACTIVE',
         OR: orConditions,
       },
       orderBy: [{ lastLoginAt: 'desc' }, { createdAt: 'desc' }],
@@ -413,22 +460,48 @@ export class WecomSidebarService {
       : [];
     const breedMap = new Map(breeds.map((b) => [b.id, b.name]));
 
-    return users.map((user) => ({
-      id: user.id,
-      nickname: user.nickname || user.guestContactName || '未命名顾客',
-      phone: user.phone || user.guestContactPhone || null,
-      avatarUrl: user.avatarUrl || null,
-      isGuest: user.isGuest,
-      totalOrders:
-        user._count.orders +
-        user._count.customRecipeOrders +
-        user._count.supplementOrders,
-      dogs: user.dogs.map((d) => ({
-        id: d.id,
-        name: d.name,
-        breedName: d.customBreedName || breedMap.get(d.breedId) || null,
-      })),
-    }));
+    return users
+      .map((user) => ({
+        id: user.id,
+        nickname: user.nickname || user.guestContactName || '未命名顾客',
+        phone: user.phone || user.guestContactPhone || null,
+        avatarUrl: user.avatarUrl || null,
+        isGuest: user.isGuest,
+        formerNicknames: Array.from(formerNicknamesByTarget.get(user.id) || []),
+        totalOrders:
+          user._count.orders +
+          user._count.customRecipeOrders +
+          user._count.supplementOrders,
+        dogs: user.dogs.map((d) => ({
+          id: d.id,
+          name: d.name,
+          breedName: d.customBreedName || breedMap.get(d.breedId) || null,
+        })),
+      }))
+      .sort((a, b) => {
+        if (b.totalOrders !== a.totalOrders) return b.totalOrders - a.totalOrders;
+        return b.dogs.length - a.dogs.length;
+      });
+  }
+
+  private async resolveActiveTargetUserId(userId: string): Promise<string> {
+    let currentId = userId;
+    const visited = new Set<string>([currentId]);
+    for (let depth = 0; depth < 3; depth += 1) {
+      const next = await this.prisma.accountMigration.findFirst({
+        where: {
+          sourceUserId: currentId,
+          status: 'CONFIRMED',
+          targetUserId: { not: null },
+        },
+        select: { targetUserId: true },
+        orderBy: { confirmedAt: 'desc' },
+      });
+      if (!next?.targetUserId || visited.has(next.targetUserId)) break;
+      visited.add(next.targetUserId);
+      currentId = next.targetUserId;
+    }
+    return currentId;
   }
 
   async bindExternalUserToCustomer(input: {
@@ -439,7 +512,7 @@ export class WecomSidebarService {
     wechatAvatar?: string | null;
   }) {
     const externalUserId = this.normalize(input.externalUserId);
-    const customerId = this.normalize(input.customerId);
+    let customerId = this.normalize(input.customerId);
     if (!externalUserId) {
       throw new Error('缺少当前微信访客标识');
     }
@@ -449,10 +522,16 @@ export class WecomSidebarService {
 
     const customer = await this.prisma.user.findUnique({
       where: { id: customerId },
-      select: { id: true },
+      select: { id: true, status: true },
     });
     if (!customer) {
       throw new Error('目标顾客不存在');
+    }
+    if (customer.status !== 'ACTIVE') {
+      const migratedTargetId = await this.resolveActiveTargetUserId(customer.id);
+      if (migratedTargetId !== customer.id) {
+        customerId = migratedTargetId;
+      }
     }
 
     const updated = await this.prisma.customerServiceConversation.updateMany({

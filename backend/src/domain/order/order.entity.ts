@@ -131,6 +131,12 @@ export class Order {
   public isSelfUse = false;
 
   /**
+   * 需要低温慢煮工序（2026-12-26）：默认继承顾客档案配置，管理员可按单覆写。
+   * 不放进构造参数：历史调用点按位置传参，新增位置参数会错位。
+   */
+  public requiresSousVide = false;
+
+  /**
    * Create Order entity from database data without validation
    * Used when loading orders that may have been manually adjusted (e.g., admin amount changes)
    */
@@ -179,6 +185,7 @@ export class Order {
     );
     order.payerAccount = data.payerAccount ?? null;
     order.isSelfUse = Boolean(data.isSelfUse);
+    order.requiresSousVide = Boolean(data.requiresSousVide);
     return order;
   }
 

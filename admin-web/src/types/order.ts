@@ -245,6 +245,7 @@ export interface Order {
   refundStatus?: OrderRefundStatus | null
   refundRecords?: OrderRefundRecord[]
   adminRemark?: string | null
+  requiresSousVide?: boolean
   aftersaleType?: string
   aftersaleReason?: string
   aftersaleSince?: string | null

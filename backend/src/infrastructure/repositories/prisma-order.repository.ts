@@ -84,6 +84,19 @@ export class PrismaOrderRepository implements OrderRepository {
         const orderNo = `SK${dateKey}-${String(seq.lastSeq).padStart(3, '0')}`;
         order.orderNo = orderNo;
 
+        // Step 0.5: 若订单未显式开启低温慢煮，则默认继承顾客档案的「需要低温慢煮」设置
+        let effectiveRequiresSousVide = Boolean(order.requiresSousVide);
+        if (!effectiveRequiresSousVide && order.customerId) {
+          const customerPref = await tx.user.findUnique({
+            where: { id: order.customerId },
+            select: { requiresSousVide: true },
+          });
+          if (customerPref?.requiresSousVide) {
+            effectiveRequiresSousVide = true;
+            order.requiresSousVide = true;
+          }
+        }
+
         // Step 1: Create Order first (without items)
         await tx.order.create({
           data: {
@@ -133,6 +146,8 @@ export class PrismaOrderRepository implements OrderRepository {
             noShippingRequired: order.noShippingRequired ?? false,
             // 管理员内部自用单（2026-12-15）
             isSelfUse: order.isSelfUse ?? false,
+            // 需要低温慢煮工序（2026-12-26）
+            requiresSousVide: effectiveRequiresSousVide,
             // Phase 9.1: Freezing and Aftersale fields
             aftersaleType: order.aftersaleType ?? null,
             freezingSince: order.freezingSince ?? null,
@@ -216,6 +231,8 @@ export class PrismaOrderRepository implements OrderRepository {
           noShippingRequired: order.noShippingRequired ?? false,
           // 管理员内部自用单（2026-12-15）
           isSelfUse: order.isSelfUse ?? false,
+          // 需要低温慢煮工序（2026-12-26）
+          requiresSousVide: order.requiresSousVide ?? false,
           // Phase 9.1: Freezing and Aftersale fields
           freezingSince: order.freezingSince ?? null,
           aftersaleType: order.aftersaleType ?? null,
@@ -365,6 +382,7 @@ export class PrismaOrderRepository implements OrderRepository {
       : null;
     order.payerAccount = (record as any).payerAccount ?? null;
     order.isSelfUse = Boolean((record as any).isSelfUse);
+    order.requiresSousVide = Boolean((record as any).requiresSousVide);
     return order;
   }
 

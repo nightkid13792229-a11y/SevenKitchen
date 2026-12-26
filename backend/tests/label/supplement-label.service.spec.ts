@@ -20,6 +20,8 @@ function createLabel(
     labelId: 'item-kelp#1',
     itemId: 'item-kelp',
     productName: '海藻粉',
+    brand: 'NOW FOODS',
+    physicalFormLabel: '粉末',
     amountText: '23平勺',
     bagIndex: 1,
     bagTotal: 1,
@@ -74,8 +76,8 @@ async function measureInk(imageBase64: string) {
   return { width: image.width, height: image.height, minX, minY, maxX, maxY, inkCount };
 }
 
-describe('补剂分装标签 · 文案拼装（2026-12-19 改版）', () => {
-  it('品名与每袋用量置顶突出，原品规格与关联食谱规格在订单号下方完整呈现', () => {
+describe('补剂分装标签 · 文案拼装（2026-12-26 改版：名称 + 形态 + 品牌，去掉规格）', () => {
+  it('品名与形态置顶突出，紧跟品牌，不再印冗长规格；关联食谱规格在订单号下方完整呈现', () => {
     const lines = buildSupplementLabelLines(
       createLabel(),
       'SO202612180012',
@@ -85,8 +87,8 @@ describe('补剂分装标签 · 文案拼装（2026-12-19 改版）', () => {
     expect(textsOf(lines)).toEqual([
       'Setar赛文的食堂',
       '海藻粉',
+      '品牌：NOW FOODS',
       '分装 23平勺',
-      'NOW FOODS · 227g/瓶',
       '有效期至',
       '分装日期',
       '储存：避光、密封、阴凉干燥处保存',
@@ -101,8 +103,17 @@ describe('补剂分装标签 · 文案拼装（2026-12-19 改版）', () => {
       rightText: '预分装补剂',
       bold: true,
     });
-    expect(lines[2]).toMatchObject({ text: '海藻粉', bold: true });
+    expect(lines[2]).toMatchObject({
+      kind: 'titleRow',
+      text: '海藻粉',
+      rightText: '粉末',
+      bold: true,
+    });
     expect(lines[3]).toMatchObject({
+      text: '品牌：NOW FOODS',
+      bold: true,
+    });
+    expect(lines[4]).toMatchObject({
       kind: 'badgeRow',
       text: '分装 23平勺',
       rightText: '单套全量',
@@ -151,6 +162,8 @@ describe('补剂分装标签 · 文案拼装（2026-12-19 改版）', () => {
     const lines = buildSupplementLabelLines(
       createLabel({
         productName: '复合B族维生素',
+        brand: 'Jarrow Formulas',
+        physicalFormLabel: '胶囊',
         amountText: '2粒',
         isSubstituted: true,
         actualUsageText: '使用 1.5粒',
@@ -169,7 +182,8 @@ describe('补剂分装标签 · 文案拼装（2026-12-19 改版）', () => {
     expect(usageBox).toMatchObject({ text: '使用 1.5粒' });
     expect(usageBox?.subText).toBeUndefined();
     const list = textsOf(lines);
-    expect(list).toContain('Jarrow Formulas · B-Right');
+    expect(list).toContain('品牌：Jarrow Formulas');
+    expect(list.some((t) => t.includes('B-Right'))).toBe(false);
     expect(list.some((t) => t.includes('已换款') || t.includes('原品'))).toBe(false);
   });
 

@@ -91,7 +91,10 @@ import {
   InvalidStateTransitionError,
   ValidationError,
 } from '../../domain/common/errors';
-import { UpdateOrderAdminRemarkDto } from '../dto/orders/admin-order-operations.dto';
+import {
+  UpdateOrderAdminRemarkDto,
+  UpdateOrderSousVideDto,
+} from '../dto/orders/admin-order-operations.dto';
 import { RegisterOfflineRefundDto } from '../dto/orders/register-offline-refund.dto';
 import {
   CreateBreedDto,
@@ -2284,6 +2287,40 @@ export class AdminController {
   }
 
   /**
+   * PATCH /admin/orders/:orderId/sous-vide - Update order sous-vide requirement
+   */
+  @Patch('orders/:orderId/sous-vide')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Update order sous-vide cooking requirement' })
+  @ApiParam({ name: 'orderId', description: 'Order ID' })
+  @ApiBody({ type: UpdateOrderSousVideDto })
+  @ApiResponse({
+    status: 200,
+    description: 'Order sous-vide requirement updated successfully',
+    type: AdminOrderDto,
+  })
+  async updateOrderSousVide(
+    @Param('orderId') orderId: string,
+    @Body() body: UpdateOrderSousVideDto,
+  ): Promise<ApiResponseDto<AdminOrderDto> | ApiResponseDto<null>> {
+    try {
+      const order = await this.orderService.updateRequiresSousVide(
+        orderId,
+        body.requiresSousVide,
+      );
+      return ApiResponseDto.success(await this.mapOrderToAdminDto(order));
+    } catch (error) {
+      if (error instanceof NotFoundException) {
+        return ApiResponseDto.error(404, error.message);
+      }
+      if (error instanceof BadRequestException) {
+        return ApiResponseDto.error(400, error.message);
+      }
+      throw error;
+    }
+  }
+
+  /**
    * PUT /admin/orders/:orderId/amount - Update order amount
    */
   @Put('orders/:orderId/amount')
@@ -3145,6 +3182,7 @@ export class AdminController {
       paymentStatus: order.paymentStatus ?? null,
       createdAt: order.createdAt.toISOString(),
       adminRemark: order.adminRemark ?? null,
+      requiresSousVide: Boolean(order.requiresSousVide),
       productionPhotos,
       // 烹饪建议：和顾客端 / 生产标签共用同一份口径（src/application/cooking）
       cookingAdvice: buildCookingAdviceForOrder(order),
@@ -4080,6 +4118,7 @@ export class AdminController {
       nickname: user.nickname || '',
       role: user.role,
       status: user.status,
+      requiresSousVide: Boolean(user.requiresSousVide),
       lastLoginAt: user.lastLoginAt,
       createdAt: user.createdAt,
     }));
@@ -4505,6 +4544,9 @@ export class AdminController {
         ...(dto.nickname !== undefined && { nickname: dto.nickname }),
         ...(dto.status !== undefined && { status: dto.status }),
         ...(dto.role !== undefined && { role: dto.role }),
+        ...(dto.requiresSousVide !== undefined && {
+          requiresSousVide: dto.requiresSousVide,
+        }),
       },
     });
 
@@ -4514,6 +4556,7 @@ export class AdminController {
       nickname: updatedUser.nickname!,
       role: updatedUser.role,
       status: updatedUser.status,
+      requiresSousVide: Boolean(updatedUser.requiresSousVide),
       lastLoginAt: updatedUser.lastLoginAt,
       createdAt: updatedUser.createdAt,
     };

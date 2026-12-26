@@ -7,6 +7,7 @@ import {
   IsNumber,
   IsArray,
   IsOptional,
+  IsBoolean,
 } from 'class-validator';
 import type { OrderPackagePlanItemDto } from '../orders/order-response.dto';
 
@@ -46,6 +47,11 @@ export class PrintTaskOrderItemDto {
   @IsString()
   @IsOptional()
   customerNote?: string;
+
+  /// 是否需要低温慢煮工序
+  @IsBoolean()
+  @IsOptional()
+  requiresSousVide?: boolean;
 }
 
 export class PrintTaskIngredientDto {
@@ -91,6 +97,18 @@ export class PrintTaskIngredientDto {
   @IsString()
   @IsOptional()
   rawPrepHint?: string;
+
+  @IsString()
+  @IsOptional()
+  cfctClass?: string;
+
+  @IsString()
+  @IsOptional()
+  physicalForm?: string;
+
+  @IsString()
+  @IsOptional()
+  sampleState?: string;
 
   @IsOptional()
   isTotalWeight?: boolean;

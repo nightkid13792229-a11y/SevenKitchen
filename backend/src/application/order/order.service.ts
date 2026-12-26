@@ -6412,6 +6412,22 @@ export class OrderService {
   }
 
   /**
+   * Update whether an order requires sous-vide cooking (admin per-order override).
+   */
+  async updateRequiresSousVide(
+    orderId: string,
+    requiresSousVide: boolean,
+  ): Promise<Order> {
+    const order = await this.orderRepository.findById(orderId);
+    if (!order) {
+      throw new NotFoundException(`Order ${orderId} not found`);
+    }
+
+    order.requiresSousVide = Boolean(requiresSousVide);
+    return this.orderRepository.save(order);
+  }
+
+  /**
    * Get pending aftersale orders
    * Phase 9.1: Admin/staff view list of orders in AFTERSALE status
    */

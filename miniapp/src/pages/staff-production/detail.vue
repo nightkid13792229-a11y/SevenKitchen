@@ -76,6 +76,7 @@
         <view v-for="order in taskDetail.orderItems" :key="order.orderItemId" class="order-item">
           <view class="order-header">
             <text class="order-id">订单 {{ order.orderNo || formatShortOrderId(order.orderId) }}</text>
+            <text v-if="order.requiresSousVide" class="sous-vide-tag">★ 低温慢煮</text>
           </view>
           <!-- 过敏 / 分装要求放到订单块最上面，不能让它在最后一行被忽略 -->
           <view
@@ -2010,6 +2011,16 @@ function printLabel() {
     .order-id {
       font-size: 24rpx;
       color: #6b6653;
+    }
+
+    .sous-vide-tag {
+      margin-left: 14rpx;
+      padding: 2rpx 12rpx;
+      border: 2rpx solid #1e3a2f;
+      border-radius: 6rpx;
+      font-size: 24rpx;
+      font-weight: 700;
+      color: #1e3a2f;
     }
   }
 

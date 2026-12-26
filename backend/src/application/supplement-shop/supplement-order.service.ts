@@ -312,6 +312,10 @@ export interface SupplementLabel {
   adjusted?: boolean;
   itemId: string;
   productName: string;
+  /** 补剂品牌（2026-12-26：标签重点展示名称 + 品牌 + 形态，不再印冗长规格） */
+  brand?: string;
+  /** 补剂形态中文标（片剂 / 粉末 / 胶囊 / 液体） */
+  physicalFormLabel?: string;
   amountText: string;
   /** 这是该补剂的第几套/袋（从 1 开始） */
   bagIndex: number;
@@ -2432,18 +2436,38 @@ export class SupplementOrderService {
         recipeMeta,
         bagTotal > 1,
       );
+      const physicalFormMap: Record<string, string> = {
+        POWDER: '粉末',
+        TABLET: '片剂',
+        CAPSULE: '胶囊',
+        LIQUID: '液体',
+      };
+      const normalizedForm = String((item as any).physicalForm || '')
+        .trim()
+        .toUpperCase();
+      const physicalFormLabel =
+        physicalFormMap[normalizedForm] ||
+        (item.unit === '片'
+          ? '片剂'
+          : item.unit === '粒'
+            ? '胶囊'
+            : String(item.unit || '').toLowerCase() === 'ml'
+              ? '液体'
+              : '粉末');
+      const brandText = String(item.brand || '').trim();
       const shared = {
         labelType: 'ITEM' as const,
         itemId: item.id,
         productName: item.name,
+        brand: brandText || undefined,
+        physicalFormLabel,
         amountText: `${formatAmount(item.packedAmount)}${item.unit}`,
         packedDate: TimezoneUtil.shanghaiDateKey(effectivePackedAt),
         expiryDate,
         batchNo: item.batchNo,
         storageCondition: item.storageCondition || DEFAULT_STORAGE_CONDITION,
-        sourceProduct: [item.brand, item.productModel]
-          .filter(Boolean)
-          .join(' · '),
+        // 2026-12-26 老板确认：预分装标签重点显示原料名称、品牌和形态，规格不必要
+        sourceProduct: brandText,
         sourceExpiryDate: this.toDateText(item.sourceExpiryDate),
         recipeSpecText,
         recipeName: recipeMeta.recipeName,

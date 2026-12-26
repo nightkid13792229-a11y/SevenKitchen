@@ -136,38 +136,37 @@ describe('staff production scheduling guardrails', () => {
     expect(productionApiSource).not.toContain('ingredientSourcePlan');
   });
 
-  it('prints production ingredients by procurement sku without counting subtotal rows', () => {
-    expect(printTaskSource).toContain('realIngredientCount');
-    expect(printTaskSource).toContain('!ingredient.isTotalWeight');
-    expect(printTaskSource).toContain('ingredientNamePart');
+  it('prints production ingredients grouped into raw/cooked/oil-seasoning-supplement with aligned amounts', () => {
+    expect(printTaskSource).toContain('groupedIngredientRows');
+    expect(printTaskSource).toContain('groupProductionSheetRows');
     expect(printTaskSource).toContain('standardIngredientName');
-    expect(printTaskSource).toContain('procurementSkuName');
     expect(printTaskSource).toContain('procurementSkuBrand');
-    expect(printTaskSource).toContain('procurementSkuPurchaseChannel');
-    expect(printTaskSource).toContain('procurementSkuProductModel');
-    expect(printTaskSource).toContain('原料清单（{{ realIngredientCount }}项）');
+    expect(printTaskSource).toContain('cfctClass');
+    expect(printTaskSource).toContain('physicalForm');
+    expect(printTaskSource).toContain('原料（名称 / 品牌 / 形态）');
+    expect(printTaskSource).toContain('投用量');
+    expect(printTaskSource).toContain('处理 / 备料参考');
   });
 
-  it('把顾客备注带到生产单与打印版，别只留在客服后台', () => {
-    // 过敏提醒、分装标签都是顾客在确认订单页填的，车间必须看得到；
-    // 打印版的顾客备注要整段显示（粗黑框），不能截断。
+  it('把顾客备注与低温慢煮标识带到生产单与打印版，别只留在客服后台', () => {
     expect(detailSource).toContain('order.customerNote');
     expect(detailSource).toContain('顾客备注');
-    expect(printTaskSource).toContain('order.customerNote');
+    expect(detailSource).toContain('order.requiresSousVide');
+    expect(printTaskSource).toContain('customerNote');
+    expect(printTaskSource).toContain('requiresSousVide');
+    expect(printTaskSource).toContain('sous-vide-banner');
     expect(printTaskSource).toContain('customer-note-box');
     expect(printTaskSource).toContain('customer-note-text');
   });
 
-  it('食材与补剂分组显示，行内不再重复写「食材」「补剂」', () => {
-    expect(printTaskSource).toContain('ingredientRows');
+  it('三组按生料/熟料/油脂调味补剂分组显示，行内不再重复写「食材」「补剂」', () => {
+    expect(printTaskSource).toContain('groupedIngredientRows');
     expect(printTaskSource).toContain('group-row');
-    expect(printTaskSource).toContain('groupLabel');
   });
 
   it('制作单用设计器里「部位 / 状态 / 预处理」的原话', () => {
     expect(printTaskSource).toContain('item.preparation_method');
     expect(printTaskSource).toContain('item.preparationMethod');
-    // 老数据没有原话时才退回拆词版本
     expect(printTaskSource).toContain('item.preparation_methods');
   });
 
@@ -178,41 +177,21 @@ describe('staff production scheduling guardrails', () => {
     expect(printTaskSource).not.toContain('内部备注');
   });
 
-  it('打印预览是黑白纸面：内容不再被固定 A4 高度切到纸外', () => {
+  it('打印预览是极简黑白大字纸面：顶部整合分装与总净重，内容允许自然延展', () => {
     expect(printTaskSource).toContain('a4-paper');
     expect(printTaskSource).toContain('print-paper-inner');
     expect(printTaskSource).toContain('compact-print-table');
-    expect(printTaskSource).toContain('orderCardsClass');
-    expect(printTaskSource).toContain("'single-order'");
-    expect(printTaskSource).toContain('ingredient-sku-source-line');
-    expect(printTaskSource).toContain('原料 / 商品（品牌）/ 渠道 / 规格');
-
-    // 固定比例会让超出部分漏到纸外，改成「只锁下限、允许往下长」
+    expect(printTaskSource).toContain('topSpecLabel');
+    expect(printTaskSource).toContain('topSpecValue');
     expect(printTaskSource).toContain('min-height: 1004rpx');
     expect(printTaskSource).not.toContain('aspect-ratio');
-
-    // 纸面不许再用绿色/米色底（打印出来是脏的）
     expect(printTaskSource).not.toContain('#eef2e4');
     expect(printTaskSource).not.toContain('#e5e8d4');
-
     expect(printTaskSource).toContain('paper-hint');
-    expect(printTaskSource).not.toContain('<view class="table-cell type">类型</view>');
-    expect(printTaskSource).not.toContain('<view class="table-cell type">');
-    expect(printTaskSource).not.toContain('原料 / SKU / 来源');
-    expect(printTaskSource).not.toContain('来源：');
-    expect(printTaskSource).not.toContain('purchase-summary');
-    expect(printTaskSource).not.toContain('标准原料 / SKU');
-    expect(printTaskSource).not.toContain('<view class="table-cell purchase">品牌 / 渠道 / 规格</view>');
     expect(printTaskSource).toContain('remark-text');
     expect(printTaskSource).not.toContain('-webkit-line-clamp');
-    expect(printTaskSource).not.toContain('标准：{{ ingredient.standardIngredientName }}');
-  });
-
-  it('filters placeholder text from print purchase summaries', () => {
-    expect(printTaskSource).toContain('getPrintablePurchaseSummaryParts');
-    expect(printTaskSource).toContain('shouldSkipPurchaseSummaryPart');
-    expect(printTaskSource).toContain("'无'");
-    expect(printTaskSource).toContain("'暂无'");
+    expect(printTaskSource).not.toContain('大秤');
+    expect(printTaskSource).not.toContain('小秤');
   });
 
   it('makes production date filtering explicit and keeps carryover tasks visible', () => {
@@ -268,61 +247,38 @@ describe('staff production scheduling guardrails', () => {
   });
 
   it('keeps full multi-spec package plans visible in production task print preview', () => {
-    expect(printTaskSource).toContain('package-field');
-    expect(printTaskSource).toContain('package-value');
-    expect(printTaskSource).toContain('white-space: normal');
-    expect(printTaskSource).not.toContain('<text class="field-value">{{ formatPackagePlan(order) }}</text>');
+    expect(printTaskSource).toContain('formatPackagePlan');
+    expect(printTaskSource).toContain('topSpecValue');
+    expect(printTaskSource).toContain('multi-order-pack');
   });
 
-  it('shows ingredient name bold, then sku/brand/channel/spec in smaller grey', () => {
-    expect(printTaskSource).toContain('ingredientNamePart(row.ingredient)');
-    expect(printTaskSource).toContain('ingredientDetailPart(row.ingredient)');
+  it('shows ingredient name bold, and brand + physical form for oil/seasoning/supplements without channel/spec noise', () => {
     expect(printTaskSource).toContain('source-name');
-    expect(printTaskSource).toContain('source-meta');
-    expect(printTaskSource).toContain('standardIngredientName');
-    expect(printTaskSource).toContain('procurementSkuBrand');
-    expect(printTaskSource).toContain('getPrintablePurchaseSummaryParts');
-    expect(printTaskSource).toContain('word-break: break-all');
-    expect(printTaskSource).not.toContain('formatIngredientNameLine');
-    expect(printTaskSource).not.toContain('formatPurchaseSummary');
-    expect(printTaskSource).not.toContain('purchase-summary-full');
-    expect(printTaskSource).not.toContain('来源：{{ formatPurchaseSummary(ingredient) }}');
-    expect(printTaskSource).not.toContain('<view class="purchase-summary">{{ formatPurchaseSummary(ingredient) }}</view>');
-    expect(printTaskSource).not.toContain('<view class="table-cell purchase">');
+    expect(printTaskSource).toContain('source-brand');
+    expect(printTaskSource).toContain('form-pill');
+    expect(printTaskSource).not.toContain('原料 / 商品（品牌）/ 渠道 / 规格');
   });
 
-  it('shows the inline SKU source column before preparation in production task print preview', () => {
-    const sourceHeaderIndex = printTaskSource.indexOf('<view class="table-cell source">原料 / 商品（品牌）/ 渠道 / 规格</view>');
-    const methodHeaderIndex = printTaskSource.indexOf('<view class="table-cell method">部位/状态/预处理</view>');
-    const sourceCellIndex = printTaskSource.indexOf('<view class="table-cell source">', sourceHeaderIndex + 1);
-    const methodCellIndex = printTaskSource.indexOf('<view class="table-cell method">', methodHeaderIndex + 1);
+  it('aligns amount column consistently between name and preparation columns', () => {
+    const nameHeaderIndex = printTaskSource.indexOf('<view class="table-cell col-name">原料（名称 / 品牌 / 形态）</view>');
+    const amountHeaderIndex = printTaskSource.indexOf('<view class="table-cell col-amount">投用量</view>');
+    const methodHeaderIndex = printTaskSource.indexOf('<view class="table-cell col-method">处理 / 备料参考</view>');
 
-    expect(sourceHeaderIndex).toBeGreaterThan(-1);
-    expect(methodHeaderIndex).toBeGreaterThan(-1);
-    expect(sourceHeaderIndex).toBeLessThan(methodHeaderIndex);
-    expect(sourceCellIndex).toBeGreaterThan(-1);
-    expect(methodCellIndex).toBeGreaterThan(-1);
-    expect(sourceCellIndex).toBeLessThan(methodCellIndex);
+    expect(nameHeaderIndex).toBeGreaterThan(-1);
+    expect(amountHeaderIndex).toBeGreaterThan(nameHeaderIndex);
+    expect(methodHeaderIndex).toBeGreaterThan(amountHeaderIndex);
   });
 
-  it('lets ingredient source and preparation cells wrap in production task print preview', () => {
-    expect(printTaskSource).toContain('ingredient-sku-source-line');
+  it('lets preparation text wrap cleanly without ellipsis', () => {
     expect(printTaskSource).toContain('method-text');
-    expect(printTaskSource).toContain(`.ingredient-sku-source-line,
-.method-text {
-  display: block;`);
-    expect(printTaskSource).not.toContain(`.ingredient-sku-source-line,
-.method-text {
-  display: -webkit-box;`);
+    expect(printTaskSource).toContain('white-space: normal');
   });
 
-  it('uses a condensed production task print layout to leave more room for ingredients', () => {
-    expect(printTaskSource).toContain('compact-task-title-line');
-    expect(printTaskSource).not.toContain('<view class="pot-info">');
-    expect(printTaskSource).not.toContain('分装订单（{{ printData.orderItems?.length || 0 }}个）');
-    expect(printTaskSource).not.toContain('注：用量已包含生产损耗');
+  it('uses a minimalist header without version/date/orderNo noise on print sheet', () => {
+    expect(printTaskSource).toContain('recipe-title');
+    expect(printTaskSource).not.toContain('printData.recipeVersion }}');
+    expect(printTaskSource).not.toContain('创建时间:');
     expect(printTaskSource).not.toContain('SevenKitchen 专业鲜食套餐定制');
-    expect(printTaskSource).not.toContain('第 1 / 1 页');
   });
 });
 
@@ -436,9 +392,8 @@ describe('生产管理 · Phase 2 现场流程（详情 / 过敏 / 补剂 / 搜�
     expect(indexSource).toContain('orderSummary');
   });
 
-  it('详情和打印带订单号，不再只给截断 ID', () => {
+  it('详情页带订单号，不再只给截断 ID', () => {
     expect(detailSource).toContain('order.orderNo');
-    expect(printTaskSource).toContain('order.orderNo');
   });
 });
 

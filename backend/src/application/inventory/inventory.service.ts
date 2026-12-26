@@ -3752,6 +3752,9 @@ export class InventoryService {
         consumptionFactor: number;
         baseUnit: string;
         densityGPerMl: number | null;
+        cfctClass?: string | null;
+        physicalForm?: string | null;
+        brand?: string | null;
       }
     >
   > {
@@ -3770,6 +3773,8 @@ export class InventoryService {
         baseUnit: true,
         inventoryTracked: true,
         properties: true,
+        physicalForm: true,
+        brand: true,
         consumptionFactor: true,
         calibrationCount: true,
       },
@@ -3791,6 +3796,12 @@ export class InventoryService {
             baseUnit: String(row.baseUnit || 'G').toUpperCase(),
             densityGPerMl:
               Number.isFinite(rawDensity) && rawDensity > 0 ? rawDensity : null,
+            cfctClass:
+              typeof row.properties?.cfct_class === 'string'
+                ? row.properties.cfct_class
+                : null,
+            physicalForm: row.physicalForm ?? null,
+            brand: row.brand ?? null,
           },
         ];
       }),

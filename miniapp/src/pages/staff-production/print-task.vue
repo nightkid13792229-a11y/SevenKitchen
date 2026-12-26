@@ -18,92 +18,119 @@
     >
       <view class="a4-paper">
         <view class="print-paper-inner">
+          <!-- 顶部极简抬头：食谱名（无版本号）+ 单单时显示狗狗名 ｜ 右侧「本锅分装·总净重」与「锅次」框 -->
           <view class="header-section">
-            <view class="compact-task-title-line">
-              {{ printData.recipeName }} v{{ printData.recipeVersion }} · 第 {{ printData.currentPotNumber }} / {{ printData.totalPots }} 锅
-            </view>
-            <view class="meta-info">
-              <text>状态: {{ statusText }}</text>
-              <text>创建时间: {{ formatDateTime(printData.createdAt) }}</text>
-            </view>
-          </view>
+            <view class="header-top-row">
+              <view class="header-left">
+                <view class="recipe-title">{{ printData.recipeName }}</view>
+                <view v-if="isSingleOrder && singleOrder" class="single-dog-line">
+                  <text class="dog-label">狗狗：</text>
+                  <text class="dog-name">{{ singleOrder.dogName }}</text>
+                </view>
+              </view>
 
-          <view class="section order-section">
-            <view :class="orderCardsClass">
+              <view class="header-boxes">
+                <view class="info-box spec-box">
+                  <view class="box-caption">{{ topSpecLabel }}</view>
+                  <view class="box-value">{{ topSpecValue }}</view>
+                </view>
+                <view class="info-box pot-box">
+                  <view class="box-caption">锅次</view>
+                  <view class="box-value">第{{ printData.currentPotNumber }}/{{ printData.totalPots }}锅</view>
+                </view>
+              </view>
+            </view>
+
+            <!-- 低温慢煮醒目双线框（单行，无说明小字） -->
+            <view v-if="sousVideCount > 0" class="sous-vide-banner">
+              <text class="sous-vide-title">
+                {{ isSingleOrder ? '★ 本单需要【低温慢煮】' : `★ 本锅含 ${sousVideCount} 笔【低温慢煮】订单（见下方标注）` }}
+              </text>
+              <text class="sous-vide-badge">顾客指定</text>
+            </view>
+
+            <!-- 单单：只印人工备注（管理员备注 + 顾客备注），不重复规格 -->
+            <view v-if="isSingleOrder && singleOrder && (adminRemarkOf(singleOrder) || singleOrder.customerNote)" class="remarks-area">
+              <view v-if="adminRemarkOf(singleOrder)" class="order-remark">
+                <text class="remark-label">管理员备注：</text>
+                <text class="remark-text">{{ adminRemarkOf(singleOrder) }}</text>
+              </view>
+              <view v-if="singleOrder.customerNote" class="order-remark customer-note-box">
+                <text class="remark-label">顾客备注：</text>
+                <text class="remark-text customer-note-text">{{ singleOrder.customerNote }}</text>
+              </view>
+            </view>
+
+            <!-- 多单合锅：按狗狗逐行显示分装规格 + 低温慢煮标 + 备注 -->
+            <view v-if="!isSingleOrder && printData.orderItems.length > 1" class="multi-order-list">
               <view
                 v-for="(order, index) in printData.orderItems"
                 :key="index"
-                class="order-card"
+                class="multi-order-card"
               >
-                <view class="order-card-title">订单 {{ order.orderNo || index + 1 }}</view>
-                <view class="order-grid">
-                  <view class="order-field">
-                    <text class="field-label">总净重</text>
-                    <text class="field-value">{{ formatDecimal(getOrderTotalNetWeight(order)) }}g</text>
+                <view class="multi-order-row">
+                  <view class="multi-order-left">
+                    <text class="dog-label">狗狗：</text>
+                    <text class="dog-name">{{ order.dogName }}</text>
+                    <text v-if="order.requiresSousVide" class="inline-sous-vide">★ 低温慢煮</text>
                   </view>
-                  <view class="order-field">
-                    <text class="field-label">狗狗</text>
-                    <text class="field-value">{{ order.dogName }}</text>
-                  </view>
-                  <view v-if="order.recipientName" class="order-field recipient-field">
-                    <text class="field-label">收货人</text>
-                    <text class="field-value">{{ order.recipientName }}（{{ order.recipientCity }}）</text>
-                  </view>
-                  <view class="order-field package-field">
-                    <text class="field-label">分装</text>
-                    <text class="field-value package-value">{{ formatPackagePlan(order) }}</text>
-                  </view>
+                  <text class="multi-order-pack">{{ formatPackagePlan(order) }}（{{ formatThousands(getOrderTotalNetWeight(order)) }}g）</text>
                 </view>
-                <!-- 生产只看两种备注：管理员写的 + 顾客写的；改价日志由后端过滤，不进纸面 -->
                 <view v-if="adminRemarkOf(order)" class="order-remark">
-                  <text class="field-label">管理员备注</text>
+                  <text class="remark-label">管理员备注：</text>
                   <text class="remark-text">{{ adminRemarkOf(order) }}</text>
                 </view>
-                <!-- 顾客下单时填的备注：过敏、分装要求都在这里，不能截断 -->
                 <view v-if="order.customerNote" class="order-remark customer-note-box">
-                  <text class="field-label">顾客备注</text>
+                  <text class="remark-label">顾客备注：</text>
                   <text class="remark-text customer-note-text">{{ order.customerNote }}</text>
                 </view>
               </view>
             </view>
           </view>
 
-          <view class="section ingredients-section">
-            <view class="section-title">原料清单（{{ realIngredientCount }}项）</view>
+          <!-- 全页统一三列原料表（投用量严格对齐在同一竖列） -->
+          <view class="ingredients-section">
             <view class="compact-print-table">
               <view class="compact-table-row compact-table-header">
-                <view class="table-cell source">原料 / 商品（品牌）/ 渠道 / 规格</view>
-                <view class="table-cell amount">用量</view>
-                <view class="table-cell method">部位/状态/预处理</view>
+                <view class="table-cell col-name">原料（名称 / 品牌 / 形态）</view>
+                <view class="table-cell col-amount">投用量</view>
+                <view class="table-cell col-method">处理 / 备料参考</view>
               </view>
-              <template v-for="(row, index) in ingredientRows" :key="index">
-                <view v-if="row.groupLabel" class="group-row">{{ row.groupLabel }}</view>
+              <template v-for="(group, gIdx) in groupedIngredientRows" :key="group.key">
+                <view class="group-row" :class="{ 'not-first': gIdx > 0 }">
+                  {{ group.title }}（{{ group.rows.length }} 项）
+                </view>
                 <view
-                  v-else
+                  v-for="(row, rIdx) in group.rows"
+                  :key="`${group.key}-${rIdx}`"
                   class="compact-table-row"
-                  :class="{ 'total-weight': row.ingredient.isTotalWeight }"
                 >
-                  <view class="table-cell source">
-                    <view class="ingredient-sku-source-line">
-                      <text class="source-name">{{ ingredientNamePart(row.ingredient) }}</text>
-                      <text
-                        v-if="ingredientDetailPart(row.ingredient)"
-                        class="source-meta"
-                      >　{{ ingredientDetailPart(row.ingredient) }}</text>
-                    </view>
+                  <view class="table-cell col-name">
+                    <text class="source-name">{{ row.displayName }}</text>
+                    <text v-if="row.noteSuffix" class="source-note"> ({{ row.noteSuffix }})</text>
+                    <text v-if="row.brand" class="source-brand"> {{ row.brand }}</text>
+                    <text v-if="row.formLabel" class="form-pill">{{ row.formLabel }}</text>
                   </view>
-                  <view class="table-cell amount">{{ row.ingredient.amount }}{{ row.ingredient.unit }}</view>
-                  <view class="table-cell method">
-                    <view v-if="row.ingredient.rawPrepHint" class="prep-hint-text">【{{ row.ingredient.rawPrepHint }}】</view>
-                    <view class="method-text">{{ displayMethod(row.ingredient) }}</view>
+                  <view class="table-cell col-amount">
+                    <text v-if="row.originalAmountHint" class="orig-hint">({{ row.originalAmountHint }}) </text>
+                    <text class="amount-val">{{ row.displayAmount }}</text>
+                  </view>
+                  <view class="table-cell col-method">
+                    <text class="method-text">{{ row.methodText }}</text>
                   </view>
                 </view>
               </template>
             </view>
           </view>
+
+          <!-- 极简页脚 -->
+          <view class="paper-footer">
+            <text>食材总重（含生产损耗）：{{ formatThousands(totalFoodWeightG) }}g</text>
+            <text>A4 黑白打印</text>
+          </view>
         </view>
       </view>
-      <view class="paper-hint">A4 · 黑白打印 · 多页自动编号</view>
+      <view class="paper-hint">A4 · 纯黑白大字版 · 多页自动编号</view>
     </scroll-view>
 
     <view class="bottom-action-bar">
@@ -120,6 +147,20 @@ import { onLoad } from '@dcloudio/uni-app';
 import { getBaseUrl } from '../../utils/config';
 import { calculateSupplementAmountForProduction } from '../../utils/supplement-nutrients';
 import { getPackagePlanTotal } from '../../utils/order-package-plan';
+import { groupProductionSheetRows } from '../../utils/production-sheet-format';
+
+interface PrintOrderItem {
+  orderNo?: string;
+  packageSpecG: number;
+  packageCount: number;
+  packagePlan?: Array<{ packageSpecG: number; packageCount: number }>;
+  dogName: string;
+  recipientName?: string;
+  recipientCity?: string;
+  adminRemark?: string;
+  customerNote?: string | null;
+  requiresSousVide?: boolean;
+}
 
 interface PrintData {
   recipeName: string;
@@ -130,18 +171,7 @@ interface PrintData {
   totalProductionG: number;
   createdAt: string;
   completedAt?: string;
-  orderItems: Array<{
-    orderNo?: string;
-    packageSpecG: number;
-    packageCount: number;
-    packagePlan?: Array<{ packageSpecG: number; packageCount: number }>;
-    dogName: string;
-    recipientName?: string;
-    recipientCity?: string;
-    adminRemark?: string;
-    /** 顾客在确认订单页填的备注（只读） */
-    customerNote?: string | null;
-  }>;
+  orderItems: PrintOrderItem[];
   recipeSnapshot: any;
   createdBy?: string;
 }
@@ -162,6 +192,32 @@ const printData = ref<PrintData>({
 const statusBarHeight = ref(0);
 const navBarHeight = ref(44);
 
+const isSingleOrder = computed(() => (printData.value.orderItems || []).length === 1);
+const singleOrder = computed(() => (isSingleOrder.value ? printData.value.orderItems[0] : null));
+const sousVideCount = computed(
+  () => (printData.value.orderItems || []).filter((o) => Boolean(o.requiresSousVide)).length,
+);
+
+const totalPotNetWeight = computed(() => {
+  const fromOrders = (printData.value.orderItems || []).reduce(
+    (sum, o) => sum + getOrderTotalNetWeight(o),
+    0,
+  );
+  return Math.round(fromOrders > 0 ? fromOrders : Number(printData.value.totalProductionG || 0));
+});
+
+const topSpecLabel = computed(() =>
+  isSingleOrder.value
+    ? `本锅分装 · 总净重 ${formatThousands(totalPotNetWeight.value)}g`
+    : '本锅总净重',
+);
+
+const topSpecValue = computed(() =>
+  isSingleOrder.value && singleOrder.value
+    ? formatPackagePlan(singleOrder.value)
+    : `${formatThousands(totalPotNetWeight.value)}g`,
+);
+
 const parsedIngredients = computed(() => {
   if (!printData.value.recipeSnapshot?.items) return [];
 
@@ -170,7 +226,6 @@ const parsedIngredients = computed(() => {
   const productionLossRate = Number(recipeSnapshot.production_loss_rate || 1.1);
   const theoreticalWeight = totalProductionG * productionLossRate;
 
-  // 后端已经算好的用量表优先（按克数推导，不受快照里过期配比影响）
   const plannedUsage = (printData.value as any)?.plannedIngredientsUsage as
     | Array<{
         ingredientId: string;
@@ -195,13 +250,11 @@ const parsedIngredients = computed(() => {
     };
     const typeInfo = item.ingredient_type ? typeMap[item.ingredient_type] : null;
 
-    // 设计器里「部位 / 状态 / 预处理」的原话优先；老数据没有原话时退回拆词版本
-    const preparationMethods = getFirstString(
-      item.preparation_method,
-      item.preparationMethod,
-    ) || (Array.isArray(item.preparation_methods) && item.preparation_methods.length > 0
-      ? item.preparation_methods.join('、')
-      : '');
+    const preparationMethods =
+      getFirstString(item.preparation_method, item.preparationMethod) ||
+      (Array.isArray(item.preparation_methods) && item.preparation_methods.length > 0
+        ? item.preparation_methods.join('、')
+        : '');
 
     if (planned && Number.isFinite(planned.requiredAmount)) {
       amount = planned.requiredAmount;
@@ -248,6 +301,20 @@ const parsedIngredients = computed(() => {
         item.productModel,
         item.properties?.procurement_sku_product_model,
       ),
+      cfctClass: getFirstString(
+        item.cfctClass,
+        item.cfct_class,
+        item.properties?.cfct_class,
+      ),
+      physicalForm: getFirstString(
+        item.physicalForm,
+        item.physical_form,
+      ),
+      sampleState: getFirstString(
+        item.sampleState,
+        item.sample_state,
+        item.nutrition_profile_snapshot?.meta?.sampleState,
+      ),
       amount: formatDecimal(amount),
       unit,
       typeLabel: typeInfo?.label || '',
@@ -275,6 +342,9 @@ const parsedIngredients = computed(() => {
       procurementSkuBrand: '',
       procurementSkuPurchaseChannel: '',
       procurementSkuProductModel: '',
+      cfctClass: '',
+      physicalForm: '',
+      sampleState: '',
       amount: formatDecimal(totalFoodWeight),
       unit: 'g',
       typeLabel: '',
@@ -288,13 +358,23 @@ const parsedIngredients = computed(() => {
   return ingredients;
 });
 
-const realIngredientCount = computed(() => {
-  return parsedIngredients.value.filter(
-    (ingredient) => !ingredient.isTotalWeight,
-  ).length;
+const groupedIngredientRows = computed(() =>
+  groupProductionSheetRows(parsedIngredients.value),
+);
+
+const totalFoodWeightG = computed(() => {
+  const totalRow = parsedIngredients.value.find((item) => item.isTotalWeight);
+  if (totalRow) {
+    const val = Number.parseFloat(totalRow.amount || '0');
+    if (Number.isFinite(val) && val > 0) return Math.round(val);
+  }
+  return Math.round(
+    parsedIngredients.value
+      .filter((item) => !item.isTotalWeight && item.typeLabel === '食材')
+      .reduce((sum, item) => sum + Number.parseFloat(item.amount || '0'), 0),
+  );
 });
 
-/** 系统审计日志标签：后端已迁走，这里再兜一层，避免历史数据把 UUID 印到纸上 */
 const SYSTEM_AUDIT_TAGS = ['[客服改价]', '[代客下单]'];
 
 function adminRemarkOf(order: { adminRemark?: string | null }): string {
@@ -309,28 +389,6 @@ function adminRemarkOf(order: { adminRemark?: string | null }): string {
     .join('\n');
 }
 
-function displayMethod(ingredient: {
-  method?: string;
-  isTotalWeight?: boolean;
-}): string {
-  if (ingredient.isTotalWeight) return '';
-  return ingredient.method || '-';
-}
-
-const orderCardsClass = computed(() => [
-  'order-cards',
-  printData.value.orderItems.length === 1 ? 'single-order' : '',
-]);
-
-const statusText = computed(() => {
-  const statusMap: Record<string, string> = {
-    PENDING: '待制作',
-    IN_PROGRESS: '制作中',
-    COMPLETED: '已完成',
-  };
-  return statusMap[printData.value.status] || printData.value.status;
-});
-
 function getFirstString(...values: unknown[]): string {
   const value = values.find((item) => typeof item === 'string' && item.trim());
   return typeof value === 'string' ? value.trim() : '';
@@ -341,110 +399,22 @@ function formatDecimal(value: number | null | undefined, decimals = 2): string {
   return value.toFixed(decimals);
 }
 
-/** 原料名（黑体加粗），不再带「食材 / 补剂」前缀 */
-function ingredientNamePart(ingredient: {
-  name?: string;
-  standardIngredientName?: string;
-  isTotalWeight?: boolean;
-}): string {
-  if (ingredient.isTotalWeight) {
-    return '食材类原料总重（含生产损耗）';
-  }
-
-  return (
-    ingredient.standardIngredientName ||
-    ingredient.name ||
-    '-'
-  ).trim() || '-';
-}
-
-/** 采购信息（灰色小一号）：品牌 + 商品名 / 渠道 / 规格 */
-function ingredientDetailPart(ingredient: {
-  name?: string;
-  standardIngredientName?: string;
-  procurementSkuName?: string;
-  procurementSkuBrand?: string;
-  procurementSkuPurchaseChannel?: string;
-  procurementSkuProductModel?: string;
-  isTotalWeight?: boolean;
-}): string {
-  if (ingredient.isTotalWeight) {
-    return '';
-  }
-
-  const ingredientName = (
-    ingredient.standardIngredientName ||
-    ingredient.name ||
-    ''
-  ).trim();
-  const skuName = (ingredient.procurementSkuName || '').trim();
-  const brand = getPrintablePurchaseSummaryParts(
-    ingredient.procurementSkuBrand,
-  )[0] || '';
-  const skuPart = [brand, skuName].filter(Boolean).join(' ');
-  // 原料名已经单独印在前面；商品名就是原料名时只留品牌
-  const skuIsIngredientName = Boolean(skuName) && skuName === ingredientName;
-  const main = skuIsIngredientName ? brand : skuPart;
-
-  return [
-    main,
-    ...getPrintablePurchaseSummaryParts(
-      ingredient.procurementSkuPurchaseChannel,
-      ingredient.procurementSkuProductModel,
-    ),
-  ]
-    .filter(Boolean)
-    .join(' / ');
-}
-
-/** 食材 / 补剂分成两组，各带小标题；每一行不再重复写「食材」「补剂」 */
-const ingredientRows = computed(() => {
-  const counts = new Map<string, number>();
-  parsedIngredients.value
-    .filter((ingredient) => !ingredient.isTotalWeight)
-    .forEach((ingredient) => {
-      const group = (ingredient.typeLabel || '').trim() || '其他';
-      counts.set(group, (counts.get(group) || 0) + 1);
-    });
-
-  const rows: Array<{ groupLabel?: string; ingredient?: any }> = [];
-  let currentGroup = '';
-  parsedIngredients.value.forEach((ingredient) => {
-    if (!ingredient.isTotalWeight) {
-      const group = (ingredient.typeLabel || '').trim() || '其他';
-      if (group !== currentGroup) {
-        currentGroup = group;
-        rows.push({ groupLabel: `${group}（${counts.get(group) || 0} 项）` });
-      }
-    }
-    rows.push({ ingredient });
-  });
-  return rows;
-});
-
-function getPrintablePurchaseSummaryParts(...values: unknown[]): string[] {
-  return values
-    .map((value) => String(value || '').trim())
-    .filter((value) => !shouldSkipPurchaseSummaryPart(value));
-}
-
-function shouldSkipPurchaseSummaryPart(value: string): boolean {
-  return ['无', '暂无', '-', '/', '／', 'null', 'undefined'].includes(value);
+function formatThousands(value: number): string {
+  if (!Number.isFinite(value)) return '0';
+  return Math.round(value).toLocaleString('en-US');
 }
 
 function formatPackagePlan(item: {
-  packagePlan?: Array<{ packageSpecG: number; packageCount: number }>
-  packageSpecG?: number
-  packageCount?: number
+  packagePlan?: Array<{ packageSpecG: number; packageCount: number }>;
+  packageSpecG?: number;
+  packageCount?: number;
 }): string {
   const packagePlanRows = normalizePackagePlanRows(item.packagePlan);
-
   if (packagePlanRows.length > 0) {
     return packagePlanRows
       .map((row) => `${row.packageSpecG}g×${row.packageCount}袋`)
       .join('，');
   }
-
   return `${item.packageSpecG || 0}g×${item.packageCount || 0}袋`;
 }
 
@@ -455,36 +425,31 @@ function normalizePackagePlanRows(
     .map((row) => {
       const packageSpecG = Math.floor(Number(row?.packageSpecG));
       const packageCount = Math.floor(Number(row?.packageCount));
-      if (!Number.isFinite(packageSpecG) || !Number.isFinite(packageCount) || packageSpecG <= 0 || packageCount <= 0) {
+      if (
+        !Number.isFinite(packageSpecG) ||
+        !Number.isFinite(packageCount) ||
+        packageSpecG <= 0 ||
+        packageCount <= 0
+      ) {
         return null;
       }
       return { packageSpecG, packageCount };
     })
-    .filter((row): row is { packageSpecG: number; packageCount: number } => row !== null);
+    .filter(
+      (row): row is { packageSpecG: number; packageCount: number } => row !== null,
+    );
 }
 
 function getOrderTotalNetWeight(item: {
-  packagePlan?: Array<{ packageSpecG: number; packageCount: number }>
-  packageSpecG?: number
-  packageCount?: number
+  packagePlan?: Array<{ packageSpecG: number; packageCount: number }>;
+  packageSpecG?: number;
+  packageCount?: number;
 }): number {
   const packagePlanRows = normalizePackagePlanRows(item.packagePlan);
   if (packagePlanRows.length > 0) {
     return getPackagePlanTotal(packagePlanRows).totalGrams;
   }
-
   return Number(item.packageSpecG || 0) * Number(item.packageCount || 0);
-}
-
-function formatDateTime(dateStr: string): string {
-  if (!dateStr) return '-';
-  const date = new Date(dateStr);
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  const hours = String(date.getHours()).padStart(2, '0');
-  const minutes = String(date.getMinutes()).padStart(2, '0');
-  return `${year}-${month}-${day} ${hours}:${minutes}`;
 }
 
 onLoad((options: any) => {
@@ -497,16 +462,10 @@ onLoad((options: any) => {
       printData.value = JSON.parse(decodeURIComponent(options.taskData));
     } catch (error) {
       console.error('解析打印数据失败:', error);
-      uni.showToast({
-        title: '数据解析失败',
-        icon: 'none',
-      });
+      uni.showToast({ title: '数据解析失败', icon: 'none' });
     }
   } else {
-    uni.showToast({
-      title: '缺少打印数据',
-      icon: 'none',
-    });
+    uni.showToast({ title: '缺少打印数据', icon: 'none' });
   }
 });
 
@@ -515,7 +474,6 @@ const goBack = () => {
 };
 
 const handlePrint = async () => {
-  console.log('[PrintTask] ========== Print Debug Start ==========');
   uni.showLoading({ title: '生成PDF中...' });
 
   try {
@@ -548,16 +506,12 @@ const handlePrint = async () => {
 
     uni.hideLoading();
 
-    const isSuccess = (res.statusCode === 200 || res.statusCode === 201) && (res.data.code == 0);
+    const isSuccess =
+      (res.statusCode === 200 || res.statusCode === 201) && res.data.code == 0;
     if (isSuccess) {
       const pdfUrl = res.data.data.pdfUrl;
-
       uni.showLoading({ title: '下载中...' });
-
-      const downloadRes = await uni.downloadFile({
-        url: pdfUrl,
-      });
-
+      const downloadRes = await uni.downloadFile({ url: pdfUrl });
       uni.hideLoading();
 
       if (downloadRes.statusCode === 200) {
@@ -565,37 +519,26 @@ const handlePrint = async () => {
           filePath: downloadRes.tempFilePath,
           fileType: 'pdf',
           showMenu: true,
-          success: () => {
-            console.log('PDF opened successfully');
-          },
           fail: (err) => {
             console.error('Failed to open PDF:', err);
-            uni.showToast({
-              title: '打开PDF失败',
-              icon: 'none',
-            });
+            uni.showToast({ title: '打开PDF失败', icon: 'none' });
           },
         });
       } else {
         throw new Error('下载PDF失败');
       }
     } else {
-      const errorMsg = res.data?.message || '生成PDF失败';
-      throw new Error(errorMsg);
+      throw new Error(res.data?.message || '生成PDF失败');
     }
   } catch (error: any) {
     uni.hideLoading();
     console.error('[PrintTask] Print failed:', error);
-    uni.showToast({
-      title: error.message || '生成PDF失败',
-      icon: 'none',
-    });
+    uni.showToast({ title: error.message || '生成PDF失败', icon: 'none' });
   }
 };
 </script>
 
 <style scoped lang="scss">
-/* 纸面只用黑白灰：这是打印预览，屏幕上的颜色在这里不算数 */
 .print-page {
   height: 100vh;
   display: flex;
@@ -633,7 +576,6 @@ const handlePrint = async () => {
     color: #f3eddd;
   }
 
-  /* 右侧占位：让标题真正居中，不点也不显示 */
   &.ghost {
     visibility: hidden;
     background: transparent;
@@ -651,14 +593,12 @@ const handlePrint = async () => {
 .print-container {
   flex: 1;
   padding: 0 20rpx;
-  /* 给固定底栏留位置，含 iPhone 的 Home 指示条 */
   padding-bottom: calc(180rpx + env(safe-area-inset-bottom));
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
   box-sizing: border-box;
 }
 
-/* A4 纸：只锁下限，内容多就往下长 —— 不再把最后几行漏到纸外 */
 .a4-paper {
   width: 710rpx;
   min-height: 1004rpx;
@@ -670,7 +610,7 @@ const handlePrint = async () => {
 
 .print-paper-inner {
   min-height: 1004rpx;
-  padding: 32rpx 34rpx 28rpx;
+  padding: 28rpx 30rpx 24rpx;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
@@ -684,127 +624,173 @@ const handlePrint = async () => {
 }
 
 .header-section {
-  text-align: center;
-  padding-bottom: 14rpx;
-  border-bottom: 2rpx solid #000000;
-  margin-bottom: 14rpx;
+  padding-bottom: 16rpx;
+  border-bottom: 3rpx solid #000000;
+  margin-bottom: 16rpx;
 }
 
-.compact-task-title-line {
-  font-size: 32rpx;
-  font-weight: bold;
-  color: #000000;
-  line-height: 1.18;
-}
-
-.meta-info {
-  margin-top: 8rpx;
+.header-top-row {
   display: flex;
-  justify-content: center;
-  gap: 22rpx;
-  font-size: 18rpx;
-  color: #555555;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
 }
 
-.section {
-  margin-bottom: 20rpx;
+.header-left {
+  flex: 1;
+  min-width: 0;
 }
 
-.section-title {
-  font-size: 24rpx;
-  font-weight: bold;
+.recipe-title {
+  font-size: 34rpx;
+  font-weight: 800;
   color: #000000;
   line-height: 1.2;
-  margin-bottom: 12rpx;
-  padding-left: 10rpx;
-  border-left: 5rpx solid #000000;
 }
 
-.order-cards {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 10rpx;
-
-  &.single-order {
-    grid-template-columns: 1fr;
-  }
-}
-
-.order-card {
-  border: 1rpx solid #b5b5ad;
-  background-color: #ffffff;
-  overflow: hidden;
-}
-
-.order-card-title {
-  padding: 7rpx 10rpx;
-  background-color: #ffffff;
+.single-dog-line {
+  margin-top: 8rpx;
+  font-size: 22rpx;
   color: #000000;
-  font-size: 20rpx;
-  font-weight: bold;
-  border-bottom: 2rpx solid #000000;
 }
 
-.order-grid {
-  padding: 10rpx 10rpx 4rpx;
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 5rpx 10rpx;
+.dog-label {
+  color: #444444;
 }
 
-.order-field,
-.order-remark {
-  min-width: 0;
-  font-size: 17rpx;
-  line-height: 1.25;
-}
-
-.order-field {
-  display: flex;
-  gap: 6rpx;
-}
-
-/* 收货人整行，别在右半格留个空洞 */
-.recipient-field {
-  grid-column: 1 / -1;
-}
-
-.field-label {
-  color: #555555;
-  flex: 0 0 auto;
-}
-
-.field-value {
-  min-width: 0;
-  flex: 1;
+.dog-name {
+  font-weight: 800;
   color: #000000;
-  font-weight: 600;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
 }
 
-.package-field {
-  grid-column: 1 / -1;
-}
-
-.package-value {
-  overflow: visible;
-  white-space: normal;
-  text-overflow: clip;
-}
-
-.order-remark {
+.header-boxes {
   display: flex;
-  gap: 6rpx;
-  padding: 0 10rpx 10rpx;
+  align-items: stretch;
+  gap: 8rpx;
+  flex-shrink: 0;
 }
 
-/* 顾客备注：粗黑框 + 完整显示，过敏信息一个字都不能丢 */
-.customer-note-box {
-  margin: 0 10rpx 10rpx;
-  padding: 8rpx 10rpx;
+.info-box {
+  padding: 8rpx 12rpx;
+  text-align: center;
   border: 2rpx solid #000000;
+  background-color: #ffffff;
+}
+
+.pot-box {
+  border-width: 3rpx;
+  min-width: 106rpx;
+}
+
+.spec-box {
+  min-width: 184rpx;
+}
+
+.box-caption {
+  font-size: 15rpx;
+  color: #444444;
+  line-height: 1.1;
+}
+
+.box-value {
+  margin-top: 6rpx;
+  font-size: 23rpx;
+  font-weight: 800;
+  color: #000000;
+  line-height: 1.15;
+}
+
+.sous-vide-banner {
+  margin-top: 14rpx;
+  padding: 10rpx 14rpx;
+  border: 3rpx solid #000000;
+  outline: 1rpx solid #000000;
+  outline-offset: -5rpx;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10rpx;
+}
+
+.sous-vide-title {
+  font-size: 23rpx;
+  font-weight: 800;
+  color: #000000;
+}
+
+.sous-vide-badge {
+  font-size: 16rpx;
+  font-weight: 700;
+  border: 1.5rpx solid #000000;
+  padding: 2rpx 8rpx;
+  color: #000000;
+  flex-shrink: 0;
+}
+
+.remarks-area {
+  margin-top: 12rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+}
+
+.multi-order-list {
+  margin-top: 12rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+}
+
+.multi-order-card {
+  border: 1.5rpx solid #888888;
+  padding: 8rpx 12rpx;
+}
+
+.multi-order-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8rpx;
+  font-size: 20rpx;
+}
+
+.multi-order-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8rpx;
+}
+
+.inline-sous-vide {
+  border: 2rpx solid #000000;
+  padding: 1rpx 8rpx;
+  font-size: 17rpx;
+  font-weight: 800;
+  color: #000000;
+}
+
+.multi-order-pack {
+  font-weight: 800;
+  color: #000000;
+}
+
+.order-remark {
+  display: flex;
+  gap: 4rpx;
+  font-size: 19rpx;
+  line-height: 1.3;
+  margin-top: 4rpx;
+}
+
+.customer-note-box {
+  padding: 6rpx 10rpx;
+  border: 2rpx solid #000000;
+}
+
+.remark-label {
+  font-weight: 800;
+  color: #000000;
+  flex-shrink: 0;
 }
 
 .remark-text {
@@ -825,114 +811,115 @@ const handlePrint = async () => {
   flex: 1;
 }
 
-.group-row {
-  padding: 7rpx 8rpx 5rpx;
-  border-top: 1rpx solid #000000;
-  font-size: 16rpx;
-  font-weight: bold;
-  color: #000000;
-}
-
 .compact-print-table {
-  border: 1rpx solid #000000;
-  overflow: hidden;
-  font-size: 17rpx;
+  font-size: 20rpx;
 }
 
 .compact-table-row {
   display: flex;
-  min-height: 42rpx;
-  border-bottom: 1rpx solid #d4d4cc;
-
-  &:last-child {
-    border-bottom: none;
-  }
-
-  /* 合计行：加粗 + 上下粗线，不靠底色 */
-  &.total-weight {
-    background-color: #ffffff;
-    color: #000000;
-    font-weight: bold;
-    border-top: 3rpx solid #000000;
-    border-bottom: 3rpx solid #000000;
-  }
+  align-items: center;
+  min-height: 46rpx;
+  border-bottom: 1rpx solid #cccccc;
 }
 
 .compact-table-header {
-  min-height: 36rpx;
-  background-color: #ffffff;
+  min-height: 38rpx;
+  font-size: 18rpx;
+  font-weight: 800;
   color: #000000;
-  font-size: 16rpx;
-  font-weight: bold;
+  border-bottom: 3rpx solid #000000;
+}
+
+.group-row {
+  padding: 10rpx 4rpx 6rpx;
+  font-size: 21rpx;
+  font-weight: 800;
+  color: #000000;
   border-bottom: 2rpx solid #000000;
+
+  &.not-first {
+    margin-top: 10rpx;
+  }
 }
 
 .table-cell {
   min-width: 0;
-  padding: 6rpx 5rpx;
+  padding: 8rpx 4rpx;
   box-sizing: border-box;
-  border-right: 1rpx solid #d4d4cc;
-  line-height: 1.22;
+  line-height: 1.25;
 
-  &:last-child {
-    border-right: none;
+  &.col-name {
+    flex: 0 0 46%;
   }
 
-  &.source {
-    flex: 1 1 0;
-  }
-
-  /* 用量右对齐 + 等宽数字，方便上下比对 */
-  &.amount {
-    flex: 0 0 84rpx;
-    white-space: nowrap;
+  &.col-amount {
+    flex: 0 0 24%;
     text-align: right;
+    white-space: nowrap;
   }
 
-  &.method {
-    flex: 0 0 150rpx;
+  &.col-method {
+    flex: 1 1 30%;
+    padding-left: 12rpx;
   }
-}
-
-.ingredient-sku-source-line,
-.method-text {
-  display: block;
-  overflow: visible;
-  white-space: normal;
-  text-overflow: clip;
-  word-break: break-all;
-  overflow-wrap: anywhere;
-}
-
-.ingredient-sku-source-line {
-  color: #000000;
 }
 
 .source-name {
-  font-weight: 600;
+  font-size: 21rpx;
+  font-weight: 800;
   color: #000000;
 }
 
-.source-meta {
-  font-weight: 400;
-  color: #666666;
-  font-size: 15rpx;
+.source-note {
+  font-size: 17rpx;
+  color: #444444;
 }
 
+.source-brand {
+  font-size: 18rpx;
+  color: #333333;
+}
 
-.prep-hint-text {
-  display: block;
+.form-pill {
+  display: inline-block;
+  margin-left: 6rpx;
+  padding: 0 6rpx;
+  border: 1.5rpx solid #000000;
+  border-radius: 3rpx;
+  font-size: 16rpx;
   font-weight: 700;
   color: #000000;
-  margin-bottom: 4rpx;
-  word-break: break-all;
+}
+
+.orig-hint {
+  font-size: 15rpx;
+  color: #666666;
+}
+
+.amount-val {
+  font-size: 23rpx;
+  font-weight: 800;
+  color: #000000;
 }
 
 .method-text {
-  color: #000000;
+  display: block;
+  font-size: 18rpx;
+  color: #111111;
+  white-space: normal;
+  word-break: break-word;
 }
 
-/* 底部操作栏：避开 iPhone 的 Home 指示条 */
+.paper-footer {
+  margin-top: 16rpx;
+  padding-top: 10rpx;
+  border-top: 2rpx solid #000000;
+  display: flex;
+  justify-content: space-between;
+  font-size: 17rpx;
+  color: #444444;
+}
+
 .bottom-action-bar {
   position: fixed;
   bottom: 0;

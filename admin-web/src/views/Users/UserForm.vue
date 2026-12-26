@@ -85,6 +85,13 @@
             管理员不能直接删除；如需取消管理员权限，可将角色改为员工或客户。系统会至少保留一个可用管理员。
           </div>
         </el-form-item>
+
+        <el-form-item label="需要低温慢煮">
+          <el-switch v-model="formData.requiresSousVide" />
+          <div class="form-tip">
+            开启后，该顾客后续下单的鲜食制作单会自动醒目标注「低温慢煮」工序。
+          </div>
+        </el-form-item>
       </template>
     </el-form>
 
@@ -132,6 +139,7 @@ interface UserFormModel {
   department: 'KITCHEN' | 'PURCHASING' | 'SHIPPING'
   status: UserStatus
   role: UserRole
+  requiresSousVide: boolean
 }
 
 // 表单数据
@@ -141,6 +149,7 @@ const formData = ref<UserFormModel>({
   department: 'KITCHEN',
   status: UserStatus.ACTIVE,
   role: UserRole.STAFF,
+  requiresSousVide: false,
 })
 
 // 表单验证规则
@@ -180,6 +189,7 @@ watch(
         department: 'KITCHEN',
         status: user.status,
         role: user.role,
+        requiresSousVide: Boolean(user.requiresSousVide),
       }
     } else {
       // 创建模式：重置表单
@@ -189,6 +199,7 @@ watch(
         department: 'KITCHEN',
         status: UserStatus.ACTIVE,
         role: UserRole.STAFF,
+        requiresSousVide: false,
       }
     }
     formRef.value?.clearValidate()
@@ -220,6 +231,7 @@ const handleSubmit = async () => {
         nickname: formData.value.nickname,
         status: formData.value.status,
         role: formData.value.role,
+        requiresSousVide: formData.value.requiresSousVide,
       }
       await userApi.update(props.user!.id, updatePayload)
       ElMessage.success('更新成功')

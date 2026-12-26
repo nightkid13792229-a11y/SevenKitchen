@@ -551,6 +551,12 @@ export class AdminOrderDto extends OrderDto {
     nullable: true,
   })
   adminRemark?: string | null;
+
+  @ApiPropertyOptional({
+    description: 'Whether this order requires sous-vide cooking after vacuum packing',
+    example: false,
+  })
+  requiresSousVide?: boolean;
 }
 
 export class OrderSummaryDto {

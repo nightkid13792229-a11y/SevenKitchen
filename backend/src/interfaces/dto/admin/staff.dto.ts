@@ -1,5 +1,11 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsString, IsEnum, IsOptional, IsNotEmpty } from 'class-validator';
+import {
+  IsString,
+  IsEnum,
+  IsOptional,
+  IsNotEmpty,
+  IsBoolean,
+} from 'class-validator';
 
 export class CreateStaffDto {
   @ApiProperty({ description: '手机号', example: '13800138000' })
@@ -44,6 +50,14 @@ export class UpdateStaffDto {
   @IsEnum(['CUSTOMER', 'STAFF', 'ADMIN'])
   @IsOptional()
   role?: 'CUSTOMER' | 'STAFF' | 'ADMIN';
+
+  @ApiProperty({
+    description: '制作工艺偏好：需要低温慢煮工序',
+    required: false,
+  })
+  @IsBoolean()
+  @IsOptional()
+  requiresSousVide?: boolean;
 }
 
 export class StaffResponseDto {
@@ -61,6 +75,9 @@ export class StaffResponseDto {
 
   @ApiProperty({ description: '状态', enum: ['ACTIVE', 'INACTIVE', 'BANNED'] })
   status!: string;
+
+  @ApiProperty({ description: '制作工艺偏好：需要低温慢煮工序', required: false })
+  requiresSousVide?: boolean;
 
   @ApiProperty({ description: '最后登录时间', required: false })
   lastLoginAt?: Date | null;

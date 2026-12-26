@@ -437,6 +437,8 @@ export interface SupplementLabel {
   labelType?: 'ITEM' | 'SET_COVER';
   itemId: string;
   productName: string;
+  brand?: string;
+  physicalFormLabel?: string;
   amountText: string;
   /** 该补剂的第几套/袋（从 1 开始） */
   bagIndex: number;

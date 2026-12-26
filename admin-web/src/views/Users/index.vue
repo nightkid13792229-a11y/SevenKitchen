@@ -44,7 +44,20 @@
         style="width: 100%"
       >
         <el-table-column prop="phone" label="手机号" width="130" />
-        <el-table-column prop="nickname" label="昵称" width="150" />
+        <el-table-column prop="nickname" label="昵称" min-width="170">
+          <template #default="{ row }">
+            <span>{{ row.nickname || '-' }}</span>
+            <el-tag
+              v-if="row.requiresSousVide"
+              type="warning"
+              size="small"
+              effect="plain"
+              style="margin-left: 6px"
+            >
+              低温慢煮
+            </el-tag>
+          </template>
+        </el-table-column>
         <el-table-column prop="role" label="角色" width="100">
           <template #default="{ row }">
             <el-tag :type="UserRoleTagTypes[row.role]">

@@ -125,8 +125,16 @@
       <el-card class="info-card" shadow="never">
         <template #header>
           <div class="card-header-with-action">
-            <span class="card-title">管理员备注</span>
+            <span class="card-title">管理员备注与制作工艺</span>
             <div class="remark-actions">
+              <div class="sous-vide-inline">
+                <span class="sous-vide-label">需要低温慢煮</span>
+                <el-switch
+                  :model-value="Boolean(order.requiresSousVide)"
+                  :loading="savingSousVide"
+                  @change="handleToggleSousVide"
+                />
+              </div>
               <el-button
                 :disabled="savingRemark || !remarkDraft.trim()"
                 @click="handleClearRemark"
@@ -796,6 +804,7 @@ const financialSummary = ref<OrderFinancialSummary | null>(null)
 const financialLoading = ref(false)
 const remarkDraft = ref('')
 const savingRemark = ref(false)
+const savingSousVide = ref(false)
 const wechatShippingUploading = ref(false)
 const adjustmentDialogVisible = ref(false)
 const savingAdjustment = ref(false)
@@ -1360,6 +1369,23 @@ const handleConfirmPaymentSubmit = async (data: { actualAmount?: number }) => {
   }
 }
 
+const handleToggleSousVide = async (val: string | number | boolean) => {
+  const nextVal = Boolean(val)
+  savingSousVide.value = true
+  try {
+    const updatedOrder = await orderApi.updateSousVide(orderId.value, {
+      requiresSousVide: nextVal,
+    })
+    order.value = updatedOrder
+    ElMessage.success(nextVal ? '已标记为低温慢煮订单' : '已取消低温慢煮标记')
+    emit('refresh')
+  } catch (error: any) {
+    ElMessage.error(error.message || '更新低温慢煮标记失败')
+  } finally {
+    savingSousVide.value = false
+  }
+}
+
 const handleSaveRemark = async () => {
   if (!isRemarkDirty.value) return
 
@@ -1512,7 +1538,22 @@ watch(orderId, (next, prev) => {
 
 .remark-actions {
   display: flex;
+  align-items: center;
   gap: 12px;
+}
+
+.sous-vide-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding-right: 12px;
+  border-right: 1px solid #ebeef5;
+}
+
+.sous-vide-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: #303133;
 }
 
 .remark-hint {

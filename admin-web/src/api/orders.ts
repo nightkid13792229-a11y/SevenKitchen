@@ -106,6 +106,13 @@ export const orderApi = {
   },
 
   /**
+   * 更新订单低温慢煮标记（按单临时覆写）
+   */
+  updateSousVide: (id: string, data: { requiresSousVide: boolean }): Promise<Order> => {
+    return api.patch(`/admin/orders/${id}/sous-vide`, data)
+  },
+
+  /**
    * 管理员取消预检（返回四场景与应退余额）
    */
   getCancelPreview: (id: string): Promise<AdminCancelPreview> => {

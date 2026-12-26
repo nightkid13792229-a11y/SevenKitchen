@@ -1,4 +1,5 @@
 import {
+  IsBoolean,
   IsNotEmpty,
   IsOptional,
   IsString,
@@ -44,4 +45,16 @@ export class UpdateOrderAdminRemarkDto {
   @IsString()
   @MaxLength(200)
   adminRemark?: string | null;
+}
+
+/**
+ * Update order sous-vide cooking requirement DTO
+ */
+export class UpdateOrderSousVideDto {
+  @ApiProperty({
+    description: 'Whether this order requires sous-vide cooking after vacuum packing',
+    example: true,
+  })
+  @IsBoolean()
+  requiresSousVide!: boolean;
 }

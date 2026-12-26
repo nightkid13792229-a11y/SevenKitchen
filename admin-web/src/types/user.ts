@@ -44,6 +44,7 @@ export interface User {
   nickname: string;
   role: UserRole;
   status: UserStatus;
+  requiresSousVide?: boolean;
   lastLoginAt?: string | null;
   createdAt: string;
 }
@@ -60,6 +61,7 @@ export interface UpdateUserForm {
   nickname?: string;
   status?: UserStatus;
   role?: UserRole;
+  requiresSousVide?: boolean;
 }
 
 // 列表查询参数

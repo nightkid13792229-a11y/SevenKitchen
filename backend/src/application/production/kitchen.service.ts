@@ -422,6 +422,10 @@ export class StaffProductionService {
       ),
     );
     const factorByIngredientId = new Map<string, number>();
+    const ingredientPrintMetaById = new Map<
+      string,
+      { cfctClass?: string | null; physicalForm?: string | null; brand?: string | null }
+    >();
     if (allIngredientIds.length > 0) {
       if (typeof (this.inventoryService as any)?.getDeductionMetaMap === 'function') {
         const metaMap =
@@ -430,6 +434,11 @@ export class StaffProductionService {
           if (Number.isFinite(meta.consumptionFactor) && meta.consumptionFactor > 0) {
             factorByIngredientId.set(id, meta.consumptionFactor);
           }
+          ingredientPrintMetaById.set(id, {
+            cfctClass: meta.cfctClass ?? null,
+            physicalForm: meta.physicalForm ?? null,
+            brand: meta.brand ?? null,
+          });
         }
       } else if (
         typeof (this.inventoryService as any)?.getConsumptionFactorMap === 'function'
@@ -479,6 +488,7 @@ export class StaffProductionService {
             recipeSnapshot,
             orderItems,
             purchaseLists: purchaseListsByDate.get(productionDate) || [],
+            ingredientPrintMetaById,
           });
 
         const plannedUsage = calculateProductionUsage({
@@ -623,6 +633,7 @@ export class StaffProductionService {
               ? this.toLocalTime(order.completedAt)
               : undefined,
             isSelfUse: Boolean(order.isSelfUse),
+            requiresSousVide: Boolean(order.requiresSousVide),
           });
         }
       }
@@ -678,12 +689,16 @@ export class StaffProductionService {
     recipeSnapshot: any;
     orderItems: OrderPackagingInfoDto[];
     purchaseLists: any[];
+    ingredientPrintMetaById?: Map<
+      string,
+      { cfctClass?: string | null; physicalForm?: string | null; brand?: string | null }
+    >;
   }): any {
     const items = Array.isArray(params.recipeSnapshot?.items)
       ? params.recipeSnapshot.items
       : [];
 
-    if (items.length === 0 || params.purchaseLists.length === 0) {
+    if (items.length === 0) {
       return params.recipeSnapshot;
     }
 
@@ -708,14 +723,36 @@ export class StaffProductionService {
         })),
       );
 
-    if (relevantPurchaseItems.length === 0) {
-      return params.recipeSnapshot;
-    }
-
     return {
       ...params.recipeSnapshot,
       items: items.map((item: any) => {
         const ingredientId = item.ingredient_id || item.ingredientId;
+        const printMeta = ingredientId
+          ? params.ingredientPrintMetaById?.get(ingredientId)
+          : undefined;
+        const baseMetaPatch = {
+          ...(printMeta?.cfctClass && !item.cfctClass && !item.cfct_class
+            ? { cfctClass: printMeta.cfctClass }
+            : {}),
+          ...(printMeta?.physicalForm &&
+          !item.physicalForm &&
+          !item.physical_form
+            ? { physicalForm: printMeta.physicalForm }
+            : {}),
+          ...(printMeta?.brand &&
+          !item.procurementSkuBrand &&
+          !item.procurement_sku_brand &&
+          !item.brand
+            ? { brand: printMeta.brand }
+            : {}),
+        };
+
+        if (relevantPurchaseItems.length === 0) {
+          return Object.keys(baseMetaPatch).length > 0
+            ? { ...item, ...baseMetaPatch }
+            : item;
+        }
+
         const candidates = relevantPurchaseItems.filter(
           (purchaseItem: any) => purchaseItem.ingredientId === ingredientId,
         );
@@ -728,7 +765,9 @@ export class StaffProductionService {
           this.getPurchaseItemProcurementSkuName(selectedPurchaseItem);
 
         if (!selectedPurchaseItem || !procurementSkuName) {
-          return item;
+          return Object.keys(baseMetaPatch).length > 0
+            ? { ...item, ...baseMetaPatch }
+            : item;
         }
 
         const procurementSkuBrand =
@@ -736,6 +775,7 @@ export class StaffProductionService {
             selectedPurchaseItem.brand,
             selectedSku?.brand,
             selectedPurchaseItem.ingredient?.brand,
+            printMeta?.brand,
           ) || undefined;
         const procurementSkuPurchaseChannel =
           this.getFirstPrintablePurchaseMetadata(
@@ -752,6 +792,7 @@ export class StaffProductionService {
 
         return {
           ...item,
+          ...baseMetaPatch,
           standardIngredientName: item.standardIngredientName || item.name,
           procurementSkuId: selectedPurchaseItem.procurementSkuId || undefined,
           procurementSkuName,

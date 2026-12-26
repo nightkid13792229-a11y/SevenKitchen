@@ -40,6 +40,7 @@ export type SupplementLabelAlign = 'left' | 'center';
 
 export type SupplementLabelLineKind =
   | 'header'
+  | 'titleRow'
   | 'text'
   | 'badgeRow'
   | 'usageBox'
@@ -130,21 +131,41 @@ export function buildSupplementLabelLines(
     divider: true,
   });
 
-  // 2. 核心视觉区：补剂品名（最大加粗，一眼辨识）
+  // 2. 核心视觉区：补剂品名（最大加粗）+ 右侧形态黑框标（片剂 / 粉末 / 胶囊 / 液体）
   const productName = (label.productName ?? '').trim() || '补剂';
+  const formLabel = (label.physicalFormLabel ?? '').trim();
   const hasUsageBox = Boolean((label.actualUsageText ?? '').trim());
   /** 超长品名（易折成 2 行）叠加需用框时启用紧凑行距，确保底部干燥剂安全警示不被裁切 */
   const compact = hasUsageBox && productName.length >= 10;
 
   lines.push({
-    kind: 'text',
+    kind: formLabel ? 'titleRow' : 'text',
     text: productName,
+    ...(formLabel ? { rightText: formLabel } : {}),
     fontSizeMm: productName.length >= 7 ? 3.0 : FONT_SIZE_MM.productName,
     bold: true,
     align: 'left',
     advanceMm: compact ? 3.9 : 4.3,
     maxLines: 2,
   });
+
+  // 2.5 品牌行（2026-12-26 老板确认：预分装标签重点显示原料名称、品牌和形态，不印冗长规格）
+  const resolvedBrand =
+    (label.brand ?? '').trim() ||
+    String(label.sourceProduct ?? '')
+      .split(/\s*[·|\/]\s*/)[0]
+      .trim();
+  if (resolvedBrand) {
+    lines.push({
+      kind: 'text',
+      text: `品牌：${resolvedBrand}`,
+      fontSizeMm: FONT_SIZE_MM.source,
+      bold: true,
+      align: 'left',
+      advanceMm: compact ? 2.6 : 2.9,
+      maxLines: 1,
+    });
+  }
 
   // 3. 分装量反白高亮块 + 多套「第 X/Y 套」/ 单套「单套全量」（标签纸不展示已换款）
   const bagTotal = Math.max(1, Number(label.bagTotal || 1));
@@ -173,20 +194,6 @@ export function buildSupplementLabelLines(
       align: 'left',
       advanceMm: compact ? 1.1 : 1.4,
       maxLines: 1,
-    });
-  }
-
-  // 4. 品牌规格（去掉「原品：」与「[已换款]」前缀）
-  const sourceProduct = (label.sourceProduct ?? '').trim();
-  if (sourceProduct) {
-    lines.push({
-      kind: 'text',
-      text: sourceProduct,
-      fontSizeMm: FONT_SIZE_MM.source,
-      bold: false,
-      align: 'left',
-      advanceMm: compact ? 2.6 : 3.0,
-      maxLines: 2,
     });
   }
 
@@ -394,6 +401,69 @@ export class SupplementLabelService {
           ctx.fillText(line.rightText, contentRight, firstBaselineY);
         }
         baselineY = firstBaselineY;
+        return;
+      }
+
+      if (line.kind === 'titleRow') {
+        const formTag = (line.rightText || '').trim();
+        const formFontPx = mmToPx(2.0);
+        const formPadX = mmToPx(1.2);
+        const formHeight = mmToPx(3.6);
+        let formBoxW = 0;
+        if (formTag) {
+          ctx.font = `bold ${formFontPx}px "${BOLD_FONT_FAMILY}"`;
+          formBoxW = Math.ceil(ctx.measureText(formTag).width) + formPadX * 2;
+        }
+
+        const gapPx = formTag ? mmToPx(1.2) : 0;
+        const maxTitleW = contentWidth - formBoxW - gapPx;
+        let fontPx = mmToPx(line.fontSizeMm);
+        const minFontPx = Math.max(12, Math.floor(fontPx * 0.65));
+        ctx.font = `bold ${fontPx}px "${BOLD_FONT_FAMILY}"`;
+        let wrapped = this.wrapTextByWidth(ctx, line.text, maxTitleW);
+        while (wrapped.length > (line.maxLines ?? 2) && fontPx > minFontPx) {
+          fontPx -= 1;
+          ctx.font = `bold ${fontPx}px "${BOLD_FONT_FAMILY}"`;
+          wrapped = this.wrapTextByWidth(ctx, line.text, maxTitleW);
+        }
+        const renderedLines = wrapped.slice(0, line.maxLines ?? 2);
+        const lineHeightPx = Math.round(fontPx * WRAPPED_LINE_HEIGHT_RATIO);
+        const descentPx = Math.ceil(fontPx * DESCENT_RATIO);
+        const lastBaselineY =
+          firstBaselineY + (renderedLines.length - 1) * lineHeightPx;
+        if (lastBaselineY + descentPx > safeBottomY) return;
+
+        ctx.fillStyle = '#000000';
+        ctx.font = `bold ${fontPx}px "${BOLD_FONT_FAMILY}"`;
+        ctx.textAlign = 'left';
+        renderedLines.forEach((seg, idx) => {
+          ctx.fillText(seg, contentLeft, firstBaselineY + idx * lineHeightPx);
+        });
+
+        if (formTag) {
+          const boxLeft = contentRight - formBoxW;
+          const boxTop = firstBaselineY - formHeight + mmToPx(0.6);
+          this.drawRoundedRect(
+            ctx,
+            boxLeft,
+            boxTop,
+            formBoxW,
+            formHeight,
+            mmToPx(0.5),
+          );
+          ctx.strokeStyle = '#000000';
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+
+          ctx.fillStyle = '#000000';
+          ctx.font = `bold ${formFontPx}px "${BOLD_FONT_FAMILY}"`;
+          ctx.textAlign = 'center';
+          const tagBaseline =
+            boxTop + Math.round((formHeight + formFontPx * 0.72) / 2);
+          ctx.fillText(formTag, boxLeft + formBoxW / 2, tagBaseline);
+        }
+
+        baselineY = lastBaselineY;
         return;
       }
 

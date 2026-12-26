@@ -68,7 +68,15 @@
               {{ label.bagTotal > 1 ? `第 ${label.bagIndex}/${label.bagTotal} 套` : '单套全量' }}
             </span>
           </div>
-          <div class="label-name">{{ label.productName }}</div>
+          <div class="label-name-row">
+            <span class="label-name">{{ label.productName }}</span>
+            <span v-if="label.physicalFormLabel" class="label-form-badge">
+              {{ label.physicalFormLabel }}
+            </span>
+          </div>
+          <div v-if="label.brand || label.sourceProduct" class="label-brand-line">
+            品牌：{{ label.brand || label.sourceProduct }}
+          </div>
           <div class="label-amount">分装 {{ label.amountText }}</div>
           <div class="label-divider"></div>
           <div class="label-row">
@@ -86,10 +94,6 @@
           <div class="label-row">
             <span class="label-key">储存</span>
             <span class="label-value">{{ label.storageCondition }}</span>
-          </div>
-          <div v-if="label.sourceProduct" class="label-row">
-            <span class="label-key">规格</span>
-            <span class="label-value">{{ label.sourceProduct }}</span>
           </div>
           <div v-if="label.usageText" class="label-row">
             <span class="label-key">用法</span>
@@ -251,11 +255,38 @@ onMounted(load);
   color: #000000;
 }
 
+.label-name-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1mm;
+  margin-top: 0.5mm;
+}
+
 .label-name {
   font-size: 10.5pt;
   font-weight: 700;
   line-height: 1.15;
-  margin-top: 0.5mm;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.label-form-badge {
+  font-size: 6.5pt;
+  font-weight: 700;
+  border: 0.25mm solid #000000;
+  padding: 0.2mm 1mm;
+  line-height: 1.1;
+  flex-shrink: 0;
+}
+
+.label-brand-line {
+  font-size: 7pt;
+  font-weight: 700;
+  color: #111111;
+  line-height: 1.2;
+  margin-top: 0.4mm;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

@@ -64,6 +64,11 @@ export class OrderPackagingInfoDto {
   @IsOptional()
   @IsBoolean()
   isSelfUse?: boolean;
+
+  /** 是否需要低温慢煮工序 */
+  @IsOptional()
+  @IsBoolean()
+  requiresSousVide?: boolean;
 }
 
 /**

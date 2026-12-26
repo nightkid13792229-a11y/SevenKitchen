@@ -3,9 +3,10 @@ import {
   Get,
   Header,
   Param,
+  Req,
   Res,
 } from '@nestjs/common';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 import {
   ApiTags,
   ApiOperation,
@@ -14,18 +15,6 @@ import {
 } from '@nestjs/swagger';
 import { HealthShareService } from '../../application/health/health-share.service';
 
-/**
- * 健康信息分享 · 医生侧（2026-10-01，第三期）。
- *
- * ⚠️ 这两个接口**故意不加 AuthGuard**（老板第 6 条：医生点开链接不需要登录）。
- *    安全性靠"令牌本身"：
- *      · 令牌 32 位随机十六进制，猜不到；
- *      · 内容在生成时就是定稿快照，顾客没勾的项根本不在里面；
- *      · 主人一按"停止分享"，这里立刻 410，附件也一起取不到。
- *
- * 附件的真实地址**不下发给前端**，由这里校验令牌后转发 ——
- * 因为上传后拿到的是公开 CDN 地址，直接给出去的话"停止分享"就撤不回来了。
- */
 @ApiTags('Shared Health')
 @Controller('api/v1/shared-health')
 export class SharedHealthController {
@@ -38,8 +27,6 @@ export class SharedHealthController {
   @ApiResponse({ status: 410, description: 'Share has been stopped' })
   async getSharedHealth(@Param('token') token: string) {
     const data = await this.shareService.getPublicShare(token);
-
-    // 与其它接口保持同样的信封，前端好统一处理
     return {
       code: 0,
       message: 'success',
@@ -49,12 +36,13 @@ export class SharedHealthController {
 
   @Get(':token/attachment/:index')
   @Header('Cache-Control', 'private, no-store')
-  @ApiOperation({ summary: 'Stream a shared report attachment by token' })
+  @ApiOperation({ summary: 'Stream a shared report or symptom video attachment by token' })
   @ApiParam({ name: 'token', description: 'Share token' })
   @ApiParam({ name: 'index', description: 'Attachment index in the snapshot' })
   async getSharedAttachment(
     @Param('token') token: string,
     @Param('index') index: string,
+    @Req() req: Request,
     @Res() res: Response,
   ) {
     const attachment = await this.shareService.resolveAttachmentSource(
@@ -62,8 +50,6 @@ export class SharedHealthController {
       Number(index),
     );
 
-    // 转发而不是 302 重定向：重定向会把 COS 直链暴露给浏览器，
-    // 对方存下地址之后，"停止分享"就形同虚设。
     const upstream = await fetch(attachment.sourceUrl);
     if (!upstream.ok) {
       res.status(502).json({ code: 502, message: '附件读取失败', data: null });
@@ -79,18 +65,51 @@ export class SharedHealthController {
       xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     };
     const fileType = attachment.fileType || 'image';
+    const cleanSource = String(attachment.sourceUrl || '').split('?')[0].toLowerCase();
+    const videoMime = cleanSource.endsWith('.mov')
+      ? 'video/quicktime'
+      : cleanSource.endsWith('.webm')
+        ? 'video/webm'
+        : cleanSource.endsWith('.m4v')
+          ? 'video/x-m4v'
+          : 'video/mp4';
     const contentType =
-      docContentTypes[fileType] ||
+      (fileType === 'video' ? videoMime : docContentTypes[fileType]) ||
       upstream.headers.get('content-type') ||
       'application/octet-stream';
+
     res.setHeader('Content-Type', contentType);
+    res.setHeader('Accept-Ranges', 'bytes');
     const defaultName =
-      fileType !== 'image' ? `report.${fileType}` : 'report';
+      fileType === 'video'
+        ? 'symptom-video.mp4'
+        : fileType !== 'image'
+          ? `report.${fileType}`
+          : 'report';
     const filename = encodeURIComponent(attachment.name || defaultName);
     res.setHeader(
       'Content-Disposition',
       `inline; filename*=UTF-8''${filename}`,
     );
+
+    // 支持 iOS / 微信 <video> 播放必需的 HTTP 206 Byte-Range 分段响应
+    const rangeHeader = req?.headers?.range;
+    if (rangeHeader && /^bytes=/i.test(rangeHeader) && buffer.length > 0) {
+      const [startStr, endStr] = rangeHeader.replace(/^bytes=/i, '').split('-');
+      let start = startStr ? parseInt(startStr, 10) : 0;
+      let end = endStr ? parseInt(endStr, 10) : buffer.length - 1;
+      if (Number.isNaN(start) || start < 0) start = 0;
+      if (Number.isNaN(end) || end >= buffer.length) end = buffer.length - 1;
+      if (start <= end && start < buffer.length) {
+        const chunk = buffer.subarray(start, end + 1);
+        res.status(206);
+        res.setHeader('Content-Range', `bytes ${start}-${end}/${buffer.length}`);
+        res.setHeader('Content-Length', String(chunk.length));
+        res.end(chunk);
+        return;
+      }
+    }
+
     res.setHeader('Content-Length', String(buffer.length));
     res.end(buffer);
   }

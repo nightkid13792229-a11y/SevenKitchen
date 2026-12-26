@@ -77,6 +77,12 @@ import {
   normalizeStructuredMedicationItems,
   type StructuredMedicationItem,
 } from '../../domain/health/structured-medication';
+import {
+  deriveAttachmentUrls,
+  normalizeStructuredAttachmentItems,
+  type HealthAttachmentCategory,
+  type StructuredAttachmentItem,
+} from '../../domain/health/structured-attachment';
 import { ConvertHealthRecordDto } from '../../interfaces/dto/health/convert-health-record.dto';
 
 export { isCustomOrderPlaceholderMedicalRecord };
@@ -515,6 +521,100 @@ export class HealthService {
       medications: names,
       medicationItems: mergedItems,
     };
+  }
+
+  private normalizeEntrySource(
+    raw: unknown,
+    hasAttachments: boolean,
+  ): 'OWNER' | 'REPORT_AI' | 'MIXED' {
+    const upper = String(raw || '').trim().toUpperCase();
+    if (upper === 'REPORT_AI' || upper === 'MIXED' || upper === 'OWNER') {
+      return upper;
+    }
+    return hasAttachments ? 'MIXED' : 'OWNER';
+  }
+
+  private resolveAttachmentFieldsPatch(input: {
+    attachments?: string[];
+    attachmentItems?: unknown;
+    existingAttachmentItems?: unknown;
+    defaultCategory?: HealthAttachmentCategory;
+  }): {
+    attachments?: string[];
+    attachmentItems?: StructuredAttachmentItem[] | null;
+  } {
+    if (input.attachmentItems === undefined && input.attachments === undefined) {
+      return {};
+    }
+    const defaultCat = input.defaultCategory || 'OTHER';
+    if (input.attachmentItems !== undefined && input.attachmentItems !== null) {
+      const normalized = normalizeStructuredAttachmentItems(
+        input.attachmentItems,
+        input.attachments,
+        defaultCat,
+      );
+      return {
+        attachments: deriveAttachmentUrls(normalized),
+        attachmentItems: normalized,
+      };
+    }
+    if (input.attachmentItems === null && input.attachments === undefined) {
+      return {
+        attachments: [],
+        attachmentItems: [],
+      };
+    }
+    const urls = Array.from(
+      new Set(
+        (input.attachments || [])
+          .map((u) => String(u || '').trim())
+          .filter(Boolean),
+      ),
+    );
+    const keepSet = new Set(urls);
+    const merged = normalizeStructuredAttachmentItems(
+      input.existingAttachmentItems,
+      urls,
+      defaultCat,
+    ).filter((item) => keepSet.has(item.url));
+    return {
+      attachments: urls,
+      attachmentItems: merged,
+    };
+  }
+
+  /**
+   * 复诊标为「已痊愈」时，沿着 parentRecordId 向上自动完结同病程中仍处于「治疗中/未标注」的前序记录
+   * （慢性病 CHRONIC 不自动改写，防止误关长期慢性病）。
+   */
+  private async cascadeRecoveredAncestors(
+    dogId: string,
+    startParentId: string | null | undefined,
+  ): Promise<void> {
+    let cursorId = String(startParentId || '').trim();
+    if (!cursorId || typeof this.medicalRecordRepo?.findById !== 'function') {
+      return;
+    }
+    const visited = new Set<string>();
+    let depth = 0;
+    while (cursorId && !visited.has(cursorId) && depth < 10) {
+      visited.add(cursorId);
+      depth += 1;
+      const ancestor = await this.medicalRecordRepo.findById(cursorId);
+      if (!ancestor || ancestor.dogId !== dogId) {
+        break;
+      }
+      if (
+        (ancestor.status === 'TREATING' ||
+          ancestor.status === 'PENDING_CONFIRMATION') &&
+        typeof this.medicalRecordRepo.update === 'function'
+      ) {
+        await this.medicalRecordRepo.update(ancestor.id, {
+          status: 'RECOVERED',
+        });
+      }
+      cursorId = String(ancestor.parentRecordId || '').trim();
+    }
   }
 
   private appendUniqueNoteSegments(
@@ -993,6 +1093,17 @@ export class HealthService {
       labValues: dto.labValues ?? null,
       labItems: dto.labItems,
     });
+    const attFields = this.resolveAttachmentFieldsPatch({
+      attachments: dto.attachments ?? [],
+      attachmentItems: dto.attachmentItems,
+      defaultCategory:
+        dto.checkupType === 'IMAGING'
+          ? 'IMAGING'
+          : dto.checkupType === 'ALLERGY' || dto.checkupType === 'GENETIC'
+            ? 'SPECIAL_REPORT'
+            : 'LAB_REPORT',
+    });
+    const finalAttachments = attFields.attachments ?? (dto.attachments || []);
 
     const record = await this.checkupRecordRepo.create({
       dogId: dto.dogId,
@@ -1006,7 +1117,13 @@ export class HealthService {
       notes: dto.notes ?? null,
       hospitalName: dto.hospitalName ?? null,
       veterinarian: dto.veterinarian ?? null,
-      attachments: dto.attachments || [],
+      attachments: finalAttachments,
+      attachmentItems: attFields.attachmentItems ?? null,
+      entrySource: this.normalizeEntrySource(
+        dto.entrySource,
+        finalAttachments.length > 0,
+      ),
+      specialMeta: dto.specialMeta ?? null,
     });
 
     return this.mapCheckupRecordToDto(record);
@@ -1067,6 +1184,12 @@ export class HealthService {
       labValues: dto.labValues,
       labItems: dto.labItems,
     });
+    const attFields = this.resolveAttachmentFieldsPatch({
+      attachments: dto.attachments,
+      attachmentItems: dto.attachmentItems,
+      existingAttachmentItems: record.attachmentItems,
+      defaultCategory: 'LAB_REPORT',
+    });
 
     const updated = await this.checkupRecordRepo.update(id, {
       checkupType: dto.checkupType ?? undefined,
@@ -1087,10 +1210,20 @@ export class HealthService {
         dto.hospitalName === undefined ? undefined : dto.hospitalName,
       veterinarian:
         dto.veterinarian === undefined ? undefined : dto.veterinarian,
-      attachments: dto.attachments ?? undefined,
+      attachments: attFields.attachments ?? (dto.attachments ?? undefined),
+      attachmentItems: attFields.attachmentItems,
+      entrySource:
+        dto.entrySource === undefined
+          ? undefined
+          : this.normalizeEntrySource(
+              dto.entrySource,
+              (attFields.attachments ?? record.attachments ?? []).length > 0,
+            ),
+      specialMeta:
+        dto.specialMeta === undefined ? undefined : dto.specialMeta,
     });
 
-    if (dto.attachments !== undefined) {
+    if (dto.attachments !== undefined || dto.attachmentItems !== undefined) {
       await this.purgeRemovedAttachments(record.attachments, updated.attachments);
     }
 
@@ -1127,6 +1260,16 @@ export class HealthService {
       medicationItems: dto.medicationItems,
       defaultStartDate: dto.visitDate,
     });
+    const attFields = this.resolveAttachmentFieldsPatch({
+      attachments: dto.attachments ?? [],
+      attachmentItems: dto.attachmentItems,
+      defaultCategory: 'MEDICAL_DOC',
+    });
+    const finalAttachments = attFields.attachments ?? (dto.attachments || []);
+    const finalStatus = dto.status || 'TREATING';
+    const parentRecordId = dto.parentRecordId
+      ? String(dto.parentRecordId).trim() || null
+      : null;
 
     const record = await this.medicalRecordRepo.create({
       dogId: dto.dogId,
@@ -1134,19 +1277,29 @@ export class HealthService {
       chiefComplaint: dto.chiefComplaint ?? '',
       labValues: labFields.labValues ?? null,
       labItems: labFields.labItems ?? null,
-      diagnosis: dto.diagnosis,
+      diagnosis: dto.diagnosis ?? '',
       treatment: dto.treatment ?? null,
       exams: dto.exams ?? null,
       vitals: dto.vitals ?? null,
       medications: medFields.medications ?? [],
       medicationItems: medFields.medicationItems ?? null,
-      status: dto.status || 'TREATING',
+      status: finalStatus,
       followUpDate: dto.followUpDate ? new Date(dto.followUpDate) : null,
       hospitalName: dto.hospitalName ?? null,
       veterinarian: dto.veterinarian ?? null,
       notes: dto.notes ?? null,
-      attachments: dto.attachments || [],
+      parentRecordId,
+      attachments: finalAttachments,
+      attachmentItems: attFields.attachmentItems ?? null,
+      entrySource: this.normalizeEntrySource(
+        dto.entrySource,
+        finalAttachments.length > 0,
+      ),
     });
+
+    if (finalStatus === 'RECOVERED' && parentRecordId) {
+      await this.cascadeRecoveredAncestors(dto.dogId, parentRecordId);
+    }
 
     return this.mapMedicalRecordToDto(record);
   }
@@ -1215,6 +1368,12 @@ export class HealthService {
       existingMedicationItems: record.medicationItems,
       defaultStartDate: nextVisitDate,
     });
+    const attFields = this.resolveAttachmentFieldsPatch({
+      attachments: dto.attachments,
+      attachmentItems: dto.attachmentItems,
+      existingAttachmentItems: record.attachmentItems,
+      defaultCategory: 'MEDICAL_DOC',
+    });
 
     const updated = await this.medicalRecordRepo.update(id, {
       visitDate: dto.visitDate ? new Date(dto.visitDate) : undefined,
@@ -1241,10 +1400,34 @@ export class HealthService {
       veterinarian:
         dto.veterinarian === undefined ? undefined : dto.veterinarian,
       notes: dto.notes === undefined ? undefined : dto.notes,
-      attachments: dto.attachments ?? undefined,
+      parentRecordId:
+        dto.parentRecordId === undefined
+          ? undefined
+          : dto.parentRecordId
+            ? String(dto.parentRecordId).trim() || null
+            : null,
+      attachments: attFields.attachments ?? (dto.attachments ?? undefined),
+      attachmentItems: attFields.attachmentItems,
+      entrySource:
+        dto.entrySource === undefined
+          ? undefined
+          : this.normalizeEntrySource(
+              dto.entrySource,
+              (attFields.attachments ?? record.attachments ?? []).length > 0,
+            ),
     });
 
-    if (dto.attachments !== undefined) {
+    if (dto.status === 'RECOVERED') {
+      const targetParentId =
+        dto.parentRecordId !== undefined
+          ? dto.parentRecordId
+          : record.parentRecordId;
+      if (targetParentId) {
+        await this.cascadeRecoveredAncestors(record.dogId, targetParentId);
+      }
+    }
+
+    if (dto.attachments !== undefined || dto.attachmentItems !== undefined) {
       await this.purgeRemovedAttachments(record.attachments, updated.attachments);
     }
 
@@ -1929,7 +2112,26 @@ export class HealthService {
       notes: record.notes,
       hospitalName: record.hospitalName ?? null,
       veterinarian: record.veterinarian,
-      attachments: record.attachments,
+      attachments: record.attachments ?? [],
+      attachmentItems:
+        Array.isArray(record.attachmentItems) && record.attachmentItems.length > 0
+          ? normalizeStructuredAttachmentItems(
+              record.attachmentItems,
+              record.attachments,
+              'LAB_REPORT',
+            )
+          : Array.isArray(record.attachments) && record.attachments.length > 0
+            ? normalizeStructuredAttachmentItems(
+                undefined,
+                record.attachments,
+                'LAB_REPORT',
+              )
+            : null,
+      entrySource: record.entrySource || 'OWNER',
+      specialMeta:
+        record.specialMeta && typeof record.specialMeta === 'object'
+          ? (record.specialMeta as Record<string, unknown>)
+          : null,
       createdAt: record.createdAt,
       updatedAt: record.updatedAt,
     });
@@ -1974,7 +2176,23 @@ export class HealthService {
       hospitalName: record.hospitalName ?? null,
       veterinarian: record.veterinarian,
       notes: record.notes,
+      parentRecordId: record.parentRecordId ?? null,
+      entrySource: record.entrySource || 'OWNER',
       attachments: record.attachments || [],
+      attachmentItems:
+        Array.isArray(record.attachmentItems) && record.attachmentItems.length > 0
+          ? normalizeStructuredAttachmentItems(
+              record.attachmentItems,
+              record.attachments,
+              'MEDICAL_DOC',
+            )
+          : Array.isArray(record.attachments) && record.attachments.length > 0
+            ? normalizeStructuredAttachmentItems(
+                undefined,
+                record.attachments,
+                'MEDICAL_DOC',
+              )
+            : null,
       createdAt: record.createdAt,
       updatedAt: record.updatedAt,
     });

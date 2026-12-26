@@ -6,12 +6,23 @@ import {
   IsString,
   Matches,
   Max,
+  MaxLength,
   Min,
 } from 'class-validator';
+import { MEDICATION_MODES } from '../../../domain/health/structured-medication';
 
 export class StructuredMedicationItemDto {
   @IsString()
   name!: string;
+
+  @IsOptional()
+  @IsIn(MEDICATION_MODES)
+  mode?: 'DAILY' | 'IN_CLINIC' | 'LONG_TERM' | 'EVERY_OTHER_DAY' | 'AS_NEEDED' | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  dose?: string | null;
 
   @IsOptional()
   @IsIn([1, 2, 3])

@@ -102,6 +102,10 @@ const ALLOWED_HEALTH_ATTACHMENT_MIME_TYPES = [
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   'application/vnd.ms-excel',
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'video/mp4',
+  'video/quicktime',
+  'video/x-m4v',
+  'video/webm',
 ];
 
 const ALLOWED_HEALTH_ATTACHMENT_EXTENSIONS = [
@@ -117,7 +121,26 @@ const ALLOWED_HEALTH_ATTACHMENT_EXTENSIONS = [
   '.docx',
   '.xls',
   '.xlsx',
+  '.mp4',
+  '.mov',
+  '.m4v',
+  '.webm',
 ];
+
+function isHealthVideoAttachment(
+  file: Express.Multer.File,
+  originalFilename?: string,
+): boolean {
+  if (String(file?.mimetype || '').toLowerCase().startsWith('video/')) {
+    return true;
+  }
+  const normalizedName = resolveUploadFilename(file, originalFilename)
+    .split('?')[0]
+    .toLowerCase();
+  return ['.mp4', '.mov', '.m4v', '.webm'].some((ext) =>
+    normalizedName.endsWith(ext),
+  );
+}
 
 function resolveUploadFilename(
   file: Express.Multer.File,
@@ -1818,16 +1841,21 @@ export class DogsController {
       throw new BadRequestException('No file uploaded');
     }
 
-    // Validate file size (10MB max)
-    const maxSize = 10 * 1024 * 1024;
+    // Validate file size (30MB for short videos, 25MB for high-res images & multi-page PDFs)
+    const isVideo = isHealthVideoAttachment(file, originalFilename);
+    const maxSize = (isVideo ? 30 : 25) * 1024 * 1024;
     if (file.size > maxSize) {
-      throw new BadRequestException('File size exceeds 10MB limit');
+      throw new BadRequestException(
+        isVideo
+          ? 'File size exceeds 30MB limit'
+          : 'File size exceeds 25MB limit',
+      );
     }
 
-    // Validate file type (images + PDF + Word + Excel)
+    // Validate file type (images + PDF + Word + Excel + short videos)
     if (!hasAllowedHealthAttachmentType(file, originalFilename)) {
       throw new BadRequestException(
-        'Invalid file type. Only JPG, PNG, GIF, WEBP, HEIC, HEIF, PDF, DOC, DOCX, XLS, and XLSX are allowed',
+        'Invalid file type. Only JPG, PNG, GIF, WEBP, HEIC, HEIF, PDF, DOC, DOCX, XLS, XLSX, MP4, MOV, M4V, and WEBM are allowed',
       );
     }
 
@@ -1889,16 +1917,21 @@ export class DogsController {
       throw new BadRequestException('No file uploaded');
     }
 
-    // Validate file size (10MB max)
-    const maxSize = 10 * 1024 * 1024;
+    // Validate file size (30MB for short videos, 25MB for high-res images & multi-page PDFs)
+    const isVideo = isHealthVideoAttachment(file, originalFilename);
+    const maxSize = (isVideo ? 30 : 25) * 1024 * 1024;
     if (file.size > maxSize) {
-      throw new BadRequestException('File size exceeds 10MB limit');
+      throw new BadRequestException(
+        isVideo
+          ? 'File size exceeds 30MB limit'
+          : 'File size exceeds 25MB limit',
+      );
     }
 
-    // Validate file type (images + PDF + Word + Excel)
+    // Validate file type (images + PDF + Word + Excel + short videos)
     if (!hasAllowedHealthAttachmentType(file, originalFilename)) {
       throw new BadRequestException(
-        'Invalid file type. Only JPG, PNG, GIF, WEBP, HEIC, HEIF, PDF, DOC, DOCX, XLS, and XLSX are allowed',
+        'Invalid file type. Only JPG, PNG, GIF, WEBP, HEIC, HEIF, PDF, DOC, DOCX, XLS, XLSX, MP4, MOV, M4V, and WEBM are allowed',
       );
     }
 

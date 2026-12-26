@@ -10,6 +10,7 @@ import {
 import { Type } from 'class-transformer';
 import { StructuredLabItemDto } from './structured-lab-item.dto';
 import { StructuredMedicationItemDto } from './structured-medication-item.dto';
+import { StructuredAttachmentItemDto } from './structured-attachment-item.dto';
 
 /**
  * 病史状态。
@@ -38,8 +39,9 @@ export class CreateMedicalRecordDto {
   @IsString()
   chiefComplaint?: string;
 
+  @IsOptional()
   @IsString()
-  diagnosis!: string;
+  diagnosis?: string;
 
   /// 化验数据原文（2026-10-02 新增）：这次就诊做的化验，数值单独一栏
   @IsOptional()
@@ -99,7 +101,21 @@ export class CreateMedicalRecordDto {
   notes?: string;
 
   @IsOptional()
+  @IsString()
+  parentRecordId?: string | null;
+
+  @IsOptional()
+  @IsString()
+  entrySource?: string;
+
+  @IsOptional()
   @IsArray()
   @IsString({ each: true })
   attachments?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => StructuredAttachmentItemDto)
+  attachmentItems?: StructuredAttachmentItemDto[];
 }

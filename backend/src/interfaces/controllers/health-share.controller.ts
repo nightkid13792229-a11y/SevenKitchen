@@ -5,6 +5,7 @@ import {
   Get,
   Param,
   Post,
+  Put,
   UseGuards,
   UsePipes,
   ValidationPipe,
@@ -23,13 +24,14 @@ import { ApiResponseDto } from '../dto/common/response.dto';
 import { AuthGuard, CurrentUser } from '../auth';
 import type { RequestUser } from '../auth';
 
-/**
- * 健康信息分享 · 顾客侧（2026-10-01，第三期）。
- *
- * 老板需求：分享给换新医生为主、兼顾家人朋友；内容三选一（摘要 / 报告原件 /
- * 合并）；**不设有效期**（所以必须能主动"停止分享"）；医疗信息默认全给、
- * 顾客可逐项取消；形式只要小程序分享卡片。
- */
+interface HealthShareRequestBody {
+  contentMode?: string;
+  sections?: string[];
+  audienceMode?: string;
+  scopeMode?: string;
+  selectedRecordIds?: string[];
+}
+
 @ApiTags('Health Share')
 @Controller('api/v1/dogs')
 @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
@@ -53,12 +55,22 @@ export class HealthShareController {
         contentMode: {
           type: 'string',
           enum: ['SUMMARY', 'FILES', 'BOTH'],
-          description: '摘要 / 报告原件 / 合并，缺省为合并',
+        },
+        audienceMode: {
+          type: 'string',
+          enum: ['VET', 'FRIEND'],
+        },
+        scopeMode: {
+          type: 'string',
+          enum: ['ALL', 'YEAR_1', 'SELECTED'],
+        },
+        selectedRecordIds: {
+          type: 'array',
+          items: { type: 'string' },
         },
         sections: {
           type: 'array',
           items: { type: 'string' },
-          description: '要包含的分区；不传 = 全部（默认全给）',
         },
       },
     },
@@ -66,12 +78,64 @@ export class HealthShareController {
   @ApiResponse({ status: 201, description: 'Share created successfully' })
   async createShare(
     @Param('dogId') dogId: string,
-    @Body() body: { contentMode?: string; sections?: string[] },
+    @Body() body: HealthShareRequestBody,
     @CurrentUser() user: RequestUser,
   ) {
     const data = await this.shareService.createShare(user.customerId, dogId, {
       contentMode: body?.contentMode,
       sections: body?.sections,
+      audienceMode: body?.audienceMode,
+      scopeMode: body?.scopeMode,
+      selectedRecordIds: body?.selectedRecordIds,
+    });
+    return ApiResponseDto.success(data);
+  }
+
+  @Put(':dogId/health/shares/:token')
+  @UseGuards(AuthGuard)
+  @ApiOperation({ summary: 'Update an active share snapshot before sending' })
+  @ApiSecurity('X-Customer-Id')
+  @ApiParam({ name: 'dogId', description: 'Dog ID' })
+  @ApiParam({ name: 'token', description: 'Share token' })
+  async updateShare(
+    @Param('dogId') dogId: string,
+    @Param('token') token: string,
+    @Body() body: HealthShareRequestBody,
+    @CurrentUser() user: RequestUser,
+  ) {
+    const data = await this.shareService.updateShare(
+      user.customerId,
+      dogId,
+      token,
+      {
+        contentMode: body?.contentMode,
+        sections: body?.sections,
+        audienceMode: body?.audienceMode,
+        scopeMode: body?.scopeMode,
+        selectedRecordIds: body?.selectedRecordIds,
+      },
+    );
+    return ApiResponseDto.success(data);
+  }
+
+  @Post(':dogId/health/shares/preview')
+  @UseGuards(AuthGuard)
+  @ApiOperation({
+    summary: 'Generate an owner-only live preview for handing phone directly to vet',
+  })
+  @ApiSecurity('X-Customer-Id')
+  @ApiParam({ name: 'dogId', description: 'Dog ID' })
+  async previewShare(
+    @Param('dogId') dogId: string,
+    @Body() body: HealthShareRequestBody,
+    @CurrentUser() user: RequestUser,
+  ) {
+    const data = await this.shareService.previewShare(user.customerId, dogId, {
+      contentMode: body?.contentMode,
+      sections: body?.sections,
+      audienceMode: body?.audienceMode,
+      scopeMode: body?.scopeMode,
+      selectedRecordIds: body?.selectedRecordIds,
     });
     return ApiResponseDto.success(data);
   }

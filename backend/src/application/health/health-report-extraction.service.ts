@@ -121,7 +121,8 @@ export type HealthDocumentFileKind =
   | 'docx'
   | 'doc'
   | 'xlsx'
-  | 'xls';
+  | 'xls'
+  | 'video';
 
 export function resolveHealthDocumentFileKind(
   url: string,
@@ -130,6 +131,7 @@ export function resolveHealthDocumentFileKind(
   const cleanPart = (raw?: string) =>
     String(raw || '').split('?')[0].split('#')[0].toLowerCase();
   const text = `${cleanPart(filename)} ${cleanPart(url)}`;
+  if (/\.(mp4|mov|m4v|webm)$|\.(mp4|mov|m4v|webm)[^a-z0-9]/.test(text)) return 'video';
   if (/\.pdf$|\.pdf[^a-z0-9]/.test(text)) return 'pdf';
   if (/\.docx$|\.docx[^a-z0-9]/.test(text)) return 'docx';
   if (/\.doc$|\.doc[^a-z0-9]/.test(text)) return 'doc';
@@ -208,7 +210,8 @@ export type HealthDocumentType =
   | 'CHECKUP_REPORT' // 体检报告
   | 'VACCINE_BOOK' // 疫苗本（一次可能读出多条）
   | 'MEDICAL_RECORD' // 病历
-  | 'ANTIBODY_REPORT'; // 犬抗体检测报告（2026-10-19 第五类，只有一条）
+  | 'ANTIBODY_REPORT' // 犬抗体检测报告（2026-10-19 第五类，只有一条）
+  | 'GENETIC_REPORT'; // 犬基因检测报告（2026-12-26 第六类：如 MDR1 / DM / vWD 等）
 
 /**
  * 抗体检测报告里"检的是哪一项"（2026-10-19，第五类）。
@@ -241,6 +244,8 @@ export const HEALTH_DOCUMENT_TYPES: readonly HealthDocumentType[] = [
   // 2026-10-19：抗体检测报告（老板要"上传报告 → AI 自动填表"）。
   // 加在这里 = 白名单认得它 + AUTO 提示词里会自动带上它那一套字段结构。
   'ANTIBODY_REPORT',
+  // 2026-12-26：犬基因检测报告（如 MDR1 药物敏感基因、DM 等），落为检查记录并在高危时置顶安全红线
+  'GENETIC_REPORT',
 ];
 
 /**
@@ -628,8 +633,9 @@ const TYPE_PROMPT_BODIES: Record<HealthDocumentType, string> = {
     '  这些每张单子上都有、对家长看报告没有任何帮助，抄进来只会把真正有用的信息淹掉。',
     '  **已经填进上面字段的内容不许在这里再写一遍**；没有就留空。',
     '· followUpDate 如果体检报告里**明确写出了复查的具体日期**（例如「2026-12-20 复查」），输出 YYYY-MM-DD；只写了"半年后复查"或没写具体日期时留空字符串 ""（照抄进 recommendations）。',
-    '· checkupType 从这几个里选最贴近的：ROUTINE 常规体检 / PRE_PURCHASE 购前体检 /',
-    '  SENIOR_WELLNESS 老年健康检查 / PRE_ANESTHESIA 麻醉前检查 / EMERGENCY 急诊检查 / FOLLOW_UP 复查。',
+    '· checkupType 从这几个里选最贴近的：ROUTINE 常规体检 / PRE_ANESTHESIA 麻醉前或术前检查 /',
+    '  FOLLOW_UP 专项复查 / IMAGING 影像检查(X光/B超) / INFECTIOUS 传染病筛查 /',
+    '  SENIOR_WELLNESS 老年健康检查 / PRE_PURCHASE 购前体检 / EMERGENCY 急诊检查。',
     '  判断不了就留空字符串。',
     '',
     '输出 JSON 结构：',
@@ -656,8 +662,8 @@ const TYPE_PROMPT_BODIES: Record<HealthDocumentType, string> = {
     '· exams 写**这次做的检查项目**，从处置处方/检查单照抄，用"、"分隔，',
     '  例如"全腹部彩超、血常规、斯玛特16项生化、CRP C反应蛋白、DR×2"；没有就留空。',
     '· medications 是**用药名称数组**（例如 ["速诺", "莫沙必利"]）；',
-    '· medicationItems 是**结构化用药数组**，每项 {"name": "药名", "freq": 1|2|3|null, "days": 整数|null}：',
-    '  其中 freq（每日 1 / 2 / 3 次）和 days（服用天数）**只有原文明确写出时才照抄数字，原文没写或不是每日 1/2/3 次时必须填 null，绝不自己推算或编造**。',
+    '· medicationItems 是**结构化用药数组**，每项 {"name": "药名", "mode": "DAILY"|"IN_CLINIC"|"LONG_TERM"|"EVERY_OTHER_DAY"|"AS_NEEDED"|null, "dose": "单次剂量"|null, "freq": 1|2|3|null, "days": 整数|null}：',
+    '  其中 mode 仅在处方明确写明"皮下/静脉/肌肉注射/院内注射"时填 "IN_CLINIC"、写明"长期服用"填 "LONG_TERM"、写明"隔日/隔天一次"填 "EVERY_OTHER_DAY"、写明"按需/必要时"填 "AS_NEEDED"；dose 照抄单次剂量原文（如 "半片"、"1.25mg"）；freq（每日 1 / 2 / 3 次）和 days（服用天数）**只有原文明确写出时才照抄数字，原文没写或不是每日 1/2/3 次时必须填 null，绝不自己推算或编造**。',
     '  **只照抄处方或医嘱上写了的，不要自己推算、不要补充说明书内容**。',
     '· vitals 写**体征**：体温、体重、BCS 等（照抄检查结果栏），例如"体温 38.4℃、体重 6.70kg、BCS 3"。',
     '· labValues 写**化验数据**（这次就诊做的化验）：逐项一行「项目 数值 单位」，',
@@ -853,6 +859,31 @@ const TYPE_PROMPT_BODIES: Record<HealthDocumentType, string> = {
     '  "warnings": ["报告中未注明检测方法"]',
     '}',
   ].join('\n'),
+
+  GENETIC_REPORT: [
+    '本类型的额外规则：这是一份**犬基因检测报告 / 遗传病与药物敏感基因筛查报告**（如 MDR1 多药耐药基因、DM 退行性脊髓病、vWD 凝血因子基因、PRA 视网膜萎缩等）。',
+    '· **只照抄报告明确印出的检测基因、基因型与结果结论，绝对不得自行医学诊断或补充未写的用药建议**。',
+    '· checkupDate 照抄报告采样或检测日期（YYYY-MM-DD）；hospitalName 照抄检测机构或送检医院名称；patientName 照抄动物名。',
+    '· findings 汇总报告写明的检测结论（如「MDR1 基因纯合突变（-/-），DM 基因正常」）；recommendations 照抄报告上的用药/饲养提示原文（没写就留空）。',
+    '· geneticItems 数组逐项照抄：',
+    '  - gene：基因缩写或短名（如 "MDR1"、"DM"、"vWD1"）',
+    '  - label：基因中文或完整名（如 "多药耐药基因(MDR1)"）',
+    '  - outcome：只能从三个里选：HIGH_RISK（报告标明纯合突变 / 患病高危 / 药物高敏阳性）/ CARRIER（报告标明杂合携带）/ CLEAR（报告标明正常 / 未携带 / 野生型 / 阴性）',
+    '  - rawResult：报告原始基因型或结论字样（如 "纯合突变 (-/-)"）',
+    '  - safetyAlert：仅当报告原文明确写出禁用/慎用药物或麻醉风险提示时原样照抄，没写则留空 ""',
+    '',
+    '输出 JSON 结构：',
+    '{',
+    '  "drafts": [',
+    '    { "checkupDate": "2026-11-20", "hospitalName": "基因检测中心", "patientName": "面包",',
+    '      "findings": "MDR1 基因纯合突变", "recommendations": "慎用伊维菌素等药物", "notes": "",',
+    '      "geneticItems": [',
+    '        { "gene": "MDR1", "label": "多药耐药基因(MDR1)", "outcome": "HIGH_RISK", "rawResult": "纯合突变(-/-)", "safetyAlert": "禁用或慎用伊维菌素等药物" }',
+    '      ] }',
+    '  ],',
+    '  "warnings": []',
+    '}',
+  ].join('\n'),
 };
 
 /** 各类型提示词的开场白 —— 同样与原实现逐字一致 */
@@ -868,6 +899,8 @@ const TYPE_PROMPT_INTROS: Record<HealthDocumentType, string> = {
   // 2026-10-19：抗体检测报告（一份报告一项，只有一条记录）
   ANTIBODY_REPORT:
     '你是一名宠物助理，负责把「狗狗抗体检测报告 / 抗体滴度报告」的识别文字整理成一条抗体检测记录。',
+  GENETIC_REPORT:
+    '你是一名宠物助理，负责把「狗狗基因检测报告 / 遗传病与药物敏感基因筛查报告」的识别文字整理成一条基因检查记录。',
 };
 
 /**
@@ -890,6 +923,8 @@ const TYPE_PROMPT_IMAGE_INTROS: Record<HealthDocumentType, string> = {
   // 2026-10-19：抗体检测报告 —— 让模型自己看图，字段结构与文本版共用同一份常量
   ANTIBODY_REPORT:
     '你是一名宠物助理。用户会给你一张「狗狗抗体检测报告 / 抗体滴度报告」的照片，请自己看图读出内容，整理成一条抗体检测记录。',
+  GENETIC_REPORT:
+    '你是一名宠物助理。用户会给你一张「狗狗基因检测报告 / 遗传病与药物敏感基因筛查报告」的照片，请自己看图读出内容，整理成一条基因检查记录。',
 };
 
 /**
@@ -912,6 +947,7 @@ function buildAutoSystemPrompt(): string {
     '· CHECKUP_REPORT —— 体检报告 / 化验单',
     '· VACCINE_BOOK —— 疫苗本 / 免疫记录',
     '· ALLERGY_REPORT —— 过敏原检测报告',
+    '· GENETIC_REPORT —— 犬基因检测报告 / 遗传病筛查 / 药物敏感基因（如 MDR1、DM、vWD、PRA 等基因型检测）',
     // 2026-10-19：第五类（照 VACCINE_BOOK 那条的写法加）。
     // ⚠️ 抗体报告最容易被认成疫苗本或普通化验单，所以这里点名两者的区别：
     //    疫苗本记的是"哪天打了什么苗"，抗体报告记的是"测出来有没有抗体"。
@@ -1022,8 +1058,13 @@ const CHECKUP_TYPES = new Set([
   'PRE_PURCHASE',
   'SENIOR_WELLNESS',
   'PRE_ANESTHESIA',
+  'PRE_OP',
   'EMERGENCY',
   'FOLLOW_UP',
+  'IMAGING',
+  'ALLERGY',
+  'GENETIC',
+  'INFECTIOUS',
 ]);
 
 /**
@@ -1607,6 +1648,85 @@ export function normalizeDrafts(
   //   · targets **只留一项** —— 两项都有时按 CORE 优先收敛（提示由 extractFromReport 补）
   //   · result **只认报告写的结论** —— 这里唯一不看的就是 value：
   //     报告只有数值时绝不允许被"顺推"成 PASS（我们不设阈值，老板定的）
+    if (documentType === 'GENETIC_REPORT') {
+      return raw
+        .map((item: any) => {
+          const rawGenes = Array.isArray(item?.geneticItems)
+            ? item.geneticItems
+            : Array.isArray((item?.specialMeta as any)?.items)
+              ? (item.specialMeta as any).items
+              : [];
+          const geneticItems = rawGenes
+            .map((g: any) => {
+              const gene = normalizeDraftText(g?.gene || g?.name, 40);
+              const label = normalizeDraftText(g?.label || gene, 80);
+              if (!gene && !label) return null;
+              const rawOutcome = String(g?.outcome || '').trim().toUpperCase();
+              const outcome: 'HIGH_RISK' | 'CARRIER' | 'CLEAR' =
+                rawOutcome === 'HIGH_RISK' || /纯合突变|高危|患病|阳性/.test(String(g?.rawResult || ''))
+                  ? 'HIGH_RISK'
+                  : rawOutcome === 'CARRIER' || /携带|杂合/.test(String(g?.rawResult || ''))
+                    ? 'CARRIER'
+                    : 'CLEAR';
+              const rawResult = normalizeDraftText(g?.rawResult, 80);
+              const safetyAlert = normalizeDraftText(g?.safetyAlert, 240);
+              return {
+                gene: gene || label,
+                label: label || gene,
+                outcome,
+                ...(rawResult ? { rawResult } : {}),
+                ...(safetyAlert ? { safetyAlert } : {}),
+              };
+            })
+            .filter(Boolean)
+            .slice(0, 40);
+
+          const autoFindings =
+            geneticItems.length > 0
+              ? geneticItems
+                  .map(
+                    (g: any) =>
+                      `${g.label}：${
+                        g.rawResult ||
+                        (g.outcome === 'HIGH_RISK'
+                          ? '突变高危'
+                          : g.outcome === 'CARRIER'
+                            ? '携带'
+                            : '正常')
+                      }`,
+                  )
+                  .join('；')
+              : '';
+          const findings =
+            normalizeDraftText(item?.findings, 2000) || autoFindings;
+          return {
+            checkupDate: normalizeDraftDate(item?.checkupDate),
+            checkupType: 'GENETIC',
+            findings,
+            labValues: '',
+            labItems: [],
+            hospitalName: normalizeDraftText(item?.hospitalName, 120),
+            patientName: normalizeDraftText(item?.patientName, 40),
+            recommendations: normalizeDraftText(item?.recommendations, 2000),
+            followUpDate: normalizeDraftDate(item?.followUpDate),
+            notes: normalizeDraftText(item?.notes, 2000),
+            specialMeta: {
+              kind: 'GENETIC',
+              items: geneticItems,
+            },
+            attachments: [],
+          };
+        })
+        .filter(
+          (draft: any) =>
+            draft.checkupDate ||
+            draft.findings ||
+            draft.recommendations ||
+            (draft.specialMeta?.items?.length || 0) > 0,
+        )
+        .slice(0, 1);
+    }
+
   if (documentType === 'ANTIBODY_REPORT') {
     return raw
       .map((item: any) => {
@@ -2408,6 +2528,30 @@ export class HealthReportExtractionService {
       input.imageUrl,
       input.originalFilename,
     );
+
+    if (fileKind === 'video') {
+      return {
+        documentType: 'IMAGING',
+        drafts: [
+          {
+            checkupDate: '',
+            checkupType: 'IMAGING',
+            findings: '',
+            labValues: '',
+            labItems: [],
+            hospitalName: '',
+            patientName: '',
+            recommendations: '',
+            notes: '症状短视频原件留档',
+            attachments: [],
+          },
+        ],
+        allergies: [],
+        medicalConditions: [],
+        ocrText: '',
+        warnings: ['症状短视频已就绪，将作为原件随本条记录留档'],
+      };
+    }
 
     if (
       fileKind === 'pdf' ||

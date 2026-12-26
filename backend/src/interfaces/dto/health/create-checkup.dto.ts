@@ -1,6 +1,7 @@
 import {
   IsArray,
   IsDateString,
+  IsObject,
   IsOptional,
   IsString,
   IsUUID,
@@ -8,6 +9,7 @@ import {
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { StructuredLabItemDto } from './structured-lab-item.dto';
+import { StructuredAttachmentItemDto } from './structured-attachment-item.dto';
 
 export class CreateCheckupDto {
   @IsOptional()
@@ -64,4 +66,18 @@ export class CreateCheckupDto {
   @IsArray()
   @IsString({ each: true })
   attachments?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => StructuredAttachmentItemDto)
+  attachmentItems?: StructuredAttachmentItemDto[];
+
+  @IsOptional()
+  @IsString()
+  entrySource?: string;
+
+  @IsOptional()
+  @IsObject()
+  specialMeta?: Record<string, unknown> | null;
 }

@@ -47,6 +47,11 @@ const ALLOWED_HEALTH_UPLOAD_MIME_TYPES = [
   // Excel：.xlsx 与老版 .xls（2026-12-15）
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   'application/vnd.ms-excel',
+  // 症状短视频（2026-12-26）：mp4 / mov / m4v / webm
+  'video/mp4',
+  'video/quicktime',
+  'video/x-m4v',
+  'video/webm',
 ];
 
 const ALLOWED_HEALTH_UPLOAD_EXTENSIONS = [
@@ -62,7 +67,26 @@ const ALLOWED_HEALTH_UPLOAD_EXTENSIONS = [
   '.doc',
   '.xlsx',
   '.xls',
+  '.mp4',
+  '.mov',
+  '.m4v',
+  '.webm',
 ];
+
+function isHealthVideoUpload(
+  file: Express.Multer.File,
+  originalFilename?: string,
+): boolean {
+  if (String(file?.mimetype || '').toLowerCase().startsWith('video/')) {
+    return true;
+  }
+  const normalized = resolveHealthUploadFilename(file, originalFilename)
+    .split('?')[0]
+    .toLowerCase();
+  return ['.mp4', '.mov', '.m4v', '.webm'].some((ext) =>
+    normalized.endsWith(ext),
+  );
+}
 
 function resolveHealthUploadFilename(
   file: Express.Multer.File,
@@ -132,16 +156,21 @@ export class HealthUploadController {
       throw new BadRequestException('No file uploaded');
     }
 
-    // Validate file size (10MB max)
-    const maxSize = 10 * 1024 * 1024;
+    // Validate file size: 30MB for short symptom videos, 25MB for high-res images & multi-page PDFs
+    const isVideo = isHealthVideoUpload(file, originalFilename);
+    const maxSize = (isVideo ? 30 : 25) * 1024 * 1024;
     if (file.size > maxSize) {
-      throw new BadRequestException('File size exceeds 10MB limit');
+      throw new BadRequestException(
+        isVideo
+          ? 'File size exceeds 30MB limit'
+          : 'File size exceeds 25MB limit',
+      );
     }
 
-    // Validate file type (images + PDF + Word + Excel)
+    // Validate file type (images + PDF + Word + Excel + short videos)
     if (!hasAllowedHealthUploadType(file, originalFilename)) {
       throw new BadRequestException(
-        'Invalid file type. Only JPG, PNG, GIF, WEBP, HEIC, HEIF, PDF, DOC, DOCX, XLS, and XLSX are allowed',
+        'Invalid file type. Only JPG, PNG, GIF, WEBP, HEIC, HEIF, PDF, DOC, DOCX, XLS, XLSX, MP4, MOV, M4V, and WEBM are allowed',
       );
     }
 
@@ -234,8 +263,8 @@ export class HealthUploadController {
             'CHECKUP_REPORT',
             'VACCINE_BOOK',
             'MEDICAL_RECORD',
-            // 2026-10-19 第五类：犬抗体检测报告（上传报告 → 自动填抗体检测记录）
             'ANTIBODY_REPORT',
+            'GENETIC_REPORT',
           ],
           description:
             '识别哪类文档；缺省按过敏报告处理（保持旧行为）。2026-10-01 第六期从过敏报告扩到体检报告与疫苗本，再加病历。AUTO = 由系统判断文档类型（2026-10-01）：不指定类型，由 AI 判断后按对应字段结构返回，返回结果里的 documentType 是判断出的真实类型。ANTIBODY_REPORT = 犬抗体检测报告（2026-10-19 第五类）：只回一条草稿（检测日期 / 检的是哪一项 / 结果 / 原始数值与单位）。',
@@ -277,7 +306,7 @@ export class HealthUploadController {
         text: { type: 'string', description: '复制的医生沟通或检查结果文字' },
         documentType: {
           type: 'string',
-          enum: ['AUTO', 'MEDICAL_RECORD', 'CHECKUP_REPORT'],
+          enum: ['AUTO', 'MEDICAL_RECORD', 'CHECKUP_REPORT', 'GENETIC_REPORT'],
         },
       },
       required: ['text'],

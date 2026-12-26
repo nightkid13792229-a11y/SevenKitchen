@@ -1,6 +1,7 @@
 import { Expose, Transform } from 'class-transformer';
 import { TimezoneUtil } from '../../../utils/timezone.util';
 import type { StructuredLabItem } from '../../../domain/health/structured-lab';
+import type { StructuredAttachmentItem } from '../../../domain/health/structured-attachment';
 
 export class CheckupRecordResponseDto {
   @Expose()
@@ -49,6 +50,15 @@ export class CheckupRecordResponseDto {
 
   @Expose()
   attachments!: string[];
+
+  @Expose()
+  attachmentItems!: StructuredAttachmentItem[] | null;
+
+  @Expose()
+  entrySource!: string;
+
+  @Expose()
+  specialMeta!: Record<string, unknown> | null;
 
   @Expose()
   createdAt!: string;

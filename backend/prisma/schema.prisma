@@ -2078,6 +2078,12 @@ model CheckupRecord {
   hospitalName         String?               @map("hospital_name")
   veterinarian         String?               @map("veterinarian")
   attachments          String[]              @default([]) @map("attachments")
+  /// 结构化原件与症状视频明细（2026-12-26 看病/检查临床升级）：[{ url, category, label, fileType, durationSec }]
+  attachmentItems      Json?                 @map("attachment_items")
+  /// 信息来源：REPORT_AI（单据提取）/ MIXED（含原件人工补充）/ OWNER（主人自述）
+  entrySource          String                @default("OWNER") @map("entry_source") @db.VarChar(24)
+  /// 专项检查结构化元数据（如基因检查突变明细、过敏检查同步状态等）
+  specialMeta          Json?                 @map("special_meta")
   createdAt            DateTime              @default(now()) @map("created_at")
   updatedAt            DateTime              @updatedAt @map("updated_at")
   dog                  Dog                   @relation(fields: [dogId], references: [id], onDelete: Cascade)
@@ -2124,15 +2130,22 @@ model MedicalRecord {
   hospitalName         String?               @map("hospital_name")
   veterinarian         String?               @map("veterinarian")
   notes                String?               @map("notes")
+  /// 复诊承接的前序看病记录 ID（复诊标为已痊愈时自动联动完结前序同病程未愈记录）
+  parentRecordId       String?               @map("parent_record_id")
   createdAt            DateTime              @default(now()) @map("created_at")
   updatedAt            DateTime              @updatedAt @map("updated_at")
   attachments          String[]              @default([]) @map("attachments")
+  /// 结构化原件与症状视频明细（2026-12-26 看病/检查临床升级）
+  attachmentItems      Json?                 @map("attachment_items")
+  /// 信息来源：REPORT_AI（单据提取）/ MIXED（含原件人工补充）/ OWNER（主人自述）
+  entrySource          String                @default("OWNER") @map("entry_source") @db.VarChar(24)
   dog                  Dog                   @relation(fields: [dogId], references: [id], onDelete: Cascade)
   followUpReminderLogs FollowUpReminderLog[]
 
   @@index([dogId])
   @@index([dogId, visitDate])
   @@index([status])
+  @@index([parentRecordId])
   @@map("medical_record")
 }
 

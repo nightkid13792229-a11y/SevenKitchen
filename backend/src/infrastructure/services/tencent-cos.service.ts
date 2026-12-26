@@ -658,6 +658,10 @@ export class TencentCosService {
         'xlsx',
         'heic',
         'heif',
+        'mp4',
+        'mov',
+        'm4v',
+        'webm',
       ].includes(ext)
     ) {
       return 'bin';

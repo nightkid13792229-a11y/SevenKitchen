@@ -2,6 +2,7 @@ import { Expose, Transform } from 'class-transformer';
 import { TimezoneUtil } from '../../../utils/timezone.util';
 import type { StructuredLabItem } from '../../../domain/health/structured-lab';
 import type { StructuredMedicationItem } from '../../../domain/health/structured-medication';
+import type { StructuredAttachmentItem } from '../../../domain/health/structured-attachment';
 
 export class MedicalRecordResponseDto {
   @Expose()
@@ -68,7 +69,16 @@ export class MedicalRecordResponseDto {
   notes!: string | null;
 
   @Expose()
+  parentRecordId!: string | null;
+
+  @Expose()
+  entrySource!: string;
+
+  @Expose()
   attachments!: string[];
+
+  @Expose()
+  attachmentItems!: StructuredAttachmentItem[] | null;
 
   @Expose()
   createdAt!: string;

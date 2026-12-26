@@ -1,12 +1,14 @@
 import {
   IsArray,
   IsDateString,
+  IsObject,
   IsOptional,
   IsString,
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { StructuredLabItemDto } from './structured-lab-item.dto';
+import { StructuredAttachmentItemDto } from './structured-attachment-item.dto';
 
 export class UpdateCheckupDto {
   @IsOptional()
@@ -59,4 +61,18 @@ export class UpdateCheckupDto {
   @IsArray()
   @IsString({ each: true })
   attachments?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => StructuredAttachmentItemDto)
+  attachmentItems?: StructuredAttachmentItemDto[] | null;
+
+  @IsOptional()
+  @IsString()
+  entrySource?: string;
+
+  @IsOptional()
+  @IsObject()
+  specialMeta?: Record<string, unknown> | null;
 }

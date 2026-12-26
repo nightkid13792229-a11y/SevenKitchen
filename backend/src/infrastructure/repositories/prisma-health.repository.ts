@@ -148,6 +148,19 @@ export class PrismaCheckupRecordRepository implements CheckupRecordRepository {
         hospitalName: data.hospitalName ?? null,
         veterinarian: data.veterinarian,
         attachments: data.attachments,
+        attachmentItems:
+          data.attachmentItems === undefined
+            ? undefined
+            : data.attachmentItems === null
+              ? Prisma.JsonNull
+              : (data.attachmentItems as Prisma.InputJsonValue),
+        entrySource: data.entrySource || 'OWNER',
+        specialMeta:
+          data.specialMeta === undefined
+            ? undefined
+            : data.specialMeta === null
+              ? Prisma.JsonNull
+              : (data.specialMeta as Prisma.InputJsonValue),
       },
     });
     return this.mapToDomain(record);
@@ -178,6 +191,19 @@ export class PrismaCheckupRecordRepository implements CheckupRecordRepository {
         hospitalName: data.hospitalName,
         veterinarian: data.veterinarian,
         attachments: data.attachments,
+        attachmentItems:
+          data.attachmentItems === undefined
+            ? undefined
+            : data.attachmentItems === null
+              ? Prisma.JsonNull
+              : (data.attachmentItems as Prisma.InputJsonValue),
+        entrySource: data.entrySource,
+        specialMeta:
+          data.specialMeta === undefined
+            ? undefined
+            : data.specialMeta === null
+              ? Prisma.JsonNull
+              : (data.specialMeta as Prisma.InputJsonValue),
       },
     });
     return this.mapToDomain(record);
@@ -206,6 +232,9 @@ export class PrismaCheckupRecordRepository implements CheckupRecordRepository {
       hospitalName: (record as { hospitalName?: string | null }).hospitalName ?? null,
       veterinarian: record.veterinarian,
       attachments: record.attachments,
+      attachmentItems: (record as { attachmentItems?: unknown }).attachmentItems ?? null,
+      entrySource: (record as { entrySource?: string }).entrySource || 'OWNER',
+      specialMeta: (record as { specialMeta?: unknown }).specialMeta ?? null,
       createdAt: record.createdAt,
       updatedAt: record.updatedAt,
     };
@@ -273,7 +302,15 @@ export class PrismaMedicalRecordRepository implements MedicalRecordRepository {
         hospitalName: data.hospitalName ?? null,
         veterinarian: data.veterinarian,
         notes: data.notes,
+        parentRecordId: data.parentRecordId ?? null,
         attachments: data.attachments || [],
+        attachmentItems:
+          data.attachmentItems === undefined
+            ? undefined
+            : data.attachmentItems === null
+              ? Prisma.JsonNull
+              : (data.attachmentItems as Prisma.InputJsonValue),
+        entrySource: data.entrySource || 'OWNER',
       },
     });
     return this.mapToDomain(record);
@@ -313,7 +350,15 @@ export class PrismaMedicalRecordRepository implements MedicalRecordRepository {
         hospitalName: data.hospitalName,
         veterinarian: data.veterinarian,
         notes: data.notes,
+        parentRecordId: data.parentRecordId,
         attachments: data.attachments,
+        attachmentItems:
+          data.attachmentItems === undefined
+            ? undefined
+            : data.attachmentItems === null
+              ? Prisma.JsonNull
+              : (data.attachmentItems as Prisma.InputJsonValue),
+        entrySource: data.entrySource,
       },
     });
     return this.mapToDomain(record);
@@ -346,7 +391,10 @@ export class PrismaMedicalRecordRepository implements MedicalRecordRepository {
       hospitalName: (record as { hospitalName?: string | null }).hospitalName ?? null,
       veterinarian: record.veterinarian,
       notes: record.notes,
+      parentRecordId: (record as { parentRecordId?: string | null }).parentRecordId ?? null,
       attachments: record.attachments || [],
+      attachmentItems: (record as { attachmentItems?: unknown }).attachmentItems ?? null,
+      entrySource: (record as { entrySource?: string }).entrySource || 'OWNER',
       createdAt: record.createdAt,
       updatedAt: record.updatedAt,
     };

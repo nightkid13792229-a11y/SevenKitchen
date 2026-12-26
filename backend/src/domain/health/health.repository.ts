@@ -69,6 +69,9 @@ export interface CheckupRecord {
   hospitalName?: string | null;
   veterinarian: string | null;
   attachments: string[];
+  attachmentItems?: unknown;
+  entrySource?: string;
+  specialMeta?: unknown;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -120,7 +123,10 @@ export interface MedicalRecord {
   hospitalName?: string | null;
   veterinarian: string | null;
   notes: string | null;
+  parentRecordId?: string | null;
   attachments: string[];
+  attachmentItems?: unknown;
+  entrySource?: string;
   createdAt: Date;
   updatedAt: Date;
 }

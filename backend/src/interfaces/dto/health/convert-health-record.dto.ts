@@ -3,6 +3,7 @@ import {
   IsDateString,
   IsEnum,
   IsIn,
+  IsObject,
   IsOptional,
   IsString,
   ValidateNested,
@@ -11,6 +12,7 @@ import { Type } from 'class-transformer';
 import { MedicalStatus } from './create-medical-record.dto';
 import { StructuredLabItemDto } from './structured-lab-item.dto';
 import { StructuredMedicationItemDto } from './structured-medication-item.dto';
+import { StructuredAttachmentItemDto } from './structured-attachment-item.dto';
 
 export class ConvertHealthRecordDto {
   @IsIn(['medical', 'checkup'])
@@ -111,4 +113,22 @@ export class ConvertHealthRecordDto {
   @IsArray()
   @IsString({ each: true })
   attachments?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => StructuredAttachmentItemDto)
+  attachmentItems?: StructuredAttachmentItemDto[] | null;
+
+  @IsOptional()
+  @IsString()
+  entrySource?: string;
+
+  @IsOptional()
+  @IsString()
+  parentRecordId?: string | null;
+
+  @IsOptional()
+  @IsObject()
+  specialMeta?: Record<string, unknown> | null;
 }

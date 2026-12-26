@@ -11,6 +11,7 @@ import { Type } from 'class-transformer';
 import { MedicalStatus } from './create-medical-record.dto';
 import { StructuredLabItemDto } from './structured-lab-item.dto';
 import { StructuredMedicationItemDto } from './structured-medication-item.dto';
+import { StructuredAttachmentItemDto } from './structured-attachment-item.dto';
 
 export class UpdateMedicalRecordDto {
   @IsOptional()
@@ -87,7 +88,21 @@ export class UpdateMedicalRecordDto {
   notes?: string;
 
   @IsOptional()
+  @IsString()
+  parentRecordId?: string | null;
+
+  @IsOptional()
+  @IsString()
+  entrySource?: string;
+
+  @IsOptional()
   @IsArray()
   @IsString({ each: true })
   attachments?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => StructuredAttachmentItemDto)
+  attachmentItems?: StructuredAttachmentItemDto[] | null;
 }

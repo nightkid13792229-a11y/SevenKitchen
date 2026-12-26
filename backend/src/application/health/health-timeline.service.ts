@@ -283,7 +283,7 @@ export class HealthTimelineService {
           id: record.id,
           type: 'visit' as const,
           date: toDateText(record.visitDate),
-          title: record.diagnosis || '就诊记录',
+          title: record.diagnosis || record.chiefComplaint || '就诊记录',
           detail: [
             statusLabel,
             abnormalText ? `异常化验：${abnormalText}` : '',
@@ -793,8 +793,13 @@ const CHECKUP_TYPE_LABELS: Record<string, string> = {
   PRE_PURCHASE: '购前体检',
   SENIOR_WELLNESS: '老年健康检查',
   PRE_ANESTHESIA: '麻醉前检查',
+  PRE_OP: '术前检查',
   EMERGENCY: '急诊检查',
   FOLLOW_UP: '复查',
+  IMAGING: 'X光/B超影像',
+  ALLERGY: '过敏检查',
+  GENETIC: '基因检查',
+  INFECTIOUS: '传染病筛查',
 }
 
 export function formatCheckupType(value: string | null | undefined): string {

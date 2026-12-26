@@ -349,6 +349,7 @@ import type { AssessmentNutrientContributor } from '@/utils/recipeDesigner/asses
 import { formatNutrientAmount } from '@/utils/nutrientAmount'
 import { recipeDesignerApi } from '@/api/recipeDesigner'
 import { buildAssessmentBar } from '@/utils/recipeDesigner/assessmentBar'
+import { groupAssessmentEntriesForDisplay } from '@/utils/recipeDesigner/assessmentGroupOrder'
 import VitaminEAntioxidantDialog from './VitaminEAntioxidantDialog.vue'
 import type {
   FediafDogScenario,
@@ -636,16 +637,8 @@ const hasAnyAdvisoryMarker = computed(() =>
 const displayGroups = computed<DisplayGroup[]>(() => {
   const assessment = props.assessment
   if (!assessment) return []
-  const grouped = visibleGroupedEntries.value
-  const byCategory = new Map<string, GroupedAssessmentEntry[]>()
-  for (const entry of grouped) {
-    const category = entry.category || 'MACRO'
-    const list = byCategory.get(category) ?? []
-    list.push(entry)
-    byCategory.set(category, list)
-  }
   const result: DisplayGroup[] = []
-  for (const [category, entries] of byCategory) {
+  for (const { category, entries } of groupAssessmentEntriesForDisplay(visibleGroupedEntries.value)) {
     const rows: DisplayRow[] = entries.map((entry) => {
       const status = String(entry.status || '').toUpperCase()
       const geom = buildBar(entry)

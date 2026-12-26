@@ -63,7 +63,7 @@
 
     <view v-else-if="hasNoDogs" class="state-card">
       <text class="state-card__title">还没有狗狗档案</text>
-      <text class="state-card__desc">创建档案后，即可维护就诊记录、体检报告、疫苗和体重。</text>
+      <text class="state-card__desc">创建档案后，即可维护看病记录、检查报告、疫苗和体重。</text>
       <button class="state-card__button" @tap="goToDogCreate">创建狗狗档案</button>
     </view>
 
@@ -2039,8 +2039,8 @@ const visitShortcutSubtitle = computed(() => {
     }
   }
   return vaccineFeature.value.enabled
-    ? '就诊、体检、疫苗、体重都在这里'
-    : '就诊、体检、体重都在这里'
+    ? '看病、检查、疫苗、体重都在这里'
+    : '看病、检查、体重都在这里'
 })
 
 /**

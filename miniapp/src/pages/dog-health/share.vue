@@ -177,7 +177,9 @@
         {{
           contentMode === 'SUMMARY'
             ? '当前仅包含文字信息，不附带检查单原件与症状视频。'
-            : `预计附带已勾选范围内的检查单、影像与症状短视频（共约 ${selectedAttachmentTotal} 份原件）。`
+            : scopeMode === 'ALL'
+              ? `预计附带已勾选板块的检查单、影像与症状短视频（共约 ${selectedAttachmentTotal} 份原件）。`
+              : '将按上方所选范围附带对应记录的检查单、影像与症状短视频。'
         }}对方点开无需注册登录；诊室里也可直接点第二个按钮把手机递给医生翻阅。
       </text>
     </view>
@@ -214,7 +216,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, ref } from 'vue'
 import { onLoad, onShareAppMessage } from '@dcloudio/uni-app'
 import { dogApi } from '../../api/dogs'
 import {
@@ -291,7 +293,7 @@ const audienceMode = ref<AudienceMode>('VET')
 const scopeMode = ref<ScopeMode>('ALL')
 const selectedRecordIds = ref<string[]>([])
 const contentMode = ref<ContentMode>('BOTH')
-const selectedSections = ref<SectionKey[]>(SECTIONS.map((item) => item.key))
+const selectedSections = ref<SectionKey[]>([...VET_DEFAULT_SECTIONS])
 const shares = ref<
   Array<{
     token: string
@@ -305,11 +307,7 @@ const shares = ref<
 
 const selectableRecords = ref<SelectableVisitItem[]>([])
 const selectableRecordsLoading = ref(false)
-const draftToken = ref('')
-const isSyncingDraft = ref(false)
 const isPreviewing = ref(false)
-let syncTimer: ReturnType<typeof setTimeout> | null = null
-let syncSeq = 0
 
 const attachmentCounts = ref<{
   visits: number
@@ -359,15 +357,12 @@ const hasValidSelection = computed(() => {
 })
 
 const canShareNow = computed(() =>
-  Boolean(dogId.value && hasValidSelection.value && draftToken.value && !isSyncingDraft.value),
+  Boolean(dogId.value && hasValidSelection.value),
 )
 
 const primaryShareButtonText = computed(() => {
   if (!hasValidSelection.value) {
     return scopeMode.value === 'SELECTED' ? '请先勾选要分享的记录' : '请至少勾选一项内容'
-  }
-  if (isSyncingDraft.value || !draftToken.value) {
-    return '正在准备分享卡片…'
   }
   return audienceMode.value === 'FRIEND'
     ? '微信直接转发给朋友 / 寄养'
@@ -375,13 +370,6 @@ const primaryShareButtonText = computed(() => {
 })
 
 const visibleActiveShares = computed(() => shares.value)
-
-onBeforeUnmount(() => {
-  if (syncTimer) {
-    clearTimeout(syncTimer)
-    syncTimer = null
-  }
-})
 
 onLoad((options: any) => {
   const value = Array.isArray(options?.dogId) ? options.dogId[0] : options?.dogId
@@ -406,7 +394,6 @@ onLoad((options: any) => {
   void loadShares()
   void loadAttachmentCounts()
   void loadSelectableRecords()
-  scheduleDraftSync(0)
 })
 
 function buildCurrentSharePayload() {
@@ -421,58 +408,12 @@ function buildCurrentSharePayload() {
   }
 }
 
-function scheduleDraftSync(delayMs = 180) {
-  if (syncTimer) {
-    clearTimeout(syncTimer)
-    syncTimer = null
-  }
-  if (!dogId.value || !hasValidSelection.value) return
-  syncTimer = setTimeout(() => {
-    syncTimer = null
-    void syncDraftShare()
-  }, delayMs)
-}
-
-async function syncDraftShare() {
-  if (!dogId.value || !hasValidSelection.value) return
-  const currentSeq = ++syncSeq
-  isSyncingDraft.value = true
-  const payload = buildCurrentSharePayload()
-  try {
-    if (draftToken.value) {
-      const updated: any = await dogApi.updateHealthShare(dogId.value, draftToken.value, payload)
-      if (currentSeq !== syncSeq) return
-      if (updated?.code === 0 && updated?.data?.token) {
-        draftToken.value = String(updated.data.token)
-        await loadShares()
-        return
-      }
-    }
-    const created: any = await dogApi.createHealthShare(dogId.value, payload)
-    if (currentSeq !== syncSeq) return
-    if (created?.code === 0 && created?.data?.token) {
-      draftToken.value = String(created.data.token)
-      await loadShares()
-    }
-  } catch {
-    // 网络波动时保留旧令牌，点击按钮时可补同步
-  } finally {
-    if (currentSeq === syncSeq) {
-      isSyncingDraft.value = false
-    }
-  }
-}
-
 function onShareButtonTap() {
   if (!hasValidSelection.value) {
     uni.showToast({
       title: scopeMode.value === 'SELECTED' ? '请先勾选要分享的记录' : '至少勾选一项内容',
       icon: 'none',
     })
-    return
-  }
-  if (!draftToken.value && !isSyncingDraft.value) {
-    void syncDraftShare()
   }
 }
 
@@ -568,23 +509,44 @@ async function loadAttachmentCounts() {
 }
 
 onShareAppMessage(() => {
-  const token = draftToken.value || shares.value[0]?.token || ''
-  // 转发后下一次修改将生成新快照，避免改坏已发给上一位医生的卡片
-  if (draftToken.value) {
-    draftToken.value = ''
-    setTimeout(() => {
-      scheduleDraftSync(120)
-    }, 400)
-  }
   const titlePrefix = audienceMode.value === 'FRIEND' ? '【照护交代卡】' : '【临床转诊单】'
   const titleSuffix =
     audienceMode.value === 'FRIEND' ? '的饮食禁忌与日常照顾' : '的过往病程与检查原件'
+  const title = `${titlePrefix}${dogName.value || '爱犬'}${titleSuffix}`
+  const fallbackToken = shares.value[0]?.token || ''
+  const fallbackPath = fallbackToken
+    ? `/pages/shared-health/index?token=${encodeURIComponent(fallbackToken)}`
+    : '/pages/home/index'
+
+  // 仅在家长真正点击微信转发按钮时才创建快照与令牌，避免只进页面看一眼就产生幽灵分享记录
+  const promise = (async () => {
+    try {
+      if (!dogId.value || !hasValidSelection.value) {
+        return { title, path: fallbackPath }
+      }
+      const created: any = await dogApi.createHealthShare(
+        dogId.value,
+        buildCurrentSharePayload(),
+      )
+      if (created?.code === 0 && created?.data?.token) {
+        const freshToken = String(created.data.token)
+        void loadShares()
+        return {
+          title,
+          path: `/pages/shared-health/index?token=${encodeURIComponent(freshToken)}`,
+        }
+      }
+    } catch {
+      // 网络波动回退
+    }
+    return { title, path: fallbackPath }
+  })()
+
   return {
-    title: `${titlePrefix}${dogName.value || '爱犬'}${titleSuffix}`,
-    path: token
-      ? `/pages/shared-health/index?token=${encodeURIComponent(token)}`
-      : '/pages/home/index',
-  }
+    title,
+    path: fallbackPath,
+    promise,
+  } as any
 })
 
 function selectAudienceMode(next: AudienceMode) {
@@ -592,7 +554,6 @@ function selectAudienceMode(next: AudienceMode) {
   audienceMode.value = next
   selectedSections.value =
     next === 'FRIEND' ? [...FRIEND_DEFAULT_SECTIONS] : [...VET_DEFAULT_SECTIONS]
-  scheduleDraftSync()
 }
 
 function selectScopeMode(next: ScopeMode) {
@@ -605,7 +566,6 @@ function selectScopeMode(next: ScopeMode) {
   ) {
     selectedRecordIds.value = [selectableRecords.value[0].id]
   }
-  scheduleDraftSync()
 }
 
 function isRecordSelected(id: string): boolean {
@@ -623,13 +583,11 @@ function toggleSelectedRecord(id: string) {
   if (!selectedSections.value.includes('checkups')) {
     selectedSections.value = [...selectedSections.value, 'checkups']
   }
-  scheduleDraftSync()
 }
 
 function selectContentMode(next: ContentMode) {
   if (contentMode.value === next) return
   contentMode.value = next
-  scheduleDraftSync()
 }
 
 function isSelected(key: SectionKey) {
@@ -640,12 +598,10 @@ function toggleSection(key: SectionKey) {
   selectedSections.value = isSelected(key)
     ? selectedSections.value.filter((item) => item !== key)
     : [...selectedSections.value, key]
-  scheduleDraftSync()
 }
 
 function toggleAll() {
   selectedSections.value = allSelected.value ? [] : SECTIONS.map((item) => item.key)
-  scheduleDraftSync()
 }
 
 function modeLabel(mode: string) {
@@ -700,10 +656,6 @@ async function stopShare(item: { token: string; contentMode: string }) {
     const res: any = await dogApi.revokeHealthShare(dogId.value, item.token)
     if (res.code !== 0) {
       throw new Error(res.message || '停止分享失败')
-    }
-    if (draftToken.value === item.token) {
-      draftToken.value = ''
-      scheduleDraftSync(80)
     }
     await loadShares()
     uni.showToast({ title: '已停止分享', icon: 'success' })

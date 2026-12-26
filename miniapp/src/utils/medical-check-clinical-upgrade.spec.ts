@@ -276,7 +276,7 @@ describe('看病/检查板块与双模式分享全面临床升级（TDD 契约�
         'MEDICAL_DOC',
       )
       expect(aligned).toEqual([
-        { url: 'https://cdn.test/xray.jpg', category: 'IMAGING', name: '胸部正侧位' },
+        { url: 'https://cdn.test/xray.jpg', category: 'IMAGING', name: '胸部正侧位', label: '胸部正侧位' },
         { url: 'https://cdn.test/cough.mp4', category: 'SYMPTOM_VIDEO' },
       ])
     })
@@ -314,10 +314,10 @@ describe('看病/检查板块与双模式分享全面临床升级（TDD 契约�
       expect(shareTemplate.toLowerCase()).not.toContain('qrcode')
 
       // 落地页区分 VET 临床转诊单（安全红线、完整病程、参考范围、视频播放）与 FRIEND 照护交代卡
-      expect(sharedViewClean).toContain('safetyAlerts')
+      expect(sharedViewClean).toContain('normalizeSharedSafetyAlerts')
       expect(sharedViewClean).toContain('clinicalFeed')
       expect(sharedViewClean).toContain('refRange')
-      expect(sharedViewClean).toContain('<video')
+      expect(sharedViewClean).toContain('previewMedia')
       expect(sharedViewClean).toContain("audienceMode === 'FRIEND'")
     })
   })

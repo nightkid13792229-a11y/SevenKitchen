@@ -34,7 +34,7 @@
       </view>
 
       <!-- 1. 饮食与过敏禁忌（绝不能喂） -->
-      <view v-if="summary.allergies || summary.diet" class="block health-card friend-card">
+      <view v-if="!isFilesOnly && (summary.allergies || summary.diet)" class="block health-card friend-card">
         <text class="friend-card__step">第一条 · 嘴巴管住（饮食与过敏禁忌）</text>
         <template v-if="summary.allergies">
           <view v-if="summary.allergies.length > 0" class="friend-danger-box">
@@ -56,7 +56,7 @@
 
       <!-- 2. 每日喂药与生活照护提醒 -->
       <view
-        v-if="friendHomeMedications.length > 0 || (summary.ongoingConditions && summary.ongoingConditions.length > 0)"
+        v-if="!isFilesOnly && (friendHomeMedications.length > 0 || friendOngoingItems.length > 0)"
         class="block health-card friend-card"
       >
         <text class="friend-card__step">第二条 · 按时喂药与近期照看</text>
@@ -73,10 +73,10 @@
           </view>
         </view>
 
-        <view v-if="summary.ongoingConditions && summary.ongoingConditions.length > 0" class="friend-care-list">
+        <view v-if="friendOngoingItems.length > 0" class="friend-care-list">
           <text class="section__sublabel">近期身体需要留心：</text>
-          <view v-for="cond in summary.ongoingConditions" :key="cond.id" class="row">
-            <text class="row__title">{{ cond.diagnosis || cond.chiefComplaint || '日常观察事项' }}</text>
+          <view v-for="cond in friendOngoingItems" :key="cond.id" class="row">
+            <text class="row__title">{{ cond.diagnosis || cond.chiefComplaint || cond.title || '日常观察事项' }}</text>
             <text v-if="cond.treatment" class="row__detail">照顾注意：{{ cond.treatment }}</text>
             <text v-if="cond.followUpDate" class="row__detail">计划复查日：{{ cond.followUpDate }}</text>
           </view>
@@ -84,7 +84,7 @@
       </view>
 
       <!-- 3. 免疫安心状态、体重与常去医院 -->
-      <view v-if="summary.vaccines || summary.weight || latestKnownHospital" class="block health-card friend-card">
+      <view v-if="!isFilesOnly && (summary.vaccines || summary.weight || latestKnownHospital)" class="block health-card friend-card">
         <text class="friend-card__step">第三条 · 疫苗状态与应急参考</text>
 
         <view v-if="latestKnownHospital" class="friend-hosp-line">
@@ -123,13 +123,16 @@
             :key="`fatt-${idx}`"
             class="gallery-item"
           >
-            <video
+            <view
               v-if="isAttachmentVideo(att)"
-              class="att-video"
-              :src="resolveAttachmentUrl(att)"
-              controls
-              object-fit="contain"
-            />
+              class="file file--video"
+              @tap="openAttachmentItem(att)"
+            >
+              <text class="gallery-video-badge">▶ 症状视频</text>
+              <text class="file__label">{{ att.label }}</text>
+              <text class="file__name">{{ att.name }}{{ att.durationSec ? ` · ${att.durationSec}s` : '' }}</text>
+              <text class="file__action">点击播放</text>
+            </view>
             <view v-else class="file" @tap="openAttachmentItem(att)">
               <text class="file__label">{{ att.label }}</text>
               <text class="file__name">{{ att.name }}</text>
@@ -159,7 +162,7 @@
       </view>
 
       <!-- ① 医疗安全红线置顶区（过敏原 + 既往严重疫苗反应 + MDR1 等高风险药敏基因） -->
-      <view v-if="resolvedSafetyAlerts.length > 0" class="block safety-card">
+      <view v-if="!isFilesOnly && resolvedSafetyAlerts.length > 0" class="block safety-card">
         <text class="safety-card__title">医疗安全红线 · 接诊用药与处置前请先核对</text>
         <view
           v-for="(alert, aIdx) in resolvedSafetyAlerts"
@@ -173,12 +176,12 @@
           </view>
         </view>
       </view>
-      <view v-else-if="summary.allergies" class="block safety-calm-bar">
+      <view v-else-if="!isFilesOnly && summary.allergies" class="block safety-calm-bar">
         <text class="safety-calm-bar__text">安全底线：未记录已知食物/药物过敏原、严重疫苗反应或高风险药敏基因</text>
       </view>
 
       <!-- ② 当前在吃 / 长期维持用药 -->
-      <view v-if="activeMedications.length > 0" class="block active-med-card">
+      <view v-if="!isFilesOnly && activeMedications.length > 0" class="block active-med-card">
         <text class="active-med-card__title">当前在吃 / 长期维持药物（{{ activeMedications.length }}）</text>
         <view
           v-for="(med, idx) in activeMedications"
@@ -209,15 +212,16 @@
             :key="`${item.url}-${index}`"
             class="gallery-item"
           >
-            <template v-if="isAttachmentVideo(item)">
-              <text class="gallery-video-caption">{{ item.label }} · {{ item.name }}</text>
-              <video
-                class="att-video"
-                :src="resolveAttachmentUrl(item)"
-                controls
-                object-fit="contain"
-              />
-            </template>
+            <view
+              v-if="isAttachmentVideo(item)"
+              class="file file--video"
+              @tap="openAttachmentItem(item)"
+            >
+              <text class="gallery-video-badge">▶ 症状视频</text>
+              <text class="file__label">{{ item.label }}</text>
+              <text class="file__name">{{ item.name }}{{ item.durationSec ? ` · ${item.durationSec}s` : '' }}</text>
+              <text class="file__action">全屏播放</text>
+            </view>
             <view
               v-else-if="isAttachmentImage(item)"
               class="gallery-img-row"
@@ -248,7 +252,7 @@
       </view>
 
       <!-- ④ 完整去重病程与检查时间轴（支持筛选、内联原件视频与展开完整化验单+参考范围） -->
-      <view v-if="clinicalFeed.length > 0" class="block health-card">
+      <view v-if="!isFilesOnly && clinicalFeed.length > 0" class="block health-card">
         <view class="feed-head">
           <text class="block__title">完整病程与检查记录（{{ clinicalFeed.length }}）</text>
           <view class="feed-filters">
@@ -279,10 +283,10 @@
             <text class="feed-card__date">{{ item.date }}</text>
             <text v-if="item.hospitalName" class="feed-card__hosp">{{ item.hospitalName }}</text>
             <text
-              v-if="item.statusLabel"
+              v-if="item.statusLabel || item.status"
               class="feed-card__status"
-              :class="item.status === 'RECOVERED' ? 'feed-card__status--recovered' : 'feed-card__status--active'"
-            >{{ item.statusLabel }}</text>
+              :class="isFeedItemRecovered(item) ? 'feed-card__status--recovered' : 'feed-card__status--active'"
+            >{{ item.statusLabel || item.status }}</text>
             <text class="feed-card__prov">
               {{ item.entrySource === 'REPORT_AI' || item.entrySource === 'MIXED' ? '有原件依据' : '主人记录' }}
             </text>
@@ -308,6 +312,16 @@
           <text v-if="item.recommendations" class="row__detail">医生建议：{{ item.recommendations }}</text>
           <text v-if="item.notes" class="row__detail">补充说明：{{ item.notes }}</text>
           <text v-if="item.followUpDate" class="row__detail">计划复查日：{{ item.followUpDate }}</text>
+
+          <!-- 专项检查明细（基因检测位点 / 过敏原检测项） -->
+          <view v-if="formatSpecialMetaLines(item.specialMeta).length > 0" class="feed-special-box">
+            <text
+              v-for="(line, sIdx) in formatSpecialMetaLines(item.specialMeta)"
+              :key="`fsp-${item.id}-${sIdx}`"
+              class="row__detail"
+              :class="{ 'row__detail--alert': line.alert }"
+            >{{ line.text }}</text>
+          </view>
 
           <!-- 化验摘要 + 一键展开完整化验单（含仪器原始 refRange） -->
           <view v-if="(item.labSummary && item.labSummary.previewText) || (item.labItems && item.labItems.length > 0)" class="feed-lab-box">
@@ -357,13 +371,14 @@
               :key="`inl-${item.id}-${attIdx}`"
               class="feed-inline-att"
             >
-              <video
+              <view
                 v-if="isAttachmentVideo(att)"
-                class="att-video att-video--inline"
-                :src="resolveAttachmentUrl(att)"
-                controls
-                object-fit="contain"
-              />
+                class="feed-inline-doc feed-inline-doc--video"
+                @tap="openAttachmentItem(att)"
+              >
+                <text class="feed-inline-doc__ext">▶ 视频</text>
+                <text class="feed-inline-doc__name">{{ att.label || att.name }}{{ att.durationSec ? ` (${att.durationSec}s)` : '' }}</text>
+              </view>
               <view
                 v-else-if="isAttachmentImage(att)"
                 class="feed-inline-img-wrap"
@@ -390,7 +405,7 @@
       </view>
 
       <!-- 兼容历史老分享快照（尚未生成 clinicalFeed 字段时的兜底展示） -->
-      <view v-else-if="hasLegacyVisitSummary" class="block health-card">
+      <view v-else-if="!isFilesOnly && hasLegacyVisitSummary" class="block health-card">
         <view v-if="summary.ongoingConditions" class="section">
           <text class="section__title">还没结束的问题</text>
           <view v-if="summary.ongoingConditions.length === 0" class="section__empty">没有进行中的病史</view>
@@ -438,7 +453,7 @@
       </view>
 
       <!-- ⑤ 免疫接种与抗体检测汇总 -->
-      <view v-if="summary.vaccines || summary.weight || summary.diet || summary.medicalHistory" class="block health-card">
+      <view v-if="!isFilesOnly && (summary.vaccines || summary.weight || summary.diet || summary.medicalHistory)" class="block health-card">
         <view v-if="summary.vaccines" class="section">
           <text class="section__title">免疫与抗体记录</text>
           <view
@@ -543,7 +558,10 @@
 import { computed, ref } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import { getBaseUrl } from '../../utils/config'
-import { formatMedicationCompactLabel } from '../../utils/health-records'
+import {
+  formatMedicationCompactLabel,
+  normalizeSharedSafetyAlerts,
+} from '../../utils/health-records'
 
 interface SharedAttachment {
   label: string
@@ -578,10 +596,8 @@ const scopeBadgeText = computed(() => {
   return '全部历史病程'
 })
 
+const isFilesOnly = computed(() => String(snapshot.value?.contentMode || '').toUpperCase() === 'FILES')
 const summary = computed<Record<string, any>>(() => snapshot.value.summary || {})
-const safetyAlerts = computed<Array<{ kind: string; title: string; detail?: string }>>(() =>
-  Array.isArray(snapshot.value.safetyAlerts) ? snapshot.value.safetyAlerts : [],
-)
 const activeMedications = computed<Array<Record<string, any>>>(() =>
   Array.isArray(snapshot.value.activeMedications) ? snapshot.value.activeMedications : [],
 )
@@ -589,39 +605,32 @@ const clinicalFeed = computed<Array<Record<string, any>>>(() =>
   Array.isArray(snapshot.value.clinicalFeed) ? snapshot.value.clinicalFeed : [],
 )
 
-const hasLegacyVisitSummary = computed(() =>
-  Boolean(
+const hasLegacyVisitSummary = computed(() => {
+  // 新版快照只要下发了 clinicalFeed 数组（即使在近1年范围内为空 []），绝不回退展示老的未筛选 summary
+  if (Array.isArray(snapshot.value.clinicalFeed)) return false
+  return Boolean(
     summary.value.ongoingConditions ||
       summary.value.recentVisits ||
       summary.value.recentCheckups,
-  ),
-)
-
-const resolvedSafetyAlerts = computed(() => {
-  if (safetyAlerts.value.length > 0) return safetyAlerts.value
-  const fallback: Array<{ kind: string; title: string; detail?: string }> = []
-  if (Array.isArray(summary.value.allergies) && summary.value.allergies.length > 0) {
-    fallback.push({
-      kind: 'ALLERGY',
-      title: `过敏禁忌：${summary.value.allergies.map((a: any) => a.allergen).join('、')}`,
-    })
-  }
-  const vacAlerts = summary.value.vaccines?.allergyAlerts
-  if (Array.isArray(vacAlerts)) {
-    for (const va of vacAlerts) {
-      fallback.push({
-        kind: 'VACCINE_REACTION',
-        title: `既往疫苗严重反应：${va.vaccineName || '疫苗'}`,
-        detail: `${va.date || ''}${va.reactionTags?.length ? ` · ${va.reactionTags.join('、')}` : ''}`,
-      })
-    }
-  }
-  return fallback
+  )
 })
+
+const resolvedSafetyAlerts = computed(() => normalizeSharedSafetyAlerts(snapshot.value))
 
 const friendHomeMedications = computed(() =>
   activeMedications.value.filter((med) => med?.mode !== 'IN_CLINIC'),
 )
+
+const friendOngoingItems = computed<Array<Record<string, any>>>(() => {
+  if (Array.isArray(snapshot.value.clinicalFeed)) {
+    return clinicalFeed.value.filter(
+      (item) => item.kind === 'medical' && !isFeedItemRecovered(item),
+    )
+  }
+  return Array.isArray(summary.value.ongoingConditions)
+    ? summary.value.ongoingConditions
+    : []
+})
 
 const latestKnownHospital = computed(() => {
   for (const item of clinicalFeed.value) {
@@ -683,13 +692,63 @@ const feedFilterOptions = computed(() => [
   { key: 'CHECKUP' as const, label: '检查' },
 ])
 
+function isFeedItemRecovered(item: Record<string, any> | null | undefined): boolean {
+  if (!item) return false
+  if (item.statusCode === 'RECOVERED') return true
+  if (item.status === 'RECOVERED' || item.status === '已康复') return true
+  if (item.kind === 'medical' && item.isOngoing === false) return true
+  return false
+}
+
+function formatSpecialMetaLines(
+  meta: Record<string, any> | null | undefined,
+): Array<{ text: string; alert: boolean }> {
+  if (!meta || typeof meta !== 'object') return []
+  const kind = String(meta.kind || '').toUpperCase()
+  const lines: Array<{ text: string; alert: boolean }> = []
+  if (kind === 'GENETIC' && Array.isArray(meta.items)) {
+    for (const it of meta.items.slice(0, 12)) {
+      const name = String(it?.label || it?.gene || '').trim()
+      if (!name) continue
+      const outcome = String(it?.outcome || it?.riskLevel || '').toUpperCase()
+      const rawRes = String(it?.rawResult || it?.genotype || '').trim()
+      const note = String(it?.safetyAlert || it?.clinicalNote || '').trim()
+      const isAlert = outcome === 'HIGH_RISK' || Boolean(note)
+      const statusText =
+        rawRes ||
+        (outcome === 'HIGH_RISK' ? '高危突变' : outcome === 'CARRIER' ? '携带' : '正常')
+      lines.push({
+        text: `基因 ${name}：${statusText}${note ? `（${note}）` : ''}`,
+        alert: isAlert,
+      })
+    }
+  } else if (kind === 'ALLERGY' && Array.isArray(meta.results)) {
+    const positives = meta.results.filter((r: any) =>
+      ['STRONG_POSITIVE', 'POSITIVE', 'WEAK_POSITIVE', 'SUSPECTED'].includes(
+        String(r?.level || '').toUpperCase(),
+      ),
+    )
+    if (positives.length > 0) {
+      lines.push({
+        text: `过敏阳性项：${positives
+          .slice(0, 10)
+          .map((r: any) => r.allergen)
+          .filter(Boolean)
+          .join('、')}`,
+        alert: true,
+      })
+    }
+  }
+  return lines
+}
+
 const filteredClinicalFeed = computed(() => {
   const f = activeFeedFilter.value
   if (f === 'ALL') return clinicalFeed.value
   if (f === 'MEDICAL') return clinicalFeed.value.filter((item) => item.kind === 'medical')
   if (f === 'CHECKUP') return clinicalFeed.value.filter((item) => item.kind === 'checkup')
   return clinicalFeed.value.filter(
-    (item) => item.kind === 'medical' && item.status !== 'RECOVERED',
+    (item) => item.kind === 'medical' && !isFeedItemRecovered(item),
   )
 })
 
@@ -888,6 +947,19 @@ async function openAttachmentItem(item: SharedAttachment | Record<string, any>) 
   if (!item) return
   const url = resolveAttachmentUrl(item)
   if (!url) return
+
+  if (isAttachmentVideo(item)) {
+    const previewMedia = (uni as any).previewMedia
+    if (typeof previewMedia === 'function') {
+      previewMedia({
+        sources: [{ url, type: 'video' }],
+        current: 0,
+      })
+      return
+    }
+    uni.showToast({ title: '请在微信客户端中点击播放症状视频', icon: 'none' })
+    return
+  }
 
   const cleanName = String(item.name || item.url || '').split('?')[0].split('#')[0].toLowerCase()
   const rawType = String(item.fileType || '').toLowerCase()
@@ -1803,5 +1875,36 @@ async function openAttachmentItem(item: SharedAttachment | Record<string, any>) 
   background: rgba(251, 236, 235, 0.55);
   border-radius: 12rpx;
   padding: 14rpx 16rpx;
+}
+
+.file--video {
+  background: #eef5f2;
+  border: 1rpx solid #c8dfd4;
+}
+
+.gallery-video-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4rpx 12rpx;
+  border-radius: 999rpx;
+  font-size: 20rpx;
+  font-weight: 700;
+  color: #ffffff;
+  background: #1d5b46;
+}
+
+.feed-special-box {
+  margin-top: 8rpx;
+  padding: 10rpx 14rpx;
+  border-radius: 12rpx;
+  background: #f5f7f5;
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+}
+
+.feed-inline-doc--video {
+  background: #e9f3ee;
+  border-color: #bcd9cb;
 }
 </style>

@@ -342,7 +342,7 @@ export async function addFollowUpPhoneCalendar(options: {
   const title = `${dogPrefix}${noun}提醒${options.diagnosis ? `（${options.diagnosis}）` : ''}`
   const details = [
     options.hospitalName ? `医院/机构：${options.hospitalName}` : '',
-    options.diagnosis ? `${isCheckup ? '体检结论' : '上次诊断'}：${options.diagnosis}` : '',
+    options.diagnosis ? `${isCheckup ? '检查结论' : '上次诊断'}：${options.diagnosis}` : '',
     `预约${noun}日期：${options.followUpDate}`,
   ].filter(Boolean).join('\n')
 

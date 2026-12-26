@@ -46,6 +46,7 @@ export interface StructuredAttachmentItem {
   url: string
   category: HealthAttachmentCategory
   name?: string
+  label?: string
   durationSec?: number
 }
 
@@ -1310,11 +1311,19 @@ export function normalizeStructuredAttachmentItems(
       const url = typeof obj.url === 'string' ? obj.url.trim() : ''
       if (!url) continue
       const category = inferCategory(url, obj.category)
-      const name = typeof obj.name === 'string' && obj.name.trim() ? obj.name.trim() : undefined
+      const rawName =
+        typeof obj.label === 'string' && obj.label.trim()
+          ? obj.label.trim()
+          : typeof obj.name === 'string' && obj.name.trim()
+            ? obj.name.trim()
+            : undefined
       const dur = Number(obj.durationSec)
-      const durationSec = Number.isFinite(dur) && dur > 0 ? Math.round(dur * 10) / 10 : undefined
+      const durationSec = Number.isFinite(dur) && dur > 0 ? Math.min(300, Math.max(1, Math.round(dur))) : undefined
       const item: StructuredAttachmentItem = { url, category }
-      if (name) item.name = name
+      if (rawName) {
+        item.name = rawName
+        item.label = rawName
+      }
       if (durationSec !== undefined) item.durationSec = durationSec
       if (!byUrl.has(url)) order.push(url)
       byUrl.set(url, item)
@@ -2261,8 +2270,16 @@ function convertAllergyDraftsToCheckupDraft(
     if (Array.isArray(d?.results)) {
       rawResults.push(...d.results)
     } else if (typeof d?.allergen === 'string' && d.allergen.trim()) {
+      const explicitLevel = String(d?.level || '').trim().toUpperCase()
+      const rowCategory = d?.category || d?.group
+      const rowNotes = d?.notes
       for (const token of d.allergen.split(/[、,，;；\n]/).map((s: string) => s.trim()).filter(Boolean)) {
-        rawResults.push({ allergen: token, level: 'POSITIVE' })
+        rawResults.push({
+          allergen: token,
+          level: explicitLevel || 'UNKNOWN',
+          ...(rowCategory ? { category: rowCategory } : {}),
+          ...(rowNotes ? { notes: rowNotes } : {}),
+        })
       }
     }
   }
@@ -2280,7 +2297,7 @@ function convertAllergyDraftsToCheckupDraft(
     const key = allergen.toLowerCase()
     if (seen.has(key)) continue
     seen.add(key)
-    const level = String(item?.level || 'POSITIVE').trim().toUpperCase() || 'POSITIVE'
+    const level = String(item?.level || 'UNKNOWN').trim().toUpperCase() || 'UNKNOWN'
     dedupedResults.push({
       allergen,
       level,
@@ -2289,9 +2306,8 @@ function convertAllergyDraftsToCheckupDraft(
     })
   }
 
-  const positiveItems = dedupedResults.filter(
-    (r) => r.level !== 'NEGATIVE' && r.level !== 'NONE',
-  )
+  const positiveLevels = new Set(['STRONG_POSITIVE', 'POSITIVE', 'WEAK_POSITIVE', 'SUSPECTED'])
+  const positiveItems = dedupedResults.filter((r) => positiveLevels.has(r.level))
   const positiveSummary =
     positiveItems.length > 0
       ? `检出阳性/可疑过敏原：${positiveItems
@@ -2341,12 +2357,16 @@ function convertGeneticDraftsToCheckupDraft(
       const key = gene.toLowerCase()
       if (seen.has(key)) continue
       seen.add(key)
+      const outcome = String(rawItem.outcome || rawItem.riskLevel || 'CLEAR').trim().toUpperCase()
+      const rawResult = String(rawItem.rawResult || rawItem.genotype || rawItem.result || '').trim()
+      const safetyAlert = String(rawItem.safetyAlert || rawItem.clinicalNote || '').trim()
       items.push({
         gene,
         label: String(rawItem.label || gene).trim(),
-        genotype: String(rawItem.genotype || rawItem.result || '').trim(),
-        riskLevel: String(rawItem.riskLevel || 'NORMAL').trim().toUpperCase(),
-        ...(rawItem.clinicalNote ? { clinicalNote: String(rawItem.clinicalNote).trim() } : {}),
+        outcome,
+        riskLevel: outcome,
+        ...(rawResult ? { rawResult, genotype: rawResult } : {}),
+        ...(safetyAlert ? { safetyAlert, clinicalNote: safetyAlert } : {}),
       })
     }
   }
@@ -2354,7 +2374,7 @@ function convertGeneticDraftsToCheckupDraft(
   const autoFindings =
     items.length > 0
       ? items
-          .map((it) => `${it.gene}${it.genotype ? ` ${it.genotype}` : ''}`)
+          .map((it) => `${it.label || it.gene}${it.rawResult ? `：${it.rawResult}` : ''}`)
           .join('；')
       : ''
 
@@ -2387,15 +2407,16 @@ export function buildAllergyReportSyncPayload(
   if (!record || typeof record !== 'object') return null
   const meta = record.specialMeta
   const rawResults = Array.isArray(meta?.results) ? meta.results : []
+  const positiveLevels = new Set(['STRONG_POSITIVE', 'POSITIVE', 'WEAK_POSITIVE', 'SUSPECTED'])
   const positiveResults = rawResults
     .map((item: any) => ({
       allergen: String(item?.allergen || '').trim(),
-      level: String(item?.level || 'POSITIVE').trim().toUpperCase(),
+      level: String(item?.level || 'UNKNOWN').trim().toUpperCase(),
       notes: item?.notes ? String(item.notes).trim() : null,
     }))
     .filter(
       (item: { allergen: string; level: string }) =>
-        Boolean(item.allergen) && item.level !== 'NEGATIVE' && item.level !== 'NONE',
+        Boolean(item.allergen) && positiveLevels.has(item.level),
     )
 
   if (positiveResults.length === 0) return null
@@ -3140,6 +3161,118 @@ export function resolveMedicationCourseDates(
   return { startDate: start, endDate, days }
 }
 
+export function shouldIncludeMedInHomeReminder(
+  item: StructuredMedicationItem | null | undefined,
+): boolean {
+  if (!item || !String(item.name || '').trim()) return false
+  if (item.mode === 'IN_CLINIC' || item.mode === 'AS_NEEDED') return false
+  return true
+}
+
+export function reattachLabRefRanges<T extends { group?: string | null; name?: string | null; refRange?: string | null }>(
+  parsedItems: T[],
+  referenceItems: Array<{ group?: string | null; name?: string | null; refRange?: string | null }>,
+): T[] {
+  if (!Array.isArray(parsedItems) || parsedItems.length === 0) return parsedItems || []
+  if (!Array.isArray(referenceItems) || referenceItems.length === 0) return parsedItems
+
+  const byGroupAndName = new Map<string, string>()
+  const byNameOnly = new Map<string, string>()
+  for (const ref of referenceItems) {
+    const refRange = String(ref?.refRange || '').trim()
+    const nameKey = String(ref?.name || '').trim().toLowerCase()
+    if (!refRange || !nameKey) continue
+    const groupKey = String(ref?.group || '').trim().toLowerCase()
+    if (groupKey) {
+      byGroupAndName.set(`${groupKey}::${nameKey}`, refRange)
+    }
+    if (!byNameOnly.has(nameKey)) {
+      byNameOnly.set(nameKey, refRange)
+    }
+  }
+
+  return parsedItems.map((item) => {
+    if (String(item?.refRange || '').trim()) return item
+    const nameKey = String(item?.name || '').trim().toLowerCase()
+    if (!nameKey) return item
+    const groupKey = String(item?.group || '').trim().toLowerCase()
+    const matched =
+      (groupKey ? byGroupAndName.get(`${groupKey}::${nameKey}`) : undefined) ||
+      byNameOnly.get(nameKey)
+    return matched ? { ...item, refRange: matched } : item
+  })
+}
+
+export function normalizeSharedSafetyAlerts(
+  snapshot: Record<string, any> | null | undefined,
+): Array<{ kind: string; title: string; detail?: string }> {
+  if (!snapshot || typeof snapshot !== 'object') return []
+  const raw = snapshot.safetyAlerts
+  if (Array.isArray(raw) && raw.length > 0) {
+    return raw.filter((item: any) => Boolean(item && item.title))
+  }
+
+  const out: Array<{ kind: string; title: string; detail?: string }> = []
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const geneticAlerts = Array.isArray((raw as any).geneticAlerts)
+      ? (raw as any).geneticAlerts
+      : []
+    for (const g of geneticAlerts) {
+      const geneName = String(g?.label || g?.gene || '高风险基因').trim()
+      const rawResult = String(g?.rawResult || '').trim()
+      const alertText = String(g?.safetyAlert || '').trim()
+      out.push({
+        kind: 'GENETIC',
+        title: `${geneName}${rawResult ? `（${rawResult}）` : ''}`,
+        ...(alertText || g?.date
+          ? { detail: [alertText, g?.date ? `检出日期 ${g.date}` : ''].filter(Boolean).join(' · ') }
+          : {}),
+      })
+    }
+
+    const vaccineReactions = Array.isArray((raw as any).vaccineReactions)
+      ? (raw as any).vaccineReactions
+      : []
+    for (const va of vaccineReactions) {
+      out.push({
+        kind: 'VACCINE_REACTION',
+        title: `既往疫苗严重反应：${va.vaccineName || '疫苗'}`,
+        detail: `${va.date || ''}${va.reactionTags?.length ? ` · ${va.reactionTags.join('、')}` : ''}${va.notes ? `（${va.notes}）` : ''}`.trim(),
+      })
+    }
+
+    const foodAllergies = Array.isArray((raw as any).foodAllergies)
+      ? (raw as any).foodAllergies
+      : []
+    if (foodAllergies.length > 0) {
+      out.push({
+        kind: 'ALLERGY',
+        title: `过敏禁忌：${foodAllergies.map((a: any) => a.allergen).filter(Boolean).join('、')}`,
+      })
+    }
+    return out
+  }
+
+  const summary = snapshot.summary || {}
+  if (Array.isArray(summary.allergies) && summary.allergies.length > 0) {
+    out.push({
+      kind: 'ALLERGY',
+      title: `过敏禁忌：${summary.allergies.map((a: any) => a.allergen).filter(Boolean).join('、')}`,
+    })
+  }
+  const vacAlerts = summary.vaccines?.allergyAlerts
+  if (Array.isArray(vacAlerts)) {
+    for (const va of vacAlerts) {
+      out.push({
+        kind: 'VACCINE_REACTION',
+        title: `既往疫苗严重反应：${va.vaccineName || '疫苗'}`,
+        detail: `${va.date || ''}${va.reactionTags?.length ? ` · ${va.reactionTags.join('、')}` : ''}`.trim(),
+      })
+    }
+  }
+  return out
+}
+
 /**
  * 判断某条用药是否仍在疗程内（用于顶条与提醒抽屉自动退场，避免老药永远挂屏）：
  *   - 病历已痊愈：直接退场
@@ -3153,7 +3286,7 @@ export function isMedicationActiveOnDate(
   recordStatus?: string,
 ): boolean {
   if (recordStatus === 'RECOVERED') return false
-  if (item.mode === 'IN_CLINIC') return false
+  if (!shouldIncludeMedInHomeReminder(item)) return false
   if (item.mode === 'LONG_TERM') return true
   const course = resolveMedicationCourseDates(item, recordVisitDate || today)
   if (course.endDate) {

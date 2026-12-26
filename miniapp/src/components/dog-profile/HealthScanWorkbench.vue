@@ -728,9 +728,14 @@ function assignNonDirtyOrFallback(
   field: keyof WorkbenchDraftSnapshot,
   incoming: string,
   cachedValue?: string,
+  preserveExistingWhenEmpty = false,
 ) {
   if (dirtyFields.value.has(field)) return
+  const existing = String((form as any)[field] || '').trim()
   const resolved = cachedValue !== undefined && cachedValue !== '' ? cachedValue : incoming
+  if (preserveExistingWhenEmpty && !String(resolved || '').trim() && existing) {
+    return
+  }
   ;(form as any)[field] = resolved
 }
 
@@ -823,15 +828,16 @@ function loadFromRawGroups(
     form.followUpDate = String(prevFollowUp || cached?.followUpDate || draft.followUpDate || '').slice(0, 10)
   }
 
-  assignNonDirtyOrFallback('diagnosis', String(draft.diagnosis || ''), cached?.diagnosis)
-  assignNonDirtyOrFallback('chiefComplaint', String(draft.chiefComplaint || ''), cached?.chiefComplaint)
-  assignNonDirtyOrFallback('status', String(draft.status || 'TREATING') || 'TREATING', cached?.status)
-  assignNonDirtyOrFallback('treatment', String(draft.treatment || ''), cached?.treatment)
-  assignNonDirtyOrFallback('exams', String(draft.exams || ''), cached?.exams)
-  assignNonDirtyOrFallback('vitals', String(draft.vitals || ''), cached?.vitals)
-  assignNonDirtyOrFallback('findings', String(draft.findings || ''), cached?.findings)
-  assignNonDirtyOrFallback('recommendations', String(draft.recommendations || ''), cached?.recommendations)
-  assignNonDirtyOrFallback('veterinarian', String(draft.veterinarian || ''), cached?.veterinarian)
+  const isAppendMode = mode === 'append'
+  assignNonDirtyOrFallback('diagnosis', String(draft.diagnosis || ''), cached?.diagnosis, isAppendMode)
+  assignNonDirtyOrFallback('chiefComplaint', String(draft.chiefComplaint || ''), cached?.chiefComplaint, isAppendMode)
+  assignNonDirtyOrFallback('status', String(draft.status || 'TREATING') || 'TREATING', cached?.status, isAppendMode)
+  assignNonDirtyOrFallback('treatment', String(draft.treatment || ''), cached?.treatment, isAppendMode)
+  assignNonDirtyOrFallback('exams', String(draft.exams || ''), cached?.exams, isAppendMode)
+  assignNonDirtyOrFallback('vitals', String(draft.vitals || ''), cached?.vitals, isAppendMode)
+  assignNonDirtyOrFallback('findings', String(draft.findings || ''), cached?.findings, isAppendMode)
+  assignNonDirtyOrFallback('recommendations', String(draft.recommendations || ''), cached?.recommendations, isAppendMode)
+  assignNonDirtyOrFallback('veterinarian', String(draft.veterinarian || ''), cached?.veterinarian, isAppendMode)
 
   if (!medDirty.value) {
     const incomingMeds = normalizeStructuredMedicationItems(
@@ -865,8 +871,11 @@ function loadFromRawGroups(
       normalizeStructuredLabItems(draft.labItems, draft.labValues),
     )
     const warnings = flatPageWarnings.value.map((w) => w.text)
-    if (!labDirty.value) {
-      labList.value = evaluateLabDoubts(incomingItems, warnings)
+    if (incomingItems.length === 0) {
+      // 补传纯影像、视频或无化验页时，保留此前已识别/手改的化验列表
+    } else if (!labDirty.value) {
+      const mergedLabs = dedupeStructuredLabItems([...labList.value, ...incomingItems])
+      labList.value = evaluateLabDoubts(mergedLabs, warnings)
     } else {
       const existingNames = new Set(labList.value.map((it) => String(it.name || '').trim().toLowerCase()))
       const extra = evaluateLabDoubts(

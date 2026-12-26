@@ -368,7 +368,7 @@
             <text>分享这次记录</text>
           </view>
           <view
-            v-if="detailRecord.followUpDate || (detailKind === 'medical' && detailMedications(detailRecord).length > 0)"
+            v-if="detailRecord.followUpDate || (detailKind === 'medical' && hasRemindableMeds(detailRecord))"
             class="hs-sheet__btn hs-sheet__btn--ghost"
             @tap="openReminderFromDetail"
           >
@@ -783,6 +783,7 @@ import {
   resolveHealthVisitKind,
   resolveHealthAttachmentPreviewType,
   resolveMedicationCourseDates,
+  shouldIncludeMedInHomeReminder,
   summarizeCheckupLabHighlights,
 } from '../../utils/health-records'
 import type { LabHighlightSummary } from '../../utils/lab-values'
@@ -934,6 +935,7 @@ const workbenchIgnoredNote = ref('')
 const workbenchAppendError = ref('')
 const workbenchUploadedUrls = ref<string[]>([])
 const pendingWorkbenchSaveKey = ref('')
+const pendingAllergySyncPayload = ref<ReturnType<typeof buildAllergyReportSyncPayload>>(null)
 
 const reminderDrawerVisible = ref(false)
 const reminderFocusRecord = ref<Record<string, any> | null>(null)
@@ -1142,6 +1144,8 @@ watch(
 
     if (workbenchVisible.value && (!pendingWorkbenchSaveKey.value || result.key === pendingWorkbenchSaveKey.value)) {
       if (result.ok) {
+        const allergySync = pendingAllergySyncPayload.value
+        pendingAllergySyncPayload.value = null
         pendingWorkbenchSaveKey.value = ''
         editorServerError.value = ''
         workbenchVisible.value = false
@@ -1149,8 +1153,14 @@ watch(
         workbenchUploadedUrls.value = []
         workbenchAppendError.value = ''
         scanRef.value?.consumeSession?.()
+        if (allergySync && props.dogId) {
+          void dogApi.allergyReports.create(props.dogId, allergySync).catch(() => {
+            uni.showToast({ title: '检查记录已保存，忌口库同步稍后可在食谱页查看', icon: 'none' })
+          })
+        }
         maybeShowPostSaveReminderPrompt(result.savedRecord, result.savedType)
       } else {
+        pendingAllergySyncPayload.value = null
         pendingWorkbenchSaveKey.value = ''
         editorServerError.value = result.message || '保存失败，请再试一次'
       }
@@ -1455,12 +1465,18 @@ const reminderFollowUpItems = computed(() => {
 interface ReminderMedScheduleItem {
   key: string
   name: string
+  mode: string
   freq: 1 | 2 | 3
   days: number
   startDate: string
   endDate: string
   times: string[]
   courseLabel: string
+}
+
+function hasRemindableMeds(record: Record<string, any> | null | undefined): boolean {
+  if (!record) return false
+  return detailMedicationItems(record).some((item) => shouldIncludeMedInHomeReminder(item))
 }
 
 function buildActiveMedSchedules(records: Record<string, any>[], ignoreExpiry = false): ReminderMedScheduleItem[] {
@@ -1474,6 +1490,10 @@ function buildActiveMedSchedules(records: Record<string, any>[], ignoreExpiry = 
     const visitDate = String(rec?.visitDate || '').slice(0, 10) || today
     const items = detailMedicationItems(rec)
     for (const item of items) {
+      // 院内打针（IN_CLINIC）与按需用药（AS_NEEDED）任何场景都不应进入居家定时提醒与手机日历，避免重复喂药
+      if (!shouldIncludeMedInHomeReminder(item)) {
+        continue
+      }
       if (!ignoreExpiry && !isMedicationActiveOnDate(item, today, visitDate, rec?.status)) {
         continue
       }
@@ -1482,8 +1502,10 @@ function buildActiveMedSchedules(records: Record<string, any>[], ignoreExpiry = 
       seen.add(key)
 
       const override = reminderMedOverrides.value[key] || {}
+      const mode = String(item.mode || 'DAILY')
       const freq = (item.freq === 1 || item.freq === 2 || item.freq === 3 ? item.freq : 1) as 1 | 2 | 3
-      const days = override.days ?? (item.days && item.days > 0 ? item.days : 7)
+      const defaultDays = mode === 'LONG_TERM' ? 30 : 7
+      const days = override.days ?? (item.days && item.days > 0 ? item.days : defaultDays)
       const course = resolveMedicationCourseDates(
         { ...item, days },
         item.startDate || visitDate || today,
@@ -1494,16 +1516,23 @@ function buildActiveMedSchedules(records: Record<string, any>[], ignoreExpiry = 
         ? item.times
         : defaultMedicationTimesForFreq(freq)
       const times = override.times && override.times.length > 0 ? override.times : defaultTimes
+      const courseLabel =
+        mode === 'EVERY_OTHER_DAY'
+          ? `隔天 1 次 · 共 ${days} 天（${startDate.slice(5)} 至 ${endDate.slice(5)}）`
+          : mode === 'LONG_TERM'
+            ? `长期维持 · 本轮先设 ${days} 天提醒（${startDate.slice(5)} 至 ${endDate.slice(5)}）`
+            : `共 ${days} 天 · ${startDate.slice(5)} 至 ${endDate.slice(5)} 停`
 
       out.push({
         key,
         name: item.name,
+        mode,
         freq,
         days,
         startDate,
         endDate,
         times,
-        courseLabel: `共 ${days} 天 · ${startDate.slice(5)} 至 ${endDate.slice(5)} 停`,
+        courseLabel,
       })
     }
   }
@@ -1627,6 +1656,15 @@ function onAddFollowUpCalendar(fu: { followUpDate: string; diagnosis: string; ho
 }
 
 function onAddStructuredMedCalendar(med: ReminderMedScheduleItem) {
+  if (med.mode === 'EVERY_OTHER_DAY') {
+    uni.showModal({
+      title: '隔天用药请手动设置间隔',
+      content: `「${med.name}」为隔天 1 次用药。小程序一键写入手机日历目前仅支持每日重复，为避免每天误喂过量，请在手机日历中手动将重复周期设为「每 2 天一次」。`,
+      showCancel: false,
+      confirmText: '知道了',
+    })
+    return
+  }
   void addMedicationScheduleToPhoneCalendar({
     dogName: props.dogName,
     medicationName: med.name,
@@ -2160,6 +2198,7 @@ async function submitWechatText() {
       docType === 'ALLERGY_REPORT' || docType === 'GENETIC_REPORT'
         ? docType
         : resolved
+    scanRef.value?.reset?.()
     workbenchSourceKind.value = 'wechat'
     workbenchGroups.value = [{ type: groupType, drafts: list }]
     workbenchInitialType.value = resolved
@@ -2345,6 +2384,51 @@ function onWorkbenchReady(payload: {
   uploadedUrls: string[]
 }) {
   scanActive.value = false
+  if (workbenchVisible.value && workbenchGroups.value.length > 0) {
+    // 补传场景：将新识别到的分组与原件合并进当前工作台，绝不覆盖微信文字或此前已识别的页
+    const existingByType = new Map<string, Record<string, any>[]>()
+    for (const g of workbenchGroups.value) {
+      const key = String(g.type || '').toUpperCase()
+      const list = existingByType.get(key) || []
+      list.push(...(Array.isArray(g.drafts) ? g.drafts : []))
+      existingByType.set(key, list)
+    }
+    for (const g of payload.groups || []) {
+      const key = String(g.type || '').toUpperCase()
+      const list = existingByType.get(key) || []
+      list.push(...(Array.isArray(g.drafts) ? g.drafts : []))
+      existingByType.set(key, list)
+    }
+    workbenchGroups.value = Array.from(existingByType.entries()).map(([type, drafts]) => ({
+      type,
+      drafts,
+    }))
+    const offset = workbenchPageOutcomes.value.length
+    const appendedOutcomes = (payload.pageOutcomes || []).map((item, idx) => ({
+      ...item,
+      index: offset + idx + 1,
+    }))
+    workbenchPageOutcomes.value = [...workbenchPageOutcomes.value, ...appendedOutcomes]
+    if (payload.patientNameMismatch && !workbenchNameMismatch.value) {
+      workbenchNameMismatch.value = payload.patientNameMismatch
+    }
+    workbenchDoubtWarnings.value = [
+      ...workbenchDoubtWarnings.value,
+      ...(payload.doubtWarnings || []),
+    ]
+    if (payload.ignoredPagesNote) {
+      workbenchIgnoredNote.value = workbenchIgnoredNote.value
+        ? `${workbenchIgnoredNote.value}；${payload.ignoredPagesNote}`
+        : payload.ignoredPagesNote
+    }
+    workbenchUploadedUrls.value = Array.from(
+      new Set([...workbenchUploadedUrls.value, ...(payload.uploadedUrls || [])]),
+    )
+    workbenchAppendError.value = ''
+    editorServerError.value = ''
+    return
+  }
+
   workbenchSourceKind.value = 'scan'
   workbenchGroups.value = payload.groups
   workbenchInitialType.value =
@@ -2371,14 +2455,10 @@ function onWorkbenchAppendError(message: string) {
 function onWorkbenchSave(payload: { kind: 'medical' | 'checkup'; record: Record<string, any> }) {
   preSaveScheduleSnapshot.value = { followUpDate: '', medNames: [] }
   const shouldSyncAllergy = Boolean(payload.record?.__syncAllergyToProfile && props.dogId)
-  if (shouldSyncAllergy) {
-    const syncPayload = buildAllergyReportSyncPayload(payload.record)
-    if (syncPayload) {
-      void dogApi.allergyReports.create(props.dogId, syncPayload).catch(() => {
-        uni.showToast({ title: '检查记录已保存，忌口库同步稍后可在食谱页查看', icon: 'none' })
-      })
-    }
-  }
+  // 必须等主检查记录落库成功后再同步忌口库，避免主保存失败却污染过敏黑名单
+  pendingAllergySyncPayload.value = shouldSyncAllergy
+    ? buildAllergyReportSyncPayload(payload.record)
+    : null
   const key = buildHealthRecordFocusIdentity(payload.kind, payload.record) || `wb-${Date.now()}`
   pendingWorkbenchSaveKey.value = key
   editorServerError.value = ''
@@ -2491,11 +2571,11 @@ function getFieldConfig(type: HealthRecordType): FieldConfig {
   }
   if (type === 'checkup') {
     return {
-      primary: { key: 'checkupType', label: '体检类型', options: getHealthCheckupTypeOptions() },
-      date: { key: 'checkupDate', label: '体检日期' },
+      primary: { key: 'checkupType', label: '检查类型', options: getHealthCheckupTypeOptions() },
+      date: { key: 'checkupDate', label: '检查日期' },
       secondary: null,
       status: null,
-      notes: { key: 'notes', label: '体检说明' },
+      notes: { key: 'notes', label: '检查说明' },
     }
   }
   return {

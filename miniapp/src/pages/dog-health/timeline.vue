@@ -26,13 +26,13 @@
 
     <view v-else-if="isLoading" class="state">
       <text class="state__title">正在整理健康记录</text>
-      <text class="state__desc">正在整理就诊、体检、疫苗、体重等记录，请稍候。</text>
+      <text class="state__desc">正在整理看病、检查、疫苗、体重等记录，请稍候。</text>
     </view>
 
     <view v-else-if="events.length === 0" class="state">
       <text class="state__title">还没有健康记录</text>
       <text class="state__desc">
-        在健康管理里记下就诊、体检、疫苗和体重，这里会自动排成一条时间线。
+        在健康管理里记下看病、检查、疫苗和体重，这里会自动排成一条时间线。
       </text>
       <button class="state__button" @tap="goHealth">去记录</button>
     </view>
@@ -116,7 +116,7 @@ interface HealthEvent {
 
 const TYPE_LABELS: Record<HealthEventType, string> = {
   visit: '就诊',
-  checkup: '体检',
+  checkup: '检查',
   vaccine: '疫苗',
   weight: '体重',
 }
@@ -126,7 +126,7 @@ type TimelineFilterKey = 'all' | 'visit' | 'checkup' | 'vaccine' | 'weight'
 const BASE_FILTER_OPTIONS: Array<{ key: TimelineFilterKey; label: string }> = [
   { key: 'all', label: '全部' },
   { key: 'visit', label: '就诊' },
-  { key: 'checkup', label: '体检' },
+  { key: 'checkup', label: '检查' },
   { key: 'vaccine', label: '疫苗' },
   { key: 'weight', label: '体重' },
 ]

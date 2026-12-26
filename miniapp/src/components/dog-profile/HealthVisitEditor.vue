@@ -307,39 +307,46 @@
               <view
                 v-for="itemIdx in orderedLabIndices"
                 :key="`hve-lab-${itemIdx}`"
-                class="hve-lab-line"
-                :class="{ 'hve-lab-line--abn': isAbnormalFlag(labList[itemIdx].flag) }"
+                class="hve-lab-row-wrap"
               >
-                <input
-                  class="hve-lab-cell hve-lab-cell--name"
-                  :cursor-spacing="120"
-                  :disabled="saving"
-                  :value="labList[itemIdx].name"
-                  placeholder="指标名"
-                  @input="onLabInput(itemIdx, 'name', $event)"
-                />
-                <input
-                  class="hve-lab-cell hve-lab-cell--val"
-                  :cursor-spacing="120"
-                  :disabled="saving"
-                  :value="labList[itemIdx].value"
-                  placeholder="数值"
-                  @input="onLabInput(itemIdx, 'value', $event)"
-                />
-                <input
-                  class="hve-lab-cell hve-lab-cell--unit"
-                  :cursor-spacing="120"
-                  :disabled="saving"
-                  :value="labList[itemIdx].unit || ''"
-                  placeholder="单位"
-                  @input="onLabInput(itemIdx, 'unit', $event)"
-                />
-                <view class="hve-lab-flag" @tap="cycleLabFlag(itemIdx)">
-                  <text :class="isAbnormalFlag(labList[itemIdx].flag) ? 'hve-lab-flag--alert' : 'hve-lab-flag--norm'">
-                    {{ labList[itemIdx].flag || '正常' }}▾
-                  </text>
+                <view
+                  class="hve-lab-line"
+                  :class="{ 'hve-lab-line--abn': isAbnormalFlag(labList[itemIdx].flag) }"
+                >
+                  <input
+                    class="hve-lab-cell hve-lab-cell--name"
+                    :cursor-spacing="120"
+                    :disabled="saving"
+                    :value="labList[itemIdx].name"
+                    placeholder="指标名"
+                    @input="onLabInput(itemIdx, 'name', $event)"
+                  />
+                  <input
+                    class="hve-lab-cell hve-lab-cell--val"
+                    :cursor-spacing="120"
+                    :disabled="saving"
+                    :value="labList[itemIdx].value"
+                    placeholder="数值"
+                    @input="onLabInput(itemIdx, 'value', $event)"
+                  />
+                  <input
+                    class="hve-lab-cell hve-lab-cell--unit"
+                    :cursor-spacing="120"
+                    :disabled="saving"
+                    :value="labList[itemIdx].unit || ''"
+                    placeholder="单位"
+                    @input="onLabInput(itemIdx, 'unit', $event)"
+                  />
+                  <view class="hve-lab-flag" @tap="cycleLabFlag(itemIdx)">
+                    <text :class="isAbnormalFlag(labList[itemIdx].flag) ? 'hve-lab-flag--alert' : 'hve-lab-flag--norm'">
+                      {{ labList[itemIdx].flag || '正常' }}▾
+                    </text>
+                  </view>
+                  <text class="hve-row-del" @tap="removeLabItem(itemIdx)">×</text>
                 </view>
-                <text class="hve-row-del" @tap="removeLabItem(itemIdx)">×</text>
+                <text v-if="labList[itemIdx].refRange" class="hve-lab-ref">
+                  参考范围：{{ labList[itemIdx].refRange }}
+                </text>
               </view>
             </view>
           </view>
@@ -497,6 +504,7 @@ import {
   normalizeStructuredAttachmentItems,
   normalizeStructuredMedicationItems,
   previewHealthAttachment,
+  reattachLabRefRanges,
   readHealthAttachmentFileSize,
   resolveHealthAttachmentFileSizeError,
   resolveHealthAttachmentPreviewType,
@@ -779,6 +787,7 @@ watch(
       normalizeStructuredLabItems(source.labItems, form.labValues),
     )
     labList.value = parsedLabs
+    labRefRangeCache.value = parsedLabs.filter((it) => Boolean(it.refRange))
     const hasComplexMultiPart = /(?:个数|浓度|百分比)\s*[:：]/.test(form.labValues)
     rawLabMode.value = hasComplexMultiPart
 
@@ -957,12 +966,19 @@ function onMedDaysChange(index: number, event: any) {
   medList.value[index] = { ...cur, days: picked }
 }
 
-// ── 紧凑单行化验编辑（与原文模式无损切换） ──────────────────────
+const labRefRangeCache = ref<StructuredLabItem[]>([])
+
+// ── 紧凑单行化验编辑（与原文模式无损切换，保留原始仪器 refRange） ──────
 function toggleLabEditMode() {
   if (rawLabMode.value) {
-    labList.value = dedupeStructuredLabItems(normalizeStructuredLabItems(undefined, form.labValues))
+    const reparsed = dedupeStructuredLabItems(normalizeStructuredLabItems(undefined, form.labValues))
+    labList.value = reattachLabRefRanges(reparsed, labRefRangeCache.value)
     rawLabMode.value = false
   } else {
+    const withRefs = labList.value.filter((it) => Boolean(it.refRange))
+    if (withRefs.length > 0) {
+      labRefRangeCache.value = [...withRefs, ...labRefRangeCache.value]
+    }
     form.labValues = formatStructuredLabItemsToText(labList.value)
     rawLabMode.value = true
   }
@@ -1237,6 +1253,24 @@ function chooseImageFiles() {
   })
 }
 
+function readLocalVideoDurationSec(filePath: string): Promise<number | undefined> {
+  return new Promise((resolve) => {
+    const getInfo = (uni as any).getVideoInfo
+    if (typeof getInfo !== 'function' || !filePath) {
+      resolve(undefined)
+      return
+    }
+    getInfo({
+      src: filePath,
+      success: (info: any) => {
+        const dur = Number(info?.duration)
+        resolve(Number.isFinite(dur) && dur > 0 ? Math.max(1, Math.round(dur)) : undefined)
+      },
+      fail: () => resolve(undefined),
+    })
+  })
+}
+
 function chooseVideoFiles() {
   return new Promise<
     Array<{
@@ -1250,7 +1284,7 @@ function chooseVideoFiles() {
     uni.chooseVideo({
       sourceType: ['album', 'camera'],
       maxDuration: 15,
-      compressed: false,
+      compressed: true,
       success: async (res: any) => {
         const tempPath = String(res?.tempFilePath || '')
         if (!tempPath) {
@@ -1259,7 +1293,10 @@ function chooseVideoFiles() {
         }
         const reportedSize = typeof res?.size === 'number' ? res.size : null
         const size = reportedSize ?? (await readHealthAttachmentFileSize(tempPath))
-        const duration = typeof res?.duration === 'number' ? Math.round(res.duration * 10) / 10 : undefined
+        const duration =
+          typeof res?.duration === 'number' && res.duration > 0
+            ? Math.max(1, Math.round(res.duration))
+            : undefined
         const rawName = tempPath.split('/').pop() || ['symptom_clip', 'mp4'].join('.')
         const lowerRaw = rawName.toLowerCase()
         const name = /\.(mp4|mov|m4v|webm)$/.test(lowerRaw) ? rawName : `${rawName}.mp4`
@@ -1283,14 +1320,6 @@ function chooseDocumentFiles() {
     uni.chooseMessageFile({
       count: MAX_ATTACHMENT_PICK,
       type: 'all',
-      extension: [
-        'pdf', 'doc', 'docx', 'xls', 'xlsx',
-        'jpg', 'jpeg', 'png', 'webp', 'heic', 'heif',
-        'mp4', 'mov', 'm4v', 'webm',
-        'PDF', 'DOC', 'DOCX', 'XLS', 'XLSX',
-        'JPG', 'JPEG', 'PNG', 'WEBP', 'HEIC', 'HEIF',
-        'MP4', 'MOV', 'M4V', 'WEBM',
-      ],
       success: async (res: any) => {
         const list = Array.isArray(res.tempFiles) ? res.tempFiles : []
         const files = await Promise.all(
@@ -1307,9 +1336,7 @@ function chooseDocumentFiles() {
                   ? 'image'
                   : 'document'
               const durationSec =
-                typeof file.time === 'number' && kind === 'video' && file.time <= 60
-                  ? file.time
-                  : undefined
+                kind === 'video' ? await readLocalVideoDurationSec(file.path) : undefined
               return {
                 path: file.path,
                 name,
@@ -1360,7 +1387,10 @@ async function onSaveTap() {
   if (rawLabMode.value) {
     resolvedLabValues = form.labValues.trim()
     resolvedLabItems = resolvedLabValues
-      ? dedupeStructuredLabItems(normalizeStructuredLabItems(undefined, resolvedLabValues))
+      ? reattachLabRefRanges(
+          dedupeStructuredLabItems(normalizeStructuredLabItems(undefined, resolvedLabValues)),
+          labRefRangeCache.value,
+        )
       : []
   } else {
     resolvedLabItems = labList.value
@@ -2096,5 +2126,17 @@ defineExpose({
 
 .hve-btn--disabled {
   opacity: 0.6;
+}
+
+.hve-lab-row-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+}
+
+.hve-lab-ref {
+  padding-left: 12rpx;
+  font-size: 20rpx;
+  color: #6b7b72;
 }
 </style>

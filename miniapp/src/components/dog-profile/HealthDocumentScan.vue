@@ -1394,9 +1394,20 @@ async function processFileBatch(
               warnings: pageWarnings,
             }
           } else if (list.length > 0) {
+            const reportMeta =
+              imageType === 'ALLERGY_REPORT' && (res.data as any)?.reportMeta
+                ? (res.data as any).reportMeta
+                : null
             nextPageDrafts[index] = {
               type: imageType,
               drafts: list.map((draft: Record<string, any>) => ({
+                ...(reportMeta
+                  ? {
+                      ...(reportMeta.testDate && !draft.testDate ? { testDate: reportMeta.testDate } : {}),
+                      ...(reportMeta.testMethod && !draft.testMethod ? { testMethod: reportMeta.testMethod } : {}),
+                      ...(reportMeta.institution && !draft.institution ? { institution: reportMeta.institution } : {}),
+                    }
+                  : {}),
                 ...draft,
                 attachments: [uploaded.url],
               })),
@@ -1744,9 +1755,20 @@ async function scanAll(filePaths: string[], append = false) {
               warnings: pageWarnings,
             }
           } else if (list.length > 0) {
+            const reportMeta =
+              imageType === 'ALLERGY_REPORT' && (res.data as any)?.reportMeta
+                ? (res.data as any).reportMeta
+                : null
             nextPageDrafts[index] = {
               type: imageType,
               drafts: list.map((draft: Record<string, any>) => ({
+                ...(reportMeta
+                  ? {
+                      ...(reportMeta.testDate && !draft.testDate ? { testDate: reportMeta.testDate } : {}),
+                      ...(reportMeta.testMethod && !draft.testMethod ? { testMethod: reportMeta.testMethod } : {}),
+                      ...(reportMeta.institution && !draft.institution ? { institution: reportMeta.institution } : {}),
+                    }
+                  : {}),
                 ...draft,
                 attachments: [uploaded.url],
               })),
@@ -1990,16 +2012,9 @@ function pickDocumentFiles(): Promise<Array<{ path: string; name: string; isDocu
       return
     }
     const allowAll = props.entryKind !== 'vaccine'
-    choose({
+    const chooseOpts: Record<string, any> = {
       count: 6,
       type: allowAll ? 'all' : 'file',
-      extension: [
-        'pdf', 'doc', 'docx', 'xls', 'xlsx',
-        'PDF', 'DOC', 'DOCX', 'XLS', 'XLSX',
-        ...(allowAll
-          ? ['jpg', 'jpeg', 'png', 'webp', 'heic', 'heif', 'JPG', 'JPEG', 'PNG', 'WEBP', 'HEIC', 'HEIF']
-          : []),
-      ],
       success: (res: any) => {
         const list = Array.isArray(res?.tempFiles) ? res.tempFiles : []
         const picked = list
@@ -2025,7 +2040,11 @@ function pickDocumentFiles(): Promise<Array<{ path: string; name: string; isDocu
         resolve(valid)
       },
       fail: () => resolve([]),
-    })
+    }
+    if (!allowAll) {
+      chooseOpts.extension = ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'PDF', 'DOC', 'DOCX', 'XLS', 'XLSX']
+    }
+    choose(chooseOpts)
   })
 }
 
@@ -2062,7 +2081,7 @@ async function startMixedAppend(source: 'album' | 'camera' | 'pdf' | 'video') {
     uni.chooseVideo({
       sourceType: ['album', 'camera'],
       maxDuration: 15,
-      compressed: false,
+      compressed: true,
       success: (res: any) => {
         const tempFilePath = String(res?.tempFilePath || '')
         const duration = Number(res?.duration || 0)
@@ -2087,7 +2106,7 @@ async function startMixedAppend(source: 'album' | 'camera' | 'pdf' | 'video') {
                 : `${fileName}.mp4`,
               isDocument: true,
               isVideo: true,
-              durationSec: duration > 0 ? Math.round(duration * 10) / 10 : undefined,
+              durationSec: duration > 0 ? Math.max(1, Math.round(duration)) : undefined,
             },
           ],
           { append: true },

@@ -5,11 +5,17 @@ import {
   PROPOSAL_SOURCE_LABELS,
   PROPOSAL_STATUS_LABELS,
   READINESS_LEVEL_LABELS,
+  buildNutritionProfileDiffResult,
+  buildSkuDiffCards,
+  buildTagOpsSummary,
   canApproveProposal,
   canDiscardProposal,
   canInlineEditProposal,
   canSubmitProposal,
+  formatDiffFieldLabel,
   formatDiffValue,
+  formatScalarOrPropertyValue,
+  getProposalCheckCodeLabel,
   getUnresolvedBlockers,
   isSafeHttpUrl,
   needsConfirmForceOption,
@@ -265,5 +271,89 @@ describe('阶段三 · 统一原料审核工作台与质量修复回归', () => 
     expect(mainLayoutSource).toContain('ingredient-proposals-updated')
     expect(workbenchApiSource).toContain('ingredientProposals')
     expect(userStoreSource).toContain('userInfo.value = null')
+  })
+
+  it('将提案 Diff 与体检影响面完整汉化为业务可视化数据（零原始 JSON 暴露）', () => {
+    expect(getProposalCheckCodeLabel('AFFECTED_RECIPES')).toBe('关联食谱')
+    expect(getProposalCheckCodeLabel('CONCURRENCY_CONFLICT')).toBe('并发冲突')
+    expect(
+      formatDiffFieldLabel({ field: 'properties.main_nutrients_desc', label: '扩展属性.main_nutrients_desc' }),
+    ).toBe('核心营养简介')
+    expect(formatScalarOrPropertyValue('properties.edible_yield_rate', 0.9)).toBe('90%')
+    expect(formatScalarOrPropertyValue('properties.label_category', 'FEED_MATERIAL')).toBe('饲料原料目录')
+
+    const tagSummary = buildTagOpsSummary(
+      [],
+      { add: ['7c242e8c-7186-4ace-8998-1a1bb1945d7f'] },
+      { '7c242e8c-7186-4ace-8998-1a1bb1945d7f': '鱼' },
+    )
+    expect(tagSummary.addedLabels).toEqual(['鱼'])
+    expect(tagSummary.finalLabels).toEqual(['鱼'])
+
+    const nutritionDiff = buildNutritionProfileDiffResult(
+      [
+        {
+          nutritionFoodId: 'nf-1',
+          isPrimary: true,
+          nutritionFood: {
+            id: 'nf-1',
+            name: '秋刀鱼（生）',
+            preparationState: 'RAW',
+            dataSource: 'MEXT',
+            nutritionData: {
+              macros: { crudeFat: 25.6, crudeProtein: 18.1 },
+              minerals: { calcium: 28, phosphorus: 180 },
+              fattyAcids: { epa: 1500, dha: 2200 },
+              vitamins: { vitaminD: 640 },
+            },
+          },
+        },
+      ],
+      {
+        upsert: [
+          {
+            nutritionFoodId: 'nf-1',
+            name: '秋刀鱼（去头去脏带骨，生）',
+            preparationState: 'RAW',
+            isPrimary: true,
+            nutritionData: {
+              macros: { crudeFat: 23.04, crudeProtein: 16.29 },
+              minerals: { calcium: 265, phosphorus: 280 },
+              fattyAcids: { epa: 1350, dha: 1980 },
+              vitamins: { vitaminD: 576 },
+            },
+          },
+        ],
+      },
+      'UPDATE',
+    )
+    expect(nutritionDiff).not.toBeNull()
+    expect(nutritionDiff!.cards).toHaveLength(1)
+    const card = nutritionDiff!.cards[0]!
+    expect(card.changedCount).toBe(7)
+    expect(card.majorChangedCount).toBe(2) // calcium +846%, phosphorus +56%
+    expect(card.highlights[0]!.label).toBe('钙')
+    expect(card.highlights[0]!.isMajorChange).toBe(true)
+
+    const skuCards = buildSkuDiffCards([], {
+      upsert: [
+        {
+          name: '沃集鲜 秋刀鱼',
+          brand: '沃集鲜',
+          purchaseChannel: '沃尔玛',
+          productModel: '200g/袋',
+          purchaseUnit: '袋',
+          purchaseToBaseRatio: 200,
+          currentPurchasePrice: 9.99,
+          isDefault: true,
+        },
+      ],
+    })
+    expect(skuCards).toHaveLength(1)
+    expect(skuCards[0]!.priceText).toBe('¥9.99 / 袋')
+
+    expect(detailPaneSource).toContain('ProposalDiffViewer')
+    expect(detailPaneSource).toContain('getProposalCheckCodeLabel')
+    expect(detailPaneSource).toContain('getImpactRecipeNames')
   })
 })

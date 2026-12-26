@@ -190,6 +190,114 @@
         </el-form>
       </el-card>
 
+      <!-- 修改说明与依据（审核人先看“为什么改”） -->
+      <el-card shadow="never" class="section-gap rationale-card">
+        <template #header>
+          <div class="card-header">
+            <span>修改说明与依据</span>
+          </div>
+        </template>
+
+        <div class="evidence-body">
+          <div class="rationale-highlight">
+            {{ detail.rationale || '未填写修改说明' }}
+          </div>
+
+          <div
+            v-if="
+              detail.evidence?.productName ||
+              detail.evidence?.servingUnitsPerDose ||
+              detail.evidence?.productUrl ||
+              detail.evidence?.notes ||
+              detail.evidence?.sourceRecordIds?.length
+            "
+            class="evidence-meta-grid"
+          >
+            <div v-if="detail.evidence?.productName" class="evidence-row">
+              <span class="evidence-label">参考商品：</span>
+              <span>{{ detail.evidence.productName }}</span>
+            </div>
+            <div v-if="detail.evidence?.servingUnitsPerDose" class="evidence-row">
+              <span class="evidence-label">每份单位数：</span>
+              <span>{{ detail.evidence.servingUnitsPerDose }}</span>
+            </div>
+            <div v-if="detail.evidence?.productUrl" class="evidence-row">
+              <span class="evidence-label">来源链接：</span>
+              <a
+                v-if="isSafeHttpUrl(detail.evidence.productUrl)"
+                :href="detail.evidence.productUrl"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="evidence-link"
+              >
+                {{ detail.evidence.productUrl }}
+              </a>
+              <span v-else>{{ detail.evidence.productUrl }}</span>
+            </div>
+            <div v-if="detail.evidence?.notes" class="evidence-row">
+              <span class="evidence-label">证据备注：</span>
+              <span>{{ detail.evidence.notes }}</span>
+            </div>
+            <div v-if="detail.evidence?.sourceRecordIds?.length" class="evidence-row">
+              <span class="evidence-label">营养源记录：</span>
+              <span>{{ detail.evidence.sourceRecordIds.join('、') }}</span>
+            </div>
+          </div>
+
+          <div v-if="evidenceImages.length" class="evidence-images">
+            <div v-for="img in evidenceImages" :key="img.url" class="evidence-image-card">
+              <el-image
+                :src="img.url"
+                :preview-src-list="evidenceImages.map((i) => i.url)"
+                fit="cover"
+                preview-teleported
+                class="evidence-image"
+              />
+              <span class="evidence-image-label">{{ img.label }}</span>
+            </div>
+          </div>
+
+          <div v-if="nonImageAttachments.length" class="evidence-row">
+            <span class="evidence-label">其他附件：</span>
+            <div style="display: flex; flex-wrap: wrap; gap: 8px">
+              <template v-for="att in nonImageAttachments" :key="att.url">
+                <a
+                  v-if="isSafeHttpUrl(att.url)"
+                  :href="att.url"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="evidence-link"
+                >
+                  {{ att.label || att.url }}
+                </a>
+                <span v-else>{{ att.label || att.url }}</span>
+              </template>
+            </div>
+          </div>
+
+          <el-collapse v-if="detail.evidence?.labelText" style="margin-top: 6px">
+            <el-collapse-item title="查看营养标签原文（labelText）" name="labelText">
+              <pre class="diff-pre" style="background: #f5f7fa; color: #303133">{{ detail.evidence.labelText }}</pre>
+            </el-collapse-item>
+          </el-collapse>
+        </div>
+      </el-card>
+
+      <!-- 字段差异 / 新增内容（可视化零代码对比） -->
+      <el-card shadow="never" class="section-gap">
+        <template #header>
+          <div class="card-header">
+            <span>{{ detail.action === 'UPDATE' ? '改前 / 改后对比' : '新增档案内容' }}</span>
+          </div>
+        </template>
+
+        <ProposalDiffViewer
+          :diff="detail.diff || []"
+          :action="detail.action"
+          :allergen-name-map="allergenNameMap"
+        />
+      </el-card>
+
       <!-- 实时体检与下游影响面 -->
       <el-card v-if="detail.preview" shadow="never" class="section-gap">
         <template #header>
@@ -253,15 +361,6 @@
           :title="`本次营养变动将使等价组「${detail.preview.willDemoteEquivalenceGroup.groupName}」退回草稿`"
         />
 
-        <el-alert
-          v-if="detail.preview.recipeImpactCount > 0"
-          type="info"
-          :closable="false"
-          show-icon
-          class="check-banner"
-          :title="`涉及 ${detail.preview.recipeImpactCount} 个食谱引用，请重点确认营养与单位变更。`"
-        />
-
         <div v-if="detail.preview.blockers.length" class="check-group">
           <div class="check-group-title is-blocker">
             硬阻断（{{ detail.preview.blockers.length }}）
@@ -271,7 +370,9 @@
             :key="`b-${idx}`"
             class="check-item is-blocker"
           >
-            <el-tag size="small" type="danger">{{ item.code }}</el-tag>
+            <el-tag size="small" type="danger">
+              {{ getProposalCheckCodeLabel(item.code) }}
+            </el-tag>
             <span>{{ item.message }}</span>
           </div>
         </div>
@@ -285,22 +386,45 @@
             :key="`w-${idx}`"
             class="check-item is-warning"
           >
-            <el-tag size="small" type="warning">{{ item.code }}</el-tag>
+            <el-tag size="small" type="warning">
+              {{ getProposalCheckCodeLabel(item.code) }}
+            </el-tag>
             <span>{{ item.message }}</span>
           </div>
         </div>
 
         <div v-if="detail.preview.impacts.length" class="check-group">
           <div class="check-group-title is-impact">
-            下游影响面（{{ detail.preview.impacts.length }}）
+            下游影响范围（{{ detail.preview.impacts.length }}）
           </div>
           <div
             v-for="(item, idx) in detail.preview.impacts"
             :key="`i-${idx}`"
-            class="check-item is-impact"
+            class="check-item-block is-impact"
           >
-            <el-tag size="small" effect="plain">{{ item.code }}</el-tag>
-            <span>{{ item.message }}</span>
+            <div class="check-item-row">
+              <el-tag size="small" type="primary" effect="plain">
+                {{ getProposalCheckCodeLabel(item.code) }}
+              </el-tag>
+              <span>{{ item.message }}</span>
+            </div>
+
+            <!-- 展开展示受影响的具体食谱名称，审核人一眼可知 -->
+            <div
+              v-if="getImpactRecipeNames(item).length > 0"
+              class="impact-recipes-list"
+            >
+              <span class="impact-recipes-label">涉及食谱：</span>
+              <el-tag
+                v-for="rName in getImpactRecipeNames(item)"
+                :key="rName"
+                size="small"
+                type="info"
+                effect="plain"
+              >
+                {{ rName }}
+              </el-tag>
+            </div>
           </div>
         </div>
 
@@ -318,16 +442,16 @@
         >
           <div class="override-title">显式放行确认项</div>
           <el-checkbox v-if="showForcePriceOption" v-model="approveOptions.forcePriceChange">
-            确认价格大幅波动无误（forcePriceChange）
+            确认价格大幅波动无误，允许更新
           </el-checkbox>
           <el-checkbox v-if="showConfirmForceOption" v-model="approveOptions.confirmForce">
-            确认强制执行关闭/变更风险操作（confirmForce）
+            已了解下游影响，确认强制执行本次关闭/变更操作
           </el-checkbox>
           <el-checkbox
             v-if="detail.preview.willDemoteEquivalenceGroup"
             v-model="approveOptions.reapproveGroup"
           >
-            审核通过后同事务重新审核通过等价组「{{ detail.preview.willDemoteEquivalenceGroup.groupName }}」
+            审核通过后同步重新审核通过等价组「{{ detail.preview.willDemoteEquivalenceGroup.groupName }}」
           </el-checkbox>
           <el-checkbox
             v-if="detail.preview.hasConcurrencyConflict"
@@ -335,121 +459,6 @@
           >
             我已核对最新线上数据，确认覆盖冲突
           </el-checkbox>
-        </div>
-      </el-card>
-
-      <!-- 字段差异 / 新增内容 -->
-      <el-card shadow="never" class="section-gap">
-        <template #header>
-          <div class="card-header">
-            <span>{{ detail.action === 'UPDATE' ? '改前 / 改后对比' : '新增档案内容' }}</span>
-          </div>
-        </template>
-
-        <template v-if="detail.diff && detail.diff.length > 0">
-          <el-table :data="detail.diff" border size="small" style="width: 100%">
-            <el-table-column prop="label" label="字段" width="160" />
-            <el-table-column label="类型" width="90" align="center">
-              <template #default="{ row }">
-                <el-tag size="small" type="info" effect="plain">
-                  {{ DIFF_KIND_LABELS[row.kind as keyof typeof DIFF_KIND_LABELS] || row.kind }}
-                </el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column v-if="detail.action === 'UPDATE'" label="改前" min-width="200">
-              <template #default="{ row }">
-                <pre v-if="isLongDiffValue(formatDiffValue(row.before))" class="diff-pre is-before">{{ formatDiffValue(row.before) }}</pre>
-                <span v-else class="diff-cell is-before">{{ formatDiffValue(row.before) }}</span>
-              </template>
-            </el-table-column>
-            <el-table-column :label="detail.action === 'UPDATE' ? '改后' : '拟写入内容'" min-width="220">
-              <template #default="{ row }">
-                <pre v-if="isLongDiffValue(formatDiffValue(row.after))" class="diff-pre is-after">{{ formatDiffValue(row.after) }}</pre>
-                <span v-else class="diff-cell is-after">{{ formatDiffValue(row.after) }}</span>
-              </template>
-            </el-table-column>
-          </el-table>
-        </template>
-        <el-empty v-else description="暂无可展示的字段变更" :image-size="60" />
-      </el-card>
-
-      <!-- 依据与原始证据 -->
-      <el-card shadow="never" class="section-gap">
-        <template #header>
-          <div class="card-header"><span>依据与证据</span></div>
-        </template>
-
-        <div class="evidence-body">
-          <div class="evidence-row">
-            <span class="evidence-label">说明/依据：</span>
-            <span>{{ detail.rationale || '未填写' }}</span>
-          </div>
-          <div v-if="detail.evidence?.productName" class="evidence-row">
-            <span class="evidence-label">商品名称：</span>
-            <span>{{ detail.evidence.productName }}</span>
-          </div>
-          <div v-if="detail.evidence?.servingUnitsPerDose" class="evidence-row">
-            <span class="evidence-label">每份单位数：</span>
-            <span>{{ detail.evidence.servingUnitsPerDose }}</span>
-          </div>
-          <div v-if="detail.evidence?.productUrl" class="evidence-row">
-            <span class="evidence-label">来源链接：</span>
-            <a
-              v-if="isSafeHttpUrl(detail.evidence.productUrl)"
-              :href="detail.evidence.productUrl"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="evidence-link"
-            >
-              {{ detail.evidence.productUrl }}
-            </a>
-            <span v-else>{{ detail.evidence.productUrl }}</span>
-          </div>
-          <div v-if="detail.evidence?.notes" class="evidence-row">
-            <span class="evidence-label">证据备注：</span>
-            <span>{{ detail.evidence.notes }}</span>
-          </div>
-          <div v-if="detail.evidence?.sourceRecordIds?.length" class="evidence-row">
-            <span class="evidence-label">营养源记录：</span>
-            <span>{{ detail.evidence.sourceRecordIds.join('、') }}</span>
-          </div>
-
-          <div v-if="evidenceImages.length" class="evidence-images">
-            <div v-for="img in evidenceImages" :key="img.url" class="evidence-image-card">
-              <el-image
-                :src="img.url"
-                :preview-src-list="evidenceImages.map((i) => i.url)"
-                fit="cover"
-                preview-teleported
-                class="evidence-image"
-              />
-              <span class="evidence-image-label">{{ img.label }}</span>
-            </div>
-          </div>
-
-          <div v-if="nonImageAttachments.length" class="evidence-row">
-            <span class="evidence-label">其他附件：</span>
-            <div style="display: flex; flex-wrap: wrap; gap: 8px">
-              <template v-for="att in nonImageAttachments" :key="att.url">
-                <a
-                  v-if="isSafeHttpUrl(att.url)"
-                  :href="att.url"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="evidence-link"
-                >
-                  {{ att.label || att.url }}
-                </a>
-                <span v-else>{{ att.label || att.url }}</span>
-              </template>
-            </div>
-          </div>
-
-          <el-collapse v-if="detail.evidence?.labelText" style="margin-top: 6px">
-            <el-collapse-item title="查看营养标签原文（labelText）" name="labelText">
-              <pre class="diff-pre" style="background: #f5f7fa; color: #303133">{{ detail.evidence.labelText }}</pre>
-            </el-collapse-item>
-          </el-collapse>
         </div>
       </el-card>
 
@@ -586,7 +595,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
@@ -594,11 +603,13 @@ import {
   type ApproveProposalOptions,
   type IngredientProposalDetail,
   type IngredientProposalPayload,
+  type ProposalCheckItem,
 } from '@/api/ingredientProposals'
+import { ingredientWorkbenchApi } from '@/api/ingredientWorkbench'
 import { PHYSICAL_FORM_LABELS } from '@/api/supplementShop'
 import { toastApiError } from '@/utils/apiError'
+import ProposalDiffViewer from './ProposalDiffViewer.vue'
 import {
-  DIFF_KIND_LABELS,
   PROPOSAL_ACTION_LABELS,
   PROPOSAL_SOURCE_LABELS,
   PROPOSAL_STATUS_LABELS,
@@ -608,11 +619,10 @@ import {
   canDiscardProposal,
   canInlineEditProposal,
   canSubmitProposal,
-  formatDiffValue,
   formatProposalDateTime,
+  getProposalCheckCodeLabel,
   getUnresolvedBlockers,
   isAdminRole,
-  isLongDiffValue,
   isSafeHttpUrl,
   needsConfirmForceOption,
   needsPriceForceOption,
@@ -644,6 +654,34 @@ const editing = ref(false)
 const savingEdit = ref(false)
 const uploadingImage = ref(false)
 const editPayloadJson = ref('{}')
+const allergenNameMap = ref<Record<string, string>>({})
+
+onMounted(async () => {
+  try {
+    const list = await ingredientWorkbenchApi.listAllergens()
+    const map: Record<string, string> = {}
+    for (const item of list || []) {
+      if (item?.id && item?.name) map[item.id] = item.name
+      if (item?.code && item?.name) map[item.code] = item.name
+    }
+    allergenNameMap.value = map
+  } catch {
+    // 字典加载失败不阻塞主流程
+  }
+})
+
+function getImpactRecipeNames(item: ProposalCheckItem): string[] {
+  const details = item.details as any
+  if (!details) return []
+  const names = new Set<string>()
+  for (const r of details.publishedRecipes || []) {
+    if (r?.name) names.add(String(r.name))
+  }
+  for (const r of details.draftRecipes || []) {
+    if (r?.name) names.add(String(r.name))
+  }
+  return [...names]
+}
 const editEvidence = reactive({
   frontImageUrl: '',
   labelImageUrl: '',
@@ -1040,6 +1078,54 @@ function goToIngredients(ingredientId: string) {
 
 .check-item.is-impact {
   background: #ecf5ff;
+}
+
+.check-item-block.is-impact {
+  padding: 8px 10px;
+  border-radius: 6px;
+  margin-bottom: 6px;
+  background: #f0f7ff;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.check-item-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.impact-recipes-list {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-left: 2px;
+}
+
+.impact-recipes-label {
+  font-size: 12px;
+  color: #606266;
+}
+
+.rationale-highlight {
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: #f8fafc;
+  border-left: 3px solid #409eff;
+  color: #303133;
+  font-size: 13.5px;
+  line-height: 1.65;
+}
+
+.evidence-meta-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 2px;
 }
 
 .override-options-box {

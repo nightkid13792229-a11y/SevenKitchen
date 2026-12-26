@@ -534,6 +534,43 @@ export class HealthService {
     return hasAttachments ? 'MIXED' : 'OWNER';
   }
 
+  private assertSafeAttachmentUrls(urls: string[]): void {
+    for (const raw of urls) {
+      const value = String(raw || '').trim();
+      if (!value) continue;
+      let parsed: URL;
+      try {
+        parsed = new URL(value);
+      } catch {
+        throw new BadRequestException('不支持的附件地址');
+      }
+      const host = parsed.hostname.toLowerCase();
+      const isPrivateOrLocal =
+        host === 'localhost' ||
+        host === '::1' ||
+        host === '[::1]' ||
+        host.endsWith('.local') ||
+        host.endsWith('.internal') ||
+        /^127\./.test(host) ||
+        /^10\./.test(host) ||
+        /^169\.254\./.test(host) ||
+        /^192\.168\./.test(host) ||
+        /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+        /^0\./.test(host);
+      if (isPrivateOrLocal || !['https:', 'http:'].includes(parsed.protocol)) {
+        throw new BadRequestException('不支持的附件地址');
+      }
+      if (
+        typeof (this.cosService as any)?.hasBucketConfig === 'function' &&
+        (this.cosService as any).hasBucketConfig() &&
+        typeof (this.cosService as any)?.isOwnedAssetUrl === 'function' &&
+        !(this.cosService as any).isOwnedAssetUrl(value)
+      ) {
+        throw new BadRequestException('不支持的附件地址');
+      }
+    }
+  }
+
   private resolveAttachmentFieldsPatch(input: {
     attachments?: string[];
     attachmentItems?: unknown;
@@ -553,8 +590,10 @@ export class HealthService {
         input.attachments,
         defaultCat,
       );
+      const derivedUrls = deriveAttachmentUrls(normalized);
+      this.assertSafeAttachmentUrls(derivedUrls);
       return {
-        attachments: deriveAttachmentUrls(normalized),
+        attachments: derivedUrls,
         attachmentItems: normalized,
       };
     }
@@ -571,6 +610,7 @@ export class HealthService {
           .filter(Boolean),
       ),
     );
+    this.assertSafeAttachmentUrls(urls);
     const keepSet = new Set(urls);
     const merged = normalizeStructuredAttachmentItems(
       input.existingAttachmentItems,
@@ -581,6 +621,41 @@ export class HealthService {
       attachments: urls,
       attachmentItems: merged,
     };
+  }
+
+  private async validateParentRecordId(
+    dogId: string,
+    rawParentId: string | null | undefined,
+    selfId?: string,
+  ): Promise<string | null> {
+    const parentId = rawParentId ? String(rawParentId).trim() : '';
+    if (!parentId) return null;
+    if (selfId && parentId === selfId) {
+      throw new BadRequestException('复诊不能关联记录自身');
+    }
+    if (typeof this.medicalRecordRepo?.findById !== 'function') {
+      return parentId;
+    }
+    const parent = await this.medicalRecordRepo.findById(parentId);
+    if (!parent || parent.dogId !== dogId) {
+      throw new BadRequestException('关联的初诊记录不存在或不属于当前狗狗');
+    }
+    if (selfId) {
+      let cursor = parent.parentRecordId ? String(parent.parentRecordId).trim() : '';
+      const visited = new Set<string>([parentId]);
+      let depth = 0;
+      while (cursor && depth < 20) {
+        if (cursor === selfId || visited.has(cursor)) {
+          throw new BadRequestException('复诊关联不能形成循环');
+        }
+        visited.add(cursor);
+        const anc = await this.medicalRecordRepo.findById(cursor);
+        if (!anc || anc.dogId !== dogId) break;
+        cursor = anc.parentRecordId ? String(anc.parentRecordId).trim() : '';
+        depth += 1;
+      }
+    }
+    return parentId;
   }
 
   /**
@@ -1267,9 +1342,10 @@ export class HealthService {
     });
     const finalAttachments = attFields.attachments ?? (dto.attachments || []);
     const finalStatus = dto.status || 'TREATING';
-    const parentRecordId = dto.parentRecordId
-      ? String(dto.parentRecordId).trim() || null
-      : null;
+    const parentRecordId = await this.validateParentRecordId(
+      dto.dogId,
+      dto.parentRecordId,
+    );
 
     const record = await this.medicalRecordRepo.create({
       dogId: dto.dogId,
@@ -1375,6 +1451,15 @@ export class HealthService {
       defaultCategory: 'MEDICAL_DOC',
     });
 
+    const nextParentRecordId =
+      dto.parentRecordId === undefined
+        ? undefined
+        : await this.validateParentRecordId(
+            record.dogId,
+            dto.parentRecordId,
+            id,
+          );
+
     const updated = await this.medicalRecordRepo.update(id, {
       visitDate: dto.visitDate ? new Date(dto.visitDate) : undefined,
       chiefComplaint: dto.chiefComplaint ?? undefined,
@@ -1400,12 +1485,7 @@ export class HealthService {
       veterinarian:
         dto.veterinarian === undefined ? undefined : dto.veterinarian,
       notes: dto.notes === undefined ? undefined : dto.notes,
-      parentRecordId:
-        dto.parentRecordId === undefined
-          ? undefined
-          : dto.parentRecordId
-            ? String(dto.parentRecordId).trim() || null
-            : null,
+      parentRecordId: nextParentRecordId,
       attachments: attFields.attachments ?? (dto.attachments ?? undefined),
       attachmentItems: attFields.attachmentItems,
       entrySource:
@@ -1441,6 +1521,13 @@ export class HealthService {
     }
 
     await this.verifyDogOwnership(record.dogId, customerId);
+
+    if (typeof (this.prisma as any)?.medicalRecord?.updateMany === 'function') {
+      await this.prisma.medicalRecord.updateMany({
+        where: { dogId: record.dogId, parentRecordId: id },
+        data: { parentRecordId: record.parentRecordId ?? null },
+      });
+    }
 
     await this.medicalRecordRepo.delete(id);
     await this.purgeRecordAttachments(record.attachments);
@@ -1543,9 +1630,37 @@ export class HealthService {
             : null,
         };
 
-    const nextAttachments = Array.isArray(dto.attachments)
-      ? dto.attachments
-      : source.attachments || [];
+    const defaultConvertCategory: HealthAttachmentCategory =
+      dto.targetType === 'medical'
+        ? 'MEDICAL_DOC'
+        : dto.checkupType === 'IMAGING'
+          ? 'IMAGING'
+          : dto.checkupType === 'ALLERGY' || dto.checkupType === 'GENETIC'
+            ? 'SPECIAL_REPORT'
+            : 'LAB_REPORT';
+    const hasAttInput =
+      dto.attachments !== undefined || dto.attachmentItems !== undefined;
+    const attFields = hasAttInput
+      ? this.resolveAttachmentFieldsPatch({
+          attachments: dto.attachments,
+          attachmentItems: dto.attachmentItems,
+          existingAttachmentItems: (source as any).attachmentItems,
+          defaultCategory: defaultConvertCategory,
+        })
+      : {
+          attachments: source.attachments || [],
+          attachmentItems: normalizeStructuredAttachmentItems(
+            (source as any).attachmentItems,
+            source.attachments || [],
+            defaultConvertCategory,
+          ),
+        };
+    const nextAttachments = attFields.attachments ?? (source.attachments || []);
+    const nextAttachmentItems = attFields.attachmentItems ?? null;
+    const nextEntrySource = this.normalizeEntrySource(
+      dto.entrySource ?? (source as any).entrySource,
+      nextAttachments.length > 0,
+    );
 
     const sourceKind = dto.sourceType === 'medical' ? 'MEDICAL' : 'CHECKUP';
     const targetKind = dto.targetType === 'medical' ? 'MEDICAL' : 'CHECKUP';
@@ -1584,6 +1699,10 @@ export class HealthService {
         dto.recommendations !== undefined
           ? dto.recommendations
           : (dto.treatment ?? sourceMedical?.treatment ?? null);
+      const nextSpecialMeta =
+        dto.specialMeta !== undefined
+          ? dto.specialMeta
+          : ((sourceCheckup as any)?.specialMeta ?? null);
 
       const created = await this.prisma.$transaction(async (tx) => {
         const nextRow = await tx.checkupRecord.create({
@@ -1611,6 +1730,15 @@ export class HealthService {
                 ? dto.veterinarian
                 : (source.veterinarian ?? null),
             attachments: nextAttachments,
+            attachmentItems:
+              nextAttachmentItems === null
+                ? Prisma.JsonNull
+                : (nextAttachmentItems as unknown as Prisma.InputJsonValue),
+            entrySource: nextEntrySource,
+            specialMeta:
+              nextSpecialMeta === null
+                ? Prisma.JsonNull
+                : (nextSpecialMeta as unknown as Prisma.InputJsonValue),
           },
         });
 
@@ -1641,6 +1769,13 @@ export class HealthService {
           },
         });
 
+        if (typeof (tx.medicalRecord as any)?.updateMany === 'function') {
+          await tx.medicalRecord.updateMany({
+            where: { dogId, parentRecordId: dto.sourceId },
+            data: { parentRecordId: sourceMedical?.parentRecordId ?? null },
+          });
+        }
+
         await tx.medicalRecord.delete({ where: { id: dto.sourceId } });
         return nextRow;
       });
@@ -1657,12 +1792,17 @@ export class HealthService {
           dto.diagnosis ??
             dto.findings ??
             sourceCheckup?.findings ??
-            '体检转看病记录',
-        ).trim() || '体检转看病记录';
+            '检查转看病记录',
+        ).trim() || '检查转看病记录';
       const treatment =
         dto.treatment !== undefined
           ? dto.treatment
           : (dto.recommendations ?? sourceCheckup?.recommendations ?? null);
+      const nextParentRecordId = await this.validateParentRecordId(
+        dogId,
+        dto.parentRecordId,
+      );
+      const finalStatus = dto.status || 'TREATING';
 
       const created = await this.prisma.$transaction(async (tx) => {
         const nextRow = await tx.medicalRecord.create({
@@ -1688,7 +1828,7 @@ export class HealthService {
                 : medFields.medicationItems === null
                   ? Prisma.JsonNull
                   : (medFields.medicationItems as unknown as Prisma.InputJsonValue),
-            status: dto.status || 'TREATING',
+            status: finalStatus,
             followUpDate: followUpDateText ? new Date(followUpDateText) : null,
             hospitalName:
               dto.hospitalName !== undefined
@@ -1700,7 +1840,13 @@ export class HealthService {
                 : (source.veterinarian ?? null),
             notes:
               dto.notes !== undefined ? dto.notes : (source.notes ?? null),
+            parentRecordId: nextParentRecordId,
             attachments: nextAttachments,
+            attachmentItems:
+              nextAttachmentItems === null
+                ? Prisma.JsonNull
+                : (nextAttachmentItems as unknown as Prisma.InputJsonValue),
+            entrySource: nextEntrySource,
           },
         });
 
@@ -1734,6 +1880,10 @@ export class HealthService {
         await tx.checkupRecord.delete({ where: { id: dto.sourceId } });
         return nextRow;
       });
+
+      if (finalStatus === 'RECOVERED' && nextParentRecordId) {
+        await this.cascadeRecoveredAncestors(dogId, nextParentRecordId);
+      }
 
       createdRecordDto = this.mapMedicalRecordToDto(created);
     }

@@ -1831,7 +1831,9 @@ export class DogsController {
       },
     },
   })
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(
+    FileInterceptor('file', { limits: { fileSize: 30 * 1024 * 1024 } }),
+  )
   async uploadMedicalAttachment(
     @UploadedFile() file: Express.Multer.File,
     @CurrentUser() user: RequestUser,
@@ -1907,7 +1909,9 @@ export class DogsController {
       },
     },
   })
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(
+    FileInterceptor('file', { limits: { fileSize: 30 * 1024 * 1024 } }),
+  )
   async uploadCheckupAttachment(
     @UploadedFile() file: Express.Multer.File,
     @CurrentUser() user: RequestUser,

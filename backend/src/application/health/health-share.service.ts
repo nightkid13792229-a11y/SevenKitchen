@@ -3,9 +3,12 @@ import {
   GoneException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
 import { PrismaService } from '../../infrastructure/prisma.service';
+import { TencentCosService } from '../../infrastructure/services/tencent-cos.service';
+import { AllergyReportService } from './allergy-report.service';
 import {
   HEALTH_ATTACHMENT_CATEGORY_LABELS,
   normalizeStructuredAttachmentItems,
@@ -97,6 +100,7 @@ export interface SharedClinicalFeedItem {
   entrySource: 'REPORT_AI' | 'MIXED' | 'OWNER';
   isOngoing: boolean;
   status?: string;
+  statusLabel?: string;
   statusCode?: string;
   checkupTypeCode?: string;
   checkupTypeLabel?: string;
@@ -138,6 +142,8 @@ export interface SharedActiveMedication {
   dose?: string;
   freq?: number;
   days?: number;
+  startDate?: string;
+  endDate?: string;
   times?: string[];
 }
 
@@ -235,6 +241,8 @@ export class HealthShareService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly timelineService: HealthTimelineService,
+    @Optional() private readonly cosService?: TencentCosService,
+    @Optional() private readonly allergyReportService?: AllergyReportService,
   ) {}
 
   /** 生成一份分享（快照 + 令牌） */
@@ -292,13 +300,26 @@ export class HealthShareService {
     const { snapshot, contentMode, audienceMode, scopeMode, sections } =
       await this.composeShareSnapshot(customerId, dogId, options);
 
-    await this.prisma.dogHealthShareToken.update({
-      where: { id: existing.id },
-      data: {
-        snapshot: snapshot as unknown as object,
-        contentMode,
-      },
-    });
+    if (typeof (this.prisma.dogHealthShareToken as any)?.updateMany === 'function') {
+      const updated = await this.prisma.dogHealthShareToken.updateMany({
+        where: { id: existing.id, dogId, revokedAt: null },
+        data: {
+          snapshot: snapshot as unknown as object,
+          contentMode,
+        },
+      });
+      if (!updated || updated.count === 0) {
+        throw new NotFoundException('Share not found');
+      }
+    } else {
+      await this.prisma.dogHealthShareToken.update({
+        where: { id: existing.id },
+        data: {
+          snapshot: snapshot as unknown as object,
+          contentMode,
+        },
+      });
+    }
 
     return {
       token,
@@ -368,8 +389,35 @@ export class HealthShareService {
       summary,
     });
 
+    const scopedSummary =
+      scopeMode === 'ALL'
+        ? summary
+        : (() => {
+            const allowedIds = new Set(
+              clinicalData.clinicalFeed.map((item) => String(item.id)),
+            );
+            return {
+              ...summary,
+              ongoingConditions: Array.isArray(summary?.ongoingConditions)
+                ? summary.ongoingConditions.filter((item: any) =>
+                    allowedIds.has(String(item?.id || '')),
+                  )
+                : [],
+              recentVisits: Array.isArray(summary?.recentVisits)
+                ? summary.recentVisits.filter((item: any) =>
+                    allowedIds.has(String(item?.id || '')),
+                  )
+                : [],
+              recentCheckups: Array.isArray(summary?.recentCheckups)
+                ? summary.recentCheckups.filter((item: any) =>
+                    allowedIds.has(String(item?.id || '')),
+                  )
+                : [],
+            };
+          })();
+
     const snapshot = buildSnapshot({
-      summary,
+      summary: scopedSummary,
       contentMode,
       audienceMode,
       scopeMode,
@@ -463,6 +511,21 @@ export class HealthShareService {
       const category: HealthAttachmentCategory =
         attachment.category ||
         (fileType === 'video' ? 'SYMPTOM_VIDEO' : 'OTHER');
+      const resolvedPreviewUrl = (() => {
+        if (token) return `/api/v1/shared-health/${token}/attachment/${index}`;
+        const rawSource = String(attachment.sourceUrl || '').trim();
+        if (
+          rawSource &&
+          typeof this.cosService?.getSensitiveMediaUrl === 'function' &&
+          (!/^https?:\/\//i.test(rawSource) ||
+            (typeof this.cosService?.isOwnedAssetUrl === 'function' &&
+              this.cosService.isOwnedAssetUrl(rawSource)))
+        ) {
+          return this.cosService.getSensitiveMediaUrl(rawSource, 3600) || rawSource;
+        }
+        return rawSource;
+      })();
+
       return {
         index,
         section: attachment.section,
@@ -477,10 +540,8 @@ export class HealthShareService {
         fileType,
         ...(attachment.durationSec ? { durationSec: attachment.durationSec } : {}),
         // token 存在时一律走令牌校验转发地址，绝不泄露 COS 直链；
-        // token 为 null 仅限主人在自己手机上本机鉴权预览
-        url: token
-          ? `/api/v1/shared-health/${token}/attachment/${index}`
-          : attachment.sourceUrl,
+        // token 为 null 仅限主人在自己手机上本机鉴权预览（私有 COS key 同样通过短期代理签发）
+        url: resolvedPreviewUrl,
       };
     });
 
@@ -539,7 +600,28 @@ export class HealthShareService {
       throw new NotFoundException('Attachment not found');
     }
 
-    return attachments[index];
+    const attachment = attachments[index];
+    const rawSource = String(attachment.sourceUrl || '').trim();
+    const isPrivateOrRawKey =
+      rawSource &&
+      (!/^https?:\/\//i.test(rawSource) ||
+        rawSource.includes('custom-recipe-sensitive-attachments/') ||
+        rawSource.includes('purchase-order-screenshots/') ||
+        rawSource.includes('/api/v1/media/sensitive/'));
+    if (
+      isPrivateOrRawKey &&
+      typeof this.cosService?.getSignedUrl === 'function'
+    ) {
+      const signedUrl = await this.cosService.getSignedUrl(rawSource, 300);
+      if (signedUrl) {
+        return {
+          ...attachment,
+          sourceUrl: signedUrl,
+        };
+      }
+    }
+
+    return attachment;
   }
 
   private async findActiveShare(token: string) {
@@ -753,6 +835,7 @@ export class HealthShareService {
               ? 'MIXED'
               : 'OWNER';
 
+        const statusLabel = formatMedicalStatus(statusCode);
         clinicalFeed.push({
           id: String(r.id),
           kind: 'medical',
@@ -762,7 +845,8 @@ export class HealthShareService {
           entrySource,
           isOngoing,
           statusCode,
-          status: formatMedicalStatus(statusCode),
+          status: statusLabel,
+          statusLabel,
           chiefComplaint: String(r.chiefComplaint || ''),
           diagnosis: String(r.diagnosis || ''),
           treatment: String(r.treatment || ''),
@@ -900,7 +984,17 @@ export class HealthShareService {
 
       const seenAllergyUrls = new Set<string>();
       for (const report of allergyReports as any[]) {
-        (report.attachments || []).forEach((url: string, index: number) => {
+        const rawReportAttachments = Array.isArray(report.attachments)
+          ? report.attachments
+          : [];
+        const resolvedReportKeys =
+          typeof this.allergyReportService?.resolveStoredAttachmentKeys === 'function'
+            ? await this.allergyReportService.resolveStoredAttachmentKeys(
+                rawReportAttachments,
+                report.sourceKey,
+              )
+            : rawReportAttachments;
+        resolvedReportKeys.forEach((url: string, index: number) => {
           if (!url || seenAllergyUrls.has(url)) return;
           seenAllergyUrls.add(url);
           const fileType = resolveShareAttachmentFileType(url);
@@ -959,17 +1053,24 @@ export class HealthShareService {
         const meta = chk?.specialMeta;
         const items = Array.isArray(meta?.items) ? meta.items : [];
         for (const item of items) {
-          const outcome = String(item?.outcome || '').toUpperCase();
-          if (outcome === 'HIGH_RISK' || Boolean(item?.safetyAlert)) {
+          const outcome = String(
+            item?.outcome || item?.riskLevel || '',
+          ).toUpperCase();
+          const noteText = String(
+            item?.safetyAlert || item?.clinicalNote || '',
+          ).trim();
+          if (outcome === 'HIGH_RISK' || Boolean(noteText)) {
             geneticAlerts.push({
               recordId: String(chk.id),
               date: toDateText(chk.checkupDate),
               gene: String(item.gene || item.label || '基因警示'),
               label: String(item.label || item.gene || '基因突变警示'),
-              outcome,
-              ...(item.rawResult ? { rawResult: String(item.rawResult) } : {}),
-              ...(item.safetyAlert
-                ? { safetyAlert: String(item.safetyAlert) }
+              outcome: outcome || 'HIGH_RISK',
+              ...(item.rawResult || item.genotype
+                ? { rawResult: String(item.rawResult || item.genotype) }
+                : {}),
+              ...(noteText
+                ? { safetyAlert: noteText }
                 : chk.recommendations
                   ? { safetyAlert: String(chk.recommendations) }
                   : {}),
@@ -1020,6 +1121,13 @@ export class HealthShareService {
           const dedupeKey = med.name.trim().toLowerCase();
           if (seenMedNames.has(dedupeKey)) continue;
           seenMedNames.add(dedupeKey);
+          const medStartDate = med.startDate || vDate || undefined;
+          const medEndDate = (() => {
+            if (!medStartDate || !med.days || med.days <= 0) return undefined;
+            const startMs = Date.parse(`${medStartDate}T00:00:00Z`);
+            if (!Number.isFinite(startMs)) return undefined;
+            return toDateText(new Date(startMs + (med.days - 1) * 86400000));
+          })();
           activeMedications.push({
             recordId: String(rec.id),
             visitDate: vDate,
@@ -1029,6 +1137,8 @@ export class HealthShareService {
             ...(med.dose ? { dose: med.dose } : {}),
             ...(med.freq ? { freq: med.freq } : {}),
             ...(med.days ? { days: med.days } : {}),
+            ...(medStartDate ? { startDate: medStartDate } : {}),
+            ...(medEndDate ? { endDate: medEndDate } : {}),
             ...(med.times && med.times.length > 0 ? { times: med.times } : {}),
           });
         }
@@ -1101,19 +1211,21 @@ export function buildSnapshot(input: {
   const picked = new Set<string>(sections);
   const summaryOut: Record<string, unknown> = {};
 
-  if (picked.has('allergies')) summaryOut.allergies = summary.allergies ?? [];
-  if (picked.has('ongoing'))
-    summaryOut.ongoingConditions = summary.ongoingConditions ?? [];
-  if (picked.has('visits'))
-    summaryOut.recentVisits = summary.recentVisits ?? [];
-  if (picked.has('checkups'))
-    summaryOut.recentCheckups = summary.recentCheckups ?? [];
-  if (picked.has('vaccines'))
-    summaryOut.vaccines = summary.vaccines ?? { latest: [], upcoming: [] };
-  if (picked.has('weight')) summaryOut.weight = summary.weight ?? {};
-  if (picked.has('diet')) summaryOut.diet = summary.diet ?? {};
-  if (picked.has('history'))
-    summaryOut.medicalHistory = summary.medicalHistory ?? '';
+  if (contentMode !== 'FILES') {
+    if (picked.has('allergies')) summaryOut.allergies = summary.allergies ?? [];
+    if (picked.has('ongoing'))
+      summaryOut.ongoingConditions = summary.ongoingConditions ?? [];
+    if (picked.has('visits'))
+      summaryOut.recentVisits = summary.recentVisits ?? [];
+    if (picked.has('checkups'))
+      summaryOut.recentCheckups = summary.recentCheckups ?? [];
+    if (picked.has('vaccines'))
+      summaryOut.vaccines = summary.vaccines ?? { latest: [], upcoming: [] };
+    if (picked.has('weight')) summaryOut.weight = summary.weight ?? {};
+    if (picked.has('diet')) summaryOut.diet = summary.diet ?? {};
+    if (picked.has('history'))
+      summaryOut.medicalHistory = summary.medicalHistory ?? '';
+  }
 
   const attachments =
     contentMode === 'FILES' || contentMode === 'BOTH'
@@ -1157,18 +1269,20 @@ export function buildSnapshot(input: {
     ...(input.clinicalFeed !== undefined
       ? {
           clinicalFeed:
-            contentMode === 'SUMMARY'
-              ? input.clinicalFeed.map((item) => ({
-                  ...item,
-                  attachmentIndexes: [],
-                }))
-              : input.clinicalFeed,
+            contentMode === 'FILES'
+              ? []
+              : contentMode === 'SUMMARY'
+                ? input.clinicalFeed.map((item) => ({
+                    ...item,
+                    attachmentIndexes: [],
+                  }))
+                : input.clinicalFeed,
         }
       : {}),
-    ...(input.safetyAlerts !== undefined
+    ...(contentMode !== 'FILES' && input.safetyAlerts !== undefined
       ? { safetyAlerts: input.safetyAlerts }
       : {}),
-    ...(input.activeMedications !== undefined
+    ...(contentMode !== 'FILES' && input.activeMedications !== undefined
       ? { activeMedications: input.activeMedications }
       : {}),
     attachments,

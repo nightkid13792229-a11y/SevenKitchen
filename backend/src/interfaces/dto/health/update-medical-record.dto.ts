@@ -1,10 +1,12 @@
 import {
+  ArrayMaxSize,
   IsArray,
   IsDateString,
   IsEnum,
   IsOptional,
   IsString,
   IsUUID,
+  MaxLength,
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
@@ -97,11 +99,14 @@ export class UpdateMedicalRecordDto {
 
   @IsOptional()
   @IsArray()
+  @ArrayMaxSize(30)
   @IsString({ each: true })
+  @MaxLength(1024, { each: true })
   attachments?: string[];
 
   @IsOptional()
   @IsArray()
+  @ArrayMaxSize(30)
   @ValidateNested({ each: true })
   @Type(() => StructuredAttachmentItemDto)
   attachmentItems?: StructuredAttachmentItemDto[] | null;

@@ -147,7 +147,9 @@ export class HealthUploadController {
       },
     },
   })
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(
+    FileInterceptor('file', { limits: { fileSize: 30 * 1024 * 1024 } }),
+  )
   async uploadHealthImage(
     @UploadedFile() file: Express.Multer.File,
     @Body('originalFilename') originalFilename?: string,

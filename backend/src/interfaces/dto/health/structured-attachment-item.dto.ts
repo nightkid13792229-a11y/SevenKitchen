@@ -11,6 +11,7 @@ import { HEALTH_ATTACHMENT_CATEGORIES } from '../../../domain/health/structured-
 
 export class StructuredAttachmentItemDto {
   @IsString()
+  @MaxLength(1024)
   url!: string;
 
   @IsOptional()
@@ -23,12 +24,17 @@ export class StructuredAttachmentItemDto {
   label?: string | null;
 
   @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  name?: string | null;
+
+  @IsOptional()
   @IsIn(['image', 'pdf', 'doc', 'docx', 'xls', 'xlsx', 'video'])
   fileType?: string;
 
   @IsOptional()
   @IsNumber()
-  @Min(1)
+  @Min(0.1)
   @Max(300)
   durationSec?: number | null;
 }

@@ -4186,7 +4186,9 @@ export class CustomRecipeService implements ICustomRecipeRepository {
 
     return {
       allergies: allergies.map((a) => a.allergen),
-      medicalConditions: customerMedicalRecords.map((m) => m.diagnosis),
+      medicalConditions: customerMedicalRecords
+        .map((m) => String(m.diagnosis || m.chiefComplaint || '').trim())
+        .filter(Boolean),
       recentVisits: customerMedicalRecords.map((m: any) => ({
         id: m.id,
         visitDate: m.visitDate,

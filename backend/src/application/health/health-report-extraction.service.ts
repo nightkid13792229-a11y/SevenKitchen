@@ -2531,7 +2531,7 @@ export class HealthReportExtractionService {
 
     if (fileKind === 'video') {
       return {
-        documentType: 'IMAGING',
+        documentType: 'CHECKUP_REPORT',
         drafts: [
           {
             checkupDate: '',
@@ -3059,6 +3059,61 @@ export class HealthReportExtractionService {
     );
     const mergedMedications = deriveMedicationNames(mergedMedicationItems);
 
+    const mergedSpecialMeta = (() => {
+      const metas = pageDraftPairs
+        .map((p) => p.draft?.specialMeta)
+        .filter((m): m is Record<string, unknown> => Boolean(m && typeof m === 'object'));
+      if (metas.length === 0) return undefined;
+      const firstKind = String(metas[0]?.kind || '').toUpperCase();
+      if (firstKind === 'GENETIC') {
+        const rank: Record<string, number> = { HIGH_RISK: 3, CARRIER: 2, CLEAR: 1 };
+        const byGene = new Map<string, any>();
+        for (const meta of metas) {
+          const items = Array.isArray(meta.items) ? meta.items : [];
+          for (const item of items) {
+            if (!item || typeof item !== 'object') continue;
+            const key = String((item as any).gene || (item as any).label || '')
+              .trim()
+              .toUpperCase();
+            if (!key) continue;
+            const prev = byGene.get(key);
+            const currRank = rank[String((item as any).outcome || '').toUpperCase()] ?? 0;
+            const prevRank = prev
+              ? (rank[String(prev.outcome || '').toUpperCase()] ?? 0)
+              : -1;
+            if (!prev || currRank > prevRank) {
+              byGene.set(key, { ...(prev || {}), ...(item as any) });
+            }
+          }
+        }
+        return {
+          ...metas[0],
+          kind: 'GENETIC',
+          items: Array.from(byGene.values()).slice(0, 40),
+        };
+      }
+      if (firstKind === 'ALLERGY') {
+        const byAllergen = new Map<string, any>();
+        for (const meta of metas) {
+          const items = Array.isArray(meta.items) ? meta.items : [];
+          for (const item of items) {
+            if (!item || typeof item !== 'object') continue;
+            const key = String((item as any).allergen || (item as any).name || '')
+              .trim()
+              .toLowerCase();
+            if (!key) continue;
+            if (!byAllergen.has(key)) byAllergen.set(key, item);
+          }
+        }
+        return {
+          ...metas[0],
+          kind: 'ALLERGY',
+          items: Array.from(byAllergen.values()),
+        };
+      }
+      return Object.assign({}, ...metas);
+    })();
+
     const mergedDraft =
       primaryType === 'MEDICAL_RECORD'
         ? {
@@ -3121,6 +3176,7 @@ export class HealthReportExtractionService {
                 .map((p) => p.draft?.followUpDate)
                 .find((d) => Boolean(d)) || '',
             notes,
+            ...(mergedSpecialMeta ? { specialMeta: mergedSpecialMeta } : {}),
             attachments: [],
           };
 

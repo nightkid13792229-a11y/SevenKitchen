@@ -222,12 +222,19 @@ export class AllergyReportService {
    * 那两个入口也要展示过敏报告原件，不能各自再写一份签发逻辑 ——
    * 里面还有"老报告按 sourceKey 恢复 key"这段历史兼容，重复实现必然分叉。
    */
-  async signStoredAttachments(
+  async resolveStoredAttachmentKeys(
     urls: string[],
     sourceKey?: string | null,
   ): Promise<string[]> {
     const legacyKeys = await this.resolveSourceAttachmentKeys(sourceKey);
-    const values = legacyKeys.length > 0 ? legacyKeys : urls;
+    return legacyKeys.length > 0 ? legacyKeys : urls || [];
+  }
+
+  async signStoredAttachments(
+    urls: string[],
+    sourceKey?: string | null,
+  ): Promise<string[]> {
+    const values = await this.resolveStoredAttachmentKeys(urls, sourceKey);
     if (typeof (this.cosService as any).getSensitiveMediaUrl !== 'function') {
       return values;
     }

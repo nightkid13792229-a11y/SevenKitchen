@@ -142,7 +142,9 @@ export class FollowUpReminderService {
         if (!followUpDate) continue;
         const daysUntil = diffDateTextDays(followUpDate, todayText);
         if (daysUntil < -7) continue;
-        const title = String(rec.diagnosis || '复诊提醒').trim();
+        const title = String(
+          rec.diagnosis || rec.chiefComplaint || '复诊提醒',
+        ).trim();
         items.push({
           medicalRecordId: rec.id,
           recordKind: 'MEDICAL',
@@ -164,7 +166,7 @@ export class FollowUpReminderService {
         const daysUntil = diffDateTextDays(followUpDate, todayText);
         // 体检无「已痊愈」状态：逾期超过 7 天自动退出待跟进与提醒
         if (daysUntil < -7) continue;
-        const title = String(rec.findings || '体检复查').trim();
+        const title = String(rec.findings || '检查复查').trim();
         items.push({
           medicalRecordId: rec.id,
           recordKind: 'CHECKUP',
@@ -379,7 +381,9 @@ export class FollowUpReminderService {
         const isCheckup = recordKind === 'CHECKUP';
         const actionWord = isCheckup ? '复查' : '复诊';
         const diagnosisLabel = String(
-          isCheckup ? rec.findings || '体检复查' : rec.diagnosis || '健康复诊',
+          isCheckup
+            ? rec.findings || '检查复查'
+            : rec.diagnosis || rec.chiefComplaint || '健康复诊',
         ).trim();
         const hospitalSuffix = rec.hospitalName ? `（${rec.hospitalName}）` : '';
         const title = isTomorrow

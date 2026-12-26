@@ -233,7 +233,7 @@ export class StaffDogHealthService {
           source: 'visit',
           recordId: record.id,
           recordDate: toDateText(record.visitDate),
-          recordLabel: record.diagnosis || '就诊',
+          recordLabel: record.diagnosis || record.chiefComplaint || '就诊',
           url,
         });
       }
@@ -244,7 +244,7 @@ export class StaffDogHealthService {
           source: 'checkup',
           recordId: record.id,
           recordDate: toDateText(record.checkupDate),
-          recordLabel: record.findings || record.checkupType || '体检',
+          recordLabel: record.findings || record.checkupType || '检查',
           url,
         });
       }

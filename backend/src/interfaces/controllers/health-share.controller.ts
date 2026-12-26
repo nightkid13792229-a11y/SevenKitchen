@@ -19,16 +19,44 @@ import {
   ApiSecurity,
   ApiHeader,
 } from '@nestjs/swagger';
+import {
+  ArrayMaxSize,
+  IsArray,
+  IsIn,
+  IsOptional,
+  IsString,
+  MaxLength,
+} from 'class-validator';
 import { HealthShareService } from '../../application/health/health-share.service';
 import { ApiResponseDto } from '../dto/common/response.dto';
 import { AuthGuard, CurrentUser } from '../auth';
 import type { RequestUser } from '../auth';
 
-interface HealthShareRequestBody {
+export class HealthShareRequestDto {
+  @IsOptional()
+  @IsIn(['SUMMARY', 'FILES', 'BOTH'])
   contentMode?: string;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @IsString({ each: true })
+  @MaxLength(40, { each: true })
   sections?: string[];
+
+  @IsOptional()
+  @IsIn(['VET', 'FRIEND'])
   audienceMode?: string;
+
+  @IsOptional()
+  @IsIn(['ALL', 'YEAR_1', 'SELECTED'])
   scopeMode?: string;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(100)
+  @IsString({ each: true })
+  @MaxLength(80, { each: true })
   selectedRecordIds?: string[];
 }
 
@@ -78,7 +106,7 @@ export class HealthShareController {
   @ApiResponse({ status: 201, description: 'Share created successfully' })
   async createShare(
     @Param('dogId') dogId: string,
-    @Body() body: HealthShareRequestBody,
+    @Body() body: HealthShareRequestDto,
     @CurrentUser() user: RequestUser,
   ) {
     const data = await this.shareService.createShare(user.customerId, dogId, {
@@ -100,7 +128,7 @@ export class HealthShareController {
   async updateShare(
     @Param('dogId') dogId: string,
     @Param('token') token: string,
-    @Body() body: HealthShareRequestBody,
+    @Body() body: HealthShareRequestDto,
     @CurrentUser() user: RequestUser,
   ) {
     const data = await this.shareService.updateShare(
@@ -127,7 +155,7 @@ export class HealthShareController {
   @ApiParam({ name: 'dogId', description: 'Dog ID' })
   async previewShare(
     @Param('dogId') dogId: string,
-    @Body() body: HealthShareRequestBody,
+    @Body() body: HealthShareRequestDto,
     @CurrentUser() user: RequestUser,
   ) {
     const data = await this.shareService.previewShare(user.customerId, dogId, {

@@ -79,11 +79,10 @@ export class TencentCosService {
 
     if (Buffer.isBuffer(file)) {
       fileBuffer = file;
-      originalName = filename || `image-${Date.now()}`;
+      originalName = this.resolveUploadOriginalName(file, filename);
     } else if ((file as any).buffer) {
       fileBuffer = (file as any).buffer;
-      originalName =
-        (file as any).originalname || filename || `image-${Date.now()}`;
+      originalName = this.resolveUploadOriginalName(file, filename);
     } else {
       throw new BadRequestException('Invalid file format');
     }
@@ -309,24 +308,68 @@ export class TencentCosService {
   }
 
   /**
+   * 优先使用显式传入的 filename（例如控制器基于 originalFilename/MIME 解析出的真实带后缀文件名），
+   * 避免微信临时文件 `file.originalname` 缺少后缀导致 COS 误落为 `.bin`。
+   */
+  resolveUploadOriginalName(
+    file: Buffer | Express.Multer.File,
+    filename?: string,
+  ): string {
+    const explicit = String(filename || '').trim();
+    if (explicit) return explicit;
+    if (!Buffer.isBuffer(file)) {
+      const fromMulter = String((file as any)?.originalname || '').trim();
+      if (fromMulter) return fromMulter;
+    }
+    return `image-${Date.now()}`;
+  }
+
+  /**
    * 这个 URL 是不是我们自己的桶/CDN 的地址（2026-11-04）。
    * 用于「只给 URL 不给 key」的场景，防止后端被当成任意 URL 代理（SSRF）。
    */
   isOwnedAssetUrl(url: string): boolean {
     try {
       const parsed = new URL(url);
-      if (!['https:', 'http:'].includes(parsed.protocol)) return false;
+      if (parsed.protocol !== 'https:') return false;
       const cdnHost = this.cdnDomain
         ?.replace(/^https?:\/\//, '')
         .split('/')[0]
         .trim();
       if (cdnHost && parsed.hostname === cdnHost) return true;
-      return (
+      if (
+        this.bucket &&
         parsed.hostname === `${this.bucket}.cos.${this.region}.myqcloud.com`
-      );
+      ) {
+        return true;
+      }
+      const publicApiHost = (() => {
+        const base = String(
+          process.env.PUBLIC_API_BASE_URL ||
+            process.env.API_PUBLIC_BASE_URL ||
+            'https://api.sevenkitchen.cloud',
+        ).trim();
+        try {
+          return new URL(base).hostname;
+        } catch {
+          return '';
+        }
+      })();
+      if (
+        publicApiHost &&
+        parsed.hostname === publicApiHost &&
+        parsed.pathname.startsWith('/api/v1/media/sensitive/')
+      ) {
+        return true;
+      }
+      return false;
     } catch {
       return false;
     }
+  }
+
+  hasBucketConfig(): boolean {
+    return Boolean(this.bucket || this.cdnDomain);
   }
 
   async getSignedUrl(urlOrKey: string, expiresSeconds = 3600): Promise<string> {

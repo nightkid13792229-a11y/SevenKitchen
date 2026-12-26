@@ -173,8 +173,6 @@ export const adminMenuGroups: AdminMenuGroup[] = [
         path: '/customer-service',
         icon: Service,
         keywords: ['客服', '会话', '咨询'],
-        disabled: true,
-        disabledTip: '客服功能还没正式启用，上线后开放',
       },
     ],
   },

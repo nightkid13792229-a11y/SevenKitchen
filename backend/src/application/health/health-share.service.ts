@@ -719,16 +719,52 @@ export class HealthShareService {
         : Promise.resolve([]),
     ]);
 
+    const todayText = toDateText(new Date());
     const year1Cutoff = (() => {
       const d = new Date();
       d.setUTCDate(d.getUTCDate() - 365);
       return toDateText(d);
     })();
-    const ongoingStatuses = new Set(['PENDING_CONFIRMATION', 'TREATING', 'CHRONIC']);
+
+    /**
+     * 客观活跃度判定（2026-12-26 去人工状态管理升级）：
+     * 家长几乎不会在狗狗病好后手动把记录改成「已痊愈」，因此改按客观事实判断：
+     *   1. 明确标为 CHRONIC 的慢性病 → 活跃
+     *   2. 有未过期的复诊日期（>= 今天）→ 活跃
+     *   3. 有仍在疗程内或长期维持（LONG_TERM）的非院内打针用药 → 活跃
+     * 其余旧看病记录即便默认 status=TREATING，也自动归入平静历史病历。
+     */
+    const isMedicalRecordCurrentlyActive = (record: any): boolean => {
+      const st = String(record?.status || '').toUpperCase();
+      if (st === 'RECOVERED') return false;
+      if (st === 'CHRONIC') return true;
+      const followUp = record?.followUpDate ? toDateText(record.followUpDate) : '';
+      if (followUp && followUp >= todayText) return true;
+      const vDate = toDateText(record?.visitDate);
+      const meds = normalizeStructuredMedicationItems(
+        record?.medicationItems,
+        record?.medications,
+        vDate || undefined,
+      );
+      for (const med of meds) {
+        if (med.mode === 'IN_CLINIC') continue;
+        if (med.mode === 'LONG_TERM') return true;
+        const start = med.startDate || vDate;
+        if (start && med.days && med.days > 0) {
+          const startMs = Date.parse(`${start}T00:00:00Z`);
+          const todayMs = Date.parse(`${todayText}T00:00:00Z`);
+          if (Number.isFinite(startMs) && Number.isFinite(todayMs)) {
+            const endMs = startMs + (med.days - 1) * 86400000;
+            if (todayMs <= endMs) return true;
+          }
+        }
+      }
+      return false;
+    };
 
     const filteredMedical = (rawMedical as any[]).filter((record) => {
       if (isCustomOrderPlaceholderMedicalRecord(record)) return false;
-      const isOngoing = ongoingStatuses.has(String(record.status || ''));
+      const isOngoing = isMedicalRecordCurrentlyActive(record);
       if (!picked.has('visits') && picked.has('ongoing') && !isOngoing) {
         return false;
       }
@@ -827,7 +863,7 @@ export class HealthShareService {
           entry.date || undefined,
         );
         const statusCode = String(r.status || 'TREATING');
-        const isOngoing = ongoingStatuses.has(statusCode);
+        const isOngoing = isMedicalRecordCurrentlyActive(r);
         const entrySource: 'REPORT_AI' | 'MIXED' | 'OWNER' =
           r.entrySource === 'REPORT_AI' || r.entrySource === 'MIXED'
             ? r.entrySource
@@ -1113,7 +1149,7 @@ export class HealthShareService {
                 (Date.parse(`${today}T00:00:00Z`) - Date.parse(`${vDate}T00:00:00Z`)) /
                   86400000,
               );
-              return elapsed <= 30;
+              return elapsed <= 14;
             }
             return true;
           })();

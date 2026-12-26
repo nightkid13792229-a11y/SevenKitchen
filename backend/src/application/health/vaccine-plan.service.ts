@@ -55,7 +55,7 @@ export class VaccinePlanService {
 
     const today = new Date();
     today.setHours(0, 0, 0, 0);
-    const thirtyDaysAgoMs = today.getTime() - 30 * DAY_MS;
+    const fourteenDaysAgoMs = today.getTime() - 14 * DAY_MS;
 
     const [records, decisions, antibodyTests, recentMedicals] = await Promise.all([
       this.prisma.vaccineRecord.findMany({
@@ -100,10 +100,10 @@ export class VaccinePlanService {
             return endMs >= today.getTime();
           });
         })();
-        const isRecentTreating =
-          String(m.status || '').toUpperCase() === 'TREATING' &&
-          visitMs >= thirtyDaysAgoMs;
-        if (isRecentTreating || hasActiveMedication || hasUpcomingFollowUp) {
+        const isRecentVisit =
+          String(m.status || '').toUpperCase() !== 'RECOVERED' &&
+          visitMs >= fourteenDaysAgoMs;
+        if (isRecentVisit || hasActiveMedication || hasUpcomingFollowUp) {
           return {
             recordId: m.id,
             date: visitDateText,

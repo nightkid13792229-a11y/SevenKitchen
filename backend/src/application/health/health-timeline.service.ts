@@ -462,11 +462,42 @@ export class HealthTimelineService {
           (record) => !isCustomOrderPlaceholderMedicalRecord(record),
         );
 
-    // 「还没结束的问题」= 没标注结局的 + 治疗中 + 慢性。
-    // 注意 PENDING_CONFIRMATION 只是"家长没标注"，不代表还在生病（见 MEDICAL_STATUS_LABELS）。
-    const ongoingStatuses = ['PENDING_CONFIRMATION', 'TREATING', 'CHRONIC']
+    // 「当前仍需关注的问题」= 客观活跃（2026-12-26 去人工状态管理升级）：
+    //   · 明确标为 CHRONIC 的慢性病；
+    //   · 或未标为 RECOVERED 且满足以下任一：未过期复诊日、仍在疗程/长期维持用药、或近 14 天内新看病。
+    const todayText = toDateText(new Date());
+    const fourteenDaysAgo = new Date();
+    fourteenDaysAgo.setUTCDate(fourteenDaysAgo.getUTCDate() - 14);
+    const fourteenDaysAgoText = toDateText(fourteenDaysAgo);
+    const isRecordCurrentlyOngoing = (record: any): boolean => {
+      const st = String(record?.status || '').toUpperCase();
+      if (st === 'RECOVERED') return false;
+      if (st === 'CHRONIC') return true;
+      const followUp = record?.followUpDate ? toDateText(record.followUpDate) : '';
+      if (followUp && followUp >= todayText) return true;
+      const vDate = toDateText(record?.visitDate);
+      if (Array.isArray(record?.medicationItems)) {
+        for (const item of record.medicationItems) {
+          if (!item || typeof item !== 'object') continue;
+          const mode = String(item.mode || '').toUpperCase();
+          if (mode === 'IN_CLINIC') continue;
+          if (mode === 'LONG_TERM') return true;
+          const start = String(item.startDate || vDate || '').slice(0, 10);
+          const days = Number(item.days || 0);
+          if (start && days > 0) {
+            const startMs = Date.parse(`${start}T00:00:00Z`);
+            const todayMs = Date.parse(`${todayText}T00:00:00Z`);
+            if (Number.isFinite(startMs) && Number.isFinite(todayMs) && todayMs <= startMs + (days - 1) * 86400000) {
+              return true;
+            }
+          }
+        }
+      }
+      if (vDate && vDate >= fourteenDaysAgoText) return true;
+      return false;
+    };
     const ongoingConditions = medical
-      .filter((record) => ongoingStatuses.includes(String(record.status)))
+      .filter((record) => isRecordCurrentlyOngoing(record))
       .map((record: any) => {
         const labSummary = summarizeStructuredLabItems(
           record.labItems,

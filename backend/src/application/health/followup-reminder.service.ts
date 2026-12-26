@@ -112,7 +112,7 @@ export class FollowUpReminderService {
           medicalRecords: {
             where: {
               followUpDate: { not: null },
-              status: { in: ['TREATING', 'CHRONIC'] },
+              status: { not: 'RECOVERED' },
             },
             orderBy: { followUpDate: 'asc' },
           },
@@ -264,7 +264,7 @@ export class FollowUpReminderService {
       this.prisma.medicalRecord.findMany({
         where: {
           followUpDate: { not: null },
-          status: { in: ['TREATING', 'CHRONIC'] },
+          status: { not: 'RECOVERED' },
           ...(options?.dogId ? { dogId: options.dogId } : {}),
           ...(options?.customerId ? { dog: { ownerId: options.customerId } } : {}),
         },

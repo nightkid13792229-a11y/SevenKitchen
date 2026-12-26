@@ -782,4 +782,90 @@ describe('看病/检查与分享质检修复 · 后端回归测试集', () => {
       expect(overview.attachments[0].recordLabel).toBe('频繁干呕');
     });
   });
+
+  describe('去手动状态管理 · 客观活跃度自动判定', () => {
+    it('半年前默认 TREATING 且无在吃药/无复诊的旧病不再算 isOngoing，有长期维持药或未来复诊日的记录自动活跃', async () => {
+      const futureDate = new Date(Date.now() + 5 * 86400000);
+      const oldDate = new Date(Date.now() - 180 * 86400000);
+      const prisma: any = {
+        dog: {
+          findUnique: jest.fn().mockResolvedValue({
+            id: DOG_ID,
+            ownerId: CUSTOMER_ID,
+            name: '豆包',
+          }),
+        },
+        medicalRecord: {
+          findMany: jest.fn().mockResolvedValue([
+            {
+              id: 'm-old-cold',
+              visitDate: oldDate,
+              status: 'TREATING',
+              diagnosis: '半年前轻度感冒',
+              medications: ['感冒灵'],
+              medicationItems: [
+                {
+                  name: '感冒灵',
+                  mode: 'DAILY',
+                  days: 5,
+                  startDate: oldDate.toISOString().slice(0, 10),
+                },
+              ],
+              attachments: [],
+            },
+            {
+              id: 'm-active-followup',
+              visitDate: new Date(),
+              status: 'TREATING',
+              diagnosis: '急性肠胃炎',
+              followUpDate: futureDate,
+              medications: [],
+              attachments: [],
+            },
+            {
+              id: 'm-long-term',
+              visitDate: oldDate,
+              status: 'TREATING',
+              diagnosis: '心脏瓣膜护理',
+              medications: ['匹莫苯丹'],
+              medicationItems: [{ name: '匹莫苯丹', mode: 'LONG_TERM' }],
+              attachments: [],
+            },
+          ]),
+        },
+        checkupRecord: { findMany: jest.fn().mockResolvedValue([]) },
+        vaccineRecord: { findMany: jest.fn().mockResolvedValue([]) },
+        allergyRecord: { findMany: jest.fn().mockResolvedValue([]) },
+        allergyReport: { findMany: jest.fn().mockResolvedValue([]) },
+      };
+
+      const timelineStub: any = {
+        getVisitSummary: jest.fn().mockResolvedValue({
+          dog: { id: DOG_ID, name: '豆包' },
+          allergies: [],
+          ongoingConditions: [],
+          recentVisits: [],
+          recentCheckups: [],
+        }),
+      };
+
+      const shareSvc = new HealthShareService(prisma, timelineStub);
+      const preview = await shareSvc.previewShare(CUSTOMER_ID, DOG_ID, {
+        audienceMode: 'VET',
+        scopeMode: 'ALL',
+        contentMode: 'BOTH',
+        sections: ['visits', 'ongoing'],
+      });
+
+      const feed = ((preview as any).clinicalFeed || (preview as any).snapshot?.clinicalFeed || []) as any[];
+      const activeMeds = ((preview as any).activeMedications || (preview as any).snapshot?.activeMedications || []) as any[];
+      const byId = new Map(feed.map((item) => [item.id, item]));
+      expect(byId.get('m-old-cold')?.isOngoing).toBe(false);
+      expect(byId.get('m-active-followup')?.isOngoing).toBe(true);
+      expect(byId.get('m-long-term')?.isOngoing).toBe(true);
+      expect(activeMeds.map((m) => m.name)).toEqual([
+        '匹莫苯丹',
+      ]);
+    });
+  });
 });

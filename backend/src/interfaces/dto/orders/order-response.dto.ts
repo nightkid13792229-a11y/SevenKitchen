@@ -93,6 +93,37 @@ export class OrderItemDto {
     example: 111.67,
   })
   totalPrice?: number;
+
+  @ApiPropertyOptional({
+    description:
+      'Actual shipping-inclusive paid price for this recipe item (sum across items equals order amountTotal)',
+    example: 128.5,
+  })
+  itemDisplayTotal?: number;
+
+  @ApiPropertyOptional({
+    description: 'Original shipping-inclusive price before cycle discount',
+    example: 131.12,
+  })
+  itemOriginalTotal?: number;
+
+  @ApiPropertyOptional({
+    description: 'Applied cycle discount rate for this item (e.g. 0.98 / 0.95 / 1)',
+    example: 0.98,
+  })
+  discountRate?: number;
+
+  @ApiPropertyOptional({
+    description: 'Applied cycle discount tag (e.g. "98折" / "95折" / "")',
+    example: '98折',
+  })
+  discountTag?: string;
+
+  @ApiPropertyOptional({
+    description: 'Applied cycle discount amount for this item (CNY)',
+    example: 2.62,
+  })
+  discountAmount?: number;
 }
 
 export class OrderRefundStatusResponseDto {
@@ -344,6 +375,10 @@ export class OrderDto {
     costOverhead: number;
     totalProductCost: number;
     productPrice: number;
+    originalProductPrice?: number;
+    discountRate?: number;
+    discountAmount?: number;
+    originalTotalPrice?: number;
     shippingFee: number;
     totalPrice: number;
   };
@@ -627,6 +662,24 @@ export class OrderSummaryDto {
     example: 10,
   })
   totalPackageCount?: number;
+
+  @ApiPropertyOptional({
+    description: '整单所有明细鲜食净重之和（g）',
+    example: 2400,
+  })
+  totalQuantityG?: number;
+
+  @ApiPropertyOptional({
+    description: '多食谱订单各道菜摘要（供订单列表展示与带规格复购）',
+  })
+  itemsSummary?: Array<{
+    recipeId: string;
+    recipeName: string;
+    quantityG: number;
+    packageCount: number;
+    packageSpecG: number;
+    packagePlan?: OrderPackagePlanItemDto[] | null;
+  }>;
 
   @ApiPropertyOptional({
     description: '试吃装商品编号（仅 TASTING_PACK 返回）',

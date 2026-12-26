@@ -63,6 +63,10 @@ import {
   OrderService,
   type StaffOrderAddressInput,
 } from '../../application/order/order.service';
+import {
+  resolveOrderItemPricingMap,
+  type ResolvedOrderItemPricing,
+} from '../../domain/order';
 import { OrderOfflineRefundService } from '../../application/order/order-offline-refund.service';
 import {
   DogService,
@@ -3144,7 +3148,12 @@ export class AdminController {
       amountShipping: order.amountShipping,
       amountTotal: order.amountTotal,
       items: await Promise.all(
-        order.items.map((item: any) => this.mapAdminOrderItem(item)),
+        (() => {
+          const itemPricingMap = resolveOrderItemPricingMap(order);
+          return order.items.map((item: any) =>
+            this.mapAdminOrderItem(item, itemPricingMap.get(item.id)),
+          );
+        })(),
       ),
       // 员工端订单详情也带「实际采购」：店长在小程序里看的正是这个接口
       actualProcurement: await this.buildActualProcurementForAdmin(order),
@@ -3156,6 +3165,14 @@ export class AdminController {
             costOverhead: order.pricingBreakdownSnapshot.costOverhead,
             totalProductCost: order.pricingBreakdownSnapshot.totalProductCost,
             productPrice: order.pricingBreakdownSnapshot.productPrice,
+            originalProductPrice:
+              order.pricingBreakdownSnapshot.originalProductPrice ??
+              order.pricingBreakdownSnapshot.productPrice,
+            discountRate: order.pricingBreakdownSnapshot.discountRate ?? 1.0,
+            discountAmount: order.pricingBreakdownSnapshot.discountAmount ?? 0,
+            originalTotalPrice:
+              order.pricingBreakdownSnapshot.originalTotalPrice ??
+              order.pricingBreakdownSnapshot.totalPrice,
             shippingFee: order.pricingBreakdownSnapshot.shippingFee,
             totalPrice: order.pricingBreakdownSnapshot.totalPrice,
           }
@@ -3230,7 +3247,10 @@ export class AdminController {
     }
   }
 
-  private async mapAdminOrderItem(item: any): Promise<OrderItemDto> {
+  private async mapAdminOrderItem(
+    item: any,
+    itemPricing?: ResolvedOrderItemPricing,
+  ): Promise<OrderItemDto> {
     const dogId = item.dogId ?? null;
     const dogInfo = await this.resolveAdminOrderItemDogInfo(dogId);
 
@@ -3247,6 +3267,15 @@ export class AdminController {
       customRequirements: item.customRequirements,
       dailyIntakeG: item.dailyIntakeG,
       dog: dogInfo,
+      ...(itemPricing
+        ? {
+            itemDisplayTotal: itemPricing.itemDisplayTotal,
+            itemOriginalTotal: itemPricing.itemOriginalTotal,
+            discountRate: itemPricing.discountRate,
+            discountTag: itemPricing.discountTag,
+            discountAmount: itemPricing.discountAmount,
+          }
+        : {}),
     };
   }
 

@@ -20,6 +20,7 @@ import { INGREDIENT_REPOSITORY } from '../../application/ingredient/ingredient.s
 import {
   mergePackagePlanRows,
   normalizePackagePlan,
+  reconcileAmountsToTarget,
   summarizePackagePlan,
   type OrderPackagePlanItem,
 } from '../order';
@@ -253,6 +254,10 @@ export interface PricingBreakdown {
   shippingFee: number;
   totalPrice: number;
   weightPackagingG?: number; // Total weight including packaging (in grams)
+  /** 按实际泡沫箱逐箱汇总的包裹毛重（g），供单品/多食谱统一逐箱计首重 */
+  parcelWeightsG?: number[];
+  /** 实际泡沫箱包裹数 */
+  parcelCount?: number;
   ingredientDetails?: IngredientCostItem[];
   packagingDetails?: PackagingCostDetail;
   laborDetails?: LaborCostDetail;
@@ -359,11 +364,16 @@ export interface MultiRecipeFreshFoodItemInput {
   discountTag?: string;
 }
 
+export const MAX_FRESH_FOOD_PARCELS_PER_ORDER = 6;
+
 export interface MultiRecipeFreshFoodPricingInput {
   items: MultiRecipeFreshFoodItemInput[];
   globalConfig: GlobalConfig;
-  /** 按合并后含包材总毛重计算 1 次运费（省首重、续重照常计费） */
-  calculateShippingFee?: (totalWeightWithPackagingG: number) => Promise<number>;
+  /** 按实际冷链泡沫箱逐箱计算运费（每箱计 1 次首重 + 本箱连续实重续重） */
+  calculateShippingFee?: (
+    totalWeightWithPackagingG: number,
+    parcelWeightsG?: number[],
+  ) => Promise<number>;
 }
 
 export interface MultiRecipeFreshFoodPricingItemResult {
@@ -372,6 +382,8 @@ export interface MultiRecipeFreshFoodPricingItemResult {
   quantityG: number;
   packageCount: number;
   packageSpecG: number;
+  minOrderMet: boolean;
+  shortfallG: number;
   costIngredients: number;
   costLabor: number;
   costOverhead: number;
@@ -379,9 +391,14 @@ export interface MultiRecipeFreshFoodPricingItemResult {
   itemCost: number;
   baseProductPrice: number;
   shippingShare: number;
+  /** 本道食谱折前包邮价（商品原价 + 分摊运费），各道之和严格等于 originalAmountTotal */
+  itemOriginalTotal: number;
   discountRate: number;
   discountTag: string;
   discountAmount: number;
+  /** 本道食谱折后实付包邮成交价，各道之和严格等于 amountTotal */
+  itemDisplayTotal: number;
+  /** 向后兼容字段，值与 itemDisplayTotal 一致 */
   itemSubtotal: number;
 }
 
@@ -392,12 +409,18 @@ export interface MultiRecipeFreshFoodPricingResult {
   totalPacks: number;
   weightPackagingG: number;
   totalWeightWithPackagingG: number;
+  parcelCount: number;
+  maxParcelCount: number;
+  parcelLimitExceeded: boolean;
+  parcelWeightsG: number[];
   costIngredients: number;
   costPackaging: number;
   costLabor: number;
   costOverhead: number;
   totalProductCost: number;
   originalAmountProduct: number;
+  originalAmountShipping: number;
+  originalAmountTotal: number;
   amountProduct: number;
   amountShipping: number;
   totalDiscountAmount: number;
@@ -605,6 +628,11 @@ export class PricingService {
 
     const costPackaging = packagingResult.cost;
     const weightPackagingG = packagingResult.weightG;
+    const parcelWeightsG = this.extractParcelWeightsG(
+      totalNetFoodWeightG,
+      packagingResult,
+    );
+    const parcelCount = parcelWeightsG.length;
 
     // Collect packaging cost details from breakdown
     console.log('[PricingService] PackagingResult breakdown:', {
@@ -698,6 +726,8 @@ export class PricingService {
       shippingFee,
       totalPrice: finalTotal,
       weightPackagingG,
+      parcelWeightsG,
+      parcelCount,
       ingredientDetails,
       packagingDetails,
       laborDetails,
@@ -818,6 +848,11 @@ export class PricingService {
       );
     const costPackaging = packagingResult.cost;
     const weightPackagingG = packagingResult.weightG;
+    const parcelWeightsG = this.extractParcelWeightsG(
+      totalNetFoodWeightG,
+      packagingResult,
+    );
+    const parcelCount = parcelWeightsG.length;
 
     const totalProductCost =
       costIngredients + costLabor + costOverhead + costPackaging;
@@ -848,12 +883,17 @@ export class PricingService {
   /**
    * 多食谱合并预定鲜食算价（同一笔订单结算与合箱发货）
    *
-   * 业务规则（设计方案 §3.5.2）：
-   * 1. 起订量按整单多菜合计净重 >= minOrderWeightG 判断；
-   * 2. 真空袋与标签按各自袋数算，冷链泡沫箱与冰袋合并计算 1 次并按净重占比分摊给每道食谱；
-   * 3. 运费按合并后含包材总毛重走运费模板计算 1 次（省重复首重、续重照常计费）；
-   * 4. 周期折扣（15天 98折 / 30天 95折）按单道食谱各自天数独立判定，作用于该道食谱的商品价与按净重分摊的运费份额；
-   *    当仅含 1 道食谱时，与单品包邮总价 × discountRate 严格等价。
+   * 业务规则（2026-12-26 定稿口径）：
+   * 1. 起订量按每道食谱独立满 minOrderWeightG（默认 1000g）判断；
+   * 2. 真空袋/自封袋/标签按「每道菜 × 每种规格」独立分组算，冷链泡沫箱按整单总净重分箱并按净重占比分摊给每道食谱；
+   * 3. 运费按实际冷链泡沫箱个数逐箱计算首重 + 各箱连续实重续重（与单品鲜食 100% 统一），单笔最多 6 箱；
+   * 4. 周期折扣（15天 98折 / 30天 95折）按单道食谱各自天数独立判定，作用于该道食谱的商品价 + 按净重分摊的运费份额；
+   * 5. 自动采用最大余数法平摊分位尾差，确保：
+   *    - sum(itemOriginalTotal) === originalAmountTotal
+   *    - sum(discountAmount) === totalDiscountAmount
+   *    - sum(itemDisplayTotal) === amountTotal
+   *    - amountProduct + amountShipping === amountTotal
+   *    且单道菜下单与单品鲜食完全一分不差。
    */
   async calculateMultiRecipeFreshFoodPrice(
     input: MultiRecipeFreshFoodPricingInput,
@@ -948,11 +988,14 @@ export class PricingService {
     }
 
     const minOrderWeightG = globalConfig.minOrderWeightG;
-    const minOrderMet = totalNetFoodWeightG >= minOrderWeightG;
+    // 单道食谱独立满 minOrderWeightG（默认 1000g）才算满足起订量
+    const minOrderMet = intermediate.every(
+      (row) => row.entry.quantityG >= minOrderWeightG,
+    );
 
     // 合并包材计算 1 次：
     // - 真空袋/鲜食自封袋/产品标签按「每道菜 × 每种规格」分别向上取整（与生产完工扣减口径一致）
-    // - 冷链泡沫箱/保温袋/冰袋按整单总净重匹配 1 次，按净重占比分摊给每道食谱
+    // - 冷链泡沫箱/保温袋/冰袋按整单总净重分箱，并按净重占比分摊给每道食谱
     const mergedPackagePlan = mergePackagePlanRows(rawPackagePlan);
     const packagingResult =
       await this.packagingService.calculatePackagingCostForPlan(
@@ -969,6 +1012,13 @@ export class PricingService {
     const costPackaging = packagingResult.cost;
     const weightPackagingG = packagingResult.weightG || 0;
     const totalWeightWithPackagingG = totalNetFoodWeightG + weightPackagingG;
+    const parcelWeightsG = this.extractParcelWeightsG(
+      totalNetFoodWeightG,
+      packagingResult,
+    );
+    const parcelCount = parcelWeightsG.length;
+    const maxParcelCount = MAX_FRESH_FOOD_PARCELS_PER_ORDER;
+    const parcelLimitExceeded = parcelCount > maxParcelCount;
 
     const perPackConsumables = packagingResult.breakdown.perPackConsumables;
     const groupInnerCosts = perPackConsumables.groupInnerCosts;
@@ -980,16 +1030,11 @@ export class PricingService {
       perPackConsumables.totalCost ?? perPackUnitCost * totalPacks;
     const sharedBoxCost = Math.max(0, costPackaging - totalPerPackCost);
 
-    const amountShipping = calculateShippingFee
-      ? await calculateShippingFee(totalWeightWithPackagingG)
+    const rawShippingFee = calculateShippingFee
+      ? await calculateShippingFee(totalWeightWithPackagingG, parcelWeightsG)
       : 0;
 
-    let originalAmountProduct = 0;
-    let totalDiscountAmount = 0;
-    const itemResults: MultiRecipeFreshFoodPricingItemResult[] = [];
-
-    for (let idx = 0; idx < intermediate.length; idx += 1) {
-      const row = intermediate[idx]!;
+    const rawItemCalcs = intermediate.map((row, idx) => {
       const weightShare = row.entry.quantityG / totalNetFoodWeightG;
       const itemInnerPackagingCost =
         groupInnerCosts && Number.isFinite(groupInnerCosts[idx])
@@ -1003,51 +1048,143 @@ export class PricingService {
         row.costOverhead +
         costPackagingShare;
       const baseProductPrice = itemCost / (1 - globalConfig.targetMargin);
-      const shippingShare = amountShipping * weightShare;
+      const shippingShare = rawShippingFee * weightShare;
       const discountRate =
         Number.isFinite(row.entry.discountRate) &&
         row.entry.discountRate > 0 &&
         row.entry.discountRate <= 1
           ? row.entry.discountRate
           : 1.0;
-      const discountAmount =
-        discountRate < 1
-          ? (baseProductPrice + shippingShare) * (1 - discountRate)
-          : 0;
-      const itemSubtotal = Math.max(0, baseProductPrice - discountAmount);
+      const rawOriginalTotal = baseProductPrice + shippingShare;
+      const rawDiscountAmount =
+        discountRate < 1 ? rawOriginalTotal * (1 - discountRate) : 0;
+      const rawDiscountedShipping = shippingShare * discountRate;
 
-      originalAmountProduct += baseProductPrice;
-      totalDiscountAmount += discountAmount;
-
-      itemResults.push({
-        recipeId: row.entry.recipe.id,
-        recipeName: row.entry.recipe.name ?? row.entry.recipe.id,
-        quantityG: row.entry.quantityG,
-        packageCount: row.entry.packageCount,
-        packageSpecG: row.entry.packageSpecG,
-        costIngredients: round2(row.costIngredients),
-        costLabor: round2(row.costLabor),
-        costOverhead: round2(row.costOverhead),
-        costPackagingShare: round2(costPackagingShare),
-        itemCost: round2(itemCost),
-        baseProductPrice: round2(baseProductPrice),
-        shippingShare: round2(shippingShare),
+      return {
+        row,
+        costPackagingShare,
+        itemCost,
+        baseProductPrice,
+        shippingShare,
         discountRate,
-        discountTag: row.entry.discountTag ?? '',
-        discountAmount: round2(discountAmount),
-        itemSubtotal: round2(itemSubtotal),
-      });
+        rawOriginalTotal,
+        rawDiscountAmount,
+        rawDiscountedShipping,
+      };
+    });
+
+    const originalAmountProduct = round2(
+      rawItemCalcs.reduce((sum, c) => sum + c.baseProductPrice, 0),
+    );
+    const originalAmountShipping = round2(rawShippingFee);
+    const originalAmountTotal = round2(
+      originalAmountProduct + originalAmountShipping,
+    );
+
+    const hasAnyDiscount = rawItemCalcs.some((c) => c.discountRate < 1);
+    let amountTotal: number;
+    let amountShipping: number;
+    let amountProduct: number;
+    let totalDiscountAmount: number;
+
+    if (!hasAnyDiscount) {
+      amountTotal = originalAmountTotal;
+      amountShipping = originalAmountShipping;
+      amountProduct = originalAmountProduct;
+      totalDiscountAmount = 0;
+    } else if (rawItemCalcs.length === 1) {
+      // 单道菜时与单品 buildDiscountedPricingResult 严格逐分一致
+      const rate = rawItemCalcs[0]!.discountRate;
+      amountTotal = round2(originalAmountTotal * rate);
+      amountShipping = round2(originalAmountShipping * rate);
+      amountProduct = round2(Math.max(0, amountTotal - amountShipping));
+      totalDiscountAmount = round2(Math.max(0, originalAmountTotal - amountTotal));
+    } else {
+      const rawTotalDiscount = rawItemCalcs.reduce(
+        (sum, c) => sum + c.rawDiscountAmount,
+        0,
+      );
+      totalDiscountAmount = round2(
+        Math.min(originalAmountTotal, Math.max(0, rawTotalDiscount)),
+      );
+      amountTotal = round2(Math.max(0, originalAmountTotal - totalDiscountAmount));
+      const rawDiscountedShippingSum = rawItemCalcs.reduce(
+        (sum, c) => sum + c.rawDiscountedShipping,
+        0,
+      );
+      amountShipping = round2(Math.min(amountTotal, rawDiscountedShippingSum));
+      amountProduct = round2(Math.max(0, amountTotal - amountShipping));
     }
+
+    // 分位尾差三步平摊（最大余数法）：
+    // A. 仅在享折食谱间平摊 totalDiscountAmount（不享折食谱严格保持 0）
+    // B. 在所有食谱间平摊 originalAmountTotal
+    // C. 每道食谱实付成交价 = itemOriginalTotal - itemDiscountAmount
+    // 严格保证：sum(itemOriginalTotal) === originalAmountTotal，
+    //          sum(itemDiscountAmount) === totalDiscountAmount，
+    //          sum(itemDisplayTotal) === amountTotal。
+    const discountedIndices = rawItemCalcs
+      .map((c, idx) => (c.discountRate < 1 ? idx : -1))
+      .filter((idx) => idx >= 0);
+    const itemDiscountAmounts = rawItemCalcs.map(() => 0);
+    if (discountedIndices.length > 0 && totalDiscountAmount > 0) {
+      const reconciledDiscounts = reconcileAmountsToTarget(
+        discountedIndices.map((idx) => rawItemCalcs[idx]!.rawDiscountAmount),
+        totalDiscountAmount,
+      );
+      for (let i = 0; i < discountedIndices.length; i += 1) {
+        itemDiscountAmounts[discountedIndices[i]!] = reconciledDiscounts[i] ?? 0;
+      }
+    }
+
+    const reconciledOriginalTotals = reconcileAmountsToTarget(
+      rawItemCalcs.map((c) => c.rawOriginalTotal),
+      originalAmountTotal,
+    );
+
+    const itemResults: MultiRecipeFreshFoodPricingItemResult[] = rawItemCalcs.map(
+      (calc, idx) => {
+        const itemOriginalTotal = reconciledOriginalTotals[idx] ?? 0;
+        const discountAmount = Math.min(
+          itemOriginalTotal,
+          itemDiscountAmounts[idx] ?? 0,
+        );
+        const itemDisplayTotal = round2(
+          Math.max(0, itemOriginalTotal - discountAmount),
+        );
+        const itemMinOrderMet = calc.row.entry.quantityG >= minOrderWeightG;
+        const shortfallG = Math.max(0, minOrderWeightG - calc.row.entry.quantityG);
+
+        return {
+          recipeId: calc.row.entry.recipe.id,
+          recipeName: calc.row.entry.recipe.name ?? calc.row.entry.recipe.id,
+          quantityG: calc.row.entry.quantityG,
+          packageCount: calc.row.entry.packageCount,
+          packageSpecG: calc.row.entry.packageSpecG,
+          minOrderMet: itemMinOrderMet,
+          shortfallG,
+          costIngredients: round2(calc.row.costIngredients),
+          costLabor: round2(calc.row.costLabor),
+          costOverhead: round2(calc.row.costOverhead),
+          costPackagingShare: round2(calc.costPackagingShare),
+          itemCost: round2(calc.itemCost),
+          baseProductPrice: round2(calc.baseProductPrice),
+          shippingShare: round2(calc.shippingShare),
+          itemOriginalTotal,
+          discountRate: calc.discountRate,
+          discountTag: calc.row.entry.discountTag ?? '',
+          discountAmount,
+          itemDisplayTotal,
+          itemSubtotal: itemDisplayTotal,
+        };
+      },
+    );
 
     const totalProductCost =
       totalCostIngredients +
       totalCostLabor +
       totalCostOverhead +
       costPackaging;
-    const amountProduct = round2(
-      Math.max(0, originalAmountProduct - totalDiscountAmount),
-    );
-    const amountTotal = round2(amountProduct + amountShipping);
 
     return {
       minOrderMet,
@@ -1056,20 +1193,80 @@ export class PricingService {
       totalPacks,
       weightPackagingG,
       totalWeightWithPackagingG,
+      parcelCount,
+      maxParcelCount,
+      parcelLimitExceeded,
+      parcelWeightsG,
       costIngredients: round2(totalCostIngredients),
       costPackaging: round2(costPackaging),
       costLabor: round2(totalCostLabor),
       costOverhead: round2(totalCostOverhead),
       totalProductCost: round2(totalProductCost),
-      originalAmountProduct: round2(originalAmountProduct),
+      originalAmountProduct,
+      originalAmountShipping,
+      originalAmountTotal,
       amountProduct,
-      amountShipping: round2(amountShipping),
-      totalDiscountAmount: round2(totalDiscountAmount),
+      amountShipping,
+      totalDiscountAmount,
       amountTotal,
       ingredientDetails,
       packagingDetails: this.buildPackagingDetails(packagingResult, totalPacks),
       items: itemResults,
     };
+  }
+
+  /**
+   * 从包材计算结果提取逐箱包裹毛重数组（g），兼容真实 PackagingService 与测试 mock。
+   */
+  private extractParcelWeightsG(
+    totalFoodWeightG: number,
+    packagingResult: {
+      weightG?: number;
+      parcelWeightsG?: number[];
+      breakdown?: {
+        shippingContainers?: Array<{
+          weight?: number;
+          parcelGrossWeightG?: number;
+        }>;
+      };
+    },
+  ): number[] {
+    if (
+      Array.isArray(packagingResult.parcelWeightsG) &&
+      packagingResult.parcelWeightsG.length > 0
+    ) {
+      return packagingResult.parcelWeightsG;
+    }
+
+    const containers = packagingResult.breakdown?.shippingContainers ?? [];
+    if (containers.length > 0) {
+      const explicitWeights = containers
+        .map((c) => c.parcelGrossWeightG)
+        .filter((w): w is number => typeof w === 'number' && Number.isFinite(w));
+      if (explicitWeights.length === containers.length) {
+        return explicitWeights;
+      }
+
+      if (containers.length > 1) {
+        const containerWeightsSum = containers.reduce(
+          (sum, c) => sum + (Number(c.weight) || 0),
+          0,
+        );
+        const innerPackagingWeightG = Math.max(
+          0,
+          (Number(packagingResult.weightG) || 0) - containerWeightsSum,
+        );
+        const sharePerContainer =
+          (totalFoodWeightG + innerPackagingWeightG) / containers.length;
+        return containers.map(
+          (c) =>
+            Math.round((sharePerContainer + (Number(c.weight) || 0)) * 100) /
+            100,
+        );
+      }
+    }
+
+    return [totalFoodWeightG + (Number(packagingResult.weightG) || 0)];
   }
 
   /**

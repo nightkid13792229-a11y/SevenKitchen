@@ -218,6 +218,61 @@ export class FavoritesController {
     }
   }
 
+  @Get('ids')
+  @ApiOperation({ summary: '获取当前用户已收藏食谱 ID 集合（轻量接口）' })
+  @ApiResponse({
+    status: 200,
+    description: '成功获取已收藏食谱 ID 列表',
+    type: ApiResponseDto,
+  })
+  async getFavoriteIds(@CurrentUser() user: RequestUser) {
+    try {
+      const favorites = await this.prisma.favoriteRecipe.findMany({
+        where: { userId: user.customerId },
+        select: { recipeId: true },
+      });
+
+      const favoriteRecordIds = favorites.map((f) => f.recipeId);
+      if (favoriteRecordIds.length === 0) {
+        return new ApiResponseDto(0, '成功', {
+          recipeIds: [],
+          businessRecipeIds: [],
+        });
+      }
+
+      const recipes = await this.prisma.recipe.findMany({
+        where: { id: { in: favoriteRecordIds } },
+        select: { id: true, recipeId: true },
+      });
+
+      const businessRecipeIds = Array.from(
+        new Set(recipes.map((r) => r.recipeId).filter(Boolean)),
+      );
+      const siblingVersions =
+        businessRecipeIds.length > 0
+          ? await this.prisma.recipe.findMany({
+              where: { recipeId: { in: businessRecipeIds } },
+              select: { id: true, recipeId: true },
+            })
+          : [];
+
+      const allVersionIds = Array.from(
+        new Set([
+          ...favoriteRecordIds,
+          ...siblingVersions.map((r) => r.id),
+        ]),
+      );
+
+      return new ApiResponseDto(0, '成功', {
+        recipeIds: allVersionIds,
+        businessRecipeIds,
+      });
+    } catch (error) {
+      console.error('获取收藏食谱 ID 失败:', error);
+      return new ApiResponseDto(500, '获取失败', null);
+    }
+  }
+
   @Get('check/:recipeId')
   @ApiOperation({ summary: '检查是否收藏食谱' })
   @ApiResponse({

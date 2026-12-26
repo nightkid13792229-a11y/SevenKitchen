@@ -42,7 +42,13 @@ import { PRODUCTION_BATCH_REPOSITORY } from '../../application/production/produc
 import type { OrderRepository } from '../../domain/order/order.repository';
 import type { DogRepository } from '../../domain/dog/dog.repository';
 import type { ProductionBatchRepository } from '../../domain/production/production.repository';
-import { Order, OrderItem, OrderType } from '../../domain/order';
+import {
+  Order,
+  OrderItem,
+  OrderType,
+  resolveOrderItemPricingMap,
+  type ResolvedOrderItemPricing,
+} from '../../domain/order';
 import { computeEstimatedShippingDate } from '../../domain/order/estimated-shipping';
 import { OrderStatus } from '../../domain';
 import {
@@ -1052,6 +1058,8 @@ export class OrdersController {
     body: {
       dogId: string;
       addressId?: string | null;
+      useBaselineEnergy?: boolean;
+      repurchaseOrderId?: string;
       items: Array<{
         recipeId: string;
         cycleDays?: number | null;
@@ -1059,6 +1067,7 @@ export class OrdersController {
         packageCount: number;
         packageSpecG: number;
         packagePlan?: Array<{ packageSpecG: number; packageCount: number }>;
+        useBaselineEnergy?: boolean;
       }>;
     },
     @CurrentUser() user: RequestUser,
@@ -1352,6 +1361,14 @@ export class OrdersController {
           costOverhead: order.pricingBreakdownSnapshot.costOverhead,
           totalProductCost: order.pricingBreakdownSnapshot.totalProductCost,
           productPrice: order.pricingBreakdownSnapshot.productPrice,
+          originalProductPrice:
+            order.pricingBreakdownSnapshot.originalProductPrice ??
+            order.pricingBreakdownSnapshot.productPrice,
+          discountRate: order.pricingBreakdownSnapshot.discountRate ?? 1.0,
+          discountAmount: order.pricingBreakdownSnapshot.discountAmount ?? 0,
+          originalTotalPrice:
+            order.pricingBreakdownSnapshot.originalTotalPrice ??
+            order.pricingBreakdownSnapshot.totalPrice,
           shippingFee: order.pricingBreakdownSnapshot.shippingFee,
           totalPrice: order.pricingBreakdownSnapshot.totalPrice,
         }
@@ -1361,6 +1378,7 @@ export class OrdersController {
     // For single-item orders (direct buy mode), use order amountProduct as item totalPrice
     const itemTotalPrice =
       order.items.length === 1 ? order.amountProduct : undefined;
+    const itemPricingMap = resolveOrderItemPricingMap(order);
 
     console.log('[Order Detail] Order items count:', order.items.length);
     console.log('[Order Detail] itemTotalPrice:', itemTotalPrice);
@@ -1368,7 +1386,9 @@ export class OrdersController {
     console.log('[Order Detail] order.amountTotal:', order.amountTotal);
 
     const items = await Promise.all(
-      order.items.map((item) => this.mapOrderItemToDto(item, itemTotalPrice)),
+      order.items.map((item) =>
+        this.mapOrderItemToDto(item, itemTotalPrice, itemPricingMap.get(item.id)),
+      ),
     );
     const actualProcurement = await this.buildActualProcurement(order);
 
@@ -1608,6 +1628,7 @@ export class OrdersController {
   private async mapOrderItemToDto(
     item: OrderItem,
     totalPrice?: number,
+    itemPricing?: ResolvedOrderItemPricing,
   ): Promise<OrderItemDto> {
     // Fetch dog information if dogId is present
     let dogInfo = undefined;
@@ -1649,6 +1670,15 @@ export class OrdersController {
       dailyIntakeG: item.dailyIntakeG,
       dog: dogInfo,
       totalPrice: totalPrice,
+      ...(itemPricing
+        ? {
+            itemDisplayTotal: itemPricing.itemDisplayTotal,
+            itemOriginalTotal: itemPricing.itemOriginalTotal,
+            discountRate: itemPricing.discountRate,
+            discountTag: itemPricing.discountTag,
+            discountAmount: itemPricing.discountAmount,
+          }
+        : {}),
     };
   }
 
@@ -1658,6 +1688,24 @@ export class OrdersController {
       (sum, it) => sum + (Number(it.packageCount) || 0),
       0,
     );
+    const totalQuantityG = (order.items ?? []).reduce(
+      (sum, it) => sum + (Number(it.quantityG) || 0),
+      0,
+    );
+    const itemsSummary =
+      order.type === OrderType.FRESH_FOOD && (order.items?.length ?? 0) > 0
+        ? order.items.map((it) => {
+            const snap = (it.recipeSnapshot ?? {}) as Record<string, any>;
+            return {
+              recipeId: String(snap.recipeId || snap.id || ''),
+              recipeName: String(snap.name || ''),
+              quantityG: Number(it.quantityG) || 0,
+              packageCount: Number(it.packageCount) || 0,
+              packageSpecG: Number(it.packageSpecG) || 0,
+              packagePlan: it.packagePlan ?? null,
+            };
+          })
+        : undefined;
     let tastingPackCode: string | null | undefined;
     let tastingPackSets: number | null | undefined;
     let multiRecipeIds: string[] | undefined;
@@ -1819,6 +1867,8 @@ export class OrdersController {
       totalAmount: order.totalAmount ?? order.amountTotal,
       itemCount: order.items.length,
       totalPackageCount,
+      totalQuantityG,
+      ...(itemsSummary ? { itemsSummary } : {}),
       ...(tastingPackCode !== undefined ? { tastingPackCode } : {}),
       ...(tastingPackSets !== undefined ? { tastingPackSets } : {}),
       ...(multiRecipeIds ? { multiRecipeIds } : {}),

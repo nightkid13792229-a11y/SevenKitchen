@@ -4,6 +4,23 @@
  * Phase 7.1: Order Pricing Explainability & Reconciliation
  */
 
+export interface OrderItemPricingSnapshot {
+  orderItemId?: string;
+  recipeId: string;
+  recipeName?: string;
+  quantityG: number;
+  packageCount: number;
+  packageSpecG: number;
+  baseProductPrice: number;
+  shippingShare: number;
+  itemOriginalTotal: number;
+  discountRate: number;
+  discountTag: string;
+  discountAmount: number;
+  /** 本道食谱含分摊运费与周期折扣后的实际成交价（各道之和严格等于订单 amountTotal） */
+  itemDisplayTotal: number;
+}
+
 export class PricingBreakdownSnapshot {
   constructor(
     // Cost breakdown (CNY)
@@ -42,6 +59,8 @@ export class PricingBreakdownSnapshot {
     public readonly discountRate?: number | null,
     public readonly discountAmount?: number | null,
     public readonly originalTotalPrice?: number | null,
+    // Optional per-item paid price breakdown for multi-recipe display & partial aftersale (2026-12-26)
+    public readonly itemPricingDetails?: OrderItemPricingSnapshot[] | null,
   ) {
     // Validate all cost fields are non-negative
     if (costIngredients < 0) {

@@ -33,6 +33,7 @@ import {
   CookingMethod,
   normalizePackagePlan,
   summarizePackagePlan,
+  type OrderItemPricingSnapshot,
 } from '../../domain/order';
 import type { OrderPackagePlanItem } from '../../domain/order';
 import type { PriceExplanationDto } from '../../interfaces/dto/orders/pricing-preview.dto';
@@ -65,6 +66,7 @@ import { ORDER_REPOSITORY } from './order.service.tokens';
 import { buildPortionPreview, type PortionPreview } from './assisted-portion';
 import { INGREDIENT_REPOSITORY } from '../ingredient/ingredient.service';
 import {
+  MAX_FRESH_FOOD_PARCELS_PER_ORDER,
   PricingService,
   type RecipeItem as PricingRecipeItem,
 } from '../../domain/pricing/pricing.service';
@@ -190,11 +192,14 @@ export interface MultiRecipeQuoteItemInput {
   packageCount: number;
   packageSpecG: number;
   packagePlan?: Array<{ packageSpecG: number; packageCount: number }>;
+  useBaselineEnergy?: boolean;
 }
 
 export interface MultiRecipeQuoteInput {
   dogId: string;
   addressId?: string | null;
+  useBaselineEnergy?: boolean;
+  repurchaseOrderId?: string;
   items: MultiRecipeQuoteItemInput[];
 }
 
@@ -1673,6 +1678,23 @@ export class OrderService {
         breakdown.discountAmount ??
         Math.max(0, this.roundMoney(snapshotOriginalTotal - pricingResult.amountTotal)),
     );
+    const singleItemPricingDetail: OrderItemPricingSnapshot = {
+      orderItemId: orderItem.id,
+      recipeId: (recipe as any).recipeId ?? recipe.id,
+      recipeName: recipe.name,
+      quantityG: orderItem.quantityG,
+      packageCount: orderItem.packageCount,
+      packageSpecG: orderItem.packageSpecG,
+      baseProductPrice: snapshotOriginalProduct,
+      shippingShare: this.roundMoney(
+        Math.max(0, snapshotOriginalTotal - snapshotOriginalProduct),
+      ),
+      itemOriginalTotal: snapshotOriginalTotal,
+      discountRate: snapshotDiscountRate,
+      discountTag: formatCycleDiscountTag(snapshotDiscountRate),
+      discountAmount: snapshotDiscountAmount,
+      itemDisplayTotal: this.roundMoney(pricingResult.amountTotal),
+    };
     const pricingBreakdownSnapshot = new PricingBreakdownSnapshot(
       breakdown.costIngredients,
       breakdown.costPackaging,
@@ -1691,6 +1713,7 @@ export class OrderService {
       snapshotDiscountRate,
       snapshotDiscountAmount,
       snapshotOriginalTotal,
+      [singleItemPricingDetail],
     );
 
     // 11. 创建订单（使用快照价格，不重新计算；自用单直接 0 元 PAID 免发货并保留成本快照）
@@ -1757,10 +1780,34 @@ export class OrderService {
    *   4. 订单类型是 TASTING_PACK —— 采购与排产会显式排除它
    */
   /**
+   * 构造运费预览入参：
+   * - 1 个泡沫箱时仅传 totalWeightG（与单箱历史调用及单测完全一致）；
+   * - 2 个及以上泡沫箱时传入逐箱包裹毛重 parcelWeightsG，每箱计 1 次首重 + 本箱续重。
+   */
+  private buildShippingPreviewInput(
+    totalWeightG: number,
+    parcelWeightsG?: number[] | null,
+    options?: {
+      region?: AddressRegion;
+      shippingTemplateId?: string | null;
+    },
+  ) {
+    return {
+      ...(options?.region ? { region: options.region } : {}),
+      totalWeightG,
+      ...(Array.isArray(parcelWeightsG) && parcelWeightsG.length > 1
+        ? { parcelWeightsG }
+        : {}),
+      shippingTemplateId: options?.shippingTemplateId ?? null,
+    };
+  }
+
+  /**
    * 多食谱合并预定鲜食报价（含 15 分钟防篡改价格快照）。
-   * - 按狗狗每日所需热量与各食谱能量密度，逐道独立校验 15天/30天周期折扣；
-   * - 冷链箱与运费合并按总重量计算 1 次；
-   * - 整单合计净重 >= minOrderWeightG 方可生成有效下单快照。
+   * - 按狗狗每日所需热量与各食谱能量密度，逐道独立校验 15天/30天周期折扣（支持撤回控重计划 useBaselineEnergy）；
+   * - 按实际泡沫箱个数逐箱计算首重与续重（单品与多食谱统一口径），单笔最多 6 箱；
+   * - 每道食谱独立满 minOrderWeightG（默认 1000g）且无下架菜品、未超 6 箱时生成有效下单快照；
+   * - 存在下架食谱时不整单抛 404，返回 unavailableItems 供购物车温和清理。
    */
   async quoteMultiRecipeOrder(
     customerId: string,
@@ -1770,10 +1817,21 @@ export class OrderService {
     minOrderMet: boolean;
     minOrderWeightG: number;
     totalNetFoodWeightG: number;
+    parcelCount: number;
+    maxParcelCount: number;
+    parcelLimitExceeded: boolean;
+    originalAmountProduct: number;
+    originalAmountShipping: number;
+    originalAmountTotal: number;
     amountProduct: number;
     amountShipping: number;
     amountTotal: number;
     totalDiscountAmount: number;
+    unavailableItems: Array<{
+      recipeId: string;
+      recipeName: string | null;
+      reason: string;
+    }>;
     items: Array<{
       recipeId: string;
       recipeName: string;
@@ -1781,9 +1839,15 @@ export class OrderService {
       quantityG: number;
       packageCount: number;
       packageSpecG: number;
+      packagePlan: OrderPackagePlanItem[];
       dailyIntakeG: number;
+      minOrderMet: boolean;
+      shortfallG: number;
+      itemOriginalTotal: number;
       discountRate: number;
       discountTag: string;
+      discountAmount: number;
+      itemDisplayTotal: number;
       itemSubtotal: number;
     }>;
   }> {
@@ -1806,15 +1870,26 @@ export class OrderService {
     }
 
     const globalConfig = await this.globalConfigService.getGlobalConfig();
+    const minOrderWeightG = Number(globalConfig.minOrderWeightG || 1000);
+    const maxParcelCount = MAX_FRESH_FOOD_PARCELS_PER_ORDER;
 
     const loadedRecipes: Array<{
       input: MultiRecipeQuoteItemInput;
+      normalizedQuantityG: number;
+      normalizedPackageCount: number;
+      normalizedPackageSpecG: number;
+      normalizedPackagePlan: OrderPackagePlanItem[];
       recipe: any;
       dailyIntakeG: number;
       pricingRecipe: any;
       recipeSnapshot: Record<string, any>;
       discountRate: number;
       discountTag: string;
+    }> = [];
+    const unavailableItems: Array<{
+      recipeId: string;
+      recipeName: string | null;
+      reason: string;
     }> = [];
 
     for (const itemInput of dto.items) {
@@ -1823,8 +1898,45 @@ export class OrderService {
           itemInput.recipeId,
         );
       if (!recipe || (recipe as any).isCustomRecipe) {
-        throw new NotFoundException(`食谱不存在或已下架: ${itemInput.recipeId}`);
+        let fallbackName: string | null = null;
+        try {
+          const anyVersion = await this.recipeRepository.findById?.(
+            itemInput.recipeId,
+          );
+          fallbackName = anyVersion?.name ?? null;
+        } catch {
+          fallbackName = null;
+        }
+        unavailableItems.push({
+          recipeId: itemInput.recipeId,
+          recipeName: fallbackName,
+          reason: '食谱已下架或暂不可售',
+        });
+        continue;
       }
+
+      const explicitPlan =
+        Array.isArray(itemInput.packagePlan) && itemInput.packagePlan.length > 0
+          ? normalizePackagePlan(itemInput.packagePlan)
+          : null;
+      const planSummary = explicitPlan
+        ? summarizePackagePlan(explicitPlan)
+        : null;
+      const normalizedQuantityG = planSummary
+        ? planSummary.totalQuantityG
+        : Math.round(Number(itemInput.quantityG));
+      const normalizedPackageCount = planSummary
+        ? planSummary.totalPackageCount
+        : Math.round(Number(itemInput.packageCount));
+      const normalizedPackageSpecG = planSummary
+        ? planSummary.primaryPackageSpecG
+        : Math.round(Number(itemInput.packageSpecG));
+      const normalizedPackagePlan: OrderPackagePlanItem[] = explicitPlan ?? [
+        {
+          packageSpecG: normalizedPackageSpecG,
+          packageCount: normalizedPackageCount,
+        },
+      ];
 
       const ingredientIds = Array.from(
         new Set<string>(
@@ -1843,16 +1955,22 @@ export class OrderService {
           )
         : new Map<string, string>();
 
+      const useBaselineEnergy =
+        itemInput.useBaselineEnergy ?? dto.useBaselineEnergy ?? false;
+
       const expectedDailyIntakeG =
         await this.resolveExpectedDailyIntakeForPricing(
           {
+            customerId,
             dogId: dto.dogId,
+            useBaselineEnergy,
+            repurchaseOrderId: dto.repurchaseOrderId,
             items: [
               {
                 recipeId: itemInput.recipeId,
-                quantityG: itemInput.quantityG,
-                packageCount: itemInput.packageCount,
-                packageSpecG: itemInput.packageSpecG,
+                quantityG: normalizedQuantityG,
+                packageCount: normalizedPackageCount,
+                packageSpecG: normalizedPackageSpecG,
               },
             ],
           } as any,
@@ -1862,7 +1980,7 @@ export class OrderService {
       const fallbackDailyG = Math.max(
         30,
         Math.round(
-          itemInput.quantityG / Math.max(1, Number(itemInput.cycleDays) || 7),
+          normalizedQuantityG / Math.max(1, Number(itemInput.cycleDays) || 7),
         ),
       );
       const effectiveDailyIntakeG =
@@ -1872,13 +1990,13 @@ export class OrderService {
 
       const discountRes = resolveOrderCycleDiscount({
         cycleDays: itemInput.cycleDays ?? null,
-        quantityG: itemInput.quantityG,
-        packageCount: itemInput.packageCount,
-        packageSpecG: itemInput.packageSpecG,
-        packagePlan: itemInput.packagePlan ?? null,
+        quantityG: normalizedQuantityG,
+        packageCount: normalizedPackageCount,
+        packageSpecG: normalizedPackageSpecG,
+        packagePlan: normalizedPackagePlan,
         expectedMealsPerDay: dog.mealsPerDay || 2,
         expectedDailyIntakeG: effectiveDailyIntakeG,
-        minOrderWeightG: globalConfig.minOrderWeightG,
+        minOrderWeightG,
         globalConfig,
       });
 
@@ -1902,6 +2020,10 @@ export class OrderService {
 
       loadedRecipes.push({
         input: itemInput,
+        normalizedQuantityG,
+        normalizedPackageCount,
+        normalizedPackageSpecG,
+        normalizedPackagePlan,
         recipe,
         dailyIntakeG: effectiveDailyIntakeG,
         pricingRecipe: {
@@ -1913,7 +2035,7 @@ export class OrderService {
         },
         recipeSnapshot: {
           ...productionSnapshot,
-          recipeId: recipe.recipeId ?? recipe.id,
+          recipeId: (recipe as any).recipeId ?? recipe.id,
           coverImageUrl: recipe.coverImageUrl ?? null,
           cookingMethod: recipe.cookingMethod ?? null,
         },
@@ -1922,24 +2044,54 @@ export class OrderService {
       });
     }
 
+    if (loadedRecipes.length === 0) {
+      return {
+        snapshotId: null,
+        minOrderMet: false,
+        minOrderWeightG,
+        totalNetFoodWeightG: 0,
+        parcelCount: 0,
+        maxParcelCount,
+        parcelLimitExceeded: false,
+        originalAmountProduct: 0,
+        originalAmountShipping: 0,
+        originalAmountTotal: 0,
+        amountProduct: 0,
+        amountShipping: 0,
+        amountTotal: 0,
+        totalDiscountAmount: 0,
+        unavailableItems,
+        items: [],
+      };
+    }
+
     const pricing =
       await this.pricingService.calculateMultiRecipeFreshFoodPrice({
         items: loadedRecipes.map((entry) => ({
           recipe: entry.pricingRecipe,
-          quantityG: entry.input.quantityG,
-          packageCount: entry.input.packageCount,
-          packageSpecG: entry.input.packageSpecG,
-          packagePlan: entry.input.packagePlan,
+          quantityG: entry.normalizedQuantityG,
+          packageCount: entry.normalizedPackageCount,
+          packageSpecG: entry.normalizedPackageSpecG,
+          packagePlan: entry.normalizedPackagePlan,
           discountRate: entry.discountRate,
           discountTag: entry.discountTag,
         })),
         globalConfig,
-        calculateShippingFee: async (totalWeightWithPackagingG) => {
+        calculateShippingFee: async (
+          totalWeightWithPackagingG,
+          parcelWeightsG,
+        ) => {
           const shippingRes =
-            await this.shippingService.calculateShippingFeePreview({
-              totalWeightG: totalWeightWithPackagingG,
-              shippingTemplateId: globalConfig.defaultShippingTemplateId ?? null,
-            });
+            await this.shippingService.calculateShippingFeePreview(
+              this.buildShippingPreviewInput(
+                totalWeightWithPackagingG,
+                parcelWeightsG,
+                {
+                  shippingTemplateId:
+                    globalConfig.defaultShippingTemplateId ?? null,
+                },
+              ),
+            );
           return shippingRes.amountShipping;
         },
       });
@@ -1949,8 +2101,13 @@ export class OrderService {
       recipeSnapshots[entry.input.recipeId] = entry.recipeSnapshot;
     }
 
+    const canCreateSnapshot =
+      pricing.minOrderMet &&
+      !pricing.parcelLimitExceeded &&
+      unavailableItems.length === 0;
+
     let snapshotId: string | null = null;
-    if (pricing.minOrderMet) {
+    if (canCreateSnapshot) {
       const snapshot = await this.pricingSnapshotRepository.create({
         customerId,
         requestParams: {
@@ -1958,26 +2115,28 @@ export class OrderService {
           dogId: dto.dogId,
           addressId: dto.addressId ?? null,
           minOrderMet: true,
+          minOrderWeightG,
+          parcelCount: pricing.parcelCount,
+          parcelLimitExceeded: false,
           items: loadedRecipes.map((entry) => ({
             recipeId: entry.input.recipeId,
             cycleDays: entry.input.cycleDays ?? null,
-            quantityG: entry.input.quantityG,
-            packageCount: entry.input.packageCount,
-            packageSpecG: entry.input.packageSpecG,
+            quantityG: entry.normalizedQuantityG,
+            packageCount: entry.normalizedPackageCount,
+            packageSpecG: entry.normalizedPackageSpecG,
             dailyIntakeG: entry.dailyIntakeG,
-            packagePlan: entry.input.packagePlan ?? [
-              {
-                packageSpecG: entry.input.packageSpecG,
-                packageCount: entry.input.packageCount,
-              },
-            ],
+            packagePlan: entry.normalizedPackagePlan,
           })),
         },
         pricingResult: {
+          originalAmountProduct: pricing.originalAmountProduct,
+          originalAmountShipping: pricing.originalAmountShipping,
+          originalAmountTotal: pricing.originalAmountTotal,
           amountProduct: pricing.amountProduct,
           amountShipping: pricing.amountShipping,
           amountTotal: pricing.amountTotal,
           totalDiscountAmount: pricing.totalDiscountAmount,
+          parcelCount: pricing.parcelCount,
           costBreakdown: {
             costIngredients: pricing.costIngredients,
             costPackaging: pricing.costPackaging,
@@ -2000,21 +2159,39 @@ export class OrderService {
       minOrderMet: pricing.minOrderMet,
       minOrderWeightG: pricing.minOrderWeightG,
       totalNetFoodWeightG: pricing.totalNetFoodWeightG,
+      parcelCount: pricing.parcelCount,
+      maxParcelCount: pricing.maxParcelCount,
+      parcelLimitExceeded: pricing.parcelLimitExceeded,
+      originalAmountProduct: pricing.originalAmountProduct,
+      originalAmountShipping: pricing.originalAmountShipping,
+      originalAmountTotal: pricing.originalAmountTotal,
       amountProduct: pricing.amountProduct,
       amountShipping: pricing.amountShipping,
       amountTotal: pricing.amountTotal,
       totalDiscountAmount: pricing.totalDiscountAmount,
+      unavailableItems,
       items: pricing.items.map((item, idx) => ({
-        recipeId: item.recipeId,
+        recipeId: loadedRecipes[idx]?.input.recipeId ?? item.recipeId,
         recipeName: item.recipeName,
         coverImageUrl: loadedRecipes[idx]?.recipe?.coverImageUrl ?? null,
         quantityG: item.quantityG,
         packageCount: item.packageCount,
         packageSpecG: item.packageSpecG,
+        packagePlan: loadedRecipes[idx]?.normalizedPackagePlan ?? [
+          {
+            packageSpecG: item.packageSpecG,
+            packageCount: item.packageCount,
+          },
+        ],
         dailyIntakeG: loadedRecipes[idx]?.dailyIntakeG ?? 0,
+        minOrderMet: item.minOrderMet,
+        shortfallG: item.shortfallG,
+        itemOriginalTotal: item.itemOriginalTotal,
         discountRate: item.discountRate,
         discountTag: item.discountTag,
-        itemSubtotal: item.itemSubtotal,
+        discountAmount: item.discountAmount,
+        itemDisplayTotal: item.itemDisplayTotal,
+        itemSubtotal: item.itemDisplayTotal,
       })),
     };
   }
@@ -2045,13 +2222,31 @@ export class OrderService {
 
     const { requestParams, pricingResult } = snapshot as any;
     if (!requestParams?.minOrderMet) {
-      throw new BadRequestException('整单净重未达到起订量，无法下单');
+      throw new BadRequestException('存在未满起订量的食谱，无法下单');
+    }
+    if (requestParams?.parcelLimitExceeded) {
+      throw new BadRequestException(
+        `单笔订单最多支持 ${MAX_FRESH_FOOD_PARCELS_PER_ORDER} 个冷链箱，请分两笔下单`,
+      );
     }
     const itemsParam: any[] = Array.isArray(requestParams?.items)
       ? requestParams.items
       : [];
     if (itemsParam.length === 0) {
       throw new BadRequestException('多食谱价格快照缺少食谱明细');
+    }
+
+    const globalConfig = await this.globalConfigService.getGlobalConfig();
+    const minOrderWeightG = Number(
+      requestParams?.minOrderWeightG ?? globalConfig.minOrderWeightG ?? 1000,
+    );
+    const underweightItem = itemsParam.find(
+      (item) => Number(item.quantityG) < minOrderWeightG,
+    );
+    if (underweightItem) {
+      throw new BadRequestException(
+        `每道食谱需独立满 ${minOrderWeightG}g 起做，请调整分量后再下单`,
+      );
     }
 
     const dogId = String(requestParams.dogId || '');
@@ -2079,6 +2274,10 @@ export class OrderService {
       string,
       any
     >;
+
+    const pricingItems: any[] = Array.isArray(pricingResult?.items)
+      ? pricingResult.items
+      : [];
 
     const orderItems = itemsParam.map((item) => {
       const snap = recipeSnapshots[item.recipeId] ?? {
@@ -2113,6 +2312,59 @@ export class OrderService {
     const amountProduct = this.toNumberOrZero(pricingResult?.amountProduct);
     const amountShipping = this.toNumberOrZero(pricingResult?.amountShipping);
     const amountTotal = this.toNumberOrZero(pricingResult?.amountTotal);
+    const originalAmountProduct = this.toNumberOrZero(
+      pricingResult?.originalAmountProduct ?? amountProduct,
+    );
+    const originalAmountShipping = this.toNumberOrZero(
+      pricingResult?.originalAmountShipping ?? amountShipping,
+    );
+    const originalAmountTotal = this.toNumberOrZero(
+      pricingResult?.originalAmountTotal ??
+        this.roundMoney(originalAmountProduct + originalAmountShipping),
+    );
+    const totalDiscountAmount = this.toNumberOrZero(
+      pricingResult?.totalDiscountAmount ??
+        Math.max(0, this.roundMoney(originalAmountTotal - amountTotal)),
+    );
+    const effectiveDiscountRate =
+      originalAmountTotal > 0 && totalDiscountAmount > 0
+        ? Math.round((amountTotal / originalAmountTotal) * 10000) / 10000
+        : 1.0;
+
+    const itemPricingDetails: OrderItemPricingSnapshot[] = orderItems.map(
+      (orderItem, idx) => {
+        const priced = pricingItems[idx] ?? {};
+        const itemDisplayTotal = this.toNumberOrZero(
+          priced.itemDisplayTotal ?? priced.itemSubtotal ?? 0,
+        );
+        const itemOriginalTotal = this.toNumberOrZero(
+          priced.itemOriginalTotal ?? itemDisplayTotal,
+        );
+        return {
+          orderItemId: orderItem.id,
+          recipeId: String(
+            itemsParam[idx]?.recipeId ??
+              (orderItem.recipeSnapshot as any)?.recipeId ??
+              orderItem.recipeSnapshot?.id ??
+              '',
+          ),
+          recipeName: String(
+            priced.recipeName ?? orderItem.recipeSnapshot?.name ?? '',
+          ),
+          quantityG: orderItem.quantityG,
+          packageCount: orderItem.packageCount,
+          packageSpecG: orderItem.packageSpecG,
+          baseProductPrice: this.toNumberOrZero(priced.baseProductPrice),
+          shippingShare: this.toNumberOrZero(priced.shippingShare),
+          itemOriginalTotal,
+          discountRate: Number(priced.discountRate ?? 1.0),
+          discountTag: String(priced.discountTag ?? ''),
+          discountAmount: this.toNumberOrZero(priced.discountAmount),
+          itemDisplayTotal,
+        };
+      },
+    );
+
     const costBreakdown = pricingResult?.costBreakdown ?? {};
 
     const pricingBreakdownSnapshot = new PricingBreakdownSnapshot(
@@ -2125,12 +2377,17 @@ export class OrderService {
       amountShipping,
       amountTotal,
       null,
-      'multiRecipeFreshFood_v1',
+      'multiRecipeFreshFood_v2',
       now,
       null,
       Array.isArray(costBreakdown.ingredientDetails)
         ? costBreakdown.ingredientDetails
         : [],
+      originalAmountProduct,
+      effectiveDiscountRate,
+      totalDiscountAmount,
+      originalAmountTotal,
+      itemPricingDetails,
     );
 
     const order = new Order(
@@ -2639,11 +2896,16 @@ export class OrderService {
           const totalWeightG =
             packageInput.quantityG + (pricing.weightPackagingG || 0);
           const shippingResult =
-            await this.shippingService.calculateShippingFeePreview({
-              region: address.region,
-              totalWeightG,
-              shippingTemplateId: null, // 后台配置的默认运费模板
-            });
+            await this.shippingService.calculateShippingFeePreview(
+              this.buildShippingPreviewInput(
+                totalWeightG,
+                pricing.parcelWeightsG,
+                {
+                  region: address.region,
+                  shippingTemplateId: null, // 后台配置的默认运费模板
+                },
+              ),
+            );
           shippingFee = shippingResult.amountShipping;
           shippingTemplateId = shippingResult.templateId;
         }
@@ -2723,6 +2985,30 @@ export class OrderService {
     // Phase 7.1: Create pricing breakdown snapshot
     const globalConfig = await this.globalConfigService.getGlobalConfig();
     const marginStrategyName = `targetMargin_${(globalConfig.targetMargin * 100).toFixed(0)}%`;
+    const singleItemPricingDetails: OrderItemPricingSnapshot[] =
+      items.length === 1
+        ? [
+            {
+              orderItemId: items[0]!.id,
+              recipeId: String(
+                (items[0]!.recipeSnapshot as any)?.recipeId ??
+                  items[0]!.recipeSnapshot?.id ??
+                  '',
+              ),
+              recipeName: String(items[0]!.recipeSnapshot?.name ?? ''),
+              quantityG: items[0]!.quantityG,
+              packageCount: items[0]!.packageCount,
+              packageSpecG: items[0]!.packageSpecG,
+              baseProductPrice: discountedResult.originalAmountProduct,
+              shippingShare: this.roundMoney(shippingFee),
+              itemOriginalTotal: discountedResult.originalAmountTotal,
+              discountRate: discountedResult.discountRate,
+              discountTag: discountedResult.discountTag,
+              discountAmount: discountedResult.discountAmount,
+              itemDisplayTotal: amountTotal,
+            },
+          ]
+        : [];
     const pricingBreakdownSnapshot = new PricingBreakdownSnapshot(
       pricing.costIngredients,
       pricing.costPackaging,
@@ -2741,6 +3027,7 @@ export class OrderService {
       discountedResult.discountRate,
       discountedResult.discountAmount,
       discountedResult.originalAmountTotal,
+      singleItemPricingDetails.length > 0 ? singleItemPricingDetails : null,
     );
 
     const isSelfUse = dto.isSelfUse === true;
@@ -3195,10 +3482,11 @@ export class OrderService {
       packageInput.quantityG + (pricing.weightPackagingG || 0);
     const calculateShippingFee = async (): Promise<number> => {
       const shippingResult =
-        await this.shippingService.calculateShippingFeePreview({
-          totalWeightG,
-          shippingTemplateId: null, // 后台配置的默认运费模板
-        });
+        await this.shippingService.calculateShippingFeePreview(
+          this.buildShippingPreviewInput(totalWeightG, pricing.parcelWeightsG, {
+            shippingTemplateId: null, // 后台配置的默认运费模板
+          }),
+        );
       return shippingResult.amountShipping;
     };
 
@@ -3861,10 +4149,13 @@ export class OrderService {
     });
 
     const shippingResult =
-      await this.shippingService.calculateShippingFeePreview({
-        totalWeightG: totalGrams + (pricing.weightPackagingG || 0),
-        shippingTemplateId: null,
-      });
+      await this.shippingService.calculateShippingFeePreview(
+        this.buildShippingPreviewInput(
+          totalGrams + (pricing.weightPackagingG || 0),
+          pricing.parcelWeightsG,
+          { shippingTemplateId: null },
+        ),
+      );
 
     const summary = this.buildDiscountedPricingResult(
       pricing,
@@ -3948,10 +4239,13 @@ export class OrderService {
       singlePackSpecG: packageSpecG,
     });
     const shippingResult =
-      await this.shippingService.calculateShippingFeePreview({
-        totalWeightG: totalGrams + (pricing.weightPackagingG || 0),
-        shippingTemplateId: null,
-      });
+      await this.shippingService.calculateShippingFeePreview(
+        this.buildShippingPreviewInput(
+          totalGrams + (pricing.weightPackagingG || 0),
+          pricing.parcelWeightsG,
+          { shippingTemplateId: null },
+        ),
+      );
     const summary = this.buildDiscountedPricingResult(
       pricing,
       shippingResult.amountShipping,
@@ -4065,10 +4359,11 @@ export class OrderService {
 
     const totalWeightG = referenceWeightG + (pricing.weightPackagingG || 0);
     const shippingResult =
-      await this.shippingService.calculateShippingFeePreview({
-        totalWeightG,
-        shippingTemplateId: null, // 后台配置的默认运费模板（2026-11-07 起固定走它）
-      });
+      await this.shippingService.calculateShippingFeePreview(
+        this.buildShippingPreviewInput(totalWeightG, pricing.parcelWeightsG, {
+          shippingTemplateId: null, // 后台配置的默认运费模板（2026-11-07 起固定走它）
+        }),
+      );
 
     const pricePer100g = this.roundMoney(
       ((pricing.productPrice + shippingResult.amountShipping) * 100) /

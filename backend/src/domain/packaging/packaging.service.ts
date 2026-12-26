@@ -24,6 +24,8 @@ export interface ShippingContainer {
   boxItem: Ingredient;
   thermalItem: Ingredient | null;
   icePacks: number;
+  /** 本箱实际装入的鲜食净重（g），用于按箱计算冷链首重与续重 */
+  allocatedFoodWeightG?: number;
 }
 
 export interface PackagingCostOptions {
@@ -45,6 +47,8 @@ export interface PackagingCostOptions {
 export interface PackagingCost {
   cost: number;
   weightG: number;
+  /** 按实际泡沫箱逐箱汇总的含食物+内包材+外箱冰袋毛重（g），与 shippingContainers 一一对应 */
+  parcelWeightsG?: number[];
   breakdown: {
     perPackConsumables: {
       vacuumBagName: string;
@@ -92,6 +96,10 @@ export interface PackagingCost {
       icePacks: number;
       cost: number;
       weight: number;
+      /** 本箱装入的鲜食净重（g） */
+      allocatedFoodWeightG?: number;
+      /** 本箱含食物、内包材分摊与泡沫箱/保温袋/冰袋的包裹毛重（g） */
+      parcelGrossWeightG?: number;
     }>;
   };
 }
@@ -447,17 +455,21 @@ export class PackagingService {
           ) || candidates[candidates.length - 1];
       }
 
+      const boxCapacity = selected.boxItem.maxCapacityG || remainingWeight;
+      const allocatedFoodWeightG = Math.min(remainingWeight, boxCapacity);
+
       console.log(
-        `[PackagingService] Selected box: ${selected.boxItem.name} (${selected.boxItem.productModel || '-'}, capacity: ${selected.boxItem.maxCapacityG}g, icePacks: ${selected.icePacks})`,
+        `[PackagingService] Selected box: ${selected.boxItem.name} (${selected.boxItem.productModel || '-'}, capacity: ${selected.boxItem.maxCapacityG}g, allocated: ${allocatedFoodWeightG}g, icePacks: ${selected.icePacks})`,
       );
 
       containers.push({
         boxItem: selected.boxItem,
         thermalItem: selected.thermalItem,
         icePacks: selected.icePacks,
+        allocatedFoodWeightG,
       });
 
-      remainingWeight -= selected.boxItem.maxCapacityG || foodWeightG;
+      remainingWeight -= allocatedFoodWeightG;
       console.log(
         `[PackagingService] After packing: remainingWeight = ${remainingWeight}g`,
       );
@@ -706,6 +718,7 @@ export class PackagingService {
     }
 
     const shippingContainersBreakdown = [];
+    const parcelWeightsG: number[] = [];
 
     for (const c of containers) {
       const boxCost = c.boxItem.getUnitCost();
@@ -722,6 +735,21 @@ export class PackagingService {
       const containerWeight = boxWeight + bagWeight + iceWeight;
       weight += containerWeight;
 
+      const allocatedFoodWeightG =
+        c.allocatedFoodWeightG ??
+        (containers.length > 0 ? totalFoodWeightG / containers.length : totalFoodWeightG);
+      const innerPackWeightShareG =
+        totalFoodWeightG > 0
+          ? perPackWeightTotal * (allocatedFoodWeightG / totalFoodWeightG)
+          : containers.length > 0
+            ? perPackWeightTotal / containers.length
+            : perPackWeightTotal;
+      const parcelGrossWeightG =
+        Math.round(
+          (allocatedFoodWeightG + innerPackWeightShareG + containerWeight) * 100,
+        ) / 100;
+      parcelWeightsG.push(parcelGrossWeightG);
+
       shippingContainersBreakdown.push({
         boxName: c.boxItem.name,
         boxSpec: c.boxItem.maxCapacityG
@@ -733,6 +761,8 @@ export class PackagingService {
         icePacks: c.icePacks,
         cost: containerCost,
         weight: containerWeight,
+        allocatedFoodWeightG,
+        parcelGrossWeightG,
       });
     }
 
@@ -766,6 +796,7 @@ export class PackagingService {
     return {
       cost,
       weightG: weight,
+      parcelWeightsG,
       breakdown: {
         perPackConsumables: {
           vacuumBagName: hasMultipleSpecs

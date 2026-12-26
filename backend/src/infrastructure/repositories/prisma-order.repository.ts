@@ -405,6 +405,9 @@ export class PrismaOrderRepository implements OrderRepository {
       createdAt: snapshot.createdAt.toISOString(),
       ingredientPriceVersionHash: snapshot.ingredientPriceVersionHash ?? null,
       ingredientDetails: snapshot.ingredientDetails ?? null, // 保存原料详情
+      ...(Array.isArray(snapshot.itemPricingDetails)
+        ? { itemPricingDetails: snapshot.itemPricingDetails }
+        : {}),
     };
   }
 
@@ -427,6 +430,7 @@ export class PrismaOrderRepository implements OrderRepository {
       raw.discountRate ?? 1.0,
       raw.discountAmount ?? 0,
       raw.originalTotalPrice ?? raw.totalPrice ?? null,
+      Array.isArray(raw.itemPricingDetails) ? raw.itemPricingDetails : null,
     );
   }
 

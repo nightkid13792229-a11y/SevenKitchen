@@ -246,14 +246,6 @@ import { SearchGovernanceController } from './interfaces/controllers/search-gove
 import { SearchGovernanceService } from './application/search-governance/search-governance.service';
 import { AgentProviderConfigService } from './application/nutrition-governance/agent-provider-config.service';
 import { TrustedNutritionWebSearchService } from './application/nutrition-governance/trusted-nutrition-web-search.service';
-import {
-  DisabledLabelRecognitionProvider,
-  LABEL_RECOGNITION_PROVIDER,
-} from './application/nutrition-governance/label-recognition.provider';
-import {
-  createNutritionCandidateReviewProvider,
-  NUTRITION_CANDIDATE_REVIEW_PROVIDER,
-} from './application/nutrition-governance/nutrition-candidate-review.provider';
 import { RecommendedProductController } from './interfaces/controllers/recommended-product.controller';
 import { ProcurementSkuController } from './interfaces/controllers/procurement-sku.controller';
 import { AdminProcurementSkuListController } from './interfaces/controllers/admin-procurement-sku-list.controller';
@@ -999,14 +991,6 @@ validatePrismaConfig();
     TrustedNutritionWebSearchService,
     NutritionGovernanceService,
     SearchGovernanceService,
-    {
-      provide: LABEL_RECOGNITION_PROVIDER,
-      useClass: DisabledLabelRecognitionProvider,
-    },
-    {
-      provide: NUTRITION_CANDIDATE_REVIEW_PROVIDER,
-      useFactory: createNutritionCandidateReviewProvider,
-    },
     // Recommended Product Service
     RecommendedProductService,
     DogProfileAnalyticsService,

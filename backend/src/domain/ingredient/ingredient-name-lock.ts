@@ -2,7 +2,7 @@ import type { Prisma } from '@prisma/client';
 
 /**
  * 原料名称归一化（NFKC + 连续空白折叠 + 去首尾空白）。
- * 手动建档（PrismaIngredientRepository.save）与直通/向导建档（IngredientCreationCommitService）
+ * 手动建档（PrismaIngredientRepository.save）与统一提案落库（IngredientProposalService）
  * 共用同一份归一化与 Postgres 事务级咨询锁，避免并发同名提交绕过唯一键。
  */
 export function normalizeIngredientName(value: unknown): string {

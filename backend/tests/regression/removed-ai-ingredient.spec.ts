@@ -67,6 +67,7 @@ describe('removed AI ingredient creation workflow (auto-write path)', () => {
     const source = readFileSync(proposalService, 'utf8');
 
     expect(source).toMatch(/status:\s*(NutritionFoodStatus\.)?VERIFIED|status:\s*'VERIFIED'/);
+    expect(source).not.toMatch(/status:\s*(NutritionFoodStatus\.)?PENDING\b|status:\s*'PENDING'/);
     expect(source).toMatch(/verifiedBy/);
     expect(source).toMatch(/verifiedAt/);
   });

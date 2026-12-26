@@ -1,16 +1,10 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
-  NutritionCandidateStatus,
-  NutritionMatchConfidence,
-  SupplementNutritionDraftStatus,
-} from '@prisma/client';
-import {
   ArrayNotEmpty,
-  IsBoolean,
-  IsEnum,
-  IsIn,
   IsArray,
+  IsBoolean,
+  IsIn,
   IsInt,
   IsNotEmpty,
   IsObject,
@@ -21,112 +15,11 @@ import {
   ValidateNested,
 } from 'class-validator';
 
-const NUTRITION_PREPARATION_STATE_VALUES = [
-  'RAW',
-  'COOKED',
-  'DRIED',
-  'FREEZE_DRIED',
-  'AIR_DRIED',
-  'POWDER',
-  'CANNED',
-  'OIL',
-  'CONCENTRATE',
-  'UNKNOWN',
-] as const;
-
-const NUTRITION_EDIBLE_PORTION_LABELS = [
-  '标准可食部',
-  '整体',
-  '肉',
-  '胸肉',
-  '腿肉',
-  '肝脏',
-  '去皮',
-  '带皮',
-  '去骨',
-  '带骨',
-  '去皮去骨',
-  '去壳',
-  '带壳',
-  '沥干',
-  '待确认',
-] as const;
-
-const NUTRITION_PROCESSING_LABELS = [
-  '未加工',
-  '无盐',
-  '加盐',
-  '未强化',
-  '强化',
-  '非紫外线照射',
-  '紫外线照射',
-  '烟熏',
-  '冷冻',
-  '待确认',
-] as const;
-
 const CFCT_LOCAL_LIBRARY_QUEUE_VALUES = [
   'full',
   'auto-ready',
   'needs-review',
 ] as const;
-
-export class ListNutritionCandidatesQueryDto {
-  @ApiPropertyOptional({
-    description: '候选状态',
-    enum: NutritionCandidateStatus,
-  })
-  @IsOptional()
-  @IsEnum(NutritionCandidateStatus)
-  status?: NutritionCandidateStatus;
-
-  @ApiPropertyOptional({
-    description: '匹配置信度',
-    enum: NutritionMatchConfidence,
-  })
-  @IsOptional()
-  @IsEnum(NutritionMatchConfidence)
-  confidence?: NutritionMatchConfidence;
-
-  @ApiPropertyOptional({ description: '审核队列分组' })
-  @IsOptional()
-  @IsString()
-  reviewGroup?: string;
-
-  @ApiPropertyOptional({ description: '按后台标准原料筛选候选' })
-  @IsOptional()
-  @IsString()
-  ingredientId?: string;
-}
-
-export class GenerateFoodCandidatesDto {
-  @ApiProperty({ description: '采购原料ID' })
-  @IsString()
-  @IsNotEmpty()
-  ingredientId!: string;
-}
-
-export class RankFoodCandidatesWithAgentDto {
-  @ApiProperty({ description: '后台标准原料ID' })
-  @IsString()
-  @IsNotEmpty()
-  ingredientId!: string;
-
-  @ApiPropertyOptional({
-    description: '本次匹配的人工要求，例如状态、部位、排除项。',
-  })
-  @IsOptional()
-  @IsString()
-  reviewerRequirement?: string | null;
-
-  @ApiPropertyOptional({
-    description:
-      '是否启用白名单联网搜索。第一版仅调用 USDA FoodData Central 官方 API。',
-  })
-  @IsOptional()
-  @IsBoolean()
-  onlineWhitelistSearch?: boolean;
-}
 
 export class ImportUsdaSourceDto {
   @ApiProperty({ description: 'USDA FoodData Central FDC ID' })
@@ -135,7 +28,7 @@ export class ImportUsdaSourceDto {
   fdcId!: string;
 
   @ApiPropertyOptional({
-    description: '可选。选中后台食材后，导入同时为该食材生成高置信候选。',
+    description: '可选。保留用于兼容既有调用方校验食材存在性。',
   })
   @IsOptional()
   @IsString()
@@ -219,136 +112,6 @@ export class GetLocalCfctStructuredLibraryQueryDto {
   queue?: (typeof CFCT_LOCAL_LIBRARY_QUEUE_VALUES)[number];
 }
 
-export class ReviewCandidateWithAgentDto {
-  @ApiPropertyOptional({ description: '强制重新生成 Agent 审核结果' })
-  @IsOptional()
-  @IsBoolean()
-  force?: boolean;
-}
-
-export class ConfirmNutritionCandidateDto {
-  @ApiPropertyOptional({
-    description: '映射角色',
-    enum: ['PRIMARY', 'SECONDARY'],
-    default: 'PRIMARY',
-  })
-  @IsOptional()
-  @IsIn(['PRIMARY', 'SECONDARY'])
-  mappingRole?: 'PRIMARY' | 'SECONDARY';
-
-  @ApiPropertyOptional({
-    description: '生熟/干鲜状态标准代码',
-    enum: NUTRITION_PREPARATION_STATE_VALUES,
-  })
-  @IsOptional()
-  @IsIn(NUTRITION_PREPARATION_STATE_VALUES)
-  preparationState?: string | null;
-
-  @ApiPropertyOptional({ description: '状态显示名' })
-  @IsOptional()
-  @IsString()
-  preparationStateLabel?: string | null;
-
-  @ApiPropertyOptional({
-    description: '可食部/规格显示名',
-    enum: NUTRITION_EDIBLE_PORTION_LABELS,
-  })
-  @IsOptional()
-  @IsIn(NUTRITION_EDIBLE_PORTION_LABELS)
-  ediblePortionLabel?: string | null;
-
-  @ApiPropertyOptional({
-    description: '加工标记显示名',
-    enum: NUTRITION_PROCESSING_LABELS,
-  })
-  @IsOptional()
-  @IsIn(NUTRITION_PROCESSING_LABELS)
-  processingLabel?: string | null;
-
-  @ApiPropertyOptional({ description: '审核备注' })
-  @IsOptional()
-  @IsString()
-  reviewNote?: string | null;
-
-  @ApiPropertyOptional({ description: '是否批量确认模式' })
-  @IsOptional()
-  @IsBoolean()
-  batchMode?: boolean;
-}
-
-export class IngredientCandidateConfigurationEntryDto {
-  @ApiProperty({ description: '营养候选ID' })
-  @IsString()
-  @IsNotEmpty()
-  candidateId!: string;
-
-  @ApiProperty({
-    description: '映射角色',
-    enum: ['PRIMARY', 'SECONDARY'],
-  })
-  @IsIn(['PRIMARY', 'SECONDARY'])
-  mappingRole!: 'PRIMARY' | 'SECONDARY';
-
-  @ApiPropertyOptional({
-    description: '生熟/干鲜状态标准代码',
-    enum: NUTRITION_PREPARATION_STATE_VALUES,
-  })
-  @IsOptional()
-  @IsIn(NUTRITION_PREPARATION_STATE_VALUES)
-  preparationState?: string | null;
-
-  @ApiPropertyOptional({ description: '状态显示名' })
-  @IsOptional()
-  @IsString()
-  preparationStateLabel?: string | null;
-
-  @ApiPropertyOptional({
-    description: '可食部/规格显示名',
-    enum: NUTRITION_EDIBLE_PORTION_LABELS,
-  })
-  @IsOptional()
-  @IsIn(NUTRITION_EDIBLE_PORTION_LABELS)
-  ediblePortionLabel?: string | null;
-
-  @ApiPropertyOptional({
-    description: '加工标记显示名',
-    enum: NUTRITION_PROCESSING_LABELS,
-  })
-  @IsOptional()
-  @IsIn(NUTRITION_PROCESSING_LABELS)
-  processingLabel?: string | null;
-
-  @ApiPropertyOptional({ description: '审核备注' })
-  @IsOptional()
-  @IsString()
-  reviewNote?: string | null;
-}
-
-export class ApplyIngredientCandidateConfigurationDto {
-  @ApiProperty({ description: '后台标准原料ID' })
-  @IsString()
-  @IsNotEmpty()
-  ingredientId!: string;
-
-  @ApiProperty({
-    description: '本原料要保存的主档案和次级档案',
-    type: [IngredientCandidateConfigurationEntryDto],
-  })
-  @IsArray()
-  @ArrayNotEmpty()
-  @ValidateNested({ each: true })
-  @Type(() => IngredientCandidateConfigurationEntryDto)
-  entries!: IngredientCandidateConfigurationEntryDto[];
-}
-
-export class BatchConfirmNutritionCandidatesDto {
-  @ApiProperty({ description: '候选ID列表', type: [String] })
-  @IsArray()
-  @ArrayNotEmpty()
-  @IsString({ each: true })
-  candidateIds!: string[];
-}
-
 export class UpdateAgentSettingsDto {
   @ApiPropertyOptional({ description: '是否启用 DeepSeek Agent' })
   @IsOptional()
@@ -411,48 +174,4 @@ export class UpdateAgentSettingsDto {
   @Min(0)
   @Max(5)
   retryCount?: number;
-}
-
-
-export class BatchAgentReviewCandidatesDto {
-  @ApiPropertyOptional({ description: '最大处理数量', minimum: 1, maximum: 500 })
-  @IsOptional()
-  @IsInt()
-  @Min(1)
-  @Max(500)
-  limit?: number;
-
-  @ApiPropertyOptional({ description: '是否覆盖已有 Agent 建议' })
-  @IsOptional()
-  @IsBoolean()
-  forceRerun?: boolean;
-
-  @ApiPropertyOptional({
-    description: '匹配置信度过滤',
-    enum: NutritionMatchConfidence,
-  })
-  @IsOptional()
-  @IsEnum(NutritionMatchConfidence)
-  confidence?: NutritionMatchConfidence;
-
-  @ApiPropertyOptional({ description: '审核队列过滤' })
-  @IsOptional()
-  @IsString()
-  reviewGroup?: string;
-}
-
-export class ListSupplementDraftsQueryDto {
-  @ApiPropertyOptional({
-    description: '补剂草稿状态',
-    enum: SupplementNutritionDraftStatus,
-  })
-  @IsOptional()
-  @IsEnum(SupplementNutritionDraftStatus)
-  status?: SupplementNutritionDraftStatus;
-
-  @ApiPropertyOptional({ description: '补剂原料ID' })
-  @IsOptional()
-  @IsString()
-  @IsNotEmpty()
-  ingredientId?: string;
 }

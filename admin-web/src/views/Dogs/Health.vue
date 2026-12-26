@@ -247,7 +247,7 @@
         <el-empty v-if="!overview?.ongoingConditions?.length" description="无" :image-size="40" />
         <div v-for="item in overview?.ongoingConditions || []" :key="item.id" class="record-row">
           <span class="record-row__date">{{ item.date }}</span>
-          <span class="record-row__main">{{ item.diagnosis }}</span>
+          <span class="record-row__main">{{ item.diagnosis || item.chiefComplaint || '就诊记录' }}</span>
           <el-tag size="small">{{ item.status }}</el-tag>
         </div>
       </div>
@@ -259,7 +259,7 @@
           <span class="record-row__date">{{ item.date }}</span>
           <div class="record-row__body">
             <div class="record-row__main">
-              {{ item.diagnosis }}
+              {{ item.diagnosis || item.chiefComplaint || '就诊记录' }}
               <span v-if="item.hospitalName" class="record-row__flag"> · {{ item.hospitalName }}</span>
             </div>
             <div v-if="item.labSummary?.previewText" class="record-row__sub">
@@ -273,7 +273,7 @@
       </div>
 
       <div class="record-block">
-        <div class="record-block__title">最近体检</div>
+        <div class="record-block__title">最近检查</div>
         <el-empty v-if="!overview?.recentCheckups?.length" description="无" :image-size="40" />
         <div v-for="item in overview?.recentCheckups || []" :key="item.id" class="record-row">
           <span class="record-row__date">{{ item.date }}</span>

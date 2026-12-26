@@ -238,7 +238,7 @@
                 <span class="archive-record-card__date">{{ item.date }}</span>
                 <el-tag size="small" effect="plain">{{ item.status }}</el-tag>
               </div>
-              <div class="archive-record-card__main">{{ item.diagnosis }}</div>
+              <div class="archive-record-card__main">{{ item.diagnosis || item.chiefComplaint || '就诊记录' }}</div>
             </div>
           </template>
         </div>
@@ -261,7 +261,7 @@
                 </span>
               </div>
               <div class="archive-record-card__main">
-                {{ item.diagnosis || '就诊记录' }}
+                {{ item.diagnosis || item.chiefComplaint || '就诊记录' }}
                 <span v-if="item.hospitalName" class="archive-record-card__flag"> · {{ item.hospitalName }}</span>
               </div>
               <div v-if="item.labSummary?.previewText" class="archive-record-card__treatment">

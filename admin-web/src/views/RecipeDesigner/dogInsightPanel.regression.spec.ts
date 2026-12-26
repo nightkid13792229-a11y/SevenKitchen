@@ -34,24 +34,43 @@ const cleanPanel = stripComments(panelSource)
 const template = stripComments(templateOf(panelSource))
 const script = stripComments(scriptOf(panelSource))
 
-describe('爱犬指导面板 · fact-only 布局', () => {
-  it('按「主蛋白 → 本单需求 → 过敏 → 备注 → 就诊体检 → 基础档案 → 最近食材」排列', () => {
+describe('爱犬指导面板 · 方案 A 顶卡固定 + 双页签布局', () => {
+  it('顶部固定名片/主蛋白/红线条，下方双页签按「营养方案 → 内部设计备忘」与「本单需求 → 过敏信息 → 顾客额外备注 → 折叠档案」组织', () => {
+    expect(template).toContain('dog-sticky-header')
+    expect(template).toContain('dog-specs-strip')
+    expect(template).toContain('dog-redline-banner')
+    expect(template).toContain('data-testid="dog-insight-tab-plan"')
+    expect(template).toContain('data-testid="dog-insight-tab-profile"')
+    expect(script).toContain("const activeTab = ref<'plan' | 'profile'>('plan')")
+
     const anchors = [
-      '主蛋白',
+      '本单主蛋白',
+      '营养方案',
+      '本单与档案',
+      '当前营养方案',
+      '内部设计备忘',
       '本单需求',
       '过敏信息',
       '顾客额外备注',
       '就诊 / 体检',
       '基础档案',
+      '历史订单食谱',
       '天吃过的食材',
     ]
     let lastIndex = -1
     for (const anchor of anchors) {
-      const index = template.indexOf(anchor)
-      expect(index, `缺少区块：${anchor}`).toBeGreaterThan(-1)
-      expect(index, `区块顺序不对：${anchor}`).toBeGreaterThan(lastIndex)
+      const index = template.indexOf(anchor, lastIndex + 1)
+      expect(index, `缺少区块或顺序不对：${anchor}`).toBeGreaterThan(lastIndex)
       lastIndex = index
     }
+  })
+
+  it('当前营养方案支持紧凑对齐数值清单与设计规则展开/收起切换', () => {
+    expect(template).toContain('plan-numeric-list')
+    expect(template).toContain('plan-rules-list')
+    expect(template).toContain('data-testid="toggle-plan-rules-btn"')
+    expect(script).toContain('const rulesExpanded = ref(false)')
+    expect(template).toContain('jumpToProfileSection(')
   })
 
   it('主蛋白只展示映射结果，不提供选择器', () => {
@@ -298,11 +317,13 @@ describe('爱犬指导面板 · 本单其他食谱（2026-10-22）', () => {
 })
 
 describe('爱犬指导面板 · 内部设计备忘（仅内部可见）', () => {
-  it('紧接在顾客额外备注后展示内部设计备忘，并支持原地编辑保存', () => {
-    const notesIdx = template.indexOf('顾客额外备注')
+  it('位于「营养方案」页签中紧接当前营养方案下方，并支持原地编辑保存', () => {
+    const planIdx = template.indexOf('当前营养方案')
     const internalIdx = template.indexOf('内部设计备忘')
-    expect(notesIdx).toBeGreaterThan(-1)
-    expect(internalIdx).toBeGreaterThan(notesIdx)
+    const profileTabIdx = template.indexOf('v-show="activeTab === \'profile\'"')
+    expect(planIdx).toBeGreaterThan(-1)
+    expect(internalIdx).toBeGreaterThan(planIdx)
+    expect(profileTabIdx).toBeGreaterThan(internalIdx)
     expect(template).toContain('仅内部可见')
     expect(template).toContain('internalDesignNoteText')
     expect(script).toContain('recipeDesignerApi.updateDogDesignNotes(')

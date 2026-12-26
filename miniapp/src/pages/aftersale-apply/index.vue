@@ -47,6 +47,59 @@
       </view>
     </view>
 
+    <!-- 多食谱订单：选择具体出问题的食谱（支持局部重做或部分退款） -->
+    <view
+      v-if="showPartialItemSelector"
+      class="section partial-items-section"
+    >
+      <view class="partial-head">
+        <view class="partial-head-left">
+          <text class="section-title section-title--tight">选择涉及食谱</text>
+          <text class="partial-sub">仅勾选出问题的食谱，完好食谱不受影响</text>
+        </view>
+        <text class="partial-toggle-all" @tap="toggleSelectAllAftersaleItems">
+          {{ isAllAftersaleItemsSelected ? '取消全选' : '全选整单' }}
+        </text>
+      </view>
+
+      <view
+        v-for="item in orderItemsList"
+        :key="item.id"
+        class="partial-item-row"
+        :class="{ 'is-selected': selectedOrderItemIds.includes(item.id) }"
+        @tap="toggleAftersaleItem(item.id)"
+      >
+        <view
+          class="partial-checkbox"
+          :class="{ 'is-checked': selectedOrderItemIds.includes(item.id) }"
+        >
+          <text v-if="selectedOrderItemIds.includes(item.id)" class="partial-checkbox-mark">✓</text>
+        </view>
+        <view class="partial-item-body">
+          <view class="partial-item-top">
+            <text class="partial-item-name">{{ item.recipeSnapshot?.name || '鲜食食谱' }}</text>
+            <text v-if="item.discountTag" class="partial-discount-tag">已享{{ item.discountTag }}</text>
+          </view>
+          <text class="partial-item-spec">
+            {{ item.packageSpecG }}g × {{ item.packageCount }}袋（共 {{ item.quantityG }}g）
+          </text>
+        </view>
+        <view v-if="item.itemDisplayTotal !== undefined && item.itemDisplayTotal !== null" class="partial-item-price">
+          <text class="partial-price-label">实付</text>
+          <text class="partial-price-val">¥{{ Number(item.itemDisplayTotal).toFixed(2) }}</text>
+        </view>
+      </view>
+
+      <view class="partial-summary-bar">
+        <text class="partial-summary-left">
+          已选 {{ selectedOrderItemIds.length }}/{{ orderItemsList.length }} 道食谱
+        </text>
+        <text v-if="selectedItemsPaidSum > 0" class="partial-summary-right">
+          对应实付参考 ¥{{ selectedItemsPaidSum.toFixed(2) }}
+        </text>
+      </view>
+    </view>
+
     <!-- 详细说明 -->
     <view class="section">
       <text class="section-title">{{ reasonTitle }}</text>
@@ -115,8 +168,58 @@ const selectedType = ref<'REFUND' | 'REMAKE'>('REFUND');
 const reason = ref('');
 const photos = ref<string[]>([]);
 const orderInfo = ref<any>(null);
+const selectedOrderItemIds = ref<string[]>([]);
 const submitting = ref(false);
 const loadFailed = ref(false);
+
+const orderItemsList = computed<any[]>(() =>
+  Array.isArray(orderInfo.value?.items) ? orderInfo.value.items : [],
+);
+
+const showPartialItemSelector = computed(
+  () =>
+    !isCancelStage.value &&
+    orderInfo.value?.type !== 'TASTING_PACK' &&
+    orderItemsList.value.length > 1,
+);
+
+const isAllAftersaleItemsSelected = computed(
+  () =>
+    orderItemsList.value.length > 0 &&
+    selectedOrderItemIds.value.length === orderItemsList.value.length,
+);
+
+const selectedItemsPaidSum = computed(() => {
+  const picked = new Set(selectedOrderItemIds.value);
+  return (
+    Math.round(
+      orderItemsList.value
+        .filter((it) => picked.has(it.id))
+        .reduce((sum, it) => sum + Number(it.itemDisplayTotal ?? 0), 0) * 100,
+    ) / 100
+  );
+});
+
+function toggleAftersaleItem(itemId: string) {
+  if (!itemId) return;
+  if (selectedOrderItemIds.value.includes(itemId)) {
+    selectedOrderItemIds.value = selectedOrderItemIds.value.filter(
+      (id) => id !== itemId,
+    );
+  } else {
+    selectedOrderItemIds.value = [...selectedOrderItemIds.value, itemId];
+  }
+}
+
+function toggleSelectAllAftersaleItems() {
+  if (isAllAftersaleItemsSelected.value) {
+    selectedOrderItemIds.value = [];
+  } else {
+    selectedOrderItemIds.value = orderItemsList.value
+      .map((it) => String(it.id || ''))
+      .filter(Boolean);
+  }
+}
 
 const ALL_AFTERSALE_TYPES = [
   { value: 'REFUND' as const, label: '申请退款', badge: '退', cancelLabel: '取消订单' },
@@ -201,6 +304,13 @@ async function loadOrderInfo() {
     });
     if (res.code === 0 && res.data) {
       orderInfo.value = res.data;
+      if (Array.isArray(res.data.items) && res.data.items.length > 1) {
+        selectedOrderItemIds.value = res.data.items
+          .map((it: any) => String(it.id || ''))
+          .filter(Boolean);
+      } else {
+        selectedOrderItemIds.value = [];
+      }
       syncSelectedTypeWithAllowed();
     } else {
       loadFailed.value = true;
@@ -289,6 +399,11 @@ async function submitAftersale() {
     return;
   }
 
+  if (showPartialItemSelector.value && selectedOrderItemIds.value.length === 0) {
+    uni.showToast({ title: '请至少勾选 1 道需要售后的食谱', icon: 'none' });
+    return;
+  }
+
   if (!reason.value.trim()) {
     uni.showToast({ title: '请填写售后原因', icon: 'none' });
     return;
@@ -325,6 +440,9 @@ async function submitAftersale() {
         type: selectedType.value,
         reason: reason.value,
         photos: uploadedPhotos,
+        ...(showPartialItemSelector.value && selectedOrderItemIds.value.length > 0
+          ? { orderItemIds: selectedOrderItemIds.value }
+          : {}),
       },
     });
 
@@ -718,5 +836,147 @@ function getStatusText(status: string): string {
 
 .customer-service-bottom-action {
   flex: 0 0 auto;
+}
+
+.partial-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  margin-bottom: 18rpx;
+}
+
+.partial-head-left {
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+}
+
+.section-title--tight {
+  margin-bottom: 0;
+}
+
+.partial-sub {
+  font-size: 22rpx;
+  color: #6b7280;
+}
+
+.partial-toggle-all {
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #2d6a4f;
+  padding: 6rpx 16rpx;
+  background: #eef6f1;
+  border-radius: 999rpx;
+}
+
+.partial-item-row {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  padding: 18rpx;
+  border-radius: 16rpx;
+  border: 2rpx solid #e5e8dc;
+  background: #fafbf7;
+  margin-bottom: 14rpx;
+}
+
+.partial-item-row.is-selected {
+  border-color: #2d6a4f;
+  background: #f2f8f4;
+}
+
+.partial-checkbox {
+  width: 38rpx;
+  height: 38rpx;
+  border-radius: 50%;
+  border: 2rpx solid #cbd5cb;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: #ffffff;
+}
+
+.partial-checkbox.is-checked {
+  background: #1e3a2f;
+  border-color: #1e3a2f;
+}
+
+.partial-checkbox-mark {
+  font-size: 22rpx;
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.partial-item-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+}
+
+.partial-item-top {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  flex-wrap: wrap;
+}
+
+.partial-item-name {
+  font-size: 27rpx;
+  font-weight: 600;
+  color: #1f2937;
+}
+
+.partial-discount-tag {
+  font-size: 19rpx;
+  color: #b45309;
+  background: #fef3c7;
+  padding: 2rpx 8rpx;
+  border-radius: 999rpx;
+}
+
+.partial-item-spec {
+  font-size: 22rpx;
+  color: #6b7280;
+}
+
+.partial-item-price {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  flex-shrink: 0;
+}
+
+.partial-price-label {
+  font-size: 20rpx;
+  color: #6b7280;
+}
+
+.partial-price-val {
+  font-size: 27rpx;
+  font-weight: 700;
+  color: #1e3a2f;
+}
+
+.partial-summary-bar {
+  margin-top: 8rpx;
+  padding-top: 14rpx;
+  border-top: 2rpx solid #edf0e7;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.partial-summary-left {
+  font-size: 24rpx;
+  color: #4b5563;
+}
+
+.partial-summary-right {
+  font-size: 25rpx;
+  font-weight: 700;
+  color: #1e3a2f;
 }
 </style>

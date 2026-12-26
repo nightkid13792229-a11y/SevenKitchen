@@ -127,9 +127,41 @@
           <text class="aftersale-k">提交</text>
           <text class="aftersale-v">{{ formatDateTime(order.aftersaleSince) }}</text>
         </view>
-        <view v-if="refundRecordSummary" class="aftersale-row">
+        <view v-if="aftersaleScopeLabel" class="aftersale-row">
+          <text class="aftersale-k">涉及</text>
+          <text class="aftersale-v">{{ aftersaleScopeLabel }}</text>
+        </view>
+        <view v-if="order.refundSummary && order.refundSummary.totalRefunded > 0" class="aftersale-row">
+          <text class="aftersale-k">退款</text>
+          <text class="aftersale-v">
+            已退 ¥{{ formatAmount(order.refundSummary.totalRefunded) }} · 剩余可退 ¥{{ formatAmount(order.refundSummary.remainingRefundable) }}
+          </text>
+        </view>
+        <view v-else-if="refundRecordSummary" class="aftersale-row">
           <text class="aftersale-k">退款</text>
           <text class="aftersale-v">{{ refundRecordSummary }}</text>
+        </view>
+        <view class="aftersale-resolve-actions">
+          <button
+            v-if="order.aftersaleType === 'REMAKE'"
+            class="aftersale-action-btn aftersale-action-btn--primary"
+            @tap="openStaffAftersaleModal('remade')"
+          >
+            安排重做（支持局部）
+          </button>
+          <button
+            v-if="isAdminUser && order.aftersaleType === 'REFUND'"
+            class="aftersale-action-btn aftersale-action-btn--danger"
+            @tap="openStaffAftersaleModal('refunded')"
+          >
+            审核退款（支持局部）
+          </button>
+          <button
+            class="aftersale-action-btn"
+            @tap="openStaffAftersaleModal('resolved')"
+          >
+            驳回/结案
+          </button>
         </view>
       </view>
 
@@ -242,7 +274,12 @@
         <view v-if="orderItems.length > 1" class="usage-list">
         <view v-for="item in orderItems" :key="item.id || item.recipeSnapshot?.id" class="usage-item">
           <view class="usage-item-head">
-            <text class="usage-item-title">{{ item.recipeSnapshot?.name || '自定义食谱' }}</text>
+            <view class="usage-item-title-wrap">
+              <text class="usage-item-title">{{ item.recipeSnapshot?.name || '自定义食谱' }}</text>
+              <text v-if="item.discountTag" class="usage-discount-tag">已享{{ item.discountTag }}</text>
+              <text v-if="isStaffAftersaleItem(item.id)" class="usage-problem-tag">问题食谱</text>
+              <text v-if="isStaffItemRemade(item.id)" class="usage-remade-tag">已重做</text>
+            </view>
             <text
               v-if="latestRecipeEntryVisible(item)"
               class="latest-recipe-link"
@@ -253,6 +290,9 @@
           </view>
           <text class="usage-item-meta">
             {{ item.dog?.name || '未绑定狗狗' }} · {{ formatGrams(item.quantityG) }} · {{ formatPackagePlan(item) }}
+            <text v-if="item.itemDisplayTotal !== undefined && item.itemDisplayTotal !== null">
+              · 实付 ¥{{ formatAmount(item.itemDisplayTotal) }}
+            </text>
           </text>
           <text v-if="item.cookingMethod || item.vacuumBagSpec" class="usage-item-meta">
             {{ formatPreparation(item) }}
@@ -737,6 +777,92 @@
       @fix-address="onFixAddress"
     />
 
+    <!-- 员工端多食谱局部售后处理弹窗 -->
+    <view v-if="staffAftersaleModalVisible" class="modal-mask" @tap="closeStaffAftersaleModal">
+      <view class="modal-panel" @tap.stop>
+        <view class="modal-header">
+          <text class="modal-title">{{ staffAftersaleModalTitle }}</text>
+          <text class="modal-close" @tap="closeStaffAftersaleModal">×</text>
+        </view>
+
+        <view
+          v-if="staffAftersaleForm.resolutionType !== 'resolved' && orderItems.length > 1"
+          class="form-item"
+        >
+          <text class="form-label">选择涉及食谱</text>
+          <view class="staff-af-items">
+            <view
+              v-for="item in orderItems"
+              :key="item.id"
+              class="staff-af-item"
+              :class="{
+                'is-selected': staffAftersaleForm.orderItemIds.includes(String(item.id || '')),
+                'is-disabled': staffAftersaleForm.resolutionType === 'remade' && isStaffItemRemade(item.id),
+              }"
+              @tap="toggleStaffAftersaleItem(item)"
+            >
+              <view class="staff-af-check">
+                <text v-if="staffAftersaleForm.orderItemIds.includes(String(item.id || ''))">✓</text>
+              </view>
+              <view class="staff-af-info">
+                <text class="staff-af-name">
+                  {{ item.recipeSnapshot?.name || '鲜食食谱' }}
+                  <text v-if="isStaffAftersaleItem(item.id)" class="usage-problem-tag">顾客勾选</text>
+                  <text v-if="isStaffItemRemade(item.id)" class="usage-remade-tag">已重做</text>
+                </text>
+                <text class="staff-af-meta">
+                  {{ formatGrams(item.quantityG) }} · {{ item.packageCount }}袋
+                  <text v-if="item.itemDisplayTotal !== undefined && item.itemDisplayTotal !== null">
+                    · 实付 ¥{{ formatAmount(item.itemDisplayTotal) }}
+                  </text>
+                </text>
+              </view>
+            </view>
+          </view>
+        </view>
+
+        <view v-if="staffAftersaleForm.resolutionType === 'remade'" class="form-item">
+          <text class="form-label">重做制作日期</text>
+          <picker
+            mode="date"
+            :value="staffAftersaleForm.targetProductionDate"
+            @change="onStaffRemakeDateChange"
+          >
+            <view class="form-input">{{ staffAftersaleForm.targetProductionDate || '请选择日期' }}</view>
+          </picker>
+        </view>
+
+        <view v-if="staffAftersaleForm.resolutionType === 'refunded'" class="form-item">
+          <text class="form-label">
+            本次退款金额（剩余可退 ¥{{ formatAmount(staffRemainingRefundable) }}）
+          </text>
+          <input
+            v-model="staffAftersaleForm.refundAmountText"
+            class="form-input"
+            type="digit"
+            placeholder="请输入退款金额"
+          />
+        </view>
+
+        <view class="form-item">
+          <text class="form-label">处理备注</text>
+          <textarea
+            v-model="staffAftersaleForm.adminNote"
+            class="form-textarea"
+            placeholder="请输入处理说明"
+          />
+        </view>
+
+        <button
+          class="address-save-btn"
+          :disabled="submittingStaffAftersale"
+          @tap="submitStaffAftersaleResolve"
+        >
+          {{ submittingStaffAftersale ? '提交中...' : '确认提交' }}
+        </button>
+      </view>
+    </view>
+
     <!-- 改实际运费（2026-11-07）：发货那一刻填错了，只有这里能救 -->
     <view v-if="feeVisible" class="modal-mask" @tap="closeFeePanel">
       <view class="modal-panel" @tap.stop>
@@ -1095,6 +1221,19 @@ interface OrderDetail {
   aftersaleType?: string | null
   aftersaleReason?: string | null
   aftersaleSince?: string | null
+  aftersaleOrderItemIds?: string[]
+  remakeOrders?: Array<{
+    id: string
+    orderNo: string | null
+    status: string
+    remakeSourceOrderItemIds: string[]
+    createdAt: string
+  }>
+  refundSummary?: {
+    totalRefunded: number
+    remainingRefundable: number
+    refundCount: number
+  } | null
   estimatedShippingDate?: string | null
   paymentRemainingSeconds?: number | null
   paymentDeadline?: string | null
@@ -1857,6 +1996,214 @@ const aftersaleTypeLabel = computed(() => {
 })
 
 const refundRecordSummary = computed(() => (refundSucceeded.value ? '已原路退回' : ''))
+
+// ========== 员工端多食谱局部售后处理 ==========
+const staffAftersaleModalVisible = ref(false)
+const submittingStaffAftersale = ref(false)
+const staffAftersaleForm = ref<{
+  resolutionType: 'remade' | 'refunded' | 'resolved'
+  orderItemIds: string[]
+  targetProductionDate: string
+  refundAmountText: string
+  adminNote: string
+}>({
+  resolutionType: 'remade',
+  orderItemIds: [],
+  targetProductionDate: '',
+  refundAmountText: '',
+  adminNote: '',
+})
+
+function isStaffAftersaleItem(itemId?: string) {
+  if (!itemId) return false
+  return Boolean(order.value?.aftersaleOrderItemIds?.includes(itemId))
+}
+
+function isStaffItemRemade(itemId?: string) {
+  if (!itemId) return false
+  const remakes = order.value?.remakeOrders || []
+  return remakes.some((r) => {
+    if (!Array.isArray(r.remakeSourceOrderItemIds) || r.remakeSourceOrderItemIds.length === 0) {
+      return true
+    }
+    return r.remakeSourceOrderItemIds.includes(itemId)
+  })
+}
+
+const staffRemainingRefundable = computed(() => {
+  if (!order.value) return 0
+  if (order.value.refundSummary) {
+    return Math.max(0, Number(order.value.refundSummary.remainingRefundable || 0))
+  }
+  return Math.max(0, Number(order.value.amountTotal ?? order.value.totalAmount ?? 0))
+})
+
+const aftersaleScopeLabel = computed(() => {
+  const o = order.value
+  if (!o || !orderItems.value.length) return ''
+  const selectedIds = o.aftersaleOrderItemIds || []
+  if (!selectedIds.length || selectedIds.length >= orderItems.value.length) {
+    return orderItems.value.length > 1 ? `整单（共 ${orderItems.value.length} 道食谱）` : ''
+  }
+  const names = orderItems.value
+    .filter((it) => it.id && selectedIds.includes(it.id))
+    .map((it) => it.recipeSnapshot?.name || '食谱')
+  return `局部售后（${names.length}/${orderItems.value.length} 道：${names.join('、')}）`
+})
+
+const staffAftersaleModalTitle = computed(() => {
+  if (staffAftersaleForm.value.resolutionType === 'remade') return '安排免费重做（支持局部）'
+  if (staffAftersaleForm.value.resolutionType === 'refunded') return '审核通过并原路退款'
+  return '驳回申请 / 售后结案'
+})
+
+function calcStaffSelectedRefundSum(itemIds: string[]) {
+  const picked = new Set(itemIds)
+  const sum = orderItems.value
+    .filter((it) => it.id && picked.has(it.id))
+    .reduce((acc, it: any) => acc + Number(it.itemDisplayTotal ?? 0), 0)
+  return Math.min(staffRemainingRefundable.value, Math.round(sum * 100) / 100)
+}
+
+function openStaffAftersaleModal(resolutionType: 'remade' | 'refunded' | 'resolved') {
+  if (!order.value) return
+  const defaultIds =
+    order.value.aftersaleOrderItemIds && order.value.aftersaleOrderItemIds.length > 0
+      ? [...order.value.aftersaleOrderItemIds]
+      : orderItems.value.map((it) => String(it.id || '')).filter(Boolean)
+  const activeIds =
+    resolutionType === 'remade'
+      ? defaultIds.filter((id) => !isStaffItemRemade(id))
+      : defaultIds
+  const tomorrow = new Date()
+  tomorrow.setDate(tomorrow.getDate() + 1)
+  const y = tomorrow.getFullYear()
+  const m = String(tomorrow.getMonth() + 1).padStart(2, '0')
+  const d = String(tomorrow.getDate()).padStart(2, '0')
+  const suggestedRefund =
+    activeIds.length > 0 && activeIds.length < orderItems.value.length
+      ? calcStaffSelectedRefundSum(activeIds)
+      : staffRemainingRefundable.value
+
+  staffAftersaleForm.value = {
+    resolutionType,
+    orderItemIds: activeIds,
+    targetProductionDate: `${y}-${m}-${d}`,
+    refundAmountText: suggestedRefund > 0 ? suggestedRefund.toFixed(2) : '',
+    adminNote: '',
+  }
+  staffAftersaleModalVisible.value = true
+}
+
+function closeStaffAftersaleModal() {
+  staffAftersaleModalVisible.value = false
+}
+
+function toggleStaffAftersaleItem(item: any) {
+  const id = String(item?.id || '')
+  if (!id) return
+  if (staffAftersaleForm.value.resolutionType === 'remade' && isStaffItemRemade(id)) {
+    return
+  }
+  const list = staffAftersaleForm.value.orderItemIds
+  if (list.includes(id)) {
+    staffAftersaleForm.value.orderItemIds = list.filter((x) => x !== id)
+  } else {
+    staffAftersaleForm.value.orderItemIds = [...list, id]
+  }
+  if (staffAftersaleForm.value.resolutionType === 'refunded') {
+    const amt =
+      staffAftersaleForm.value.orderItemIds.length > 0 &&
+      staffAftersaleForm.value.orderItemIds.length < orderItems.value.length
+        ? calcStaffSelectedRefundSum(staffAftersaleForm.value.orderItemIds)
+        : staffRemainingRefundable.value
+    staffAftersaleForm.value.refundAmountText = amt > 0 ? amt.toFixed(2) : ''
+  }
+}
+
+function onStaffRemakeDateChange(e: any) {
+  staffAftersaleForm.value.targetProductionDate = String(e?.detail?.value || '')
+}
+
+async function submitStaffAftersaleResolve() {
+  if (!order.value || submittingStaffAftersale.value) return
+  const form = staffAftersaleForm.value
+  if (
+    form.resolutionType !== 'resolved' &&
+    orderItems.value.length > 1 &&
+    form.orderItemIds.length === 0
+  ) {
+    uni.showToast({ title: '请至少勾选 1 道食谱', icon: 'none' })
+    return
+  }
+
+  let refundAmount: number | undefined
+  if (form.resolutionType === 'refunded') {
+    const parsed = Number(form.refundAmountText)
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      uni.showToast({ title: '请输入有效的退款金额', icon: 'none' })
+      return
+    }
+    if (parsed > staffRemainingRefundable.value + 0.005) {
+      uni.showToast({
+        title: `最多可退 ¥${staffRemainingRefundable.value.toFixed(2)}`,
+        icon: 'none',
+      })
+      return
+    }
+    refundAmount = Math.round(parsed * 100) / 100
+    const confirmed = await new Promise<boolean>((resolve) => {
+      uni.showModal({
+        title: '确认原路退款',
+        content: `确认向顾客原路退回 ¥${refundAmount!.toFixed(2)}？该操作不可撤销。`,
+        confirmText: '确认退款',
+        success: (res) => resolve(Boolean(res.confirm)),
+        fail: () => resolve(false),
+      })
+    })
+    if (!confirmed) return
+  }
+
+  submittingStaffAftersale.value = true
+  try {
+    const res = await request({
+      url: `/orders/${encodeURIComponent(order.value.id)}/aftersale/resolve`,
+      method: 'POST',
+      data: {
+        resolutionType: form.resolutionType,
+        adminNote: form.adminNote.trim() || undefined,
+        ...(form.resolutionType === 'remade' && form.targetProductionDate
+          ? { targetProductionDate: form.targetProductionDate }
+          : {}),
+        ...(form.resolutionType !== 'resolved' && form.orderItemIds.length > 0
+          ? { orderItemIds: form.orderItemIds }
+          : {}),
+        ...(form.resolutionType === 'refunded' && refundAmount !== undefined
+          ? { refundAmount }
+          : {}),
+      },
+    })
+    if (res.code !== 0) {
+      throw new Error(res.message || '售后处理失败')
+    }
+    staffAftersaleModalVisible.value = false
+    const remakeNo = res.data?.remakeOrderNo
+    uni.showToast({
+      title:
+        form.resolutionType === 'remade' && remakeNo
+          ? `已生成重做单 ${remakeNo}`
+          : form.resolutionType === 'refunded'
+            ? '退款已发起'
+            : '售后已结案',
+      icon: 'none',
+    })
+    await loadOrderDetail()
+  } catch (err: any) {
+    uni.showToast({ title: err?.message || '处理失败', icon: 'none' })
+  } finally {
+    submittingStaffAftersale.value = false
+  }
+}
 
 const shippingInfoVisible = computed(() =>
   Boolean(order.value?.trackingNumber || order.value?.carrierCode),
@@ -4665,5 +5012,129 @@ async function saveAddressForm() {
 .self-use-shipping-note {
   color: #0f766e;
   font-weight: 600;
+}
+
+.aftersale-resolve-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12rpx;
+  margin-top: 16rpx;
+}
+
+.aftersale-action-btn {
+  flex: 1;
+  min-width: 180rpx;
+  height: 68rpx;
+  line-height: 68rpx;
+  padding: 0 20rpx;
+  border-radius: 999rpx;
+  font-size: 24rpx;
+  font-weight: 600;
+  background: #ffffff;
+  color: #374151;
+  border: 2rpx solid #d1d5db;
+}
+
+.aftersale-action-btn--primary {
+  background: #1e3a2f;
+  border-color: #1e3a2f;
+  color: #ffffff;
+}
+
+.aftersale-action-btn--danger {
+  background: #dc2626;
+  border-color: #dc2626;
+  color: #ffffff;
+}
+
+.usage-item-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  flex-wrap: wrap;
+}
+
+.usage-discount-tag {
+  font-size: 19rpx;
+  color: #b45309;
+  background: #fef3c7;
+  padding: 2rpx 8rpx;
+  border-radius: 999rpx;
+}
+
+.usage-problem-tag {
+  font-size: 19rpx;
+  color: #b91c1c;
+  background: #fee2e2;
+  padding: 2rpx 8rpx;
+  border-radius: 999rpx;
+  margin-left: 6rpx;
+}
+
+.usage-remade-tag {
+  font-size: 19rpx;
+  color: #4b5563;
+  background: #e5e7eb;
+  padding: 2rpx 8rpx;
+  border-radius: 999rpx;
+  margin-left: 6rpx;
+}
+
+.staff-af-items {
+  display: flex;
+  flex-direction: column;
+  gap: 12rpx;
+}
+
+.staff-af-item {
+  display: flex;
+  align-items: center;
+  gap: 14rpx;
+  padding: 14rpx 16rpx;
+  border-radius: 12rpx;
+  border: 2rpx solid #e5e7eb;
+  background: #f9fafb;
+}
+
+.staff-af-item.is-selected {
+  border-color: #2d6a4f;
+  background: #eef6f1;
+}
+
+.staff-af-item.is-disabled {
+  opacity: 0.55;
+}
+
+.staff-af-check {
+  width: 34rpx;
+  height: 34rpx;
+  border-radius: 50%;
+  border: 2rpx solid #2d6a4f;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 20rpx;
+  color: #2d6a4f;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.staff-af-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+}
+
+.staff-af-name {
+  font-size: 25rpx;
+  font-weight: 600;
+  color: #1f2937;
+}
+
+.staff-af-meta {
+  font-size: 21rpx;
+  color: #6b7280;
 }
 </style>

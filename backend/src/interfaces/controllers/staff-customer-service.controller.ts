@@ -24,6 +24,7 @@ import { AddressService } from '../../application/address/address.service';
 import { parseProductionDateInput } from '../../application/order/production-date';
 import { getRecipeLifeStageShortLabel } from '../../domain/recipe/enums';
 import { ApiResponseDto } from '../dto/common/response.dto';
+import { resolveOrderItemPricingMap } from '../../domain/order/order-item-pricing.util';
 import { AuthGuard, CurrentUser, type RequestUser } from '../auth';
 import { AdminGuard, StaffGuard } from '../guards/role.guard';
 
@@ -565,7 +566,86 @@ export class StaffCustomerServiceController {
       const latestRefund = order.refundRecords[0] ?? null;
       const isAdmin = user.role === 'ADMIN';
       const paid = order.paymentStatus === 'SUCCESS' || Boolean(order.paidAt);
-      const alreadyRefunded = order.refundRecords.some((record) => record.success);
+      const totalRefunded =
+        Math.round(
+          order.refundRecords
+            .filter((record) => record.success)
+            .reduce((sum, record) => sum + toNumber(record.amount), 0) * 100,
+        ) / 100;
+      const pendingRefundAmount =
+        Math.round(
+          order.refundRecords
+            .filter((record) =>
+              ['PENDING', 'PROCESSING'].includes(
+                String(record.status || '').toUpperCase(),
+              ),
+            )
+            .reduce((sum, record) => sum + toNumber(record.amount), 0) * 100,
+        ) / 100;
+      const offlineAgg = await this.prisma.orderOfflineRefund?.aggregate?.({
+        where: { orderId, voidedAt: null },
+        _sum: { amount: true },
+      });
+      const offlineRefundedAmount =
+        Math.round(toNumber(offlineAgg?._sum?.amount ?? 0) * 100) / 100;
+      const remainingRefundable = Math.max(
+        0,
+        Math.round(
+          (toNumber(order.amountTotal) -
+            totalRefunded -
+            pendingRefundAmount -
+            offlineRefundedAmount) *
+            100,
+        ) / 100,
+      );
+      const refundedOrderItemIds = Array.from(
+        new Set(
+          order.refundRecords
+            .filter(
+              (record) =>
+                record.success ||
+                ['PENDING', 'PROCESSING'].includes(
+                  String(record.status || '').toUpperCase(),
+                ),
+            )
+            .flatMap((record: any) =>
+              Array.isArray(record.orderItemIds)
+                ? record.orderItemIds.map((id: any) => String(id))
+                : [],
+            ),
+        ),
+      );
+      const remakeRows =
+        (await this.prisma.order?.findMany?.({
+          where: {
+            remakeFromOrderId: order.id,
+            status: { not: 'CANCELLED' as any },
+          },
+          select: {
+            id: true,
+            orderNo: true,
+            status: true,
+            remakeSourceOrderItemIds: true,
+            createdAt: true,
+          },
+          orderBy: { createdAt: 'asc' },
+        })) ?? [];
+      const remakeOrders = remakeRows.map((row: any) => ({
+        id: row.id,
+        orderNo: row.orderNo ?? null,
+        status: String(row.status),
+        remakeSourceOrderItemIds: Array.isArray(row.remakeSourceOrderItemIds)
+          ? row.remakeSourceOrderItemIds
+          : [],
+        createdAt: toIso(row.createdAt) ?? new Date().toISOString(),
+      }));
+      const itemPricingMap = resolveOrderItemPricingMap({
+        items: order.items as any,
+        amountTotal: toNumber(order.amountTotal),
+        pricingBreakdownSnapshot: order.pricingBreakdownSnapshot as any,
+      });
+      const isFullyRefundedOrPendingFull = remainingRefundable <= 0.005;
+      const hasInFlightRefund = pendingRefundAmount > 0.005;
       const isUnpaid = !paid && ['INIT', 'PENDING_PAYMENT'].includes(order.status);
       const canEditAddress = !LOCKED_ADDRESS_STATUSES.has(order.status);
       const hasRefundRequest =
@@ -618,23 +698,42 @@ export class StaffCustomerServiceController {
           aftersaleReason: order.aftersaleReason,
           aftersaleSince: toIso(order.aftersaleSince),
           aftersalePhotos: order.aftersalePhotos ?? [],
+          aftersaleOrderItemIds: (order as any).aftersaleOrderItemIds ?? [],
+          refundedOrderItemIds,
+          remakeOrders,
+          remakeFromOrderId: order.remakeFromOrderId ?? null,
+          refundSummary: {
+            totalRefunded,
+            pendingRefundAmount,
+            offlineRefundedAmount,
+            remainingRefundable,
+            refundCount: order.refundRecords.filter((r) => r.success).length,
+          },
           address:
             normalizeAddress(order.shippingAddressSnapshot) ??
             normalizeAddress(order.address),
-          items: order.items.map((item) => ({
-            id: item.id,
-            orderId: item.orderId,
-            recipeSnapshot: item.recipeSnapshot,
-            quantityG: item.quantityG,
-            packageCount: item.packageCount,
-            packageSpecG: item.packageSpecG,
-            packagePlan: item.packagePlan,
-            cookingMethod: item.cookingMethod,
-            customRequirements: item.customRequirements,
-            dailyIntakeG: item.dailyIntakeG,
-            dogId: item.dogId,
-            vacuumBagSpec: item.vacuumBagSpec,
-          })),
+          items: order.items.map((item) => {
+            const priced = itemPricingMap.get(item.id);
+            return {
+              id: item.id,
+              orderId: item.orderId,
+              recipeSnapshot: item.recipeSnapshot,
+              quantityG: item.quantityG,
+              packageCount: item.packageCount,
+              packageSpecG: item.packageSpecG,
+              packagePlan: item.packagePlan,
+              cookingMethod: item.cookingMethod,
+              customRequirements: item.customRequirements,
+              dailyIntakeG: item.dailyIntakeG,
+              dogId: item.dogId,
+              vacuumBagSpec: item.vacuumBagSpec,
+              itemDisplayTotal: priced?.itemDisplayTotal,
+              itemOriginalTotal: priced?.itemOriginalTotal,
+              discountRate: priced?.discountRate,
+              discountTag: priced?.discountTag,
+              discountAmount: priced?.discountAmount,
+            };
+          }),
         },
         actionFlags: {
           canEditRemark: true,
@@ -646,12 +745,14 @@ export class StaffCustomerServiceController {
             isAdmin &&
             paid &&
             order.paymentMethod === 'WECHAT_PAY' &&
-            !alreadyRefunded,
+            !isFullyRefundedOrPendingFull &&
+            !hasInFlightRefund,
           canRetryRefund:
             isAdmin &&
             paid &&
             order.paymentMethod === 'WECHAT_PAY' &&
-            !alreadyRefunded &&
+            !isFullyRefundedOrPendingFull &&
+            !hasInFlightRefund &&
             Boolean(
               latestRefund &&
                 ['FAILED', 'ABNORMAL', 'CLOSED', 'REFUND_ABNORMAL'].includes(

@@ -347,6 +347,10 @@ export class WechatPaymentService {
      * 全额退完后是否顺手停单（2026-12-04，2026-12-15 收口至可取消阶段）。
      */
     cancelOrder?: boolean;
+    /** 局部退款关联的原单明细 ID（用于跨菜防重复赔付） */
+    orderItemIds?: string[];
+    /** 售后轮次幂等键（orderId:aftersaleSince），防同一轮售后连点重复退钱 */
+    aftersaleCycleKey?: string;
   }) {
     const order = await this.prisma.order.findUnique({
       where: { id: input.orderId },
@@ -423,10 +427,42 @@ export class WechatPaymentService {
       where: { orderId: order.id },
       orderBy: { createdAt: 'desc' },
     });
+
+    // 同一轮售后幂等防重：若传入了 aftersaleCycleKey，且本轮已成功或仍在处理中，直接复用本轮记录
+    if (input.aftersaleCycleKey) {
+      const matchedCycleRecord =
+        (latestRecord as any)?.aftersaleCycleKey === input.aftersaleCycleKey
+          ? latestRecord
+          : (existingSuccess as any)?.aftersaleCycleKey === input.aftersaleCycleKey
+            ? existingSuccess
+            : await this.prisma.orderRefundRecord.findFirst({
+                where: {
+                  orderId: order.id,
+                  aftersaleCycleKey: input.aftersaleCycleKey,
+                } as any,
+                orderBy: { createdAt: 'desc' },
+              });
+      if (
+        matchedCycleRecord &&
+        (matchedCycleRecord.success ||
+          this.isRefundInFlight(matchedCycleRecord.status))
+      ) {
+        return this.mapRefundRecordResult(matchedCycleRecord, true);
+      }
+    }
+
     if (latestRecord && this.isRefundInFlight(latestRecord.status)) {
-      if (input.source === 'ADMIN_CANCEL') {
+      if (
+        input.source === 'ADMIN_CANCEL' ||
+        (input.source === 'AFTERSALE_APPROVE' &&
+          (Boolean(input.aftersaleCycleKey) ||
+            Math.abs(
+              this.toMoneyNumber(latestRecord.amount) -
+                this.toMoneyNumber(input.amount),
+            ) >= 0.01))
+      ) {
         throw new BadRequestException(
-          '该订单已有微信退款正在处理中，请等待退款结果确认',
+          '该订单已有微信退款正在处理中，请等待退款结果确认后再发起下一笔退款',
         );
       }
       return this.mapRefundRecordResult(latestRecord, true);
@@ -474,6 +510,16 @@ export class WechatPaymentService {
 
     if (!isPaidOrder && !isResolvedRefundOrder) {
       throw new BadRequestException('只有已支付或售后中的订单可以发起线上退款');
+    }
+
+    if (
+      input.source === 'AFTERSALE_APPROVE' &&
+      order.status !== OrderStatus.AFTERSALE &&
+      !isResolvedRefundOrder
+    ) {
+      throw new BadRequestException(
+        '当前订单不在售后处理中，无法重复发起售后退款',
+      );
     }
 
     if (order.paymentMethod !== 'WECHAT_PAY') {
@@ -672,7 +718,13 @@ export class WechatPaymentService {
         operatorId: operator ? input.adminId ?? null : null,
         operatorNameSnapshot,
         requestPayload: requestBody,
-      },
+        ...(Array.isArray(input.orderItemIds) && input.orderItemIds.length > 0
+          ? { orderItemIds: input.orderItemIds }
+          : {}),
+        ...(input.aftersaleCycleKey
+          ? { aftersaleCycleKey: input.aftersaleCycleKey }
+          : {}),
+      } as any,
     });
 
     try {

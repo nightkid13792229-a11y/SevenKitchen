@@ -37,7 +37,7 @@ export async function seedCanonicalShippingTemplate(
     baseFee: 12.0, // CNY
     stepWeightKg: 1.0,
     stepFee: 5.0, // CNY per step
-    vasFeePerOrder: 3.0, // CNY
+    vasFeePerOrder: 0, // 无固定增值费
     isActive: true,
   };
 

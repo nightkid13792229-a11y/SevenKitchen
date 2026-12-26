@@ -306,6 +306,7 @@ export interface OrderRefundRecordDto {
   operatorPhone: string | null;
   operatorRole: string | null;
   adjustmentId: string | null;
+  orderItemIds?: string[];
   errorMessage: string | null;
   requestedAt: string | null;
   notifiedAt: string | null;
@@ -1156,24 +1157,110 @@ export class OrderService {
     };
   }
 
+  private isRefundRecordInFlight(status?: string | null): boolean {
+    const normalized = String(status || '').toUpperCase();
+    return normalized === 'PENDING' || normalized === 'PROCESSING';
+  }
+
+  private isRefundRecordFailed(status?: string | null): boolean {
+    const normalized = String(status || '').toUpperCase();
+    return (
+      normalized === 'FAILED' ||
+      normalized === 'ABNORMAL' ||
+      normalized === 'CLOSED' ||
+      normalized === 'REFUND_ABNORMAL'
+    );
+  }
+
   private getWechatRefundStatusFromRecords(records: any[]): OrderRefundStatusDto | null {
     if (records.length === 0) return null;
 
-    const record = records.find((item) => item.success) ?? records[0];
-    const status = String(record.status || 'PENDING');
-    const success = record.success === true || status === 'SUCCESS';
+    // 1) 优先展示处理中的退款（确保第二笔部分退款进行中时发货锁和状态正常生效）
+    const inFlight = records.find((item) =>
+      this.isRefundRecordInFlight(item.status),
+    );
+    if (inFlight) {
+      const status = String(inFlight.status || 'PROCESSING');
+      return {
+        exists: true,
+        success: false,
+        status,
+        statusText:
+          inFlight.statusText || this.getRefundStatusText(status, false),
+        amount: Math.abs(this.roundMoney(this.toNumber(inFlight.amount))),
+        outRefundNo: inFlight.outRefundNo ?? null,
+        refundId: inFlight.refundId ?? null,
+        successTime: inFlight.successTime?.toISOString?.() ?? null,
+        createdAt: inFlight.createdAt?.toISOString?.() ?? null,
+        updatedAt: inFlight.updatedAt?.toISOString?.() ?? null,
+      };
+    }
 
+    // 2) 若最新一笔（records 按 createdAt desc 排序，records[0] 为最新）处于失败/异常，
+    //    直接暴露该失败记录，避免被第一笔已成功的部分退款掩盖而无法重试
+    const latest = records[0];
+    if (
+      latest &&
+      !latest.success &&
+      this.isRefundRecordFailed(latest.status)
+    ) {
+      const status = String(latest.status || 'FAILED');
+      return {
+        exists: true,
+        success: false,
+        status,
+        statusText:
+          latest.statusText || this.getRefundStatusText(status, false),
+        amount: Math.abs(this.roundMoney(this.toNumber(latest.amount))),
+        outRefundNo: latest.outRefundNo ?? null,
+        refundId: latest.refundId ?? null,
+        successTime: latest.successTime?.toISOString?.() ?? null,
+        createdAt: latest.createdAt?.toISOString?.() ?? null,
+        updatedAt: latest.updatedAt?.toISOString?.() ?? null,
+      };
+    }
+
+    // 3) 全部已成功或无异常：汇总所有已成功记录的累计退款总额
+    const succeededRecords = records.filter(
+      (item) => item.success === true || String(item.status) === 'SUCCESS',
+    );
+    if (succeededRecords.length > 0) {
+      const latestSuccess = succeededRecords[0]!;
+      const totalSucceeded = this.roundMoney(
+        succeededRecords.reduce(
+          (sum, item) => sum + Math.abs(this.toNumber(item.amount)),
+          0,
+        ),
+      );
+      return {
+        exists: true,
+        success: true,
+        status: 'SUCCESS',
+        statusText:
+          latestSuccess.statusText ||
+          this.getRefundStatusText('SUCCESS', true),
+        amount: totalSucceeded,
+        outRefundNo: latestSuccess.outRefundNo ?? null,
+        refundId: latestSuccess.refundId ?? null,
+        successTime: latestSuccess.successTime?.toISOString?.() ?? null,
+        createdAt: latestSuccess.createdAt?.toISOString?.() ?? null,
+        updatedAt: latestSuccess.updatedAt?.toISOString?.() ?? null,
+      };
+    }
+
+    const status = String(latest.status || 'PENDING');
+    const success = latest.success === true || status === 'SUCCESS';
     return {
       exists: true,
       success,
       status,
-      statusText: record.statusText || this.getRefundStatusText(status, success),
-      amount: Math.abs(this.roundMoney(this.toNumber(record.amount))),
-      outRefundNo: record.outRefundNo ?? null,
-      refundId: record.refundId ?? null,
-      successTime: record.successTime?.toISOString() ?? null,
-      createdAt: record.createdAt?.toISOString() ?? null,
-      updatedAt: record.updatedAt?.toISOString() ?? null,
+      statusText: latest.statusText || this.getRefundStatusText(status, success),
+      amount: Math.abs(this.roundMoney(this.toNumber(latest.amount))),
+      outRefundNo: latest.outRefundNo ?? null,
+      refundId: latest.refundId ?? null,
+      successTime: latest.successTime?.toISOString?.() ?? null,
+      createdAt: latest.createdAt?.toISOString?.() ?? null,
+      updatedAt: latest.updatedAt?.toISOString?.() ?? null,
     };
   }
 
@@ -1198,12 +1285,15 @@ export class OrderService {
       operatorPhone: record.operator?.phone ?? null,
       operatorRole: record.operator?.role ?? null,
       adjustmentId: record.adjustmentId ?? null,
+      ...(Array.isArray(record.orderItemIds)
+        ? { orderItemIds: record.orderItemIds }
+        : {}),
       errorMessage: record.errorMessage ?? null,
-      requestedAt: record.requestedAt?.toISOString() ?? null,
-      notifiedAt: record.notifiedAt?.toISOString() ?? null,
-      successTime: record.successTime?.toISOString() ?? null,
-      createdAt: record.createdAt?.toISOString() ?? null,
-      updatedAt: record.updatedAt?.toISOString() ?? null,
+      requestedAt: record.requestedAt?.toISOString?.() ?? null,
+      notifiedAt: record.notifiedAt?.toISOString?.() ?? null,
+      successTime: record.successTime?.toISOString?.() ?? null,
+      createdAt: record.createdAt?.toISOString?.() ?? null,
+      updatedAt: record.updatedAt?.toISOString?.() ?? null,
     };
   }
 
@@ -1522,6 +1612,14 @@ export class OrderService {
 
     // 3. 从快照获取数据
     const { requestParams, pricingResult } = snapshot;
+    if (
+      pricingResult?.parcelLimitExceeded === true ||
+      Number(pricingResult?.parcelCount ?? 0) > MAX_FRESH_FOOD_PARCELS_PER_ORDER
+    ) {
+      throw new BadRequestException(
+        `单笔订单最多支持 ${MAX_FRESH_FOOD_PARCELS_PER_ORDER} 个冷链包裹，请调小周期或拆分为两笔订单下单`,
+      );
+    }
     const itemParams = requestParams.items[0]; // MVP: 只支持单商品
     const isSelfUse = dto.isSelfUse === true;
 
@@ -1938,17 +2036,17 @@ export class OrderService {
         },
       ];
 
-      const ingredientIds = Array.from(
-        new Set<string>(
-          (recipe.items ?? [])
-            .map((ri: any) => ri.ingredientId)
-            .filter(Boolean),
-        ),
-      );
-      const ingredients = await this.ingredientRepository.findByIds(
-        ingredientIds,
-      );
-      const ingredientMap = new Map(ingredients.map((i) => [i.id, i]));
+      const ingredientMap = await this.resolveOrderRecipeIngredientMap({
+        recipeItems: (recipe.items ?? []) as any,
+        useSupplementProcurementAlternatives: false,
+      });
+      for (const ri of recipe.items ?? []) {
+        if (!ingredientMap.get(ri.ingredientId)) {
+          throw new NotFoundException(
+            `食谱「${recipe.name}」包含未找到的原料 ${ri.ingredientId}`,
+          );
+        }
+      }
       const prepMethodMap = this.prisma
         ? await this.loadPreparationMethodNameMap(
             (recipe.items ?? []).map((ri: any) => ri.preparationMethod),
@@ -2004,7 +2102,10 @@ export class OrderService {
         id: ri.id,
         ingredientId: ri.ingredientId,
         ingredient: ingredientMap.get(ri.ingredientId),
-        preparationMethod: ri.preparationMethod ?? null,
+        preparationMethod:
+          resolvePreparationMethodText(ri.preparationMethod, prepMethodMap, {
+            preserveUnresolvedLegacy: false,
+          }) ?? null,
         ratioPercent: ri.ratioPercent ?? null,
         exampleWeight: ri.exampleWeight ?? null,
         nutrientTargetKey: ri.nutrientTargetKey ?? null,
@@ -2367,6 +2468,20 @@ export class OrderService {
 
     const costBreakdown = pricingResult?.costBreakdown ?? {};
 
+    const taggedIngredientDetails = Array.isArray(
+      costBreakdown.ingredientDetails,
+    )
+      ? costBreakdown.ingredientDetails.map((detail: any) => {
+          const idx =
+            typeof detail?.itemIndex === 'number' ? detail.itemIndex : -1;
+          const matchedOrderItem =
+            idx >= 0 && idx < orderItems.length ? orderItems[idx] : undefined;
+          return matchedOrderItem && !detail?.orderItemId
+            ? { ...detail, orderItemId: matchedOrderItem.id }
+            : detail;
+        })
+      : [];
+
     const pricingBreakdownSnapshot = new PricingBreakdownSnapshot(
       this.toNumberOrZero(costBreakdown.costIngredients),
       this.toNumberOrZero(costBreakdown.costPackaging),
@@ -2380,9 +2495,7 @@ export class OrderService {
       'multiRecipeFreshFood_v2',
       now,
       null,
-      Array.isArray(costBreakdown.ingredientDetails)
-        ? costBreakdown.ingredientDetails
-        : [],
+      taggedIngredientDetails,
       originalAmountProduct,
       effectiveDiscountRate,
       totalDiscountAmount,
@@ -2888,27 +3001,35 @@ export class OrderService {
         singlePackSpecG: packageInput.packageSpecG, // Use frontend-provided package spec
       });
 
-      // 运费：地址查不到时保持 0（沿用原行为），但**模板解析失败必须报错**，
-      // 不能静默按 0 运费建单 —— 那就是给顾客免运费。
-      if (dto.addressId) {
-        const address = await this.addressRepository.findById(dto.addressId);
-        if (address) {
-          const totalWeightG =
-            packageInput.quantityG + (pricing.weightPackagingG || 0);
-          const shippingResult =
-            await this.shippingService.calculateShippingFeePreview(
-              this.buildShippingPreviewInput(
-                totalWeightG,
-                pricing.parcelWeightsG,
-                {
-                  region: address.region,
-                  shippingTemplateId: null, // 后台配置的默认运费模板
-                },
-              ),
-            );
-          shippingFee = shippingResult.amountShipping;
-          shippingTemplateId = shippingResult.templateId;
-        }
+      const singleParcelCount = Array.isArray(pricing.parcelWeightsG)
+        ? pricing.parcelWeightsG.length
+        : 1;
+      if (singleParcelCount > MAX_FRESH_FOOD_PARCELS_PER_ORDER) {
+        throw new BadRequestException(
+          `单笔订单最多支持 ${MAX_FRESH_FOOD_PARCELS_PER_ORDER} 个冷链包裹，请调小周期或拆分为两笔订单下单`,
+        );
+      }
+
+      // 运费：内部自用单免运费；其余场景即便暂未绑定收货地址也按默认运费模板计费（与 previewPricing / quoteMultiRecipeOrder 口径一致）
+      if (dto.isSelfUse !== true) {
+        const address = dto.addressId
+          ? await this.addressRepository.findById(dto.addressId)
+          : null;
+        const totalWeightG =
+          packageInput.quantityG + (pricing.weightPackagingG || 0);
+        const shippingResult =
+          await this.shippingService.calculateShippingFeePreview(
+            this.buildShippingPreviewInput(
+              totalWeightG,
+              pricing.parcelWeightsG,
+              {
+                ...(address?.region ? { region: address.region } : {}),
+                shippingTemplateId: null, // 后台配置的默认运费模板
+              },
+            ),
+          );
+        shippingFee = shippingResult.amountShipping;
+        shippingTemplateId = shippingResult.templateId;
       }
       // 与快照创建走同一份构建器，避免两条下单路径产出不同形状的配方快照
       const recipeSnapshot: RecipeSnapshot = buildProductionRecipeSnapshot({
@@ -3537,6 +3658,12 @@ export class OrderService {
       return pricingResult;
     }
 
+    if (!isDiySheetPreview && pricingResult.parcelLimitExceeded) {
+      throw new BadRequestException(
+        `单笔订单最多支持 ${MAX_FRESH_FOOD_PARCELS_PER_ORDER} 个冷链包裹，请调小周期或拆分为两笔订单下单`,
+      );
+    }
+
     // ✅ Save pricing snapshot to database
     const snapshot = await this.pricingSnapshotRepository.create({
       customerId: dto.customerId,
@@ -3960,23 +4087,46 @@ export class OrderService {
   private async resolveExpectedDailyIntakeForPricing(
     dto: CreateOrderDraftDto,
     dog: Dog,
-    recipe: { id?: string; energyDensityKcalPerKg?: number | null },
+    recipe: { id?: string; recipeId?: string; energyDensityKcalPerKg?: number | null },
   ): Promise<number | null> {
     if (dto.useBaselineEnergy === true && dto.repurchaseOrderId) {
       const sourceOrder = await this.orderRepository
         .findById(dto.repurchaseOrderId)
         .catch(() => null);
       if (sourceOrder && sourceOrder.customerId === dto.customerId) {
+        const targetVersionId = recipe.id ? String(recipe.id) : '';
+        const targetBusinessId = (recipe as any).recipeId
+          ? String((recipe as any).recipeId)
+          : '';
+        const matchesRecipe = (item: OrderItem): boolean => {
+          if (!targetVersionId && !targetBusinessId) return true;
+          const snapId = item.recipeSnapshot?.id
+            ? String(item.recipeSnapshot.id)
+            : '';
+          const snapBusinessId = (item.recipeSnapshot as any)?.recipeId
+            ? String((item.recipeSnapshot as any).recipeId)
+            : '';
+          if (targetVersionId && snapId === targetVersionId) return true;
+          if (
+            targetBusinessId &&
+            (snapBusinessId === targetBusinessId || snapId === targetBusinessId)
+          ) {
+            return true;
+          }
+          if (targetVersionId && snapBusinessId === targetVersionId) return true;
+          return false;
+        };
+
         const matchedItem =
           sourceOrder.items?.find(
-            (item) =>
-              item.dogId === dog.id &&
-              (!recipe.id || item.recipeSnapshot?.id === recipe.id),
+            (item) => item.dogId === dog.id && matchesRecipe(item),
           ) ??
-          sourceOrder.items?.find(
-            (item) => !recipe.id || item.recipeSnapshot?.id === recipe.id,
-          ) ??
-          sourceOrder.items?.[0];
+          sourceOrder.items?.find((item) => matchesRecipe(item)) ??
+          (!targetVersionId &&
+          !targetBusinessId &&
+          (sourceOrder.items?.length ?? 0) === 1
+            ? sourceOrder.items?.[0]
+            : undefined);
         const prevDaily = Number(matchedItem?.dailyIntakeG);
         if (Number.isFinite(prevDaily) && prevDaily > 0) {
           return prevDaily;
@@ -4013,6 +4163,8 @@ export class OrderService {
       productPrice: number;
       originalProductPrice?: number;
       weightPackagingG?: number;
+      parcelWeightsG?: number[];
+      parcelCount?: number;
       ingredientDetails?: any[];
       packagingDetails?: any;
       laborDetails?: any;
@@ -4021,6 +4173,14 @@ export class OrderService {
     shippingFee: number,
     discountResolution: OrderCycleDiscountResolution,
   ) {
+    const parcelCount =
+      typeof pricing.parcelCount === 'number' && pricing.parcelCount > 0
+        ? pricing.parcelCount
+        : Array.isArray(pricing.parcelWeightsG) && pricing.parcelWeightsG.length > 0
+          ? pricing.parcelWeightsG.length
+          : 1;
+    const maxParcelCount = MAX_FRESH_FOOD_PARCELS_PER_ORDER;
+    const parcelLimitExceeded = parcelCount > maxParcelCount;
     const rate = Number(discountResolution.discountRate || 1.0);
     const originalProductRaw =
       pricing.originalProductPrice !== undefined
@@ -4061,6 +4221,9 @@ export class OrderService {
       discountRate: rate,
       discountAmount,
       discountTag: discountResolution.discountTag,
+      parcelCount,
+      maxParcelCount,
+      parcelLimitExceeded,
       pricingBreakdown: {
         costIngredients: pricing.costIngredients,
         costPackaging: pricing.costPackaging,
@@ -4174,6 +4337,9 @@ export class OrderService {
       totalGrams,
       minOrderMet: true,
       shortfallG: 0,
+      parcelCount: summary.parcelCount,
+      maxParcelCount: summary.maxParcelCount,
+      parcelLimitExceeded: summary.parcelLimitExceeded,
       discountRate: summary.discountRate,
       discountTag: summary.discountTag,
       originalAmountProduct: summary.originalAmountProduct,
@@ -4523,6 +4689,74 @@ export class OrderService {
       if (original.status !== OrderStatus.AFTERSALE) {
         // 已结案或已被取消，不重复处理
         return;
+      }
+
+      if (!isReship) {
+        // 多食谱多笔重做单场景：必须等所有未取消的关联重做单均已完成，且原单当前没有尚未安排重做的新售后申请时，才将原单结案
+        if (this.prisma?.order?.count) {
+          const unfinishedSiblingCount = await this.prisma.order.count({
+            where: {
+              remakeFromOrderId: originalOrderId,
+              ...(derivedOrder?.id ? { id: { not: derivedOrder.id } } : {}),
+              status: {
+                notIn: [OrderStatus.COMPLETED, OrderStatus.CANCELLED] as any,
+              },
+            },
+          });
+          if (unfinishedSiblingCount > 0) {
+            this.logger.log(
+              `${tag} Original order ${original.orderNo || original.id} stays AFTERSALE (${unfinishedSiblingCount} sibling remake order(s) still in progress)`,
+            );
+            return;
+          }
+        }
+
+        if (
+          original.aftersaleType &&
+          original.aftersaleType !== AftersaleType.REMAKE
+        ) {
+          this.logger.log(
+            `${tag} Original order ${original.orderNo || original.id} has open ${original.aftersaleType} aftersale, skipping auto-close`,
+          );
+          return;
+        }
+
+        if (
+          Array.isArray(original.aftersaleOrderItemIds) &&
+          original.aftersaleOrderItemIds.length > 0 &&
+          this.prisma?.order?.findMany
+        ) {
+          const allRemakes = await this.prisma.order.findMany({
+            where: {
+              remakeFromOrderId: originalOrderId,
+              status: { not: OrderStatus.CANCELLED },
+            },
+            select: { remakeSourceOrderItemIds: true },
+          });
+          const coveredIds = new Set<string>();
+          let coversWholeOrder = false;
+          for (const r of allRemakes) {
+            const ids: string[] = Array.isArray((r as any).remakeSourceOrderItemIds)
+              ? (r as any).remakeSourceOrderItemIds
+              : [];
+            if (ids.length === 0) {
+              coversWholeOrder = true;
+            } else {
+              ids.forEach((id) => coveredIds.add(String(id)));
+            }
+          }
+          if (!coversWholeOrder) {
+            const hasUnhandledItem = original.aftersaleOrderItemIds.some(
+              (id) => !coveredIds.has(String(id)),
+            );
+            if (hasUnhandledItem) {
+              this.logger.log(
+                `${tag} Original order ${original.orderNo || original.id} has unhandled aftersale items, skipping auto-close`,
+              );
+              return;
+            }
+          }
+        }
       }
 
       const fromStatus = original.status;
@@ -6056,6 +6290,74 @@ export class OrderService {
    * @param reason Customer reason for aftersale
    * @param photos Optional array of photo URLs
    */
+  async getCompensatedOrderItemState(
+    order: Pick<Order, 'id' | 'items' | 'amountTotal'>,
+  ): Promise<{
+    remadeItemIds: Set<string>;
+    refundedItemIds: Set<string>;
+    activeRemakeCount: number;
+  }> {
+    const remadeItemIds = new Set<string>();
+    const refundedItemIds = new Set<string>();
+    const allItemIds = (order.items ?? []).map((it) => it.id);
+    let activeRemakeCount = 0;
+
+    if (this.prisma?.order?.findMany) {
+      const remakes = await this.prisma.order.findMany({
+        where: {
+          remakeFromOrderId: order.id,
+          status: { not: OrderStatus.CANCELLED },
+        },
+        select: {
+          id: true,
+          status: true,
+          remakeSourceOrderItemIds: true,
+        },
+      });
+      for (const r of remakes) {
+        if ((r as any).status !== OrderStatus.COMPLETED) {
+          activeRemakeCount += 1;
+        }
+        const ids: string[] = Array.isArray((r as any).remakeSourceOrderItemIds)
+          ? (r as any).remakeSourceOrderItemIds
+          : [];
+        if (ids.length === 0) {
+          allItemIds.forEach((id) => remadeItemIds.add(id));
+        } else {
+          ids.forEach((id) => remadeItemIds.add(String(id)));
+        }
+      }
+    }
+
+    if (this.prisma?.orderRefundRecord?.findMany) {
+      const refundRecords = await this.prisma.orderRefundRecord.findMany({
+        where: { orderId: order.id },
+        orderBy: { createdAt: 'desc' },
+      });
+      let activeSum = 0;
+      for (const rec of refundRecords) {
+        if (
+          rec.success === true ||
+          this.isRefundRecordInFlight(rec.status)
+        ) {
+          activeSum += Math.abs(this.toNumber(rec.amount));
+          const ids: string[] = Array.isArray((rec as any).orderItemIds)
+            ? (rec as any).orderItemIds
+            : [];
+          ids.forEach((id) => refundedItemIds.add(String(id)));
+        }
+      }
+      if (
+        Number(order.amountTotal ?? 0) > 0 &&
+        activeSum + 0.005 >= Number(order.amountTotal)
+      ) {
+        allItemIds.forEach((id) => refundedItemIds.add(id));
+      }
+    }
+
+    return { remadeItemIds, refundedItemIds, activeRemakeCount };
+  }
+
   async applyForAftersale(
     orderId: string,
     customerId: string,
@@ -6076,8 +6378,67 @@ export class OrderService {
       );
     }
 
+    const compensated = await this.getCompensatedOrderItemState(order);
+    let effectiveOrderItemIds = orderItemIds;
+
+    if (type === AftersaleType.REMAKE || type === AftersaleType.REFUND) {
+      const itemById = new Map((order.items ?? []).map((it) => [it.id, it]));
+      if (Array.isArray(orderItemIds) && orderItemIds.length > 0) {
+        for (const rawId of orderItemIds) {
+          const itemId = String(rawId).trim();
+          const dishName =
+            itemById.get(itemId)?.recipeSnapshot?.name || itemId;
+          if (compensated.remadeItemIds.has(itemId)) {
+            throw new BadRequestException(
+              `食谱「${dishName}」已安排过售后重做，无法重复申请退款或重做`,
+            );
+          }
+          if (compensated.refundedItemIds.has(itemId)) {
+            throw new BadRequestException(
+              `食谱「${dishName}」已办理退款，无法重复申请退款或重做`,
+            );
+          }
+        }
+      } else if (
+        (order.items?.length ?? 0) > 0 &&
+        (compensated.remadeItemIds.size > 0 ||
+          compensated.refundedItemIds.size > 0)
+      ) {
+        const remainingIds = (order.items ?? [])
+          .map((it) => it.id)
+          .filter(
+            (id) =>
+              !compensated.remadeItemIds.has(id) &&
+              !compensated.refundedItemIds.has(id),
+          );
+        if (remainingIds.length === 0) {
+          throw new BadRequestException(
+            '该订单所有食谱均已完成售后重做或退款，无法重复提交申请',
+          );
+        }
+        effectiveOrderItemIds = remainingIds;
+      }
+    }
+
+    // 若原单处于 AFTERSALE，且上一轮局部重做已经在排产/配送中（即上一轮售后已被客服处理，不再是待审挂起态），
+    // 允许顾客对本单其余尚未补偿的食谱发起新一轮局部售后
+    let allowWhileActiveRemakeInFlight = false;
+    if (order.status === OrderStatus.AFTERSALE) {
+      const prevItems = Array.isArray(order.aftersaleOrderItemIds)
+        ? order.aftersaleOrderItemIds
+        : [];
+      const prevAlreadyHandledByRemake =
+        order.aftersaleType === AftersaleType.REMAKE &&
+        compensated.remadeItemIds.size > 0 &&
+        (prevItems.length === 0 ||
+          prevItems.every((id) => compensated.remadeItemIds.has(id)));
+      allowWhileActiveRemakeInFlight = prevAlreadyHandledByRemake;
+    }
+
     const fromStatus = order.status;
-    order.applyForAftersale(type, reason, photos, orderItemIds);
+    order.applyForAftersale(type, reason, photos, effectiveOrderItemIds, {
+      allowWhileActiveRemakeInFlight,
+    });
     const savedOrder = await this.orderRepository.save(order);
 
     // Log status transition
@@ -6163,6 +6524,28 @@ export class OrderService {
       throw new BadRequestException('请至少选择 1 道需要重做的食谱');
     }
 
+    // 事务级咨询锁（PostgreSQL 生产环境防并发双击创建两张同菜 0 元重做单；单测无 $queryRaw 时安全跳过）
+    if (typeof (this.prisma as any)?.$queryRaw === 'function') {
+      try {
+        await (this.prisma as any).$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${originalOrderId}))`;
+      } catch {
+        // 非事务上下文或单测环境安全降级
+      }
+    }
+
+    // 跨方式防呆：已退款（或退款处理中）的食谱严禁再安排免费重做
+    const compensated = await this.getCompensatedOrderItemState(original);
+    const refundedConflict = targetItems.find((it) =>
+      compensated.refundedItemIds.has(it.id),
+    );
+    if (refundedConflict) {
+      const recipeName =
+        refundedConflict.recipeSnapshot?.name || refundedConflict.id;
+      throw new BadRequestException(
+        `食谱「${recipeName}」已办理退款，不可再安排免费重做`,
+      );
+    }
+
     // 按食谱维度防重复重做：
     // 允许同一笔多食谱原单针对不同问题食谱分别安排重做，但禁止对已重做过的同一道食谱重复下重做单
     const existingRemakes = this.prisma?.order?.findMany
@@ -6234,6 +6617,142 @@ export class OrderService {
         ),
     );
 
+    // 为重做单生成仅包含被重做食谱的专属 0 元定价/原料快照，彻底杜绝日采清单把未重做菜品的共用食材和补剂算进来
+    let remakePricingSnapshot: PricingBreakdownSnapshot | undefined = undefined;
+    if (original.pricingBreakdownSnapshot) {
+      const origSnap = original.pricingBreakdownSnapshot;
+      const origDetails = Array.isArray(origSnap.ingredientDetails)
+        ? origSnap.ingredientDetails
+        : [];
+      let scopedDetails = origDetails;
+      if (isPartialRemake && origDetails.length > 0) {
+        const targetIdSet = new Set(targetItems.map((it) => it.id));
+        if (
+          origDetails.some(
+            (d: any) => typeof d?.orderItemId === 'string' && d.orderItemId,
+          )
+        ) {
+          scopedDetails = origDetails.filter(
+            (d: any) =>
+              !d?.orderItemId || targetIdSet.has(String(d.orderItemId)),
+          );
+        } else {
+          const calcWeight = (oItem: any, sItem: any): number => {
+            const qtyG = Math.max(0, Number(oItem?.quantityG) || 0);
+            const loss =
+              Number(oItem?.recipeSnapshot?.production_loss_rate) > 0
+                ? Number(oItem.recipeSnapshot.production_loss_rate)
+                : 1.05;
+            const t = String(sItem?.ingredient_type || 'FOOD').toUpperCase();
+            const amtG = Number(sItem?.amount_g ?? sItem?.amountG ?? 0);
+            const ratio = Number(
+              sItem?.ratio_percent ?? sItem?.ratioPercent ?? 0,
+            );
+            if (t === 'SUPPLEMENT') {
+              if (Number.isFinite(amtG) && amtG > 0) return amtG * loss;
+              if (Number.isFinite(ratio) && ratio > 0 && qtyG > 0)
+                return qtyG * (ratio / 100) * loss;
+              return qtyG > 0 ? qtyG * loss : 1;
+            }
+            if (Number.isFinite(ratio) && ratio > 0 && qtyG > 0)
+              return qtyG * (ratio / 100) * loss;
+            if (Number.isFinite(amtG) && amtG > 0) return amtG * loss;
+            return qtyG > 0 ? qtyG * loss : 1;
+          };
+          const targetDemand = new Map<string, number>();
+          for (const tItem of targetItems) {
+            for (const sItem of (tItem.recipeSnapshot as any)?.items || []) {
+              const ingId = sItem?.ingredient_id || sItem?.ingredientId;
+              if (!ingId) continue;
+              targetDemand.set(
+                ingId,
+                (targetDemand.get(ingId) ?? 0) + calcWeight(tItem, sItem),
+              );
+            }
+          }
+          const origDemand = new Map<string, number>();
+          for (const oItem of original.items) {
+            for (const sItem of (oItem.recipeSnapshot as any)?.items || []) {
+              const ingId = sItem?.ingredient_id || sItem?.ingredientId;
+              if (!ingId) continue;
+              origDemand.set(
+                ingId,
+                (origDemand.get(ingId) ?? 0) + calcWeight(oItem, sItem),
+              );
+            }
+          }
+          scopedDetails = [];
+          for (const d of origDetails) {
+            const ingId = d?.ingredientId;
+            if (!ingId) continue;
+            const remW = targetDemand.get(ingId) ?? 0;
+            if (remW <= 0) continue;
+            const totW = origDemand.get(ingId) ?? remW;
+            const share = totW > 0 ? Math.min(1, remW / totW) : 1;
+            scopedDetails.push({
+              ...d,
+              amount: Number(d.amount || 0) * share,
+              ...(d.netAmount !== undefined
+                ? { netAmount: Number(d.netAmount || 0) * share }
+                : {}),
+              ...(d.purchaseAmount !== undefined
+                ? { purchaseAmount: Number(d.purchaseAmount || 0) * share }
+                : {}),
+              cost: Number(d.cost || 0) * share,
+            });
+          }
+        }
+      }
+      const origTotalWeightG = (original.items ?? []).reduce(
+        (s, it) => s + Number(it.quantityG || 0),
+        0,
+      );
+      const weightShare =
+        origTotalWeightG > 0
+          ? Math.min(
+              1,
+              targetItems.reduce((s, it) => s + Number(it.quantityG || 0), 0) /
+                origTotalWeightG,
+            )
+          : 1;
+      remakePricingSnapshot = new PricingBreakdownSnapshot(
+        this.roundMoney(Number(origSnap.costIngredients || 0) * weightShare),
+        this.roundMoney(Number(origSnap.costPackaging || 0) * weightShare),
+        this.roundMoney(Number(origSnap.costLabor || 0) * weightShare),
+        this.roundMoney(Number(origSnap.costOverhead || 0) * weightShare),
+        this.roundMoney(Number(origSnap.totalProductCost || 0) * weightShare),
+        0,
+        0,
+        0,
+        origSnap.shippingTemplateId ?? null,
+        'aftersaleRemake_v2',
+        now,
+        origSnap.ingredientPriceVersionHash ?? null,
+        scopedDetails,
+        0,
+        1,
+        0,
+        0,
+        remakeItems.map((ri) => ({
+          orderItemId: ri.id,
+          recipeId: String(
+            (ri.recipeSnapshot as any)?.recipeId ?? ri.recipeSnapshot?.id ?? '',
+          ),
+          recipeName: String(ri.recipeSnapshot?.name ?? ''),
+          quantityG: ri.quantityG,
+          packageCount: ri.packageCount,
+          packageSpecG: ri.packageSpecG,
+          baseProductPrice: 0,
+          shippingShare: 0,
+          itemOriginalTotal: 0,
+          discountRate: 1,
+          discountTag: '',
+          discountAmount: 0,
+          itemDisplayTotal: 0,
+        })),
+      );
+    }
+
     const remakeOrder = new Order(
       remakeOrderId,
       original.customerId,
@@ -6247,7 +6766,7 @@ export class OrderService {
       0, // amountTotal
       remakeItems,
       undefined, // totalAmount
-      undefined, // pricingBreakdownSnapshot
+      remakePricingSnapshot,
       original.dogId,
       original.addressId,
     );
@@ -6256,6 +6775,7 @@ export class OrderService {
     remakeOrder.paymentStatus = 'SUCCESS';
     remakeOrder.paidAt = now;
     remakeOrder.paymentMethod = null;
+    remakeOrder.requiresSousVide = Boolean(original.requiresSousVide);
     remakeOrder.shippingAddressSnapshot =
       original.shippingAddressSnapshot ?? null;
     remakeOrder.remakeFromOrderId = original.id;
@@ -7211,26 +7731,268 @@ export class OrderService {
       throw new BadRequestException('Order item is missing dog id');
     }
 
-    const recalculatedPricing = await this.previewPricing({
-      customerId: order.customerId,
-      dogId,
-      type: order.type,
-      pricingPurpose: 'ORDER',
-      targetProductionDate: order.targetProductionDate,
-      addressId: order.addressId,
-      items: [
-        {
-          recipeId,
-          quantityG: summary.totalQuantityG,
-          packageCount: summary.totalPackageCount,
-          packageSpecG: summary.primaryPackageSpecG,
-          packagePlan,
-          dailyIntakeG: orderItem.dailyIntakeG ?? undefined,
-          cookingMethod: orderItem.cookingMethod as CookingMethod | null,
-          customRequirements: orderItem.customRequirements ?? null,
-        },
-      ],
-    });
+    const siblingItems = this.prisma?.orderItem?.findMany
+      ? await this.prisma.orderItem.findMany({
+          where: { orderId },
+          orderBy: { id: 'asc' },
+        })
+      : (order as any).items ?? [orderItem];
+
+    let recalculatedPricing: {
+      amountProduct: number;
+      amountShipping: number;
+      amountTotal: number;
+      pricingBreakdown?: any;
+    };
+
+    if (Array.isArray(siblingItems) && siblingItems.length > 1) {
+      const globalConfig = await this.globalConfigService.getGlobalConfig();
+      const minOrderWeightG = Number(globalConfig.minOrderWeightG || 1000);
+      if (summary.totalQuantityG < minOrderWeightG) {
+        throw new BadRequestException(
+          `每道食谱需独立满 ${minOrderWeightG}g 起做，请调整分装方案`,
+        );
+      }
+      const dog = await this.dogRepository.findById(dogId);
+      if (!dog) {
+        throw new NotFoundException(`Dog not found: ${dogId}`);
+      }
+
+      const multiPricingEntries: Array<{
+        orderItemId: string;
+        recipe: any;
+        quantityG: number;
+        packageCount: number;
+        packageSpecG: number;
+        packagePlan: OrderPackagePlanItem[];
+        discountRate: number;
+        discountTag: string;
+      }> = [];
+
+      for (const sib of siblingItems) {
+        const isEdited = sib.id === orderItemId;
+        const sibSnap = (sib.recipeSnapshot ?? {}) as Partial<RecipeSnapshot>;
+        const sibRecipeId =
+          typeof sibSnap.id === 'string' && sibSnap.id
+            ? sibSnap.id
+            : String((sibSnap as any).recipeId || '');
+        const sibRecipe = sibRecipeId
+          ? await this.recipeRepository.findById(sibRecipeId)
+          : null;
+        if (!sibRecipe) {
+          throw new NotFoundException(
+            `Recipe not found for order item ${sib.id}: ${sibRecipeId}`,
+          );
+        }
+        const sibPlan = isEdited
+          ? packagePlan
+          : Array.isArray(sib.packagePlan) && sib.packagePlan.length > 0
+            ? normalizePackagePlan(sib.packagePlan as any)
+            : [
+                {
+                  packageSpecG: Number(sib.packageSpecG),
+                  packageCount: Number(sib.packageCount),
+                },
+              ];
+        const sibSummary = summarizePackagePlan(sibPlan);
+        const ingMap = await this.resolveOrderRecipeIngredientMap({
+          recipeItems: (sibRecipe.items ?? []) as any,
+          useSupplementProcurementAlternatives: false,
+        });
+        const prepMap = this.prisma
+          ? await this.loadPreparationMethodNameMap(
+              (sibRecipe.items ?? []).map((ri: any) => ri.preparationMethod),
+            )
+          : new Map<string, string>();
+        const pricingItems = (sibRecipe.items ?? []).map((ri: any) => ({
+          id: ri.id,
+          ingredientId: ri.ingredientId,
+          ingredient: ingMap.get(ri.ingredientId),
+          preparationMethod:
+            resolvePreparationMethodText(ri.preparationMethod, prepMap, {
+              preserveUnresolvedLegacy: false,
+            }) ?? null,
+          ratioPercent: ri.ratioPercent ?? null,
+          exampleWeight: ri.exampleWeight ?? null,
+          nutrientTargetKey: ri.nutrientTargetKey ?? null,
+          nutrientTargetValue: ri.nutrientTargetValue ?? null,
+          supplementTargets: ri.supplementTargets ?? null,
+        }));
+
+        // 保留该菜原有周期折扣档位（若修改后仍符合标准 15/30 天档或原快照记录了折扣）
+        const existingDetail = Array.isArray(
+          (order as any).pricingBreakdownSnapshot?.itemPricingDetails,
+        )
+          ? (order as any).pricingBreakdownSnapshot.itemPricingDetails.find(
+              (d: any) => d?.orderItemId === sib.id,
+            )
+          : null;
+        const effectiveDailyG =
+          Number(sib.dailyIntakeG) > 0 ? Number(sib.dailyIntakeG) : 150;
+        const inferredDays = Math.round(
+          sibSummary.totalQuantityG / effectiveDailyG,
+        );
+        const candidateCycleDays =
+          Math.abs(inferredDays - 30) <= 2
+            ? 30
+            : Math.abs(inferredDays - 15) <= 1
+              ? 15
+              : null;
+        const discRes = candidateCycleDays
+          ? resolveOrderCycleDiscount({
+              cycleDays: candidateCycleDays,
+              quantityG: sibSummary.totalQuantityG,
+              packageCount: sibSummary.totalPackageCount,
+              packageSpecG: sibSummary.primaryPackageSpecG,
+              packagePlan: sibPlan,
+              expectedMealsPerDay: dog.mealsPerDay || 2,
+              expectedDailyIntakeG: effectiveDailyG,
+              minOrderWeightG,
+              globalConfig,
+            })
+          : {
+              discountRate: !isEdited
+                ? Number(existingDetail?.discountRate ?? 1.0)
+                : 1.0,
+              discountTag: !isEdited
+                ? String(existingDetail?.discountTag ?? '')
+                : '',
+            };
+
+        multiPricingEntries.push({
+          orderItemId: sib.id,
+          recipe: {
+            id: (sibRecipe as any).recipeId ?? sibRecipe.id,
+            name: sibRecipe.name,
+            productionLossRate: sibRecipe.productionLossRate ?? 1.05,
+            batchLaborHours: sibRecipe.batchLaborHours ?? 2.0,
+            items: pricingItems,
+          },
+          quantityG: sibSummary.totalQuantityG,
+          packageCount: sibSummary.totalPackageCount,
+          packageSpecG: sibSummary.primaryPackageSpecG,
+          packagePlan: sibPlan,
+          discountRate: discRes.discountRate,
+          discountTag: discRes.discountTag,
+        });
+      }
+
+      const multiPriced =
+        await this.pricingService.calculateMultiRecipeFreshFoodPrice({
+          items: multiPricingEntries.map((entry) => ({
+            recipe: entry.recipe,
+            quantityG: entry.quantityG,
+            packageCount: entry.packageCount,
+            packageSpecG: entry.packageSpecG,
+            packagePlan: entry.packagePlan,
+            discountRate: entry.discountRate,
+            discountTag: entry.discountTag,
+          })),
+          globalConfig,
+          calculateShippingFee: async (
+            totalWeightWithPackagingG,
+            parcelWeightsG,
+          ) => {
+            const shippingRes =
+              await this.shippingService.calculateShippingFeePreview(
+                this.buildShippingPreviewInput(
+                  totalWeightWithPackagingG,
+                  parcelWeightsG,
+                  {
+                    shippingTemplateId:
+                      globalConfig.defaultShippingTemplateId ?? null,
+                  },
+                ),
+              );
+            return shippingRes.amountShipping;
+          },
+        });
+
+      if (multiPriced.parcelLimitExceeded) {
+        throw new BadRequestException(
+          `单笔订单最多支持 ${MAX_FRESH_FOOD_PARCELS_PER_ORDER} 个冷链包裹，请调小分量`,
+        );
+      }
+
+      const taggedDetails = multiPriced.ingredientDetails.map((detail: any) => {
+        const idx =
+          typeof detail?.itemIndex === 'number' ? detail.itemIndex : -1;
+        const entry =
+          idx >= 0 && idx < multiPricingEntries.length
+            ? multiPricingEntries[idx]
+            : undefined;
+        return entry ? { ...detail, orderItemId: entry.orderItemId } : detail;
+      });
+      const itemPricingDetails: OrderItemPricingSnapshot[] =
+        multiPriced.items.map((pItem, idx) => ({
+          orderItemId: multiPricingEntries[idx]?.orderItemId,
+          recipeId: pItem.recipeId,
+          recipeName: pItem.recipeName,
+          quantityG: pItem.quantityG,
+          packageCount: pItem.packageCount,
+          packageSpecG: pItem.packageSpecG,
+          baseProductPrice: pItem.baseProductPrice,
+          shippingShare: pItem.shippingShare,
+          itemOriginalTotal: pItem.itemOriginalTotal,
+          discountRate: pItem.discountRate,
+          discountTag: pItem.discountTag,
+          discountAmount: pItem.discountAmount,
+          itemDisplayTotal: pItem.itemDisplayTotal,
+        }));
+
+      recalculatedPricing = {
+        amountProduct: multiPriced.amountProduct,
+        amountShipping: multiPriced.amountShipping,
+        amountTotal: multiPriced.amountTotal,
+        pricingBreakdown: new PricingBreakdownSnapshot(
+          multiPriced.costIngredients,
+          multiPriced.costPackaging,
+          multiPriced.costLabor,
+          multiPriced.costOverhead,
+          multiPriced.totalProductCost,
+          multiPriced.amountProduct,
+          multiPriced.amountShipping,
+          multiPriced.amountTotal,
+          null,
+          'multiRecipeFreshFood_v2',
+          new Date(),
+          null,
+          taggedDetails,
+          multiPriced.originalAmountProduct,
+          multiPriced.originalAmountTotal > 0 &&
+            multiPriced.totalDiscountAmount > 0
+            ? Math.round(
+                (multiPriced.amountTotal / multiPriced.originalAmountTotal) *
+                  10000,
+              ) / 10000
+            : 1.0,
+          multiPriced.totalDiscountAmount,
+          multiPriced.originalAmountTotal,
+          itemPricingDetails,
+        ),
+      };
+    } else {
+      recalculatedPricing = await this.previewPricing({
+        customerId: order.customerId,
+        dogId,
+        type: order.type,
+        pricingPurpose: 'ORDER',
+        targetProductionDate: order.targetProductionDate,
+        addressId: order.addressId,
+        items: [
+          {
+            recipeId,
+            quantityG: summary.totalQuantityG,
+            packageCount: summary.totalPackageCount,
+            packageSpecG: summary.primaryPackageSpecG,
+            packagePlan,
+            dailyIntakeG: orderItem.dailyIntakeG ?? undefined,
+            cookingMethod: orderItem.cookingMethod as CookingMethod | null,
+            customRequirements: orderItem.customRequirements ?? null,
+          },
+        ],
+      });
+    }
 
     const roundMoney = (amount: number): number =>
       Math.round(Number(amount || 0) * 100) / 100;

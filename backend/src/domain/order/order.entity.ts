@@ -186,6 +186,12 @@ export class Order {
     order.payerAccount = data.payerAccount ?? null;
     order.isSelfUse = Boolean(data.isSelfUse);
     order.requiresSousVide = Boolean(data.requiresSousVide);
+    order.aftersaleOrderItemIds = Array.isArray(data.aftersaleOrderItemIds)
+      ? data.aftersaleOrderItemIds
+      : [];
+    order.remakeSourceOrderItemIds = Array.isArray(data.remakeSourceOrderItemIds)
+      ? data.remakeSourceOrderItemIds
+      : [];
     return order;
   }
 
@@ -617,6 +623,7 @@ export class Order {
     reason: string,
     photos: string[] = [],
     orderItemIds?: string[],
+    options?: { allowWhileActiveRemakeInFlight?: boolean },
   ): void {
     // ===== 2026-09-19 售后窗口重新划分（与小程序 utils/order-aftersale.ts 保持一致）=====
     //
@@ -655,7 +662,11 @@ export class Order {
           ? complaintStatuses
           : refundStatuses;
 
-    if (!allowedStatuses.includes(this.status)) {
+    const isSequentialPartialAftersale =
+      this.status === OrderStatus.AFTERSALE &&
+      options?.allowWhileActiveRemakeInFlight === true;
+
+    if (!isSequentialPartialAftersale && !allowedStatuses.includes(this.status)) {
       throw new InvalidStateTransitionError(
         `Cannot apply for ${type} aftersale from status: ${this.status}.`,
       );
@@ -704,7 +715,9 @@ export class Order {
     this.aftersaleReason = reason.trim();
     this.aftersalePhotos = photos;
     this.aftersaleSince = new Date();
-    this.transitionTo(OrderStatus.AFTERSALE);
+    if (!isSequentialPartialAftersale) {
+      this.transitionTo(OrderStatus.AFTERSALE);
+    }
   }
 
   /**

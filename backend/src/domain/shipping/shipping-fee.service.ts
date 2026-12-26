@@ -80,8 +80,8 @@ export class ShippingFeeService {
     // Convert grams to kilograms
     const totalWeightKg = effectiveWeightG / 1000.0;
 
-    // Start with base fee and VAS fee
-    let shippingFee = template.baseFee + template.vasFeePerOrder;
+    // Start with base fee only (no fixed VAS fee per locked pricing rules)
+    let shippingFee = template.baseFee;
 
     // Calculate additional fees for weight exceeding base weight
     if (totalWeightKg > template.baseWeightKg) {
@@ -124,7 +124,7 @@ export class ShippingFeeService {
     }
 
     const stepFeePerKg = template.stepFee / template.stepWeightKg;
-    let totalFee = template.vasFeePerOrder;
+    let totalFee = 0;
     const parcelDescriptions: string[] = [];
 
     for (let i = 0; i < parcelWeightsG.length; i += 1) {
@@ -149,14 +149,10 @@ export class ShippingFeeService {
     }
 
     const roundedFee = Number(totalFee.toFixed(2));
-    const vasSuffix =
-      template.vasFeePerOrder > 0
-        ? ` + 增值服务费${template.vasFeePerOrder}元`
-        : '';
     return {
       amountShipping: roundedFee,
       templateId: template.id,
-      ruleAppliedDescription: `${template.name}(共${parcelWeightsG.length}箱): ${parcelDescriptions.join('；')}${vasSuffix} = ${roundedFee}元`,
+      ruleAppliedDescription: `${template.name}(共${parcelWeightsG.length}箱): ${parcelDescriptions.join('；')} = ${roundedFee}元`,
     };
   }
 
@@ -168,15 +164,14 @@ export class ShippingFeeService {
     weightKg: number,
     finalFee: number,
   ): string {
-    const baseAndVas = template.baseFee + template.vasFeePerOrder;
     if (weightKg <= template.baseWeightKg) {
-      return `${template.name}: 首重${template.baseWeightKg}kg内 ${template.baseFee}元 + 增值服务费${template.vasFeePerOrder}元 = ${baseAndVas}元`;
+      return `${template.name}: 首重${template.baseWeightKg}kg内 ${template.baseFee}元 = ${template.baseFee}元`;
     }
 
     const extraWeight = weightKg - template.baseWeightKg;
     const stepFeePerKg = template.stepFee / template.stepWeightKg;
     const stepFeeTotal = extraWeight * stepFeePerKg;
 
-    return `${template.name}: 首重${template.baseWeightKg}kg内 ${template.baseFee}元 + 续重${extraWeight.toFixed(3)}kg (${stepFeeTotal.toFixed(2)}元) + 增值服务费${template.vasFeePerOrder}元 = ${finalFee}元`;
+    return `${template.name}: 首重${template.baseWeightKg}kg内 ${template.baseFee}元 + 续重${extraWeight.toFixed(3)}kg (${stepFeeTotal.toFixed(2)}元) = ${finalFee}元`;
   }
 }

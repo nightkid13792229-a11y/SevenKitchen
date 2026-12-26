@@ -1488,6 +1488,10 @@ model OrderRefundRecord {
   operatorId           String?   @map("operator_id") @db.VarChar(36)
   operatorNameSnapshot String?   @map("operator_name_snapshot") @db.VarChar(120)
   adjustmentId         String?   @map("adjustment_id") @db.VarChar(36)
+  /// 本次部分退款对应的原单食谱明细 ID（OrderItem.id[]）；空数组表示整单或差价退款
+  orderItemIds         String[]  @default([]) @map("order_item_ids")
+  /// 售后轮次幂等键（orderId:aftersaleSince），防同一轮售后连点重复发起微信退款，同时允许新一轮售后发起第二笔部分退款
+  aftersaleCycleKey    String?   @map("aftersale_cycle_key") @db.VarChar(120)
   requestPayload       Json?     @map("request_payload")
   responsePayload      Json?     @map("response_payload")
   notifyPayload        Json?     @map("notify_payload")

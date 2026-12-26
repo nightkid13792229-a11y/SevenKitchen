@@ -64,6 +64,7 @@ import {
 import { CancelOrderDto } from '../dto/orders/cancel-order.dto';
 import { CreateAftersaleDto } from '../dto/orders/create-aftersale.dto';
 import { ResolveAftersaleDto } from '../dto/orders/resolve-aftersale.dto';
+import { QuoteMultiRecipeOrderDto } from '../dto/orders/quote-multi-recipe-order.dto';
 import { ReshipOrderDto } from '../dto/orders/reship-order.dto';
 import { PaymentDto } from '../dto/orders/payment-response.dto';
 import {
@@ -1053,23 +1054,9 @@ export class OrdersController {
   @ApiOperation({
     summary: '多食谱合并预定鲜食报价（独立周期折扣 + 合箱重量运费 + 15分钟价格快照）',
   })
+  @ApiBody({ type: QuoteMultiRecipeOrderDto })
   async quoteMultiRecipeOrder(
-    @Body()
-    body: {
-      dogId: string;
-      addressId?: string | null;
-      useBaselineEnergy?: boolean;
-      repurchaseOrderId?: string;
-      items: Array<{
-        recipeId: string;
-        cycleDays?: number | null;
-        quantityG: number;
-        packageCount: number;
-        packageSpecG: number;
-        packagePlan?: Array<{ packageSpecG: number; packageCount: number }>;
-        useBaselineEnergy?: boolean;
-      }>;
-    },
+    @Body() body: QuoteMultiRecipeOrderDto,
     @CurrentUser() user: RequestUser,
   ) {
     const data = await this.orderService.quoteMultiRecipeOrder(
@@ -1438,20 +1425,72 @@ export class OrdersController {
             paymentAutoCloseEnabled: null,
           };
     const refundStatus = await this.getRefundStatusForResponse(order);
-    const refundRecords = refundStatus
-      ? await this.orderService.getOrderRefundRecords(order.id)
-      : [];
+    const refundRecords =
+      order.paymentMethod === 'WECHAT_PAY' &&
+      typeof this.orderService.getOrderRefundRecords === 'function'
+        ? await this.orderService.getOrderRefundRecords(order.id)
+        : [];
     const totalRefunded =
       Math.round(
         refundRecords
           .filter((r) => r.success)
           .reduce((sum, r) => sum + (Number(r.amount) || 0), 0) * 100,
       ) / 100;
+    const pendingRefundAmount =
+      Math.round(
+        refundRecords
+          .filter((r) =>
+            ['PENDING', 'PROCESSING'].includes(
+              String(r.status || '').toUpperCase(),
+            ),
+          )
+          .reduce((sum, r) => sum + (Number(r.amount) || 0), 0) * 100,
+      ) / 100;
+    let offlineRefundedAmount = 0;
+    if ((this.prisma as any)?.orderOfflineRefund?.aggregate) {
+      try {
+        const offlineAgg = await (
+          this.prisma as any
+        ).orderOfflineRefund.aggregate({
+          where: { orderId: order.id, voidedAt: null },
+          _sum: { amount: true },
+        });
+        offlineRefundedAmount =
+          Math.round(Number(offlineAgg?._sum?.amount ?? 0) * 100) / 100;
+      } catch {
+        offlineRefundedAmount = 0;
+      }
+    }
+    const refundedOrderItemIds = Array.from(
+      new Set(
+        refundRecords
+          .filter(
+            (r) =>
+              r.success ||
+              ['PENDING', 'PROCESSING'].includes(
+                String(r.status || '').toUpperCase(),
+              ),
+          )
+          .flatMap((r: any) =>
+            Array.isArray(r.orderItemIds)
+              ? r.orderItemIds.map((id: any) => String(id))
+              : [],
+          ),
+      ),
+    );
     const refundSummary = {
       totalRefunded,
+      pendingRefundAmount,
+      offlineRefundedAmount,
       remainingRefundable: Math.max(
         0,
-        Math.round((Number(order.amountTotal ?? 0) - totalRefunded) * 100) / 100,
+        Math.round(
+          (Number(order.amountTotal ?? 0) -
+            totalRefunded -
+            pendingRefundAmount -
+            offlineRefundedAmount) *
+            100,
+        ) / 100,
       ),
       refundCount: refundRecords.filter((r) => r.success).length,
     };
@@ -1575,7 +1614,10 @@ export class OrdersController {
         : null,
       aftersalePhotos: order.aftersalePhotos ?? [],
       aftersaleOrderItemIds: order.aftersaleOrderItemIds ?? [],
+      refundedOrderItemIds,
       remakeOrders,
+      remakeFromOrderId: order.remakeFromOrderId ?? null,
+      remakeSourceOrderItemIds: order.remakeSourceOrderItemIds ?? [],
       refundSummary,
       // 免费补发：本单是哪张原单的补发单（普通订单为 null）。
       // 顾客与客服都要能一眼看出"这是一份补寄，不是新买的一单"。
@@ -1747,10 +1789,15 @@ export class OrdersController {
       (sum, it) => sum + (Number(it.quantityG) || 0),
       0,
     );
+    const summaryPricingMap =
+      order.type === OrderType.FRESH_FOOD
+        ? resolveOrderItemPricingMap(order)
+        : new Map();
     const itemsSummary =
       order.type === OrderType.FRESH_FOOD && (order.items?.length ?? 0) > 0
         ? order.items.map((it) => {
             const snap = (it.recipeSnapshot ?? {}) as Record<string, any>;
+            const priced = summaryPricingMap.get(it.id);
             return {
               recipeId: String(snap.recipeId || snap.id || ''),
               recipeName: String(snap.name || ''),
@@ -1758,6 +1805,10 @@ export class OrdersController {
               packageCount: Number(it.packageCount) || 0,
               packageSpecG: Number(it.packageSpecG) || 0,
               packagePlan: it.packagePlan ?? null,
+              dailyIntakeG: it.dailyIntakeG ?? null,
+              discountRate: priced?.discountRate ?? 1,
+              discountTag: priced?.discountTag ?? '',
+              itemDisplayTotal: priced?.itemDisplayTotal,
             };
           })
         : undefined;
@@ -2021,16 +2072,6 @@ export class OrdersController {
       return null;
     }
 
-    const looksLikeRefundFlow =
-      order.status === OrderStatus.PAID ||
-      order.status === OrderStatus.AFTERSALE ||
-      order.status === OrderStatus.CANCELLED ||
-      (order.cancellationReason || '').includes('售后退款');
-
-    if (!looksLikeRefundFlow) {
-      return null;
-    }
-
     return this.orderService.getOrderRefundStatus(order.id);
   }
 
@@ -2125,6 +2166,15 @@ export class OrdersController {
       let adminNote = dto.adminNote;
       let isPartialRefund = false;
       let effectiveRefundAmount: number | undefined;
+      let sanitizedDtoOrderItemIds: string[] | undefined = undefined;
+      if (Array.isArray(dto.orderItemIds) && dto.orderItemIds.length > 0) {
+        sanitizedDtoOrderItemIds = Array.from(
+          new Set(
+            dto.orderItemIds.map((id) => String(id).trim()).filter(Boolean),
+          ),
+        );
+      }
+
       if (dto.resolutionType === 'refunded') {
         if (user.role !== 'ADMIN') {
           return ApiResponseDto.error(403, '退款申请仅管理员可以审核');
@@ -2133,28 +2183,114 @@ export class OrdersController {
         if (!order) {
           return ApiResponseDto.error(404, `Order not found: ${orderId}`);
         }
+        if (order.status !== OrderStatus.AFTERSALE) {
+          return ApiResponseDto.error(
+            400,
+            '当前订单不在售后处理中，请刷新后确认是否已处理完成',
+          );
+        }
 
-        // 计算已成功退款额，支持多食谱订单分次部分退款
+        const validOrderItemIds = new Set(
+          (order.items ?? []).map((it) => it.id),
+        );
+        if (sanitizedDtoOrderItemIds) {
+          const invalidItem = sanitizedDtoOrderItemIds.find(
+            (id) => !validOrderItemIds.has(id),
+          );
+          if (invalidItem) {
+            return ApiResponseDto.error(
+              400,
+              '所选退款食谱不属于当前订单，请刷新页面后重试',
+            );
+          }
+        }
+
+        // 计算已成功退款 + 处理中退款 + 线下退款，支持多食谱订单分次部分退款
         const existingRefundRecords =
           await this.orderService.getOrderRefundRecords(orderId);
+        const inFlightRecord = existingRefundRecords.find((r) =>
+          ['PENDING', 'PROCESSING'].includes(
+            String(r.status || '').toUpperCase(),
+          ),
+        );
+        const aftersaleCycleKey = `${order.id}:${order.aftersaleSince ? order.aftersaleSince.toISOString() : 'legacy'}`;
+        if (
+          inFlightRecord &&
+          (inFlightRecord as any).aftersaleCycleKey !== aftersaleCycleKey
+        ) {
+          return ApiResponseDto.error(
+            400,
+            '该订单上一笔微信退款正在处理中，请等待微信确认后再发起下一笔退款',
+          );
+        }
+
         const alreadyRefunded =
           Math.round(
             existingRefundRecords
               .filter((r) => r.success)
               .reduce((sum, r) => sum + (Number(r.amount) || 0), 0) * 100,
           ) / 100;
+        let offlineRefunded = 0;
+        if ((this.prisma as any)?.orderOfflineRefund?.aggregate) {
+          try {
+            const agg = await (
+              this.prisma as any
+            ).orderOfflineRefund.aggregate({
+              where: { orderId, voidedAt: null },
+              _sum: { amount: true },
+            });
+            offlineRefunded =
+              Math.round(Number(agg?._sum?.amount ?? 0) * 100) / 100;
+          } catch {
+            offlineRefunded = 0;
+          }
+        }
+        const totalPriorRefunded =
+          Math.round((alreadyRefunded + offlineRefunded) * 100) / 100;
         const remainingRefundable = Math.max(
           0,
-          Math.round((Number(order.amountTotal) - alreadyRefunded) * 100) / 100,
+          Math.round(
+            (Number(order.amountTotal) - totalPriorRefunded) * 100,
+          ) / 100,
         );
 
         const targetOrderItemIds =
-          Array.isArray(dto.orderItemIds) && dto.orderItemIds.length > 0
-            ? dto.orderItemIds
+          sanitizedDtoOrderItemIds && sanitizedDtoOrderItemIds.length > 0
+            ? sanitizedDtoOrderItemIds
             : Array.isArray(order.aftersaleOrderItemIds) &&
                 order.aftersaleOrderItemIds.length > 0
-              ? order.aftersaleOrderItemIds
+              ? Array.from(new Set(order.aftersaleOrderItemIds))
               : [];
+
+        // 跨菜品防重复赔付：禁止对已安排重做或已退款的菜品再次发起按菜退款
+        if (
+          targetOrderItemIds.length > 0 &&
+          typeof (this.orderService as any).getCompensatedOrderItemState ===
+            'function'
+        ) {
+          const compensated = await (
+            this.orderService as any
+          ).getCompensatedOrderItemState(order);
+          const itemById = new Map(
+            (order.items ?? []).map((it) => [it.id, it]),
+          );
+          for (const itemId of targetOrderItemIds) {
+            const dishName =
+              itemById.get(itemId)?.recipeSnapshot?.name || itemId;
+            if (compensated.remadeItemIds?.has(itemId)) {
+              return ApiResponseDto.error(
+                400,
+                `食谱「${dishName}」已安排过免费重做，不可重复退款`,
+              );
+            }
+            if (compensated.refundedItemIds?.has(itemId)) {
+              return ApiResponseDto.error(
+                400,
+                `食谱「${dishName}」已办理退款，不可重复退款`,
+              );
+            }
+          }
+        }
 
         if (dto.refundAmount !== undefined && dto.refundAmount !== null) {
           effectiveRefundAmount = Number(dto.refundAmount);
@@ -2174,7 +2310,7 @@ export class OrdersController {
           effectiveRefundAmount = Math.min(remainingRefundable, selectedSum);
         } else {
           effectiveRefundAmount =
-            alreadyRefunded > 0 ? remainingRefundable : order.amountTotal;
+            totalPriorRefunded > 0 ? remainingRefundable : order.amountTotal;
         }
 
         const refund = await this.wechatPaymentService.createRefund({
@@ -2183,9 +2319,11 @@ export class OrdersController {
           reason: dto.adminNote || order.aftersaleReason || '售后退款',
           adminId: user.userId,
           source: 'AFTERSALE_APPROVE',
+          orderItemIds: targetOrderItemIds,
+          aftersaleCycleKey,
         });
         const cumulativeAfterThis =
-          Math.round((alreadyRefunded + effectiveRefundAmount) * 100) / 100;
+          Math.round((totalPriorRefunded + effectiveRefundAmount) * 100) / 100;
         isPartialRefund = cumulativeAfterThis + 0.005 < Number(order.amountTotal);
         const refundNote = isPartialRefund
           ? `微信原路部分退款已发起（¥${effectiveRefundAmount.toFixed(2)}）；退款单号：${refund.outRefundNo}`
@@ -2204,7 +2342,7 @@ export class OrdersController {
           : undefined,
         dto.reshipSets,
         {
-          orderItemIds: dto.orderItemIds,
+          orderItemIds: sanitizedDtoOrderItemIds ?? dto.orderItemIds,
           isPartialRefund,
           refundAmount: effectiveRefundAmount,
         },

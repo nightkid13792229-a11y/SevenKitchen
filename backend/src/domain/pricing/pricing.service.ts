@@ -931,7 +931,8 @@ export class PricingService {
     let totalCostLabor = 0;
     let totalCostOverhead = 0;
 
-    for (const entry of items) {
+    for (let itemIndex = 0; itemIndex < items.length; itemIndex += 1) {
+      const entry = items[itemIndex]!;
       if (
         !Number.isFinite(entry.quantityG) ||
         entry.quantityG <= 0 ||
@@ -964,7 +965,13 @@ export class PricingService {
       totalCostIngredients += recipeCost.costIngredients;
       totalCostLabor += costLabor;
       totalCostOverhead += costOverhead;
-      ingredientDetails.push(...recipeCost.ingredientDetails);
+      ingredientDetails.push(
+        ...recipeCost.ingredientDetails.map((detail) => ({
+          ...detail,
+          itemIndex,
+          recipeId: String(entry.recipe?.id ?? ''),
+        })),
+      );
 
       const planRows =
         entry.packagePlan && entry.packagePlan.length > 0

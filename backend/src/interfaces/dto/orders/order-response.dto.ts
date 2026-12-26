@@ -207,6 +207,9 @@ export class OrderRefundRecordResponseDto {
   @ApiPropertyOptional({ nullable: true })
   adjustmentId?: string | null;
 
+  @ApiPropertyOptional({ type: [String] })
+  orderItemIds?: string[];
+
   @ApiPropertyOptional({ nullable: true })
   errorMessage?: string | null;
 
@@ -536,6 +539,30 @@ export class OrderDto {
   aftersaleOrderItemIds?: string[];
 
   @ApiPropertyOptional({
+    description: 'OrderItem IDs that have already been refunded or are currently refunding',
+    type: [String],
+  })
+  refundedOrderItemIds?: string[];
+
+  @ApiPropertyOptional({
+    description: 'Original order ID when this order is a derived remake order',
+    nullable: true,
+  })
+  remakeFromOrderId?: string | null;
+
+  @ApiPropertyOptional({
+    description: 'Original order No when this order is a derived remake order',
+    nullable: true,
+  })
+  remakeFromOrderNo?: string | null;
+
+  @ApiPropertyOptional({
+    description: 'Original OrderItem IDs covered by this remake order',
+    type: [String],
+  })
+  remakeSourceOrderItemIds?: string[];
+
+  @ApiPropertyOptional({
     description: 'Derived remake orders for this original order (supports partial remake tracking)',
   })
   remakeOrders?: Array<{
@@ -551,6 +578,8 @@ export class OrderDto {
   })
   refundSummary?: {
     totalRefunded: number;
+    pendingRefundAmount?: number;
+    offlineRefundedAmount?: number;
     remainingRefundable: number;
     refundCount: number;
   };
@@ -705,6 +734,10 @@ export class OrderSummaryDto {
     packageCount: number;
     packageSpecG: number;
     packagePlan?: OrderPackagePlanItemDto[] | null;
+    dailyIntakeG?: number | null;
+    discountRate?: number;
+    discountTag?: string;
+    itemDisplayTotal?: number;
   }>;
 
   @ApiPropertyOptional({

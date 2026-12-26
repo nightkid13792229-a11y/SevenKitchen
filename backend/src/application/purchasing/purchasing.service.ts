@@ -1777,11 +1777,146 @@ export class PurchasingService {
     );
   }
 
+  private computeItemIngredientDemandWeight(
+    orderItem: any,
+    snapItem: any,
+  ): number {
+    const qtyG = Math.max(0, Number(orderItem?.quantityG) || 0);
+    const lossRate =
+      Number(orderItem?.recipeSnapshot?.production_loss_rate) > 0
+        ? Number(orderItem.recipeSnapshot.production_loss_rate)
+        : 1.05;
+    const ingType = String(snapItem?.ingredient_type || 'FOOD').toUpperCase();
+    const amountG = Number(snapItem?.amount_g ?? snapItem?.amountG ?? 0);
+    const ratio = Number(snapItem?.ratio_percent ?? snapItem?.ratioPercent ?? 0);
+    if (ingType === 'SUPPLEMENT') {
+      if (Number.isFinite(amountG) && amountG > 0) {
+        return amountG * lossRate;
+      }
+      if (Number.isFinite(ratio) && ratio > 0 && qtyG > 0) {
+        return qtyG * (ratio / 100) * lossRate;
+      }
+      return qtyG > 0 ? qtyG * lossRate : 1;
+    }
+    if (Number.isFinite(ratio) && ratio > 0 && qtyG > 0) {
+      return qtyG * (ratio / 100) * lossRate;
+    }
+    if (Number.isFinite(amountG) && amountG > 0) {
+      return amountG * lossRate;
+    }
+    return qtyG > 0 ? qtyG * lossRate : 1;
+  }
+
+  private scopeRemakePricingBreakdown(
+    remakeOrder: any,
+    originalOrder: any | null,
+    originalBreakdown: any,
+  ): any {
+    if (!originalBreakdown) return null;
+    const sourceItemIds: string[] = Array.isArray(
+      remakeOrder?.remakeSourceOrderItemIds,
+    )
+      ? remakeOrder.remakeSourceOrderItemIds
+      : [];
+    const remakeItems: any[] = Array.isArray(remakeOrder?.items)
+      ? remakeOrder.items
+      : [];
+    const originalItems: any[] = Array.isArray(originalOrder?.items)
+      ? originalOrder.items
+      : [];
+
+    const isPartialRemake =
+      (sourceItemIds.length > 0 &&
+        (originalItems.length === 0 ||
+          sourceItemIds.length < originalItems.length)) ||
+      (remakeItems.length > 0 &&
+        originalItems.length > 0 &&
+        remakeItems.length < originalItems.length);
+
+    if (!isPartialRemake) {
+      return originalBreakdown;
+    }
+
+    const rawDetails: any[] = Array.isArray(originalBreakdown.ingredientDetails)
+      ? originalBreakdown.ingredientDetails
+      : [];
+    if (rawDetails.length === 0) {
+      return originalBreakdown;
+    }
+
+    const sourceIdSet = new Set(sourceItemIds.map((id) => String(id)));
+    if (
+      sourceIdSet.size > 0 &&
+      rawDetails.some((d) => typeof d?.orderItemId === 'string' && d.orderItemId)
+    ) {
+      return {
+        ...originalBreakdown,
+        ingredientDetails: rawDetails.filter(
+          (d) => !d?.orderItemId || sourceIdSet.has(String(d.orderItemId)),
+        ),
+      };
+    }
+
+    // 兼容历史未打 orderItemId 标记的多食谱原单快照：按被重做菜品与原单总菜品的各原料配比权重精确缩放
+    const remakeDemandByIng = new Map<string, number>();
+    for (const rItem of remakeItems) {
+      for (const sItem of rItem?.recipeSnapshot?.items || []) {
+        const ingId = sItem?.ingredient_id || sItem?.ingredientId;
+        if (!ingId) continue;
+        remakeDemandByIng.set(
+          ingId,
+          (remakeDemandByIng.get(ingId) ?? 0) +
+            this.computeItemIngredientDemandWeight(rItem, sItem),
+        );
+      }
+    }
+
+    const origDemandByIng = new Map<string, number>();
+    for (const oItem of originalItems) {
+      for (const sItem of oItem?.recipeSnapshot?.items || []) {
+        const ingId = sItem?.ingredient_id || sItem?.ingredientId;
+        if (!ingId) continue;
+        origDemandByIng.set(
+          ingId,
+          (origDemandByIng.get(ingId) ?? 0) +
+            this.computeItemIngredientDemandWeight(oItem, sItem),
+        );
+      }
+    }
+
+    const scopedDetails: any[] = [];
+    for (const detail of rawDetails) {
+      const ingId = detail?.ingredientId;
+      if (!ingId) continue;
+      const remakeDemand = remakeDemandByIng.get(ingId) ?? 0;
+      if (remakeDemand <= 0) continue;
+      const origDemand = origDemandByIng.get(ingId) ?? remakeDemand;
+      const ratio =
+        origDemand > 0 ? Math.min(1, remakeDemand / origDemand) : 1;
+      scopedDetails.push({
+        ...detail,
+        amount: Number(detail.amount || 0) * ratio,
+        ...(detail.netAmount !== undefined
+          ? { netAmount: Number(detail.netAmount || 0) * ratio }
+          : {}),
+        ...(detail.purchaseAmount !== undefined
+          ? { purchaseAmount: Number(detail.purchaseAmount || 0) * ratio }
+          : {}),
+        cost: Number(detail.cost || 0) * ratio,
+      });
+    }
+
+    return {
+      ...originalBreakdown,
+      ingredientDetails: scopedDetails,
+    };
+  }
+
   /**
    * 取这张订单的原料口径。
    *
    * 重做单是 0 元单、没有自己的定价快照；它是「同样的东西再做一份」，
-   * 直接复用原单的原料明细（数量 + 成本口径），否则采购会整单漏算。
+   * 整单重做直接复用原单原料明细，局部重做仅截取/折算被重做食谱对应的原料明细。
    */
   private async resolveOrderPricingBreakdown(order: Order): Promise<any | null> {
     if (order.pricingBreakdownSnapshot) {
@@ -1800,7 +1935,11 @@ export class PurchasingService {
       );
       return null;
     }
-    return originalBreakdown;
+    return this.scopeRemakePricingBreakdown(
+      order,
+      original,
+      originalBreakdown,
+    );
   }
 
   private async buildIngredientLookupFromOrders(
@@ -4947,8 +5086,9 @@ export class PurchasingService {
       select: {
         id: true,
         remakeFromOrderId: true,
+        remakeSourceOrderItemIds: true,
         pricingBreakdownSnapshot: true,
-        items: { select: { recipeSnapshot: true } },
+        items: { select: { id: true, quantityG: true, recipeSnapshot: true } },
       },
     });
 
@@ -4959,16 +5099,18 @@ export class PurchasingService {
           .map((o: any) => String(o.remakeFromOrderId)),
       ),
     );
-    const originalSnapshotMap = new Map<string, any>();
+    const originalOrderMap = new Map<string, any>();
     if (missingRemakeIds.length > 0) {
       const originals = await orderDelegate.findMany({
         where: { id: { in: missingRemakeIds } },
-        select: { id: true, pricingBreakdownSnapshot: true },
+        select: {
+          id: true,
+          pricingBreakdownSnapshot: true,
+          items: { select: { id: true, quantityG: true, recipeSnapshot: true } },
+        },
       });
       for (const orig of originals) {
-        if (orig.pricingBreakdownSnapshot) {
-          originalSnapshotMap.set(orig.id, orig.pricingBreakdownSnapshot);
-        }
+        originalOrderMap.set(orig.id, orig);
       }
     }
 
@@ -4988,10 +5130,17 @@ export class PurchasingService {
     };
 
     for (const order of orders) {
+      const origOrder = order.remakeFromOrderId
+        ? originalOrderMap.get(order.remakeFromOrderId) ?? null
+        : null;
       const breakdown =
         (order.pricingBreakdownSnapshot as any) ||
-        (order.remakeFromOrderId
-          ? originalSnapshotMap.get(order.remakeFromOrderId)
+        (origOrder?.pricingBreakdownSnapshot
+          ? this.scopeRemakePricingBreakdown(
+              order,
+              origOrder,
+              origOrder.pricingBreakdownSnapshot,
+            )
           : null);
       const ingredientDetails = Array.isArray(breakdown?.ingredientDetails)
         ? breakdown.ingredientDetails
@@ -5018,6 +5167,7 @@ export class PurchasingService {
         const ingredientId = detail?.ingredientId;
         if (!ingredientId) continue;
         const recipeItem = recipeSnapshotMap.get(ingredientId);
+        if (!recipeItem) continue;
         const ingredient = ingredientLookup.get(ingredientId);
         const type = String(
           recipeItem?.ingredient_type || detail?.type || ingredient?.type || 'FOOD',

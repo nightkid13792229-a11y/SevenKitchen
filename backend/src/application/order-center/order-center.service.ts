@@ -576,6 +576,8 @@ export class OrderCenterService {
               promisedShippingDate: true,
               freezingSince: true,
               noShippingRequired: true,
+              remakeFromOrderId: true,
+              reshipFromOrderId: true,
               shippingAddressSnapshot: true,
               dogId: true,
               dog: { select: { name: true } },
@@ -588,7 +590,7 @@ export class OrderCenterService {
                   packageSpecG: true,
                   packagePlan: true,
                 },
-                take: 1,
+                orderBy: { id: 'asc' },
               },
             },
             orderBy: { createdAt: 'desc' },
@@ -1108,12 +1110,15 @@ export class OrderCenterService {
       users,
       group,
       rawStatus: row.status,
-      subtypeLabel:
-        row.type === 'TASTING_PACK'
-          ? '试吃装'
-          : row.type === 'CUSTOM_SERVICE'
-            ? '定制服务'
-            : null,
+      subtypeLabel: row.remakeFromOrderId
+        ? '售后重做'
+        : row.reshipFromOrderId
+          ? '免费补发'
+          : row.type === 'TASTING_PACK'
+            ? '试吃装'
+            : row.type === 'CUSTOM_SERVICE'
+              ? '定制服务'
+              : null,
       scheduledDate:
         row.type === 'TASTING_PACK' && row.promisedShippingDate
           ? TimezoneUtil.shanghaiDateKey(row.promisedShippingDate)

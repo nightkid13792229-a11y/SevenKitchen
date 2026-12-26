@@ -42,12 +42,18 @@ export function reconcileAmountsToTarget(
   } else if (diff < 0) {
     indexed.sort((a, b) => a.frac - b.frac || b.raw - a.raw || a.idx - b.idx);
     let remaining = -diff;
-    for (let i = 0; i < indexed.length && remaining > 0; i += 1) {
-      const idx = indexed[i]!.idx;
+    let cursor = 0;
+    let guard = 0;
+    const maxLoops = (remaining + 1) * Math.max(1, indexed.length);
+    while (remaining > 0 && guard < maxLoops) {
+      guard += 1;
+      const hasPositive = floored.some((c) => c > 0);
+      if (!hasPositive) break;
+      const idx = indexed[cursor % indexed.length]!.idx;
+      cursor += 1;
       if (floored[idx]! > 0) {
-        const deduct = Math.min(floored[idx]!, remaining);
-        floored[idx]! -= deduct;
-        remaining -= deduct;
+        floored[idx]! -= 1;
+        remaining -= 1;
       }
     }
   }
@@ -121,15 +127,55 @@ export function resolveOrderItemPricingMap(
     }
 
     if (allMatched && matchedEntries.length === items.length) {
-      for (const { item, detail } of matchedEntries) {
+      const orderTotal = Math.max(0, Number(order.amountTotal ?? 0));
+      const snapshotSum = matchedEntries.reduce(
+        (sum, e) => sum + Math.max(0, Number(e.detail.itemDisplayTotal ?? 0)),
+        0,
+      );
+      const needsRescale = Math.abs(snapshotSum - orderTotal) >= 0.01;
+      const totalWeight = matchedEntries.reduce(
+        (sum, e) => sum + Math.max(0, Number(e.item.quantityG) || 0),
+        0,
+      );
+      const rescaledTotals = needsRescale
+        ? reconcileAmountsToTarget(
+            snapshotSum > 0
+              ? matchedEntries.map(
+                  (e) =>
+                    (Math.max(0, Number(e.detail.itemDisplayTotal ?? 0)) /
+                      snapshotSum) *
+                    orderTotal,
+                )
+              : matchedEntries.map((e) =>
+                  totalWeight > 0
+                    ? (Math.max(0, Number(e.item.quantityG) || 0) /
+                        totalWeight) *
+                      orderTotal
+                    : orderTotal / matchedEntries.length,
+                ),
+            orderTotal,
+          )
+        : null;
+
+      for (let idx = 0; idx < matchedEntries.length; idx += 1) {
+        const { item, detail } = matchedEntries[idx]!;
+        const rawOriginal = Number(
+          detail.itemOriginalTotal ?? detail.itemDisplayTotal,
+        );
+        const itemDisplayTotal = rescaledTotals
+          ? (rescaledTotals[idx] ?? 0)
+          : Number(detail.itemDisplayTotal);
+        const discountAmount = rescaledTotals
+          ? Math.max(0, Math.round((rawOriginal - itemDisplayTotal) * 100) / 100)
+          : Number(detail.discountAmount ?? 0);
         result.set(item.id, {
           orderItemId: item.id,
           recipeId: detail.recipeId || getItemRecipeId(item),
-          itemOriginalTotal: Number(detail.itemOriginalTotal ?? detail.itemDisplayTotal),
+          itemOriginalTotal: rawOriginal,
           discountRate: Number(detail.discountRate ?? 1.0),
           discountTag: detail.discountTag ?? '',
-          discountAmount: Number(detail.discountAmount ?? 0),
-          itemDisplayTotal: Number(detail.itemDisplayTotal),
+          discountAmount,
+          itemDisplayTotal,
         });
       }
       return result;

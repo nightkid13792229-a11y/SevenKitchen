@@ -53,6 +53,11 @@ export class PricingBreakdownSnapshot {
       productModel?: string;
       procurementSkuId?: string;
       procurementSkuName?: string;
+      preparationMethod?: string | null;
+      recipeItemId?: string;
+      recipeId?: string;
+      orderItemId?: string;
+      itemIndex?: number;
     }>,
     // Optional cycle discount traceability (2026-12-10)
     public readonly originalProductPrice?: number | null,

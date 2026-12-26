@@ -3140,14 +3140,77 @@ export class AdminController {
           .reduce((sum: number, r: any) => sum + (Number(r.amount) || 0), 0) *
           100,
       ) / 100;
+    const pendingRefundAmount =
+      Math.round(
+        refundRecords
+          .filter((r: any) =>
+            ['PENDING', 'PROCESSING'].includes(
+              String(r.status || '').toUpperCase(),
+            ),
+          )
+          .reduce((sum: number, r: any) => sum + (Number(r.amount) || 0), 0) *
+          100,
+      ) / 100;
+    let offlineRefundedAmount = 0;
+    if ((this.prisma as any)?.orderOfflineRefund?.aggregate) {
+      try {
+        const offlineAgg = await (
+          this.prisma as any
+        ).orderOfflineRefund.aggregate({
+          where: { orderId: order.id, voidedAt: null },
+          _sum: { amount: true },
+        });
+        offlineRefundedAmount =
+          Math.round(Number(offlineAgg?._sum?.amount ?? 0) * 100) / 100;
+      } catch {
+        offlineRefundedAmount = 0;
+      }
+    }
+    const refundedOrderItemIds = Array.from(
+      new Set(
+        refundRecords
+          .filter(
+            (r: any) =>
+              r.success ||
+              ['PENDING', 'PROCESSING'].includes(
+                String(r.status || '').toUpperCase(),
+              ),
+          )
+          .flatMap((r: any) =>
+            Array.isArray(r.orderItemIds)
+              ? r.orderItemIds.map((id: any) => String(id))
+              : [],
+          ),
+      ),
+    );
     const refundSummary = {
       totalRefunded,
+      pendingRefundAmount,
+      offlineRefundedAmount,
       remainingRefundable: Math.max(
         0,
-        Math.round((Number(order.amountTotal ?? 0) - totalRefunded) * 100) / 100,
+        Math.round(
+          (Number(order.amountTotal ?? 0) -
+            totalRefunded -
+            pendingRefundAmount -
+            offlineRefundedAmount) *
+            100,
+        ) / 100,
       ),
       refundCount: refundRecords.filter((r: any) => r.success).length,
     };
+    let remakeFromOrderNo: string | null = null;
+    if (order.remakeFromOrderId && this.prisma.order?.findUnique) {
+      try {
+        const parentRow = await this.prisma.order.findUnique({
+          where: { id: order.remakeFromOrderId },
+          select: { orderNo: true },
+        });
+        remakeFromOrderNo = parentRow?.orderNo ?? null;
+      } catch {
+        remakeFromOrderNo = null;
+      }
+    }
     let remakeOrders: Array<{
       id: string;
       orderNo: string | null;
@@ -3193,7 +3256,11 @@ export class AdminController {
       refundStatus,
       refundRecords,
       refundSummary,
+      refundedOrderItemIds,
       remakeOrders,
+      remakeFromOrderId: order.remakeFromOrderId ?? null,
+      remakeFromOrderNo,
+      remakeSourceOrderItemIds: order.remakeSourceOrderItemIds ?? [],
       customerId: order.customerId,
       customer,
       dogId: order.dogId,
@@ -3238,6 +3305,7 @@ export class AdminController {
             totalPrice: order.pricingBreakdownSnapshot.totalPrice,
           }
         : undefined,
+      pricingBreakdownSnapshot: order.pricingBreakdownSnapshot ?? null,
       trackingNumber: order.trackingNumber ?? null,
       carrierCode: order.carrierCode ?? null,
       // 实际运费 / 无需发货：只有员工端能看到（顾客端 mapper 故意不返回）

@@ -2,7 +2,7 @@
   <view class="page" :class="{ 'page--friend': audienceMode === 'FRIEND' }">
     <!-- 医生与朋友打开链接均无需登录；家长也可在本机点「直接打开给医生看」开启只读诊室模式 -->
     <view v-if="isOwnerPreview" class="preview-banner">
-      <text class="preview-banner__text">本机只读模式 · 可直接递给{{ audienceMode === 'FRIEND' ? '朋友' : '医生' }}翻阅（不含任何修改/删除按钮）</text>
+      <text class="preview-banner__text">只读视图 · 可直接递给{{ audienceMode === 'FRIEND' ? '朋友' : '医生' }}看</text>
     </view>
 
     <view v-if="isLoading" class="state">
@@ -128,10 +128,13 @@
               class="file file--video"
               @tap="openAttachmentItem(att)"
             >
-              <text class="gallery-video-badge">▶ 症状视频</text>
+              <view class="gallery-video-badge">
+                <image class="gallery-badge-icon" src="/static/health-icons/video.png" mode="aspectFit" />
+                <text>症状视频</text>
+              </view>
               <text class="file__label">{{ att.label }}</text>
               <text class="file__name">{{ att.name }}{{ att.durationSec ? ` · ${att.durationSec}s` : '' }}</text>
-              <text class="file__action">点击播放</text>
+              <text class="file__action">播放</text>
             </view>
             <view v-else class="file" @tap="openAttachmentItem(att)">
               <text class="file__label">{{ att.label }}</text>
@@ -161,9 +164,12 @@
         <text v-if="generatedAtText" class="hero__time">快照生成于 {{ generatedAtText }}</text>
       </view>
 
-      <!-- ① 医疗安全红线置顶区（过敏原 + 既往严重疫苗反应 + MDR1 等高风险药敏基因） -->
+      <!-- ① 用药与过敏警示置顶区（过敏原 + 既往严重疫苗反应 + MDR1 等高风险药敏基因） -->
       <view v-if="!isFilesOnly && resolvedSafetyAlerts.length > 0" class="block safety-card">
-        <text class="safety-card__title">医疗安全红线 · 接诊用药与处置前请先核对</text>
+        <view class="safety-card__head">
+          <image class="safety-card__icon" src="/static/health-icons/alert.png" mode="aspectFit" />
+          <text class="safety-card__title">用药与过敏警示</text>
+        </view>
         <view
           v-for="(alert, aIdx) in resolvedSafetyAlerts"
           :key="`sa-${aIdx}`"
@@ -177,12 +183,12 @@
         </view>
       </view>
       <view v-else-if="!isFilesOnly && summary.allergies" class="block safety-calm-bar">
-        <text class="safety-calm-bar__text">安全底线：未记录已知食物/药物过敏原、严重疫苗反应或高风险药敏基因</text>
+        <text class="safety-calm-bar__text">未记录已知食物/药物过敏原、严重疫苗反应或高风险药敏基因</text>
       </view>
 
       <!-- ② 当前在吃 / 长期维持用药 -->
       <view v-if="!isFilesOnly && activeMedications.length > 0" class="block active-med-card">
-        <text class="active-med-card__title">当前在吃 / 长期维持药物（{{ activeMedications.length }}）</text>
+        <text class="active-med-card__title">当前在吃药（{{ activeMedications.length }}）</text>
         <view
           v-for="(med, idx) in activeMedications"
           :key="`amed-${med.name}-${idx}`"
@@ -193,8 +199,20 @@
         </view>
       </view>
 
-      <!-- ③ 影像、化验单与症状短视频分类速览夹 -->
-      <view v-if="attachments.length > 0" class="block health-card">
+      <!-- ③ 顶部原件轻入口（完整转诊单收成轻入口条不挡病程；仅原件模式直接平铺） -->
+      <view
+        v-if="!isFilesOnly && attachments.length > 0"
+        class="block health-card gallery-entry-bar"
+        @tap="galleryDrawerOpen = true"
+      >
+        <view class="gallery-entry-bar__left">
+          <image class="gallery-entry-bar__icon" src="/static/health-icons/gallery.png" mode="aspectFit" />
+          <text class="gallery-entry-bar__title">查看全部原件、X光片与症状视频 ({{ attachments.length }})</text>
+        </view>
+        <text class="gallery-entry-bar__action">集中查看 ›</text>
+      </view>
+
+      <view v-if="isFilesOnly && attachments.length > 0" class="block health-card">
         <text class="block__title">全部原件、影像与症状视频（{{ attachments.length }}）</text>
         <view class="cat-tabs">
           <text
@@ -217,7 +235,10 @@
               class="file file--video"
               @tap="openAttachmentItem(item)"
             >
-              <text class="gallery-video-badge">▶ 症状视频</text>
+              <view class="gallery-video-badge">
+                <image class="gallery-badge-icon" src="/static/health-icons/video.png" mode="aspectFit" />
+                <text>症状视频</text>
+              </view>
               <text class="file__label">{{ item.label }}</text>
               <text class="file__name">{{ item.name }}{{ item.durationSec ? ` · ${item.durationSec}s` : '' }}</text>
               <text class="file__action">全屏播放</text>
@@ -251,10 +272,10 @@
         </view>
       </view>
 
-      <!-- ④ 完整去重病程与检查时间轴（支持筛选、内联原件视频与展开完整化验单+参考范围） -->
+      <!-- ④ 完整去重病程与检查时间轴（紧跟警示与吃药之后，医生一屏直达病程主线） -->
       <view v-if="!isFilesOnly && clinicalFeed.length > 0" class="block health-card">
         <view class="feed-head">
-          <text class="block__title">完整病程与检查记录（{{ clinicalFeed.length }}）</text>
+          <text class="block__title">病程与检查记录（{{ clinicalFeed.length }}）</text>
           <view class="feed-filters">
             <text
               v-for="fp in feedFilterOptions"
@@ -278,15 +299,10 @@
           <view class="feed-card__top">
             <text
               class="feed-card__kind"
-              :class="item.kind === 'checkup' ? 'feed-card__kind--checkup' : ''"
+              :class="feedCardKindClass(item)"
             >{{ item.kind === 'checkup' ? (item.checkupTypeLabel || '检查') : '看病' }}</text>
             <text class="feed-card__date">{{ item.date }}</text>
             <text v-if="item.hospitalName" class="feed-card__hosp">{{ item.hospitalName }}</text>
-            <text
-              v-if="item.statusLabel || item.status"
-              class="feed-card__status"
-              :class="isFeedItemRecovered(item) ? 'feed-card__status--recovered' : 'feed-card__status--active'"
-            >{{ item.statusLabel || item.status }}</text>
             <text class="feed-card__prov">
               {{ item.entrySource === 'REPORT_AI' || item.entrySource === 'MIXED' ? '有原件依据' : '主人记录' }}
             </text>
@@ -376,7 +392,7 @@
                 class="feed-inline-doc feed-inline-doc--video"
                 @tap="openAttachmentItem(att)"
               >
-                <text class="feed-inline-doc__ext">▶ 视频</text>
+                <image class="feed-inline-icon" src="/static/health-icons/video.png" mode="aspectFit" />
                 <text class="feed-inline-doc__name">{{ att.label || att.name }}{{ att.durationSec ? ` (${att.durationSec}s)` : '' }}</text>
               </view>
               <view
@@ -550,6 +566,78 @@
       <view class="footer">
         <text class="footer__text">{{ snapshot.note || '本转诊资料由宠主提供，仅供接诊兽医临床参考。' }}</text>
       </view>
+
+      <!-- 集中查看全部原件、X光片与症状视频轻抽屉 -->
+      <view
+        v-if="galleryDrawerOpen"
+        class="gal-mask"
+        @tap="galleryDrawerOpen = false"
+        @touchmove.stop.prevent=""
+      >
+        <view class="gal-sheet" @tap.stop="">
+          <view class="gal-sheet__head">
+            <text class="gal-sheet__title">全部原件、影像与视频 ({{ attachments.length }})</text>
+            <text class="gal-sheet__close" @tap="galleryDrawerOpen = false">×</text>
+          </view>
+          <view class="gal-sheet__tabs">
+            <text
+              v-for="tab in attachmentCategoryTabs"
+              :key="`dr-${tab.key}`"
+              class="cat-tab"
+              :class="{ 'cat-tab--on': activeAttachmentTab === tab.key }"
+              @tap="activeAttachmentTab = tab.key"
+            >{{ tab.label }} ({{ tab.count }})</text>
+          </view>
+          <scroll-view scroll-y class="gal-sheet__scroll">
+            <view class="gallery-list">
+              <view
+                v-for="(item, index) in filteredAttachments"
+                :key="`dr-${item.url}-${index}`"
+                class="gallery-item"
+              >
+                <view
+                  v-if="isAttachmentVideo(item)"
+                  class="file file--video"
+                  @tap="openAttachmentItem(item)"
+                >
+                  <view class="gallery-video-badge">
+                    <image class="gallery-badge-icon" src="/static/health-icons/video.png" mode="aspectFit" />
+                    <text>症状视频</text>
+                  </view>
+                  <text class="file__label">{{ item.label }}</text>
+                  <text class="file__name">{{ item.name }}{{ item.durationSec ? ` · ${item.durationSec}s` : '' }}</text>
+                  <text class="file__action">全屏播放</text>
+                </view>
+                <view
+                  v-else-if="isAttachmentImage(item)"
+                  class="gallery-img-row"
+                  @tap="openAttachmentItem(item)"
+                >
+                  <image
+                    class="gallery-img-row__thumb"
+                    :src="resolveAttachmentUrl(item)"
+                    mode="aspectFill"
+                  />
+                  <view class="gallery-img-row__info">
+                    <text class="gallery-img-row__cat">{{ attachmentCategoryBadge(item.category) }}</text>
+                    <text class="gallery-img-row__label">{{ item.label }}</text>
+                    <text class="gallery-img-row__hint">点击放大查看高清原图</text>
+                  </view>
+                </view>
+                <view
+                  v-else
+                  class="file"
+                  @tap="openAttachmentItem(item)"
+                >
+                  <text class="gallery-doc-badge">{{ (item.fileType || 'DOC').toUpperCase() }}</text>
+                  <text class="file__label">{{ item.label }}</text>
+                  <text class="file__action">打开文档</text>
+                </view>
+              </view>
+            </view>
+          </scroll-view>
+        </view>
+      </view>
     </template>
   </view>
 </template>
@@ -687,10 +775,29 @@ const filteredAttachments = computed(() => {
 
 const feedFilterOptions = computed(() => [
   { key: 'ALL' as const, label: '全部' },
-  { key: 'ACTIVE' as const, label: '治疗中/慢性' },
+  { key: 'ACTIVE' as const, label: '近期跟进' },
   { key: 'MEDICAL' as const, label: '看病' },
   { key: 'CHECKUP' as const, label: '检查' },
 ])
+
+const galleryDrawerOpen = ref(false)
+
+function feedCardKindClass(item: Record<string, any>): string {
+  if (item?.kind !== 'checkup') return 'feed-card__kind--medical'
+  const raw = String(item?.checkupType || item?.checkupTypeLabel || '').toUpperCase()
+  if (raw === 'IMAGING' || raw.includes('X光') || raw.includes('B超') || raw.includes('影像')) {
+    return 'feed-card__kind--imaging'
+  }
+  if (
+    raw === 'ALLERGY' ||
+    raw === 'GENETIC' ||
+    raw.includes('过敏') ||
+    raw.includes('基因')
+  ) {
+    return 'feed-card__kind--special'
+  }
+  return 'feed-card__kind--checkup'
+}
 
 function isFeedItemRecovered(item: Record<string, any> | null | undefined): boolean {
   if (!item) return false
@@ -1906,5 +2013,146 @@ async function openAttachmentItem(item: SharedAttachment | Record<string, any>) 
 .feed-inline-doc--video {
   background: #e9f3ee;
   border-color: #bcd9cb;
+}
+
+.safety-card__head {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  margin-bottom: 14rpx;
+}
+
+.safety-card__icon {
+  width: 30rpx;
+  height: 30rpx;
+  flex-shrink: 0;
+}
+
+.safety-card__head .safety-card__title {
+  margin-bottom: 0;
+}
+
+.gallery-badge-icon {
+  width: 24rpx;
+  height: 24rpx;
+  margin-right: 6rpx;
+}
+
+.feed-inline-icon {
+  width: 26rpx;
+  height: 26rpx;
+  flex-shrink: 0;
+}
+
+.gallery-entry-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+  padding: 22rpx 24rpx;
+}
+
+.gallery-entry-bar__left {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  min-width: 0;
+  flex: 1;
+}
+
+.gallery-entry-bar__icon {
+  width: 32rpx;
+  height: 32rpx;
+  flex-shrink: 0;
+}
+
+.gallery-entry-bar__title {
+  font-size: 25rpx;
+  font-weight: 600;
+  color: #1e3a2f;
+}
+
+.gallery-entry-bar__action {
+  font-size: 23rpx;
+  font-weight: 600;
+  color: #1e5a44;
+  flex-shrink: 0;
+}
+
+.feed-card__kind--medical {
+  background: #fdf1e6;
+  color: #9a4a12;
+}
+
+.feed-card__kind--checkup {
+  background: #ebf3ee;
+  color: #1e5a44;
+}
+
+.feed-card__kind--imaging {
+  background: #ebf2f8;
+  color: #28547a;
+}
+
+.feed-card__kind--special {
+  background: #f3eef8;
+  color: #6a3b82;
+}
+
+.gal-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  background: rgba(18, 28, 22, 0.48);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+.gal-sheet {
+  background: #f8faf6;
+  border-radius: 28rpx 28rpx 0 0;
+  max-height: 84vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+.gal-sheet__head {
+  padding: 26rpx 28rpx 18rpx;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: #ffffff;
+  border-bottom: 1rpx solid #e6ece2;
+}
+
+.gal-sheet__title {
+  font-size: 29rpx;
+  font-weight: 700;
+  color: #1e3a2f;
+}
+
+.gal-sheet__close {
+  font-size: 40rpx;
+  line-height: 1;
+  color: #7c8a7e;
+  padding: 0 8rpx;
+}
+
+.gal-sheet__tabs {
+  padding: 16rpx 24rpx;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12rpx;
+  background: #ffffff;
+  border-bottom: 1rpx solid #edf2ea;
+}
+
+.gal-sheet__scroll {
+  padding: 20rpx 24rpx 32rpx;
+  max-height: 66vh;
+  box-sizing: border-box;
 }
 </style>

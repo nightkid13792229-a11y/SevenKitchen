@@ -38,7 +38,8 @@
           class="hero-card__share-btn"
           @tap="goHealthShare"
         >
-          <text class="hero-card__share-text">分享给医生 ›</text>
+          <image class="hero-card__share-icon" src="/static/health-icons/share.png" mode="aspectFit" />
+          <text class="hero-card__share-text">分享</text>
         </view>
       </view>
 
@@ -1863,13 +1864,13 @@ const stickyPrimaryText = computed(() => {
   if (!selectedDog.value) {
     return HEALTH_ENTRY_LABELS[entrySource.value]
   }
-  if (activeHealthTab.value === 'medical') return '拍单子 / 粘医嘱识别'
+  if (activeHealthTab.value === 'medical') return '＋ 记录'
   if (activeHealthTab.value === 'vaccine') return '拍照 / 传图识别'
   return '记一条体重'
 })
 
 const stickySecondaryText = computed(() => {
-  if (!selectedDog.value || activeHealthTab.value === 'weight') {
+  if (!selectedDog.value || activeHealthTab.value === 'weight' || activeHealthTab.value === 'medical') {
     return ''
   }
   if (activeHealthTab.value === 'vaccine') {
@@ -1911,7 +1912,7 @@ function onStickyPrimary() {
     return
   }
 
-  recordsSectionRef.value?.openScanMenu?.()
+  recordsSectionRef.value?.openAddMenu?.()
 }
 
 /**
@@ -2102,16 +2103,25 @@ function goToDogCreate() {
 
 .hero-card__share-btn {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8rpx;
   padding: 10rpx 20rpx;
   border-radius: 999rpx;
-  background: rgba(255, 255, 255, 0.14);
-  border: 1rpx solid rgba(243, 237, 221, 0.28);
+  background: rgba(255, 255, 255, 0.92);
+  border: 1rpx solid rgba(243, 237, 221, 0.36);
+}
+
+.hero-card__share-icon {
+  width: 24rpx;
+  height: 24rpx;
+  display: block;
 }
 
 .hero-card__share-text {
-  font-size: 23rpx;
+  font-size: 24rpx;
   font-weight: 600;
-  color: #f6f1e4;
+  color: #1e3a2f;
   white-space: nowrap;
 }
 

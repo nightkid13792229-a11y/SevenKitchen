@@ -276,7 +276,7 @@ describe('dog profile health page regressions', () => {
     expect(page).not.toContain('VaccinePlanSection')
     expect(page).not.toContain('VaccineRecordCard')
     // 文案要如实列出这一页能维护什么
-    expect(page).toContain('就诊记录、体检报告、疫苗和体重')
+    expect(page).toContain('看病记录、检查报告、疫苗和体重')
   })
 
   /**
@@ -513,24 +513,22 @@ describe('dog-profile-health · 新增记录直接路由', () => {
       'utf-8',
     )
 
-  it('文案升级为左次右主（「手动填写」+「拍单子 / 粘医嘱识别」），引导面板彻底下线', () => {
+  it('看病/检查底部入口收束为极简单主按钮「＋ 记录」，疫苗与体重保持原有双/单按钮', () => {
     const page = readPage()
     const bar = readFileSync(
       resolve(process.cwd(), 'src/components/dog-profile/StickyActionBar.vue'),
       'utf-8',
     )
 
-    expect(page).toContain("return '手动填写'")
+    expect(page).toContain("return '＋ 记录'")
     expect(page).toContain("return '记一针 / 补老针'")
     expect(page).toContain("return '记一条体重'")
-    expect(page).toContain("return '拍单子 / 粘医嘱识别'")
     expect(page).toContain("return '拍照 / 传图识别'")
     expect(page).not.toContain('addGuideVisible')
     expect(page).not.toContain('ADD_GUIDE_ITEMS')
     expect(page).not.toContain('你要记什么？')
     expect(page).not.toContain('class="add-guide"')
 
-    // 左次右主宽度比例与不换行防护：主按钮 flex 占优，窄屏不压字、不折行
     const secondaryStyle = bar.slice(bar.indexOf('.sticky-bar__button--secondary {'), bar.indexOf('.sticky-bar__button--secondary--visit {'))
     const primaryStyle = bar.slice(bar.indexOf('.sticky-bar__button--primary {'), bar.indexOf('.sticky-bar__button--full {'))
     expect(bar).toContain('white-space: nowrap;')
@@ -538,28 +536,27 @@ describe('dog-profile-health · 新增记录直接路由', () => {
     expect(primaryStyle).toContain('flex: 1.35;')
   })
 
-  it('底部按钮与书签联动：左侧「手动填写」直接开录入抽屉，右侧「拍单子 / 粘医嘱识别」走三合一识别菜单', () => {
+  it('底部按钮与书签联动：看病/检查点「＋ 记录」直达极简一步菜单，疫苗与体重联动不变', () => {
     const page = readPage()
 
     expect(page).toContain('function onAddRecordTap()')
     expect(page).toContain('function onStickyPrimary()')
     expect(page).toContain('function onStickySecondary()')
-    // 看病 / 体检：左侧「手动填写」直开录入抽屉，右侧打开三合一识别菜单
-    expect(page).toContain('recordsSectionRef.value?.addRecord?.()')
-    expect(page).toContain('recordsSectionRef.value?.openScanMenu?.()')
-    // 疫苗（2026-12-14 全选 A）：左侧开统一连录录入卡，右侧按相册/拍照/微信 PDF 来源选，自动判别疫苗本或抗体报告
+    // 看病 / 检查：统一由「＋ 记录」调起一步直达菜单（含拍单子、拍症状视频、传微信文件、粘医嘱、手动填）
+    expect(page).toContain('recordsSectionRef.value?.openAddMenu?.()')
+    // 疫苗：左侧开统一连录录入卡，右侧按相册/拍照/微信 PDF 来源选，自动判别疫苗本或抗体报告
     expect(page).toContain('vaccineSectionRef.value?.addRecord?.()')
     expect(page).toContain("vaccineSectionRef.value?.startScan?.(['album'])")
     expect(page).toContain("vaccineSectionRef.value?.startScan?.(['camera'])")
     expect(page).toContain('vaccineSectionRef.value?.startDocumentScan?.()')
     // 过敏已不在这个页面
     expect(page).not.toContain("activeHealthTab.value === 'allergy'")
-    // 体重：保持单一「新增记录」按钮，打开输入块 + 光标进输入框
+    // 体重：保持单一按钮，打开输入块 + 光标进输入框
     expect(page).toContain('weightSectionRef.value?.focusInput?.()')
     expect(page).not.toContain('selectHealthTab(key as HealthTabKey)')
   })
 
-  it('底部右侧点击展开对应的识别渠道选择（看病体检三合一含粘医嘱与 Word/Excel；疫苗保持原有分流）', () => {
+  it('点击「＋ 记录」展开极简一步直达菜单（含拍症状视频与手动填）；疫苗保持原有分流', () => {
     const page = readPage()
     const section = readFileSync(
       resolve(process.cwd(), 'src/components/dog-profile/HealthRecordsSection.vue'),
@@ -567,20 +564,19 @@ describe('dog-profile-health · 新增记录直接路由', () => {
     )
 
     expect(section).toContain('uni.showActionSheet({')
-    expect(section).toContain("'拍照片 / 从相册选高清图'")
-    expect(section).toContain("'粘贴医生微信文字'")
-    expect(section).toContain("'从微信聊天选图或文档（PDF / Word / Excel）'")
+    expect(section).toContain("'拍单子'")
+    expect(section).toContain("'拍症状视频（15秒内）'")
+    expect(section).toContain("'传微信文件'")
+    expect(section).toContain("'粘医嘱'")
+    expect(section).toContain("'手动填'")
     expect(page).toContain("'从相册选照片（支持多张）'")
     expect(page).toContain("'现在拍一张'")
     expect(page).toContain("'从微信聊天选 PDF 文档'")
     expect(page).not.toContain('上传疫苗本图片')
     expect(page).not.toContain('拍疫苗本')
-    expect(page).toContain("return '拍单子 / 粘医嘱识别'")
+    expect(page).toContain("return '＋ 记录'")
     expect(page).toContain("return '拍照 / 传图识别'")
     expect(page).toContain("return '记一针 / 补老针'")
-    expect(page).toContain("return '手动填写'")
-    expect(page).not.toContain("['拍检测报告，AI 识别', '手动点选 / 手输']")
-    expect(page).toContain('recordsSectionRef.value?.addRecord?.()')
     expect(page).toContain('vaccineSectionRef.value?.addRecord?.()')
     expect(page).toContain('weightSectionRef.value?.focusInput?.()')
   })

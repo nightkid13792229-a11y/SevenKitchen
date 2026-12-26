@@ -45,38 +45,22 @@
         </view>
 
         <view class="hve-form">
-          <view class="hve-row">
-            <view class="hve-block hve-block--half">
-              <view class="hve-label-row">
-                <text class="hve-label">{{ dateLabel }}</text>
-                <text class="hve-req">*</text>
+          <view class="hve-block">
+            <view class="hve-label-row">
+              <text class="hve-label">{{ dateLabel }}</text>
+              <text class="hve-req">*</text>
+            </view>
+            <picker mode="date" :disabled="saving" :value="draftDate" @change="onDateChange">
+              <view class="hve-picker">
+                <text :class="draftDate ? 'hve-value' : 'hve-ph'">{{ draftDate || '选择日期' }}</text>
+                <text class="hve-arrow">›</text>
               </view>
-              <picker mode="date" :disabled="saving" :value="draftDate" @change="onDateChange">
-                <view class="hve-picker">
-                  <text :class="draftDate ? 'hve-value' : 'hve-ph'">{{ draftDate || '选择日期' }}</text>
-                  <text class="hve-arrow">›</text>
-                </view>
-              </picker>
-            </view>
-
-            <view class="hve-block hve-block--half">
-              <text class="hve-label">{{ activeKind === 'checkup' ? '检查医院' : '就诊医院' }}</text>
-              <input
-                class="hve-input"
-                type="text"
-                :cursor-spacing="120"
-                :disabled="saving"
-                :value="form.hospitalName"
-                placeholder="选填"
-                placeholder-class="hve-ph"
-                @input="onFieldInput('hospitalName', $event)"
-              />
-            </view>
+            </picker>
           </view>
 
           <template v-if="activeKind === 'medical'">
             <view class="hve-block">
-              <text class="hve-label">症状（点选或手写都可以）</text>
+              <text class="hve-label">狗狗怎么了（点选或写两句）</text>
               <view class="hve-chips hve-chips--symptom">
                 <text
                   v-for="chip in symptomQuickChips"
@@ -98,136 +82,23 @@
                 @input="onFieldInput('chiefComplaint', $event)"
               />
             </view>
-
-            <view class="hve-block">
-              <view class="hve-label-row">
-                <text class="hve-label">医生诊断（不确定可留空）</text>
-              </view>
-              <textarea
-                class="hve-textarea"
-                auto-height
-                :cursor-spacing="120"
-                :maxlength="-1"
-                :disabled="saving"
-                :value="form.diagnosis"
-                placeholder="选填，医生还没确诊时不用填（如：急性肠胃炎）"
-                placeholder-class="hve-ph"
-                @input="onFieldInput('diagnosis', $event)"
-              />
-            </view>
-
-            <view class="hve-block">
-              <text class="hve-label">当前状态</text>
-              <view class="hve-chips">
-                <text
-                  v-for="option in statusOptions"
-                  :key="option.value"
-                  class="hve-chip"
-                  :class="form.status === option.value ? `hve-chip--on-${option.tone}` : ''"
-                  @tap="toggleStatus(option.value)"
-                >{{ option.label }}</text>
-              </view>
-            </view>
-
-            <!-- 紧凑用药列表：支持回家频次 / 长期维持 / 隔天 / 按需 / 医院已打针 + 单次用量 -->
-            <view class="hve-block">
-              <view class="hve-label-row">
-                <text class="hve-label">用药</text>
-                <text class="hve-inline-add" @tap="addMedRow">+ 加药</text>
-              </view>
-              <view v-if="medList.length > 0" class="hve-med-table">
-                <view
-                  v-for="(med, mIdx) in medList"
-                  :key="`hve-med-${mIdx}`"
-                  class="hve-med-row"
-                >
-                  <input
-                    class="hve-med-name"
-                    type="text"
-                    :cursor-spacing="120"
-                    :disabled="saving"
-                    :value="med.name"
-                    placeholder="药名"
-                    @input="onMedNameInput(mIdx, $event)"
-                  />
-                  <input
-                    class="hve-med-dose"
-                    type="text"
-                    :cursor-spacing="120"
-                    :disabled="saving"
-                    :value="med.dose || ''"
-                    placeholder="用量(选填)"
-                    @input="onMedDoseInput(mIdx, $event)"
-                  />
-                  <picker
-                    mode="selector"
-                    :range="MED_USAGE_LABELS"
-                    :value="medUsageIndex(med)"
-                    :disabled="saving"
-                    @change="onMedUsageChange(mIdx, $event)"
-                  >
-                    <view class="hve-med-pill">
-                      <text class="hve-med-pill__text">{{ medUsageLabel(med) }}▾</text>
-                    </view>
-                  </picker>
-                  <picker
-                    v-if="shouldShowMedDays(med)"
-                    mode="selector"
-                    :range="MED_DAYS_LABELS"
-                    :value="medDaysIndex(med.days)"
-                    :disabled="saving"
-                    @change="onMedDaysChange(mIdx, $event)"
-                  >
-                    <view class="hve-med-pill">
-                      <text class="hve-med-pill__text">{{ medDaysLabel(med.days) }}▾</text>
-                    </view>
-                  </picker>
-                  <text class="hve-row-del" @tap="removeMedRow(mIdx)">×</text>
-                </view>
-              </view>
-            </view>
-
-            <view class="hve-block">
-              <view class="hve-label-row">
-                <text class="hve-label">复诊日期</text>
-                <text v-if="form.followUpDate" class="hve-clear" @tap="clearFollowUpDate">清空</text>
-              </view>
-              <picker mode="date" :disabled="saving" :value="form.followUpDate" @change="onFollowUpDateChange">
-                <view class="hve-picker">
-                  <text :class="form.followUpDate ? 'hve-value' : 'hve-ph'">{{ form.followUpDate || '选填' }}</text>
-                  <text class="hve-arrow">›</text>
-                </view>
-              </picker>
-            </view>
-
-            <view class="hve-block">
-              <text class="hve-label">医嘱</text>
-              <textarea
-                class="hve-textarea"
-                auto-height
-                :cursor-spacing="120"
-                :maxlength="-1"
-                :disabled="saving"
-                :value="form.treatment"
-                placeholder="选填"
-                placeholder-class="hve-ph"
-                @input="onFieldInput('treatment', $event)"
-              />
-            </view>
           </template>
 
           <template v-else>
             <view class="hve-block">
               <text class="hve-label">检查类型</text>
-              <view class="hve-chips">
-                <text
-                  v-for="sc in checkupScenarioOptions"
-                  :key="sc.value"
-                  class="hve-chip"
-                  :class="{ 'hve-chip--on-checkup': form.checkupType === sc.value }"
-                  @tap="selectCheckupScenario(sc.value)"
-                >{{ sc.label }}</text>
-              </view>
+              <picker
+                mode="selector"
+                :range="checkupScenarioLabels"
+                :value="selectedCheckupScenarioIndex"
+                :disabled="saving"
+                @change="onCheckupScenarioPickerChange"
+              >
+                <view class="hve-picker">
+                  <text class="hve-value">{{ selectedCheckupScenarioLabel }}</text>
+                  <text class="hve-arrow">›</text>
+                </view>
+              </picker>
             </view>
 
             <view class="hve-block">
@@ -246,38 +117,240 @@
                 @input="onFieldInput('findings', $event)"
               />
             </view>
+          </template>
 
-            <view class="hve-block">
-              <text class="hve-label">医生建议</text>
-              <textarea
-                class="hve-textarea"
-                auto-height
-                :cursor-spacing="120"
-                :maxlength="-1"
-                :disabled="saving"
-                :value="form.recommendations"
-                placeholder="选填"
-                placeholder-class="hve-ph"
-                @input="onFieldInput('recommendations', $event)"
-              />
+          <!-- 原件、影像与症状短视频（后台自动归类，去掉逐张手动分类下拉） -->
+          <view class="hve-block">
+            <text class="hve-label">{{ attachmentsLabel }}</text>
+            <text class="hve-att-hint">{{ attachmentHintText }}</text>
+            <view class="hve-photos">
+              <view
+                v-for="(url, index) in form.attachments"
+                :key="`${url}-${index}`"
+                class="hve-photo-wrap"
+              >
+                <view class="hve-photo">
+                  <image
+                    v-if="isImageAttachment(url)"
+                    class="hve-photo-img"
+                    :src="url"
+                    mode="aspectFill"
+                    @tap="previewAttachment(url)"
+                  />
+                  <view
+                    v-else-if="isVideoAttachment(url)"
+                    class="hve-photo-file hve-photo-file--video"
+                    @tap="previewAttachment(url)"
+                  >
+                    <image class="hve-photo-icon" src="/static/health-icons/video.png" mode="aspectFit" />
+                    <text class="hve-photo-file-name">{{ attachmentFileName(url, index) }}</text>
+                  </view>
+                  <view
+                    v-else
+                    class="hve-photo-file"
+                    @tap="previewAttachment(url)"
+                  >
+                    <image class="hve-photo-icon" src="/static/health-icons/doc.png" mode="aspectFit" />
+                    <text class="hve-photo-file-name">{{ attachmentFileName(url, index) }}</text>
+                  </view>
+                  <text class="hve-photo-del" @tap.stop="removeAttachment(index)">×</text>
+                </view>
+              </view>
+
+              <view
+                class="hve-photo-add"
+                :class="{ 'hve-photo-add--busy': uploading }"
+                @tap="chooseAttachment"
+              >
+                <text class="hve-photo-add-plus">{{ uploading ? '…' : '＋' }}</text>
+                <text class="hve-photo-add-text">{{ uploading ? '上传中' : '传图/视频' }}</text>
+              </view>
+            </view>
+          </view>
+
+          <!-- 两段式：去过医院再展开补充（医院 / 诊断 / 用药 / 复诊 / 医嘱） -->
+          <template v-if="activeKind === 'medical'">
+            <view class="hve-hospital-toggle" @tap="hospitalSectionOpen = !hospitalSectionOpen">
+              <view class="hve-hospital-toggle__left">
+                <text class="hve-hospital-toggle__title">去过医院？补充医院、诊断、用药与复诊</text>
+                <text class="hve-hospital-toggle__sub">没去医院可直接点下方保存，以后随时补充</text>
+              </view>
+              <text class="hve-extras-icon">{{ hospitalSectionOpen ? '收起' : '展开' }}</text>
             </view>
 
-            <view class="hve-block">
-              <view class="hve-label-row">
-                <text class="hve-label">复查日期</text>
-                <text v-if="form.followUpDate" class="hve-clear" @tap="clearFollowUpDate">清空</text>
+            <view v-if="hospitalSectionOpen" class="hve-hospital-body">
+              <view class="hve-block">
+                <text class="hve-label">就诊医院</text>
+                <input
+                  class="hve-input"
+                  type="text"
+                  :cursor-spacing="120"
+                  :disabled="saving"
+                  :value="form.hospitalName"
+                  placeholder="选填"
+                  placeholder-class="hve-ph"
+                  @input="onFieldInput('hospitalName', $event)"
+                />
               </view>
-              <picker mode="date" :disabled="saving" :value="form.followUpDate" @change="onFollowUpDateChange">
-                <view class="hve-picker">
-                  <text :class="form.followUpDate ? 'hve-value' : 'hve-ph'">{{ form.followUpDate || '选填' }}</text>
-                  <text class="hve-arrow">›</text>
+
+              <view class="hve-block">
+                <text class="hve-label">医生诊断（不确定可留空）</text>
+                <textarea
+                  class="hve-textarea"
+                  auto-height
+                  :cursor-spacing="120"
+                  :maxlength="-1"
+                  :disabled="saving"
+                  :value="form.diagnosis"
+                  placeholder="选填，医生还没确诊时不用填（如：急性肠胃炎）"
+                  placeholder-class="hve-ph"
+                  @input="onFieldInput('diagnosis', $event)"
+                />
+              </view>
+
+              <view class="hve-block">
+                <view class="hve-label-row">
+                  <text class="hve-label">用药</text>
+                  <text class="hve-inline-add" @tap="addMedRow">+ 加药</text>
                 </view>
-              </picker>
+                <view v-if="medList.length > 0" class="hve-med-table">
+                  <view
+                    v-for="(med, mIdx) in medList"
+                    :key="`hve-med-${mIdx}`"
+                    class="hve-med-row"
+                  >
+                    <input
+                      class="hve-med-name"
+                      type="text"
+                      :cursor-spacing="120"
+                      :disabled="saving"
+                      :value="med.name"
+                      placeholder="药名"
+                      @input="onMedNameInput(mIdx, $event)"
+                    />
+                    <input
+                      class="hve-med-dose"
+                      type="text"
+                      :cursor-spacing="120"
+                      :disabled="saving"
+                      :value="med.dose || ''"
+                      placeholder="用量(选填)"
+                      @input="onMedDoseInput(mIdx, $event)"
+                    />
+                    <picker
+                      mode="selector"
+                      :range="MED_USAGE_LABELS"
+                      :value="medUsageIndex(med)"
+                      :disabled="saving"
+                      @change="onMedUsageChange(mIdx, $event)"
+                    >
+                      <view class="hve-med-pill">
+                        <text class="hve-med-pill__text">{{ medUsageLabel(med) }}▾</text>
+                      </view>
+                    </picker>
+                    <picker
+                      v-if="shouldShowMedDays(med)"
+                      mode="selector"
+                      :range="MED_DAYS_LABELS"
+                      :value="medDaysIndex(med.days)"
+                      :disabled="saving"
+                      @change="onMedDaysChange(mIdx, $event)"
+                    >
+                      <view class="hve-med-pill">
+                        <text class="hve-med-pill__text">{{ medDaysLabel(med.days) }}▾</text>
+                      </view>
+                    </picker>
+                    <text class="hve-row-del" @tap="removeMedRow(mIdx)">×</text>
+                  </view>
+                </view>
+              </view>
+
+              <view class="hve-block">
+                <view class="hve-label-row">
+                  <text class="hve-label">复诊日期</text>
+                  <text v-if="form.followUpDate" class="hve-clear" @tap="clearFollowUpDate">清空</text>
+                </view>
+                <picker mode="date" :disabled="saving" :value="form.followUpDate" @change="onFollowUpDateChange">
+                  <view class="hve-picker">
+                    <text :class="form.followUpDate ? 'hve-value' : 'hve-ph'">{{ form.followUpDate || '选填' }}</text>
+                    <text class="hve-arrow">›</text>
+                  </view>
+                </picker>
+              </view>
+
+              <view class="hve-block">
+                <text class="hve-label">医嘱</text>
+                <textarea
+                  class="hve-textarea"
+                  auto-height
+                  :cursor-spacing="120"
+                  :maxlength="-1"
+                  :disabled="saving"
+                  :value="form.treatment"
+                  placeholder="选填"
+                  placeholder-class="hve-ph"
+                  @input="onFieldInput('treatment', $event)"
+                />
+              </view>
             </view>
           </template>
 
-          <!-- 紧凑单行化验指标（自动拆分老数据，支持复杂多段血常规原文兜底） -->
-          <view class="hve-block">
+          <template v-else>
+            <view class="hve-hospital-toggle" @tap="hospitalSectionOpen = !hospitalSectionOpen">
+              <view class="hve-hospital-toggle__left">
+                <text class="hve-hospital-toggle__title">补充检查医院、医生建议与复查日</text>
+                <text class="hve-hospital-toggle__sub">选填，可直接保存原件后随时补</text>
+              </view>
+              <text class="hve-extras-icon">{{ hospitalSectionOpen ? '收起' : '展开' }}</text>
+            </view>
+
+            <view v-if="hospitalSectionOpen" class="hve-hospital-body">
+              <view class="hve-block">
+                <text class="hve-label">检查医院</text>
+                <input
+                  class="hve-input"
+                  type="text"
+                  :cursor-spacing="120"
+                  :disabled="saving"
+                  :value="form.hospitalName"
+                  placeholder="选填"
+                  placeholder-class="hve-ph"
+                  @input="onFieldInput('hospitalName', $event)"
+                />
+              </view>
+
+              <view class="hve-block">
+                <text class="hve-label">医生建议</text>
+                <textarea
+                  class="hve-textarea"
+                  auto-height
+                  :cursor-spacing="120"
+                  :maxlength="-1"
+                  :disabled="saving"
+                  :value="form.recommendations"
+                  placeholder="选填"
+                  placeholder-class="hve-ph"
+                  @input="onFieldInput('recommendations', $event)"
+                />
+              </view>
+
+              <view class="hve-block">
+                <view class="hve-label-row">
+                  <text class="hve-label">复查日期</text>
+                  <text v-if="form.followUpDate" class="hve-clear" @tap="clearFollowUpDate">清空</text>
+                </view>
+                <picker mode="date" :disabled="saving" :value="form.followUpDate" @change="onFollowUpDateChange">
+                  <view class="hve-picker">
+                    <text :class="form.followUpDate ? 'hve-value' : 'hve-ph'">{{ form.followUpDate || '选填' }}</text>
+                    <text class="hve-arrow">›</text>
+                  </view>
+                </picker>
+              </view>
+            </view>
+          </template>
+
+          <!-- 化验指标：仅当已有化验数据（如 AI 识别或老记录）或用户主动点开时才显示，手动新建零打扰 -->
+          <view v-if="showLabEditorSection" class="hve-block">
             <view class="hve-label-row">
               <text class="hve-label">化验指标{{ labList.length > 0 && !rawLabMode ? `（${labList.length} 项）` : '' }}</text>
               <view class="hve-lab-tools">
@@ -403,58 +476,9 @@
                 @input="onFieldInput('notes', $event)"
               />
             </view>
-          </view>
 
-          <!-- 原件、影像与症状短视频上传与分类 -->
-          <view class="hve-block">
-            <text class="hve-label">{{ attachmentsLabel }}</text>
-            <text class="hve-att-hint">{{ attachmentHintText }}</text>
-            <view class="hve-photos">
-              <view
-                v-for="(url, index) in form.attachments"
-                :key="`${url}-${index}`"
-                class="hve-photo-wrap"
-              >
-                <view class="hve-photo">
-                  <image
-                    v-if="isImageAttachment(url)"
-                    class="hve-photo-img"
-                    :src="url"
-                    mode="aspectFill"
-                    @tap="previewAttachment(url)"
-                  />
-                  <view
-                    v-else-if="isVideoAttachment(url)"
-                    class="hve-photo-file hve-photo-file--video"
-                    @tap="previewAttachment(url)"
-                  >
-                    <text class="hve-photo-file-ext">▶ 视频</text>
-                    <text class="hve-photo-file-name">{{ attachmentFileName(url, index) }}</text>
-                  </view>
-                  <view
-                    v-else
-                    class="hve-photo-file"
-                    @tap="previewAttachment(url)"
-                  >
-                    <text class="hve-photo-file-ext">{{ attachmentShortExt(url, index) }}</text>
-                    <text class="hve-photo-file-name">{{ attachmentFileName(url, index) }}</text>
-                  </view>
-                  <text class="hve-photo-del" @tap.stop="removeAttachment(index)">×</text>
-                </view>
-                <text
-                  class="hve-photo-cat"
-                  @tap="cycleAttachmentCategory(index)"
-                >{{ attachmentCategoryLabel(url, index) }}▾</text>
-              </view>
-
-              <view
-                class="hve-photo-add"
-                :class="{ 'hve-photo-add--busy': uploading }"
-                @tap="chooseAttachment"
-              >
-                <text class="hve-photo-add-plus">{{ uploading ? '…' : '＋' }}</text>
-                <text class="hve-photo-add-text">{{ uploading ? '上传中' : '传单子/视频' }}</text>
-              </view>
+            <view v-if="!showLabEditorSection" class="hve-block">
+              <text class="hve-inline-add" @tap="openManualLabEditor">+ 手动补充化验指标</text>
             </view>
           </view>
 
@@ -646,11 +670,39 @@ const isEditingSavedRecord = computed(() => Boolean(form.id))
 const followUpHint = computed(() => String((props.record as any)?.__followUpFromLabel || '').trim())
 const editorTitle = computed(() => {
   if (isEditingSavedRecord.value) {
-    return activeKind.value === 'checkup' ? '编辑检查' : '编辑看病'
+    return '编辑'
   }
-  if (followUpHint.value) return '记一次复诊'
-  return '手动填写'
+  if (followUpHint.value) return '复诊'
+  return '记录'
 })
+const hospitalSectionOpen = ref(false)
+const manualLabEditorOpened = ref(false)
+const showLabEditorSection = computed(() => (
+  manualLabEditorOpened.value || labList.value.length > 0 || Boolean(form.labValues.trim())
+))
+const checkupScenarioLabels = computed(() =>
+  checkupScenarioOptions.map((item) => item.label),
+)
+const selectedCheckupScenarioIndex = computed(() => {
+  const idx = checkupScenarioOptions.findIndex((item) => item.value === form.checkupType)
+  return idx >= 0 ? idx : 0
+})
+const selectedCheckupScenarioLabel = computed(
+  () => checkupScenarioOptions[selectedCheckupScenarioIndex.value]?.label || '常规体检',
+)
+function onCheckupScenarioPickerChange(event: any) {
+  const idx = Number(event?.detail?.value)
+  const picked = Number.isInteger(idx) ? checkupScenarioOptions[idx] : null
+  if (picked) {
+    selectCheckupScenario(picked.value)
+  }
+}
+function openManualLabEditor() {
+  manualLabEditorOpened.value = true
+  if (labList.value.length === 0 && !rawLabMode.value) {
+    addLabItem()
+  }
+}
 const dateLabel = computed(() => (activeKind.value === 'checkup' ? '检查日期' : '就诊日期'))
 const draftDate = computed(() => (activeKind.value === 'checkup' ? form.checkupDate : form.visitDate))
 const attachmentsLabel = computed(() => (activeKind.value === 'checkup' ? '检查单、影像与视频' : '病历、检查单与症状视频'))
@@ -794,6 +846,22 @@ watch(
     const hasExtraContent = isMedical
       ? Boolean(form.exams.trim() || form.vitals.trim() || form.notes.trim())
       : Boolean(form.notes.trim())
+    const hasHospitalContent = isMedical
+      ? Boolean(
+          form.hospitalName.trim() ||
+          form.diagnosis.trim() ||
+          form.treatment.trim() ||
+          form.followUpDate.trim() ||
+          medList.value.length > 0 ||
+          followUpHint.value,
+        )
+      : Boolean(
+          form.hospitalName.trim() ||
+          form.recommendations.trim() ||
+          form.followUpDate.trim(),
+        )
+    hospitalSectionOpen.value = hasHospitalContent
+    manualLabEditorOpened.value = parsedLabs.length > 0 || Boolean(form.labValues.trim())
     extrasOpen.value = hasExtraContent
     validationError.value = ''
     initialSnapshot.value = snapshotForm()
@@ -2138,5 +2206,51 @@ defineExpose({
   padding-left: 12rpx;
   font-size: 20rpx;
   color: #6b7b72;
+}
+
+.hve-hospital-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+  padding: 22rpx 24rpx;
+  border-radius: 20rpx;
+  background: #f5f8f2;
+  border: 2rpx solid #e1e9dc;
+}
+
+.hve-hospital-toggle__left {
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+  min-width: 0;
+  flex: 1;
+}
+
+.hve-hospital-toggle__title {
+  font-size: 26rpx;
+  font-weight: 600;
+  color: #1e3a2f;
+}
+
+.hve-hospital-toggle__sub {
+  font-size: 22rpx;
+  color: #6b7b72;
+}
+
+.hve-hospital-body {
+  display: flex;
+  flex-direction: column;
+  gap: 20rpx;
+  padding: 22rpx 20rpx;
+  border-radius: 20rpx;
+  background: #fafbf8;
+  border: 2rpx solid #e8efe3;
+}
+
+.hve-photo-icon {
+  width: 40rpx;
+  height: 40rpx;
+  display: block;
 }
 </style>

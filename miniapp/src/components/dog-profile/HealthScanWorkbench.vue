@@ -142,19 +142,6 @@
               />
             </view>
 
-            <view class="wb-field">
-              <text class="wb-label">当前状态</text>
-              <view class="wb-chips">
-                <text
-                  v-for="opt in statusOptions"
-                  :key="opt.value"
-                  class="wb-chip"
-                  :class="form.status === opt.value ? `wb-chip--on-${opt.tone}` : ''"
-                  @tap="setStatus(opt.value)"
-                >{{ opt.label }}</text>
-              </view>
-            </view>
-
             <!-- 紧凑用药列表：支持回家喂药频次 / 长期维持 / 隔天 / 按需 / 医院已打针 + 单次用量 -->
             <view class="wb-field">
               <view class="wb-label-row">
@@ -244,15 +231,18 @@
           <template v-else>
             <view class="wb-field">
               <text class="wb-label">检查类型</text>
-              <view class="wb-chips">
-                <text
-                  v-for="sc in checkupScenarioOptions"
-                  :key="sc.value"
-                  class="wb-chip"
-                  :class="{ 'wb-chip--on-checkup': form.checkupType === sc.value }"
-                  @tap="setCheckupType(sc.value)"
-                >{{ sc.label }}</text>
-              </view>
+              <picker
+                mode="selector"
+                :range="checkupScenarioLabels"
+                :value="selectedCheckupScenarioIndex"
+                :disabled="saving"
+                @change="onCheckupScenarioPickerChange"
+              >
+                <view class="wb-picker">
+                  <text class="wb-value">{{ selectedCheckupScenarioLabel }}</text>
+                  <text class="wb-arrow">›</text>
+                </view>
+              </picker>
             </view>
 
             <view
@@ -561,6 +551,23 @@ const syncAllergyToProfile = ref(true)
 const validationError = ref('')
 const statusOptions = getSelectableMedicalStatusOptions()
 const checkupScenarioOptions = getHealthVisitCheckupScenarioOptions()
+const checkupScenarioLabels = computed(() =>
+  checkupScenarioOptions.map((item) => item.label),
+)
+const selectedCheckupScenarioIndex = computed(() => {
+  const idx = checkupScenarioOptions.findIndex((item) => item.value === form.checkupType)
+  return idx >= 0 ? idx : 0
+})
+const selectedCheckupScenarioLabel = computed(
+  () => checkupScenarioOptions[selectedCheckupScenarioIndex.value]?.label || '常规体检',
+)
+function onCheckupScenarioPickerChange(event: any) {
+  const idx = Number(event?.detail?.value)
+  const picked = Number.isInteger(idx) ? checkupScenarioOptions[idx] : null
+  if (picked) {
+    setCheckupType(picked.value)
+  }
+}
 const labList = ref<StructuredLabItem[]>([])
 const medList = ref<StructuredMedicationItem[]>([])
 const attachmentItemsList = ref<StructuredAttachmentItem[]>([])

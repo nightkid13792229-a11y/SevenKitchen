@@ -99,8 +99,8 @@
       <text class="visit-pending-bar__action">提醒 ›</text>
     </view>
 
-    <!-- 看病 / 体检子筛选胶囊（去掉常驻橙色提醒胶囊） -->
-    <view v-if="isVisitMode" class="visit-toolbar">
+    <!-- 看病 / 检查子筛选胶囊：记录 ≥ 4 条且同时存在看病与检查时才浮现，少记录时保持界面安静 -->
+    <view v-if="isVisitMode && shouldShowVisitFilter" class="visit-toolbar">
       <view class="visit-toolbar__pills">
         <text
           v-for="pill in visitFilterPills"
@@ -131,12 +131,12 @@
         :class="visitCardClasses(record)"
         @tap="openRecordDetail(record, index)"
       >
-        <!-- 第 1 层：看病/具体检查场景标 + 日期 + 医院 + 静态状态/概括标 -->
+        <!-- 第 1 层：柔和色类型标签 + 日期 + 医院 + 客观概括标（去掉手动看病状态） -->
         <view class="visit-card__head">
           <view class="visit-card__meta">
             <text
               class="visit-card__kind-tag"
-              :class="recordKindOf(record) === 'checkup' ? 'visit-card__kind-tag--checkup' : 'visit-card__kind-tag--medical'"
+              :class="visitCardTagClass(record)"
             >{{ recordKindOf(record) === 'checkup' ? checkupCardTagLabel(record) : '看病' }}</text>
             <text class="visit-card__date">{{ recordDateText(record, index) }}</text>
             <text v-if="record.hospitalName" class="visit-card__hospital">{{ record.hospitalName }}</text>
@@ -144,24 +144,17 @@
 
           <view class="visit-card__right-meta">
             <text
-              v-if="recordKindOf(record) === 'medical' && medicalStatusBadge(record)"
-              class="visit-card__badge"
-              :class="`visit-card__badge--${medicalStatusBadge(record)?.tone || 'treating'}`"
-            >{{ medicalStatusBadge(record)?.label }}</text>
-            <template v-else-if="recordKindOf(record) === 'checkup'">
-              <text
-                v-if="isImagingOnly(record)"
-                class="visit-card__badge visit-card__badge--imaging"
-              >仅原件</text>
-              <text
-                v-else-if="labHighlight(record).abnormalCount > 0"
-                class="visit-card__badge visit-card__badge--alert"
-              >{{ labHighlight(record).abnormalCount }} 项异常</text>
-              <text
-                v-else-if="labHighlight(record).totalCount > 0"
-                class="visit-card__badge visit-card__badge--normal"
-              >全部正常</text>
-            </template>
+              v-if="recordKindOf(record) === 'checkup' && isImagingOnly(record)"
+              class="visit-card__badge visit-card__badge--imaging"
+            >仅原件</text>
+            <text
+              v-else-if="labHighlight(record).abnormalCount > 0"
+              class="visit-card__badge visit-card__badge--alert"
+            >{{ labHighlight(record).abnormalCount }} 项异常</text>
+            <text
+              v-else-if="recordKindOf(record) === 'checkup' && labHighlight(record).totalCount > 0"
+              class="visit-card__badge visit-card__badge--normal"
+            >全部正常</text>
           </view>
         </view>
 
@@ -205,7 +198,7 @@
           </template>
         </view>
 
-        <!-- 第 3 层：原件数 / 异常项数轻标 / 复诊或复查日 / + 记复诊 -->
+        <!-- 第 3 层：极简原件缩略图（多于3张轻标+N，去掉废话文案与重复按钮） + 复诊/复查日 -->
         <view
           v-if="shouldShowCardFooter(record)"
           class="visit-card__foot"
@@ -224,34 +217,33 @@
                   @tap.stop="previewRecordAttachment(record, att)"
                 />
                 <view
+                  v-else-if="isVideoAttachment(att)"
+                  class="visit-card__mini-file"
+                  @tap.stop="previewRecordAttachment(record, att)"
+                >
+                  <image class="visit-card__mini-icon" src="/static/health-icons/video.png" mode="aspectFit" />
+                </view>
+                <view
                   v-else
                   class="visit-card__mini-file"
                   @tap.stop="previewRecordAttachment(record, att)"
                 >
-                  <text class="visit-card__mini-file-text">{{ attachmentDisplay(att, attIndex).shortExt }}</text>
+                  <image class="visit-card__mini-icon" src="/static/health-icons/doc.png" mode="aspectFit" />
                 </view>
               </template>
-              <text class="visit-card__thumbs-label">{{ attachmentStripLabel(record) }}</text>
+              <view v-if="attachmentList(record).length > 3" class="visit-card__mini-more">
+                <text class="visit-card__mini-more-text">+{{ attachmentList(record).length - 3 }}</text>
+              </view>
             </view>
-            <text
-              v-if="recordKindOf(record) === 'medical' && labHighlight(record).abnormalCount > 0"
-              class="visit-card__lab-count-pill"
-            >{{ labHighlight(record).abnormalCount }} 项指标异常</text>
             <text
               v-if="record.followUpDate"
               class="visit-card__followup-pill"
             >{{ recordKindOf(record) === 'checkup' ? '复查' : '复诊' }} {{ String(record.followUpDate).slice(5, 10) }}</text>
           </view>
-
-          <text
-            v-if="recordKindOf(record) === 'medical' && canFollowUpRecord(record)"
-            class="visit-card__followup-btn"
-            @tap.stop="openFollowUpFromRecord(record)"
-          >+ 记复诊</text>
         </view>
       </view>
 
-    <!-- 记录详情抽屉（编辑/删除直达 + 防误触状态更改 + 完整化验详情与原件预览） -->
+    <!-- 记录详情抽屉（顶栏仅留编辑与关闭防误触 + 详情内直接「＋ 补充资料」 + 极简底部动作） -->
     <view
       v-if="detailRecord"
       class="hs-modal-mask"
@@ -263,13 +255,12 @@
           <view class="hs-sheet__title-wrap">
             <text
               class="visit-card__kind-tag"
-              :class="detailKind === 'checkup' ? 'visit-card__kind-tag--checkup' : 'visit-card__kind-tag--medical'"
+              :class="visitCardTagClass(detailRecord)"
             >{{ detailKind === 'checkup' ? checkupCardTagLabel(detailRecord) : '看病' }}</text>
             <text class="hs-sheet__date">{{ recordDateText(detailRecord, detailIndex) }}</text>
           </view>
           <view class="hs-sheet__head-actions">
             <text class="hs-sheet__edit-btn" @tap="openEditFromDetail">编辑</text>
-            <text v-if="detailRecord.id" class="hs-sheet__del-btn" @tap="deleteFromDetail">删除</text>
             <text class="hs-sheet__close" @tap="closeDetailDrawer">×</text>
           </view>
         </view>
@@ -277,30 +268,6 @@
         <scroll-view scroll-y class="hs-sheet__scroll">
           <view class="hs-detail-title-row">
             <text class="visit-card__title">{{ recordExpandedTitle(detailRecord, detailIndex) }}</text>
-            <!-- 防误触状态流转：点「治疗中 · 更改 ▾」展开三选一，改「已痊愈」必须二次确认 -->
-            <view
-              v-if="detailKind === 'medical' && detailRecord.id"
-              class="hs-status-trigger"
-              @tap="detailStatusPickerOpen = !detailStatusPickerOpen"
-            >
-              <text
-                class="visit-card__badge"
-                :class="`visit-card__badge--${medicalStatusBadge(detailRecord)?.tone || 'treating'}`"
-              >{{ medicalStatusBadge(detailRecord)?.label || '治疗中' }} · 更改 ▾</text>
-            </view>
-          </view>
-
-          <view v-if="detailKind === 'medical' && detailRecord.id && detailStatusPickerOpen" class="hs-status-picker">
-            <text
-              v-for="option in medicalStatusOptions"
-              :key="option.value"
-              class="visit-card__status-chip"
-              :class="[
-                detailRecord.status === option.value ? `visit-card__status-chip--on-${option.tone}` : '',
-                statusUpdatingId === detailRecord.id ? 'visit-card__status-chip--busy' : '',
-              ]"
-              @tap.stop="onQuickStatusTap(detailRecord, option.value)"
-            >{{ option.label }}</text>
           </view>
 
           <view v-if="readOnlyRows(detailRecord, detailIndex).length > 0" class="visit-card__detail-box">
@@ -323,7 +290,7 @@
             </view>
           </view>
 
-          <view v-if="attachmentList(detailRecord).length > 0" class="visit-card__attachments">
+          <view class="visit-card__attachments">
             <view class="visit-card__thumbs visit-card__thumbs--lg">
               <template
                 v-for="(att, attIndex) in attachmentList(detailRecord)"
@@ -336,22 +303,32 @@
                   mode="aspectFill"
                   @tap.stop="previewRecordAttachment(detailRecord, att)"
                 />
-                <video
+                <view
                   v-else-if="isVideoAttachment(att)"
-                  class="visit-card__video-lg"
-                  :src="att"
-                  controls
-                  object-fit="contain"
-                />
+                  class="visit-card__file-lg visit-card__file-lg--video"
+                  @tap.stop="previewRecordAttachment(detailRecord, att)"
+                >
+                  <image class="visit-card__file-lg-icon-img" src="/static/health-icons/video.png" mode="aspectFit" />
+                  <text class="visit-card__file-lg-name">症状视频</text>
+                </view>
                 <view
                   v-else
                   class="visit-card__file-lg"
                   @tap.stop="previewRecordAttachment(detailRecord, att)"
                 >
-                  <text class="visit-card__file-lg-ext">{{ attachmentDisplay(att, attIndex).shortExt }}</text>
+                  <image class="visit-card__file-lg-icon-img" src="/static/health-icons/doc.png" mode="aspectFit" />
                   <text class="visit-card__file-lg-name">{{ attachmentDisplay(att, attIndex).title }}</text>
                 </view>
               </template>
+              <view
+                v-if="detailRecord.id"
+                class="visit-card__att-add"
+                :class="{ 'visit-card__att-add--busy': detailAddingAttachment }"
+                @tap.stop="openDetailAddAttachment"
+              >
+                <text class="visit-card__att-add-plus">{{ detailAddingAttachment ? '…' : '＋' }}</text>
+                <text class="visit-card__att-add-text">{{ detailAddingAttachment ? '上传中' : '补充资料' }}</text>
+              </view>
             </view>
           </view>
         </scroll-view>
@@ -365,17 +342,17 @@
             class="hs-sheet__btn hs-sheet__btn--ghost"
             @tap="shareFromDetail"
           >
-            <text>分享这次记录</text>
+            <text>分享</text>
           </view>
           <view
             v-if="detailRecord.followUpDate || (detailKind === 'medical' && hasRemindableMeds(detailRecord))"
             class="hs-sheet__btn hs-sheet__btn--ghost"
             @tap="openReminderFromDetail"
           >
-            <text>加入日历提醒</text>
+            <text>提醒</text>
           </view>
           <view v-if="detailKind === 'medical'" class="hs-sheet__btn hs-sheet__btn--primary" @tap="followUpFromDetail">
-            <text>+ 记复诊</text>
+            <text>复诊</text>
           </view>
         </view>
       </view>
@@ -517,13 +494,11 @@
                 <text class="hs-reminder-card__badge">{{ fu.urgencyText }}</text>
               </view>
               <text class="hs-reminder-card__desc">{{ fu.diagnosis }}{{ fu.hospitalName ? ` · ${fu.hospitalName}` : '' }}</text>
-              <view class="hs-reminder-card__actions">
-                <view class="hs-reminder-btn" @tap="onAddFollowUpCalendar(fu)">
-                  <text>写入手机日历</text>
+              <view class="hs-reminder-card__actions hs-reminder-card__actions--single">
+                <view class="hs-reminder-btn hs-reminder-btn--primary" @tap="onEnableFollowUpReminder(fu)">
+                  <text>开启提醒</text>
                 </view>
-                <view class="hs-reminder-btn hs-reminder-btn--wx" @tap="onSubscribeFollowUp">
-                  <text>前1天微信提醒</text>
-                </view>
+                <text class="hs-reminder-sub-link" @tap="onAddFollowUpCalendar(fu)">写入手机日历 ›</text>
               </view>
             </view>
           </view>
@@ -559,7 +534,7 @@
                   </view>
                 </picker>
                 <view class="hs-reminder-cal-btn" @tap="onAddStructuredMedCalendar(med)">
-                  <text>写入手机日历</text>
+                  <text>开启提醒</text>
                 </view>
               </view>
             </view>
@@ -570,8 +545,8 @@
 
     <!-- 保存后不打扰轻提示条（仅新增/改动复诊或用药时出现，6 秒自动消失） -->
     <view v-if="postSavePromptRecord" class="hs-postsave-toast">
-      <text class="hs-postsave-toast__text">已保存，要添加到手机日历提醒吗？</text>
-      <text class="hs-postsave-toast__btn" @tap="openReminderFromPostSave">去设置</text>
+      <text class="hs-postsave-toast__text">已保存，需要开启到期提醒吗？</text>
+      <text class="hs-postsave-toast__btn" @tap="openReminderFromPostSave">开启</text>
       <text class="hs-postsave-toast__close" @tap="dismissPostSavePrompt">×</text>
     </view>
     </template>
@@ -777,15 +752,22 @@ import {
   isMedicationActiveOnDate,
   normalizeHealthAttachmentList,
   normalizeHealthVisitRecord,
+  normalizeStructuredAttachmentItems,
   normalizeStructuredMedicationItems,
   previewHealthAttachment,
+  readHealthAttachmentFileSize,
+  resolveHealthAttachmentFileSizeError,
+  resolveHealthAttachmentUploadErrorMessage,
+  resolveHealthCheckupTypeValue,
   resolveHealthRecordSecondaryActionText,
   resolveHealthVisitKind,
   resolveHealthAttachmentPreviewType,
+  resolveHealthVideoDurationError,
   resolveMedicationCourseDates,
   shouldIncludeMedInHomeReminder,
   summarizeCheckupLabHighlights,
 } from '../../utils/health-records'
+import { SCAN_IMAGE_SIZE_TYPE, prepareScanImages } from '../../utils/scan-image'
 import type { LabHighlightSummary } from '../../utils/lab-values'
 
 type FieldConfig = {
@@ -907,6 +889,7 @@ type VisitFilterKey = 'all' | 'medical' | 'checkup'
 const activeVisitFilter = ref<VisitFilterKey>(props.initialVisitFilter || 'all')
 const detailRecordKey = ref<string | null>(null)
 const detailStatusPickerOpen = ref(false)
+const detailAddingAttachment = ref(false)
 const pasteModalVisible = ref(false)
 const pasteText = ref('')
 const extractingText = ref(false)
@@ -998,8 +981,13 @@ const visitFilterPills = computed(() => [
   { key: 'medical' as const, label: `看病 (${medicalVisitCount.value})` },
   { key: 'checkup' as const, label: `检查 (${checkupVisitCount.value})` },
 ])
+const shouldShowVisitFilter = computed(() => (
+  draftRecords.value.length >= 4 &&
+  medicalVisitCount.value > 0 &&
+  checkupVisitCount.value > 0
+))
 const displayedRecords = computed(() => {
-  if (!isVisitMode.value || activeVisitFilter.value === 'all') {
+  if (!isVisitMode.value || !shouldShowVisitFilter.value || activeVisitFilter.value === 'all') {
     return draftRecords.value
   }
   return draftRecords.value.filter((record) => recordKindOf(record) === activeVisitFilter.value)
@@ -1311,6 +1299,16 @@ function checkupCardTagLabel(record: Record<string, any> | null | undefined): st
   return label || '检查'
 }
 
+function visitCardTagClass(record: Record<string, any> | null | undefined): string {
+  if (recordKindOf(record || {}) !== 'checkup') {
+    return 'visit-card__kind-tag--medical'
+  }
+  const code = resolveHealthCheckupTypeValue(record?.checkupType)
+  if (code === 'IMAGING') return 'visit-card__kind-tag--imaging'
+  if (code === 'ALLERGY' || code === 'GENETIC') return 'visit-card__kind-tag--special'
+  return 'visit-card__kind-tag--checkup'
+}
+
 function firstImageAttachment(record: Record<string, any>): string {
   return attachmentList(record).find((url) => isImageAttachment(url)) || ''
 }
@@ -1393,11 +1391,9 @@ function cardSecondaryLine(record: Record<string, any>, index: number): string {
 }
 
 function shouldShowCardFooter(record: Record<string, any>): boolean {
-  const kind = recordKindOf(record)
   return Boolean(
     attachmentList(record).length > 0 ||
-    record?.followUpDate ||
-    (kind === 'medical' && (labHighlight(record).abnormalCount > 0 || canFollowUpRecord(record))),
+    record?.followUpDate,
   )
 }
 
@@ -1674,6 +1670,22 @@ function onAddStructuredMedCalendar(med: ReminderMedScheduleItem) {
   })
 }
 
+function onEnableFollowUpReminder(fu: { followUpDate: string; diagnosis: string; hospitalName: string; kind?: 'medical' | 'checkup' }) {
+  const templateId = props.followUpSummary?.templateId || null
+  if (templateId && props.dogId) {
+    void requestFollowUpSubscribe({
+      dogId: props.dogId,
+      templateId,
+    }).then((res) => {
+      if (res?.accepted) {
+        emit('refresh-reminders')
+      }
+    })
+    return
+  }
+  onAddFollowUpCalendar(fu)
+}
+
 function onSubscribeFollowUp() {
   if (!props.dogId) return
   void requestFollowUpSubscribe({
@@ -1683,6 +1695,211 @@ function onSubscribeFollowUp() {
     if (res?.accepted) {
       emit('refresh-reminders')
     }
+  })
+}
+
+async function openDetailAddAttachment() {
+  const target = detailRecord.value
+  if (!target?.id || detailAddingAttachment.value || hasSavingRecord.value) return
+  const kind = detailKind.value === 'checkup' ? 'checkup' : 'medical'
+  const uploadType = kind === 'checkup' ? 'checkup' : 'medical'
+  const defaultCategory = kind === 'checkup' ? 'LAB_REPORT' : 'MEDICAL_DOC'
+
+  const appendAndSave = (
+    uploaded: Array<{ url: string; category: string; fileType: string; durationSec?: number }>,
+  ) => {
+    if (uploaded.length === 0) return
+    const existingUrls = normalizeHealthAttachmentList(target.attachments)
+    const existingItems = normalizeStructuredAttachmentItems(
+      target.attachmentItems,
+      existingUrls,
+      defaultCategory as any,
+    )
+    const nextUrls = [...existingUrls]
+    const nextItems = [...existingItems]
+    for (const item of uploaded) {
+      if (!nextUrls.includes(item.url)) {
+        nextUrls.push(item.url)
+        nextItems.push({
+          url: item.url,
+          category: item.category as any,
+          fileType: item.fileType as any,
+          ...(item.durationSec ? { durationSec: item.durationSec } : {}),
+        })
+      }
+    }
+    const updatedRecord = {
+      ...stripLocalFields(target),
+      attachments: nextUrls,
+      attachmentItems: nextItems,
+    }
+    const key = String(target.id)
+    emit('save-record', {
+      type: kind,
+      record: updatedRecord,
+      recordKey: key,
+    })
+  }
+
+  uni.showActionSheet({
+    itemList: ['拍照 / 选照片', '拍症状视频（15秒内）', '从微信聊天选文件'],
+    success: async ({ tapIndex }) => {
+      if (tapIndex === 0) {
+        uni.chooseImage({
+          count: 9,
+          sizeType: [...SCAN_IMAGE_SIZE_TYPE],
+          sourceType: ['album', 'camera'],
+          success: async (res: any) => {
+            const rawPaths = Array.isArray(res?.tempFilePaths) ? res.tempFilePaths : []
+            if (rawPaths.length === 0) return
+            detailAddingAttachment.value = true
+            uni.showLoading({ title: '上传中…', mask: true })
+            try {
+              const prepared = await prepareScanImages(rawPaths)
+              const uploaded: Array<{ url: string; category: string; fileType: string }> = []
+              for (const path of prepared) {
+                const fileSize = await readHealthAttachmentFileSize(path)
+                const sizeErr = resolveHealthAttachmentFileSizeError(fileSize, path)
+                if (sizeErr) throw new Error(sizeErr)
+                const upRes: any = await dogApi.uploadHealthAttachment(path, uploadType)
+                if (upRes?.code !== 0 || !upRes?.data?.url) {
+                  throw new Error(upRes?.message || '上传失败')
+                }
+                uploaded.push({
+                  url: String(upRes.data.url),
+                  category: defaultCategory,
+                  fileType: 'image',
+                })
+              }
+              appendAndSave(uploaded)
+              uni.showToast({ title: '已补充到记录', icon: 'success' })
+            } catch (err: any) {
+              uni.showToast({ title: resolveHealthAttachmentUploadErrorMessage(err), icon: 'none' })
+            } finally {
+              detailAddingAttachment.value = false
+              uni.hideLoading()
+            }
+          },
+        })
+        return
+      }
+
+      if (tapIndex === 1) {
+        uni.chooseVideo({
+          sourceType: ['camera', 'album'],
+          maxDuration: 15,
+          compressed: true,
+          success: async (res: any) => {
+            const tempPath = String(res?.tempFilePath || '').trim()
+            if (!tempPath) return
+            const durationSec = Number(res?.duration || 0)
+            const durErr = resolveHealthVideoDurationError(durationSec)
+            if (durErr) {
+              uni.showToast({ title: durErr, icon: 'none' })
+              return
+            }
+            const fileSize = Number(res?.size || 0) || (await readHealthAttachmentFileSize(tempPath))
+            const sizeErr = resolveHealthAttachmentFileSizeError(fileSize, ['symptom', 'mp4'].join('.'))
+            if (sizeErr) {
+              uni.showToast({ title: sizeErr, icon: 'none' })
+              return
+            }
+            detailAddingAttachment.value = true
+            uni.showLoading({ title: '上传视频…', mask: true })
+            try {
+              const upRes: any = await dogApi.uploadHealthAttachment(tempPath, uploadType, {
+                filename: ['symptom_clip', 'mp4'].join('.'),
+              })
+              if (upRes?.code !== 0 || !upRes?.data?.url) {
+                throw new Error(upRes?.message || '视频上传失败')
+              }
+              appendAndSave([{
+                url: String(upRes.data.url),
+                category: 'SYMPTOM_VIDEO',
+                fileType: 'video',
+                durationSec: durationSec > 0 ? Math.max(1, Math.round(durationSec)) : undefined,
+              }])
+              uni.showToast({ title: '视频已补充到记录', icon: 'success' })
+            } catch (err: any) {
+              uni.showToast({ title: resolveHealthAttachmentUploadErrorMessage(err), icon: 'none' })
+            } finally {
+              detailAddingAttachment.value = false
+              uni.hideLoading()
+            }
+          },
+        })
+        return
+      }
+
+      const chooseMsg = (uni as any).chooseMessageFile
+      if (typeof chooseMsg !== 'function') {
+        uni.showToast({ title: '请在微信客户端使用该功能', icon: 'none' })
+        return
+      }
+      chooseMsg({
+        count: 5,
+        type: 'all',
+        success: async (res: any) => {
+          const files = Array.isArray(res?.tempFiles) ? res.tempFiles : []
+          if (files.length === 0) return
+          detailAddingAttachment.value = true
+          uni.showLoading({ title: '上传中…', mask: true })
+          try {
+            const uploaded: Array<{ url: string; category: string; fileType: string; durationSec?: number }> = []
+            for (const f of files) {
+              const path = String(f?.path || '').trim()
+              const name = String(f?.name || '').trim()
+              if (!path) continue
+              const size = Number(f?.size || 0) || (await readHealthAttachmentFileSize(path))
+              const sizeErr = resolveHealthAttachmentFileSizeError(size, name || path)
+              if (sizeErr) throw new Error(sizeErr)
+              const isVid = isHealthVideoAttachment(name || path)
+              let durationSec: number | undefined
+              if (isVid) {
+                const info: any = await new Promise((resolve) => {
+                  const getInfo = (uni as any).getVideoInfo
+                  if (typeof getInfo !== 'function') {
+                    resolve(null)
+                    return
+                  }
+                  getInfo({
+                    src: path,
+                    success: (v: any) => resolve(v),
+                    fail: () => resolve(null),
+                  })
+                })
+                const rawDur = Number(info?.duration || 0)
+                if (rawDur > 0) {
+                  const durErr = resolveHealthVideoDurationError(rawDur)
+                  if (durErr) throw new Error(durErr)
+                  durationSec = Math.max(1, Math.round(rawDur))
+                }
+              }
+              const upRes: any = await dogApi.uploadHealthAttachment(path, uploadType, {
+                filename: name || undefined,
+              })
+              if (upRes?.code !== 0 || !upRes?.data?.url) {
+                throw new Error(upRes?.message || '上传失败')
+              }
+              const previewType = resolveHealthAttachmentPreviewType(name || path)
+              uploaded.push({
+                url: String(upRes.data.url),
+                category: isVid ? 'SYMPTOM_VIDEO' : defaultCategory,
+                fileType: isVid ? 'video' : previewType === 'image' ? 'image' : 'pdf',
+                ...(durationSec ? { durationSec } : {}),
+              })
+            }
+            appendAndSave(uploaded)
+            uni.showToast({ title: '资料已补充到记录', icon: 'success' })
+          } catch (err: any) {
+            uni.showToast({ title: resolveHealthAttachmentUploadErrorMessage(err), icon: 'none' })
+          } finally {
+            detailAddingAttachment.value = false
+            uni.hideLoading()
+          }
+        },
+      })
+    },
   })
 }
 
@@ -1730,25 +1947,6 @@ function openEditFromDetail() {
   const target = detailRecord.value
   closeDetailDrawer()
   void openEditRecord(target)
-}
-
-async function deleteFromDetail() {
-  if (!detailRecord.value?.id || hasSavingRecord.value) return
-  const target = detailRecord.value
-  const kind = detailKind.value
-  const confirmed = await new Promise<boolean>((resolve) => {
-    uni.showModal({
-      title: '删除记录',
-      content: '删除后将无法恢复，确认继续吗？',
-      confirmText: '删除',
-      confirmColor: '#b42318',
-      success: (res: any) => resolve(Boolean(res.confirm)),
-      fail: () => resolve(false),
-    })
-  })
-  if (!confirmed) return
-  closeDetailDrawer()
-  emit('delete-record', { type: kind, record: stripLocalFields(target) })
 }
 
 function openReminderFromDetail() {
@@ -2218,28 +2416,93 @@ async function submitWechatText() {
   }
 }
 
-function openScanMenu() {
+function openAddMenu() {
   if (hasSavingRecord.value || hasUploadingRecords.value) {
     uni.showToast({ title: hasUploadingRecords.value ? '附件上传中，请稍候' : '记录保存中，请稍候', icon: 'none' })
     return
   }
-  // 2026-12-15 极简纯文字操作表：无图标、无副标题，粘贴医生微信文字归位主识别入口
   uni.showActionSheet({
     itemList: [
-      '拍照片 / 从相册选高清图',
-      '粘贴医生微信文字',
-      '从微信聊天选图或文档（PDF / Word / Excel）',
+      '拍单子',
+      '拍症状视频（15秒内）',
+      '传微信文件',
+      '粘医嘱',
+      '手动填',
     ],
     success: ({ tapIndex }) => {
       if (tapIndex === 0) {
         void startScan(['album', 'camera'])
       } else if (tapIndex === 1) {
-        openWechatPasteModal()
+        void quickAddSymptomVideo()
       } else if (tapIndex === 2) {
         void startDocumentScan()
+      } else if (tapIndex === 3) {
+        openWechatPasteModal()
+      } else if (tapIndex === 4) {
+        void addRecord()
       }
     },
   })
+}
+
+async function quickAddSymptomVideo() {
+  if (!(await confirmDiscardTransientWork())) return
+  uni.chooseVideo({
+    sourceType: ['camera', 'album'],
+    maxDuration: 15,
+    compressed: true,
+    success: async (res: any) => {
+      const tempPath = String(res?.tempFilePath || '').trim()
+      if (!tempPath) return
+      const durationSec = Number(res?.duration || 0)
+      const durErr = resolveHealthVideoDurationError(durationSec)
+      if (durErr) {
+        uni.showToast({ title: durErr, icon: 'none' })
+        return
+      }
+      const fileSize = Number(res?.size || 0) || (await readHealthAttachmentFileSize(tempPath))
+      const sizeErr = resolveHealthAttachmentFileSizeError(fileSize, ['symptom', 'mp4'].join('.'))
+      if (sizeErr) {
+        uni.showToast({ title: sizeErr, icon: 'none' })
+        return
+      }
+      uni.showLoading({ title: '上传视频…', mask: true })
+      try {
+        const upRes: any = await dogApi.uploadHealthAttachment(tempPath, 'medical', {
+          filename: ['symptom_clip', 'mp4'].join('.'),
+        })
+        if (upRes?.code !== 0 || !upRes?.data?.url) {
+          throw new Error(upRes?.message || '视频上传失败')
+        }
+        const videoUrl = String(upRes.data.url)
+        scanDraftQueue.value = []
+        pendingDeleteId.value = ''
+        editorKind.value = 'medical'
+        editorRecord.value = {
+          visitDate: todayDateText(),
+          chiefComplaint: '',
+          attachments: [videoUrl],
+          attachmentItems: [{
+            url: videoUrl,
+            category: 'SYMPTOM_VIDEO',
+            fileType: 'video',
+            ...(durationSec > 0 ? { durationSec: Math.max(1, Math.round(durationSec)) } : {}),
+          }],
+        }
+        editorServerError.value = ''
+        pendingEditorSaveKey.value = ''
+        editorVisible.value = true
+      } catch (err: any) {
+        uni.showToast({ title: resolveHealthAttachmentUploadErrorMessage(err), icon: 'none' })
+      } finally {
+        uni.hideLoading()
+      }
+    },
+  })
+}
+
+function openScanMenu() {
+  openAddMenu()
 }
 
 async function openEditRecord(record: Record<string, any>) {
@@ -2746,6 +3009,7 @@ async function removeRecord(index: number) {
 defineExpose({
   startScan,
   startDocumentScan,
+  openAddMenu,
   openScanMenu,
   openManualMenu,
   openReminderManager: () => openReminderManager(null),
@@ -2788,29 +3052,29 @@ defineExpose({
   display: none;
 }
 
-/* ── 温和双色轻盈卡片（看病：温润纯白 + 浅绿轻标；体检：极淡天青冷白 + 浅蓝轻标） ── */
+/* ── 统一纯白卡片（留白克制，靠左上角柔和类型标签区分） ── */
 .visit-card {
   background: #ffffff;
-  border: 2rpx solid #dfe9e2;
+  border: 2rpx solid #e6ece2;
   border-radius: 26rpx;
   padding: 24rpx;
   box-shadow: 0 4rpx 16rpx rgba(26, 71, 49, 0.04);
 }
 
 .visit-card--recovered {
-  background: #fbfcfa;
-  border-color: #e6ebe7;
+  background: #ffffff;
+  border-color: #e6ece2;
 }
 
 .visit-card--checkup {
-  background: #f7fbfe;
-  border-color: #d6e6f4;
-  box-shadow: 0 4rpx 16rpx rgba(28, 100, 156, 0.04);
+  background: #ffffff;
+  border-color: #e6ece2;
+  box-shadow: 0 4rpx 16rpx rgba(26, 71, 49, 0.04);
 }
 
 .visit-card--imaging {
-  background: #f7fbfe;
-  border-color: #cfe0ee;
+  background: #ffffff;
+  border-color: #e6ece2;
 }
 
 .visit-card__head {
@@ -3526,9 +3790,9 @@ defineExpose({
   color: #b45309;
 }
 
-/* ── 卡片内部 3 层轻量布局补丁 ──────────────────────────────────────────── */
+/* ── 卡片内部 3 层轻量布局：柔和低饱和度标签配色 ───────────────────────── */
 .visit-card__kind-tag {
-  padding: 3rpx 14rpx;
+  padding: 4rpx 14rpx;
   border-radius: 999rpx;
   font-size: 20rpx;
   font-weight: 700;
@@ -3536,13 +3800,103 @@ defineExpose({
 }
 
 .visit-card__kind-tag--medical {
-  background: #eaf4ee;
-  color: #1f6b43;
+  background: #fdf1e6;
+  color: #9a4a12;
 }
 
 .visit-card__kind-tag--checkup {
-  background: #e7f2fb;
-  color: #1c649c;
+  background: #ebf3ee;
+  color: #1e5a44;
+}
+
+.visit-card__kind-tag--imaging {
+  background: #ebf2f8;
+  color: #28547a;
+}
+
+.visit-card__kind-tag--special {
+  background: #f3eef8;
+  color: #6a3b82;
+}
+
+.visit-card__mini-icon {
+  width: 30rpx;
+  height: 30rpx;
+  display: block;
+}
+
+.visit-card__mini-more {
+  height: 56rpx;
+  min-width: 56rpx;
+  padding: 0 12rpx;
+  border-radius: 12rpx;
+  background: #f1f4ee;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.visit-card__mini-more-text {
+  font-size: 21rpx;
+  font-weight: 600;
+  color: #5a6b5e;
+}
+
+.visit-card__file-lg-icon-img {
+  width: 32rpx;
+  height: 32rpx;
+  flex-shrink: 0;
+}
+
+.visit-card__att-add {
+  min-width: 140rpx;
+  height: 96rpx;
+  padding: 0 18rpx;
+  border-radius: 16rpx;
+  border: 2rpx dashed #c3d2c6;
+  background: #fafbf8;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2rpx;
+  box-sizing: border-box;
+}
+
+.visit-card__att-add--busy {
+  opacity: 0.6;
+}
+
+.visit-card__att-add-plus {
+  font-size: 30rpx;
+  line-height: 1;
+  color: #1e3a2f;
+}
+
+.visit-card__att-add-text {
+  font-size: 20rpx;
+  font-weight: 600;
+  color: #53665a;
+}
+
+.hs-reminder-card__actions--single {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12rpx;
+}
+
+.hs-reminder-btn--primary {
+  width: 100%;
+  background: #1e3a2f;
+  color: #ffffff;
+  border-color: #1e3a2f;
+}
+
+.hs-reminder-sub-link {
+  text-align: center;
+  font-size: 22rpx;
+  color: #6b7a6b;
+  padding: 4rpx 0;
 }
 
 .visit-card__hospital {

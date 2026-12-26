@@ -1,150 +1,47 @@
 <template>
   <view class="page">
-    <view class="hero" :class="{ 'hero--friend': audienceMode === 'FRIEND' }">
-      <text class="hero__eyebrow">{{ audienceMode === 'FRIEND' ? '朋友 / 寄养照护交代' : '兽医临床转诊单' }}</text>
-      <text class="hero__title">{{ dogName || '健康档案分享' }}</text>
-      <text class="hero__subtitle">
-        {{
-          audienceMode === 'FRIEND'
-            ? '把饮食过敏禁忌、喂药安排和日常注意事项清楚交代给朋友'
-            : '换城市、换医院或转诊时，把过往病程、化验参考值与原件视频完整交给新医生'
-        }}
-      </text>
+    <view class="minimal-head">
+      <text class="minimal-head__title">把{{ dogName || '爱犬' }}的健康资料发给谁？</text>
+      <text class="minimal-head__sub">对方点开即可查看，无需注册登录</text>
     </view>
 
-    <!-- ① 给谁看：双视图切换 -->
-    <view class="block health-card">
-      <text class="block__title">给谁看</text>
-      <view class="audience-grid">
-        <view
-          class="audience-card"
-          :class="{ 'audience-card--active': audienceMode === 'VET' }"
-          @tap="selectAudienceMode('VET')"
-        >
-          <text class="audience-card__tag">推荐转诊/换医生</text>
-          <text class="audience-card__title">给兽医看 · 临床转诊单</text>
-          <text class="audience-card__desc">置顶过敏与药敏红线、在吃药、完整病程、化验参考范围与分类影像视频</text>
-        </view>
-        <view
-          class="audience-card"
-          :class="{ 'audience-card--active audience-card--friend': audienceMode === 'FRIEND' }"
-          @tap="selectAudienceMode('FRIEND')"
-        >
-          <text class="audience-card__tag audience-card__tag--friend">寄养/托付</text>
-          <text class="audience-card__title">给朋友看 · 照护交代卡</text>
-          <text class="audience-card__desc">大白话整理不能喂的食物、每天喂药安排、生活照看要点与疫苗状态</text>
-        </view>
-      </view>
-    </view>
-
-    <!-- ② 时间与记录范围 -->
-    <view class="block health-card">
-      <text class="block__title">包含哪个时间段</text>
-      <view class="scope-pills">
-        <view
-          v-for="sc in SCOPE_OPTIONS"
-          :key="sc.value"
-          class="scope-pill"
-          :class="{ 'scope-pill--active': scopeMode === sc.value }"
-          @tap="selectScopeMode(sc.value)"
-        >
-          <text class="scope-pill__label">{{ sc.label }}</text>
-        </view>
-      </view>
-      <text class="block__note">
-        {{
-          scopeMode === 'ALL'
-            ? '包含全部历史看病与检查记录，医生可按时间线完整回溯。'
-            : scopeMode === 'YEAR_1'
-              ? '仅包含最近 1 年内的看病与检查记录（慢性病与过敏红线仍会保留提醒）。'
-              : `只分享你下面勾选的 ${selectedRecordIds.length} 条看病/检查记录。`
-        }}
-      </text>
-
-      <view v-if="scopeMode === 'SELECTED'" class="record-picker">
-        <view v-if="selectableRecordsLoading" class="record-picker__empty">
-          <text>正在读取看病与检查记录…</text>
-        </view>
-        <view v-else-if="selectableRecords.length === 0" class="record-picker__empty">
-          <text>还没有可选的看病或检查记录，可先切回「全部记录」分享基本信息</text>
-        </view>
-        <template v-else>
-          <view
-            v-for="rec in selectableRecords"
-            :key="rec.id"
-            class="record-pick-row"
-            @tap="toggleSelectedRecord(rec.id)"
-          >
-            <view class="check-box" :class="{ 'check-box--on': isRecordSelected(rec.id) }">
-              <text v-if="isRecordSelected(rec.id)" class="check-box__tick">✓</text>
-            </view>
-            <view class="record-pick-row__body">
-              <view class="record-pick-row__top">
-                <text
-                  class="record-pick-row__badge"
-                  :class="rec.kind === 'checkup' ? 'record-pick-row__badge--checkup' : ''"
-                >{{ rec.badge }}</text>
-                <text class="record-pick-row__date">{{ rec.date }}</text>
-                <text v-if="rec.hospitalName" class="record-pick-row__hosp">{{ rec.hospitalName }}</text>
-              </view>
-              <text class="record-pick-row__title">{{ rec.title }}</text>
-            </view>
-          </view>
-        </template>
-      </view>
-    </view>
-
-    <!-- ③ 附带原件方式与内容勾选 -->
-    <view class="block health-card">
-      <text class="block__title">原件与视频</text>
-      <view class="modes">
-        <view
-          v-for="mode in CONTENT_MODES"
-          :key="mode.value"
-          class="mode"
-          :class="{ 'mode--active': contentMode === mode.value }"
-          @tap="selectContentMode(mode.value)"
-        >
-          <text class="mode__label">{{ mode.label }}</text>
-          <text class="mode__desc">{{ mode.desc }}</text>
-        </view>
-      </view>
-
-      <view class="section-divider" />
-
-      <view class="block__head">
-        <text class="block__title">包含板块</text>
-        <text class="block__hint" @tap="toggleAll">
-          {{ allSelected ? '全部取消' : '全选' }}
-        </text>
-      </view>
-      <text class="block__note">
-        不想给出去的项点一下即可取消 —— 取消的内容<text class="bold-inline">不会</text>出现在对方看到的页面里。
-      </text>
-
+    <!-- ① 极简双视角切换（定制线性图标，零 emoji） -->
+    <view class="audience-grid">
       <view
-        v-for="section in SECTIONS"
-        :key="section.key"
-        class="check-row"
-        @tap="toggleSection(section.key)"
+        class="audience-card"
+        :class="{ 'audience-card--active': audienceMode === 'VET' }"
+        @tap="selectAudienceMode('VET')"
       >
-        <view class="check-box" :class="{ 'check-box--on': isSelected(section.key) }">
-          <text v-if="isSelected(section.key)" class="check-box__tick">✓</text>
+        <view class="audience-card__head">
+          <image class="audience-card__icon" src="/static/health-icons/vet.png" mode="aspectFit" />
+          <text class="audience-card__title">给医生看</text>
         </view>
-        <view class="check-row__text">
-          <view class="check-row__head">
-            <text class="check-row__label">{{ section.label }}</text>
-            <text v-if="sectionAttachmentHint(section.key)" class="check-row__att-tag">
-              {{ sectionAttachmentHint(section.key) }}
-            </text>
-          </view>
-          <text class="check-row__desc">{{ section.desc }}</text>
+        <text class="audience-card__desc">临床转诊单</text>
+      </view>
+      <view
+        class="audience-card"
+        :class="{ 'audience-card--active audience-card--friend': audienceMode === 'FRIEND' }"
+        @tap="selectAudienceMode('FRIEND')"
+      >
+        <view class="audience-card__head">
+          <image class="audience-card__icon" src="/static/health-icons/friend.png" mode="aspectFit" />
+          <text class="audience-card__title">给朋友看</text>
         </view>
+        <text class="audience-card__desc">照护交代卡</text>
       </view>
     </view>
 
-    <!-- ④ 两种免现场手忙脚乱的交付方式：一键微信直发 + 直接递手机给医生看 -->
-    <view class="action-panel health-card">
+    <!-- ② 默契整理摘要卡 + 调整内容轻入口 -->
+    <view class="block health-card summary-card">
+      <view class="summary-card__head">
+        <text class="summary-card__title">已为你整理好</text>
+        <text class="summary-card__adjust" @tap="adjustDrawerOpen = true">调整内容 ›</text>
+      </view>
+      <text class="summary-card__text">{{ autoShareSummaryText }}</text>
+    </view>
+
+    <!-- ③ 第一屏直接给两大发送动作：一键微信转发 + 直接递手机给对方看 -->
+    <view class="action-panel">
       <button
         class="share-primary-btn"
         :class="{
@@ -168,49 +65,155 @@
           isPreviewing
             ? '正在打开只读视图…'
             : audienceMode === 'FRIEND'
-              ? '直接打开给朋友看（拿我手机看）'
-              : '直接打开给医生看（拿我手机看）'
+              ? '直接拿我手机给朋友看'
+              : '直接拿我手机给医生看'
         }}
       </button>
+    </view>
 
-      <text class="tip">
-        {{
-          contentMode === 'SUMMARY'
-            ? '当前仅包含文字信息，不附带检查单原件与症状视频。'
-            : scopeMode === 'ALL'
-              ? `预计附带已勾选板块的检查单、影像与症状短视频（共约 ${selectedAttachmentTotal} 份原件）。`
-              : '将按上方所选范围附带对应记录的检查单、影像与症状短视频。'
-        }}对方点开无需注册登录；诊室里也可直接点第二个按钮把手机递给医生翻阅。
+    <!-- ④ 底部轻入口：管理已发出的分享 -->
+    <view v-if="visibleActiveShares.length > 0" class="manage-entry">
+      <text class="manage-entry__link" @tap="manageDrawerOpen = true">
+        管理已发出的分享 ({{ visibleActiveShares.length }}) ›
       </text>
     </view>
 
-    <!-- ⑤ 已经分享出去的链接管理 -->
-    <view v-if="visibleActiveShares.length > 0" class="block health-card">
-      <text class="block__title">已分享出去（{{ visibleActiveShares.length }}）</text>
-      <text class="block__note">
-        这些分享卡片目前可正常打开。不想再让对方查看时，点「停止分享」立即失效。
-      </text>
-      <view v-for="item in visibleActiveShares" :key="item.token" class="share-row">
-        <view class="share-row__text">
-          <view class="share-row__title-line">
-            <text
-              class="share-row__audience"
-              :class="item.audienceMode === 'FRIEND' ? 'share-row__audience--friend' : ''"
-            >{{ item.audienceMode === 'FRIEND' ? '照护交代卡' : '临床转诊单' }}</text>
-            <text class="share-row__label">{{ modeLabel(item.contentMode) }}</text>
-          </view>
-          <text class="share-row__desc">
-            {{ formatTime(item.createdAt) }}<template v-if="item.attachmentCount > 0"> · 含 {{ item.attachmentCount }} 份原件/视频</template>
-          </text>
+    <!-- 调整内容轻抽屉（时间范围 + 附带原件开关 + 8 项精细板块微调） -->
+    <view
+      v-if="adjustDrawerOpen"
+      class="sh-mask"
+      @tap="adjustDrawerOpen = false"
+      @touchmove.stop.prevent=""
+    >
+      <view class="sh-sheet" @tap.stop="">
+        <view class="sh-sheet__head">
+          <text class="sh-sheet__title">调整分享内容</text>
+          <text class="sh-sheet__done" @tap="adjustDrawerOpen = false">完成</text>
         </view>
-        <text class="share-row__action" @tap="stopShare(item)">停止分享</text>
+        <scroll-view scroll-y class="sh-sheet__scroll">
+          <view class="sh-group">
+            <text class="sh-group__title">包含时间范围</text>
+            <view class="scope-pills">
+              <view
+                v-for="sc in SCOPE_OPTIONS"
+                :key="sc.value"
+                class="scope-pill"
+                :class="{ 'scope-pill--active': scopeMode === sc.value }"
+                @tap="selectScopeMode(sc.value)"
+              >
+                <text class="scope-pill__label">{{ sc.label }}</text>
+              </view>
+            </view>
+
+            <view v-if="scopeMode === 'SELECTED'" class="record-picker">
+              <view v-if="selectableRecordsLoading" class="record-picker__empty">
+                <text>正在读取看病与检查记录…</text>
+              </view>
+              <view v-else-if="selectableRecords.length === 0" class="record-picker__empty">
+                <text>还没有可选的看病或检查记录</text>
+              </view>
+              <template v-else>
+                <view
+                  v-for="rec in selectableRecords"
+                  :key="rec.id"
+                  class="record-pick-row"
+                  @tap="toggleSelectedRecord(rec.id)"
+                >
+                  <view class="check-box" :class="{ 'check-box--on': isRecordSelected(rec.id) }">
+                    <text v-if="isRecordSelected(rec.id)" class="check-box__tick">✓</text>
+                  </view>
+                  <view class="record-pick-row__body">
+                    <view class="record-pick-row__top">
+                      <text
+                        class="record-pick-row__badge"
+                        :class="rec.kind === 'checkup' ? 'record-pick-row__badge--checkup' : ''"
+                      >{{ rec.badge }}</text>
+                      <text class="record-pick-row__date">{{ rec.date }}</text>
+                      <text v-if="rec.hospitalName" class="record-pick-row__hosp">{{ rec.hospitalName }}</text>
+                    </view>
+                    <text class="record-pick-row__title">{{ rec.title }}</text>
+                  </view>
+                </view>
+              </template>
+            </view>
+          </view>
+
+          <view class="sh-group">
+            <view class="sh-switch-row" @tap="toggleIncludeFiles">
+              <view class="sh-switch-row__left">
+                <text class="sh-switch-row__label">附带检查单原件与症状视频</text>
+                <text class="sh-switch-row__desc">关闭后仅分享整理好的文字病程</text>
+              </view>
+              <view class="sh-toggle" :class="{ 'sh-toggle--on': contentMode !== 'SUMMARY' }">
+                <text class="sh-toggle__text">{{ contentMode !== 'SUMMARY' ? '已开启' : '已关闭' }}</text>
+              </view>
+            </view>
+          </view>
+
+          <view class="sh-group">
+            <view class="block__head">
+              <text class="sh-group__title">包含板块</text>
+              <text class="block__hint" @tap="toggleAll">
+                {{ allSelected ? '全部取消' : '全选' }}
+              </text>
+            </view>
+            <view
+              v-for="section in SECTIONS"
+              :key="section.key"
+              class="check-row"
+              @tap="toggleSection(section.key)"
+            >
+              <view class="check-box" :class="{ 'check-box--on': isSelected(section.key) }">
+                <text v-if="isSelected(section.key)" class="check-box__tick">✓</text>
+              </view>
+              <view class="check-row__text">
+                <view class="check-row__head">
+                  <text class="check-row__label">{{ section.label }}</text>
+                  <text v-if="sectionAttachmentHint(section.key)" class="check-row__att-tag">
+                    {{ sectionAttachmentHint(section.key) }}
+                  </text>
+                </view>
+                <text class="check-row__desc">{{ section.desc }}</text>
+              </view>
+            </view>
+          </view>
+        </scroll-view>
       </view>
     </view>
 
-    <view class="footer">
-      <text class="footer__text">
-        每次微信转发出去的是一份<text class="bold-inline">快照</text>：后续新增的记录不会自动混入旧链接，需要时再转发一次即可。
-      </text>
+    <!-- 已发出的分享管理抽屉 -->
+    <view
+      v-if="manageDrawerOpen"
+      class="sh-mask"
+      @tap="manageDrawerOpen = false"
+      @touchmove.stop.prevent=""
+    >
+      <view class="sh-sheet" @tap.stop="">
+        <view class="sh-sheet__head">
+          <text class="sh-sheet__title">已发出的分享 ({{ visibleActiveShares.length }})</text>
+          <text class="sh-sheet__done" @tap="manageDrawerOpen = false">关闭</text>
+        </view>
+        <scroll-view scroll-y class="sh-sheet__scroll">
+          <text class="block__note">
+            每次发出的都是独立快照，后续新记的记录不会混入旧链接；点「停止分享」后立即失效。
+          </text>
+          <view v-for="item in visibleActiveShares" :key="item.token" class="share-row">
+            <view class="share-row__text">
+              <view class="share-row__title-line">
+                <text
+                  class="share-row__audience"
+                  :class="item.audienceMode === 'FRIEND' ? 'share-row__audience--friend' : ''"
+                >{{ item.audienceMode === 'FRIEND' ? '照护交代卡' : '临床转诊单' }}</text>
+                <text class="share-row__label">{{ modeLabel(item.contentMode) }}</text>
+              </view>
+              <text class="share-row__desc">
+                {{ formatTime(item.createdAt) }}<template v-if="item.attachmentCount > 0"> · 含 {{ item.attachmentCount }} 份原件/视频</template>
+              </text>
+            </view>
+            <text class="share-row__action" @tap="stopShare(item)">停止分享</text>
+          </view>
+        </scroll-view>
+      </view>
     </view>
   </view>
 </template>
@@ -308,6 +311,8 @@ const shares = ref<
 const selectableRecords = ref<SelectableVisitItem[]>([])
 const selectableRecordsLoading = ref(false)
 const isPreviewing = ref(false)
+const adjustDrawerOpen = ref(false)
+const manageDrawerOpen = ref(false)
 
 const attachmentCounts = ref<{
   visits: number
@@ -365,9 +370,32 @@ const primaryShareButtonText = computed(() => {
     return scopeMode.value === 'SELECTED' ? '请先勾选要分享的记录' : '请至少勾选一项内容'
   }
   return audienceMode.value === 'FRIEND'
-    ? '微信直接转发给朋友 / 寄养'
-    : '微信直接转发给医生'
+    ? '发给微信好友（照护交代卡）'
+    : '发给微信好友（临床转诊单）'
 })
+
+const autoShareSummaryText = computed(() => {
+  const scopeLabel =
+    scopeMode.value === 'ALL'
+      ? '全部记录'
+      : scopeMode.value === 'YEAR_1'
+        ? '近 1 年记录'
+        : `指定 ${selectedRecordIds.value.length} 条记录`
+  const fileSuffix =
+    contentMode.value === 'SUMMARY'
+      ? '（仅文字，不含原件）'
+      : selectedAttachmentTotal.value > 0 && scopeMode.value === 'ALL'
+        ? `（含约 ${selectedAttachmentTotal.value} 份原件与视频）`
+        : '（含原件与症状视频）'
+  if (audienceMode.value === 'FRIEND') {
+    return `饮食过敏禁忌、日常喂药安排、疫苗与常去医院${fileSuffix}`
+  }
+  return `${scopeLabel} · 用药与过敏警示、在吃药、完整病程与化验参考值${fileSuffix}`
+})
+
+function toggleIncludeFiles() {
+  contentMode.value = contentMode.value === 'SUMMARY' ? 'BOTH' : 'SUMMARY'
+}
 
 const visibleActiveShares = computed(() => shares.value)
 
@@ -1126,5 +1154,196 @@ async function stopShare(item: { token: string; contentMode: string }) {
 .bold-inline {
   font-weight: 700;
   color: #1e3a2f;
+}
+
+.minimal-head {
+  padding: 12rpx 6rpx 24rpx;
+}
+
+.minimal-head__title {
+  display: block;
+  font-size: 38rpx;
+  font-weight: 700;
+  color: #1e3a2f;
+}
+
+.minimal-head__sub {
+  display: block;
+  margin-top: 8rpx;
+  font-size: 24rpx;
+  color: #6b7a6b;
+}
+
+.audience-card__head {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+}
+
+.audience-card__icon {
+  width: 36rpx;
+  height: 36rpx;
+  flex-shrink: 0;
+}
+
+.summary-card {
+  margin-top: 24rpx;
+  padding: 26rpx 28rpx;
+}
+
+.summary-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.summary-card__title {
+  font-size: 26rpx;
+  font-weight: 700;
+  color: #1e3a2f;
+}
+
+.summary-card__adjust {
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #1e5a44;
+  padding: 4rpx 0 4rpx 16rpx;
+}
+
+.summary-card__text {
+  display: block;
+  margin-top: 12rpx;
+  font-size: 25rpx;
+  line-height: 1.6;
+  color: #53665a;
+}
+
+.action-panel {
+  margin-top: 28rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 18rpx;
+}
+
+.manage-entry {
+  margin-top: 32rpx;
+  text-align: center;
+}
+
+.manage-entry__link {
+  font-size: 24rpx;
+  color: #7c8a7e;
+  padding: 10rpx 20rpx;
+}
+
+.sh-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(18, 28, 22, 0.45);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+.sh-sheet {
+  background: #f8faf6;
+  border-radius: 28rpx 28rpx 0 0;
+  max-height: 82vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+.sh-sheet__head {
+  padding: 28rpx 30rpx 20rpx;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1rpx solid #e6ece2;
+  background: #ffffff;
+}
+
+.sh-sheet__title {
+  font-size: 30rpx;
+  font-weight: 700;
+  color: #1e3a2f;
+}
+
+.sh-sheet__done {
+  font-size: 27rpx;
+  font-weight: 600;
+  color: #1e5a44;
+  padding: 6rpx 12rpx;
+}
+
+.sh-sheet__scroll {
+  padding: 24rpx 28rpx 36rpx;
+  box-sizing: border-box;
+  max-height: 70vh;
+}
+
+.sh-group {
+  background: #ffffff;
+  border: 1rpx solid #e6ece2;
+  border-radius: 20rpx;
+  padding: 24rpx;
+  margin-bottom: 20rpx;
+}
+
+.sh-group__title {
+  display: block;
+  font-size: 26rpx;
+  font-weight: 700;
+  color: #1e3a2f;
+  margin-bottom: 16rpx;
+}
+
+.sh-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+}
+
+.sh-switch-row__left {
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+  flex: 1;
+  min-width: 0;
+}
+
+.sh-switch-row__label {
+  font-size: 26rpx;
+  font-weight: 600;
+  color: #1e3a2f;
+}
+
+.sh-switch-row__desc {
+  font-size: 22rpx;
+  color: #7c8a7e;
+}
+
+.sh-toggle {
+  padding: 10rpx 22rpx;
+  border-radius: 999rpx;
+  background: #ebefe7;
+  flex-shrink: 0;
+}
+
+.sh-toggle--on {
+  background: #1e3a2f;
+}
+
+.sh-toggle__text {
+  font-size: 22rpx;
+  font-weight: 600;
+  color: #5d6c5d;
+}
+
+.sh-toggle--on .sh-toggle__text {
+  color: #ffffff;
 }
 </style>

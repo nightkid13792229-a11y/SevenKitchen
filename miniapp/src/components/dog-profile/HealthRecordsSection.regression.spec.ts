@@ -118,30 +118,28 @@ describe('病历/检查阶段一 · 结构与体验契约', () => {
     expect(source).toContain('return getFieldConfig(baseType.value)')
   })
 
-  it('编辑卡核心字段与可折叠选填字段顺序清晰（核心直填 + 更多选填自动展开已有内容）', () => {
+  it('编辑卡两段式顺序清晰（第一屏症状直填 + 附件 + 折叠补充医院诊断用药复诊 + 更多选填自动展开）', () => {
     const editor = readEditor()
 
-    // 看病核心顺序（2026-12-26 零术语门槛升级）：症状前置 → 医生诊断（选填） → 当前状态 → 用药 → 复诊日期 → 医嘱
-    const medicalCore = editor.slice(
-      editor.indexOf('<template v-if="activeKind === \'medical\'">'),
-      editor.indexOf('<template v-else>'),
-    )
-    const complaintPos = medicalCore.indexOf('症状')
-    const diagPos = medicalCore.indexOf('医生诊断')
-    const statusPos = medicalCore.indexOf('当前状态')
-    const medPos = medicalCore.indexOf('用药')
-    const followUpPos = medicalCore.indexOf('复诊日期')
-    const treatmentPos = medicalCore.indexOf('医嘱')
+    // 两段式极简随手记（2026-12-26 老板定稿）：第一屏狗狗怎么了 + 附件 → 折叠补充医院/诊断/用药/复诊/医嘱；彻底移除当前状态
+    const complaintPos = editor.indexOf('狗狗怎么了')
+    const hospitalTogglePos = editor.indexOf('去过医院？补充医院、诊断、用药与复诊')
+    const diagPos = editor.indexOf('医生诊断')
+    const medPos = editor.indexOf('>用药<')
+    const followUpPos = editor.indexOf('>复诊日期<')
+    const treatmentPos = editor.indexOf('>医嘱<')
     expect(complaintPos).toBeGreaterThan(-1)
-    expect(diagPos).toBeGreaterThan(complaintPos)
-    expect(statusPos).toBeGreaterThan(diagPos)
-    expect(medPos).toBeGreaterThan(statusPos)
+    expect(hospitalTogglePos).toBeGreaterThan(complaintPos)
+    expect(diagPos).toBeGreaterThan(hospitalTogglePos)
+    expect(medPos).toBeGreaterThan(diagPos)
     expect(followUpPos).toBeGreaterThan(medPos)
     expect(treatmentPos).toBeGreaterThan(followUpPos)
+    expect(editor).not.toContain('当前状态')
 
-    // 更多选填区在有数据时默认展开，不隐藏已填内容
+    // 更多选填区在有数据时默认展开，不隐藏已填内容；手动新建默认隐藏化验指标表
     expect(editor).toContain('const hasExtraContent =')
     expect(editor).toContain('extrasOpen.value = hasExtraContent')
+    expect(editor).toContain('showLabEditorSection')
     expect(editor).toContain('检查项目')
     expect(editor).toContain('化验指标')
     expect(editor).toContain('体征')
@@ -183,7 +181,7 @@ describe('病历/检查阶段一 · 结构与体验契约', () => {
     expect(weight).toContain('还没有体重记录')
   })
 
-  it('就诊增加「病情状态」：详情抽屉防误触展开切换并二次确认已痊愈，已康复卡片弱化降噪', () => {
+  it('取消人工维护看病状态：列表卡片统一纯白、柔和多色标签、详情支持直接补充资料且顶栏不放删除', () => {
     const source = readSection()
     const editor = readEditor()
     const visitBranch = source.slice(
@@ -191,20 +189,19 @@ describe('病历/检查阶段一 · 结构与体验契约', () => {
       source.lastIndexOf('<template v-else>'),
     )
 
-    // 详情抽屉内防误触状态更改 + 改「已痊愈」二次确认
-    expect(source).toContain('detailStatusPickerOpen')
-    expect(source).toContain('onQuickStatusTap(detailRecord, option.value)')
-    expect(source).toContain("confirmText: '确认痊愈'")
-    expect(source).toContain("emit('update-status', { record: stripLocalFields(record), status })")
-    // 收起态透出状态角标，已康复添加降噪类
-    expect(visitBranch).toContain('medicalStatusBadge(record)')
-    expect(source).toContain("if (kind === 'medical' && record?.status === 'RECOVERED')")
-    expect(source).toContain("classes.push('visit-card--recovered')")
+    // 取消列表状态徽章与详情内状态切换器
+    expect(visitBranch).not.toContain('medicalStatusBadge(record)')
+    expect(source).not.toContain('onQuickStatusTap(detailRecord, option.value)')
+    expect(editor).not.toContain('当前状态')
 
-    // 编辑态默认「治疗中」
-    expect(editor).toContain('当前状态')
-    expect(editor).toContain('getSelectableMedicalStatusOptions')
-    expect(editor).toContain("form.status = value")
+    // 柔和区分标签配色 + 详情内直接「补充资料」 + 详情顶栏去除误触删除 + 极简2字动词
+    expect(source).toContain('visitCardTagClass(')
+    expect(source).toContain('openDetailAddAttachment')
+    expect(source).toContain('补充资料')
+    expect(source).not.toContain('deleteFromDetail')
+    expect(source).toContain('<text>分享</text>')
+    expect(source).toContain('<text>复诊</text>')
+    expect(source).toContain('shouldShowVisitFilter')
   })
 
   it('V2「人话」卡片：移除生僻化学指标简写框，保留异常项数概括与正常绿标', () => {

@@ -215,9 +215,9 @@ describe('拍照录入 · 接线', () => {
     expect(section).toContain("'scan-entry--hidden': !scanActive")
     expect(page).toContain("'拍单子 / 粘医嘱识别'")
     expect(page).toContain("return '手动填写'")
-    expect(section).toContain("'拍照片 / 从相册选图'")
+    expect(section).toContain("'拍照片 / 从相册选高清图'")
     expect(section).toContain("'粘贴医生微信文字'")
-    expect(section).toContain("'从微信聊天选文档（PDF / Word / Excel）'")
+    expect(section).toContain("'从微信聊天选图或文档（PDF / Word / Excel）'")
     expect(page).toContain('recordsSectionRef.value?.openScanMenu?.()')
     expect(page).toContain('recordsSectionRef.value?.addRecord?.()')
     expect(section).toContain('async function startScan(')
@@ -228,11 +228,12 @@ describe('拍照录入 · 接线', () => {
       'utf-8',
     )
 
-    // 判成别的资料（过敏报告 / 疫苗本）时不硬填成病历，且过敏提示指向定制食谱流程（不再提「过敏」板块）
-    expect(section).toContain('这看起来是过敏原检测报告，请在定制食谱流程中上传')
+    // 疫苗本提示去疫苗板块；过敏与基因报告直接归入看病/检查并支持联动同步忌口库
+    expect(section).toContain('buildAllergyReportSyncPayload')
     expect(section).not.toContain('请到「过敏」板块上传')
     expect(section).toContain('这看起来是疫苗本，请到「疫苗」板块上传')
     expect(scan).toContain('formatIgnoredScanPagesNote(single.ignored)')
+    void utils
     expect(scan).not.toContain('那些请到对应的板块上传')
     expect(utils).toContain('请在定制食谱流程中上传')
   })
@@ -397,7 +398,10 @@ describe('混合资料不能互相吃掉', () => {
     expect(scan).toContain('__documentType')
     // 父组件：有自带类型就按它走，不能一律用整批类型
     expect(section).toContain('const draftType = String(draft?.__documentType || \'\').toUpperCase()')
-    expect(section).toContain("draftType === 'CHECKUP_REPORT' || draftType === 'IMAGING'")
+    expect(section).toContain("draftType === 'CHECKUP_REPORT'")
+    expect(section).toContain("draftType === 'IMAGING'")
+    expect(section).toContain("draftType === 'ALLERGY_REPORT'")
+    expect(section).toContain("draftType === 'GENETIC_REPORT'")
   })
 
   it('化验单数值要求逐项一行、以报告名开头（一堵数字墙没人看得下去）', () => {
@@ -673,11 +677,11 @@ describe('选文档上传（PDF / Word，2026-10-08）', () => {
       'utf-8',
     )
 
-  it('走微信的「从聊天里选文件」，支持 PDF / Word / Excel（2026-12-15 老板要求）', () => {
+  it('走微信的「从聊天里选文件」，支持 PDF / Word / Excel 及聊天图片（2026-12-26 升级）', () => {
     const scan = readScan()
 
     expect(scan).toContain('chooseMessageFile')
-    expect(scan).toContain("extension: ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'PDF', 'DOC', 'DOCX', 'XLS', 'XLSX']")
+    expect(scan).toContain("'pdf', 'doc', 'docx', 'xls', 'xlsx'")
     expect(scan).toContain('async function startDocumentScan(')
     expect(scan).toContain('processFileBatch(')
   })
@@ -685,7 +689,7 @@ describe('选文档上传（PDF / Word，2026-10-08）', () => {
   it('英文环境/不支持时给一句能懂的话，而不是崩掉', () => {
     const scan = readScan()
 
-    expect(scan).toContain('当前环境不支持选文档，请在手机微信里打开')
+    expect(scan).toContain('当前环境不支持选聊天文件，请在手机微信里打开')
   })
 
   it('文档没有缩略图，就显示文件名那一格', () => {
@@ -711,7 +715,7 @@ describe('选文档上传（PDF / Word，2026-10-08）', () => {
 
     expect(records).toContain('async function startDocumentScan()')
     expect(vaccine).toContain('function startDocumentScan()')
-    expect(records).toContain("'从微信聊天选文档（PDF / Word / Excel）'")
+    expect(records).toContain("'从微信聊天选图或文档（PDF / Word / Excel）'")
     expect(page).toContain("'从微信聊天选 PDF 文档'")
     expect(records).toContain('startDocumentScan')
     expect(page).toContain('vaccineSectionRef.value?.startDocumentScan?.()')

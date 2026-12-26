@@ -350,9 +350,9 @@ describe('病例合并 · 用药与摘要', () => {
     expect(medical.detail).not.toContain('待确认')
   })
 
-  it('什么都没填的草稿标题给个中性占位（就诊记录 / 体检记录）', () => {
+  it('什么都没填的草稿标题给个中性占位（就诊记录 / 检查记录）', () => {
     expect(buildHealthVisitSummary('medical', {}).title).toBe('就诊记录')
-    expect(buildHealthVisitSummary('checkup', {}).title).toBe('体检记录')
+    expect(buildHealthVisitSummary('checkup', {}).title).toBe('检查记录')
   })
 
   // 2026-10-02 老板把「这条现在的情况」从表单里去掉了（信息太多），

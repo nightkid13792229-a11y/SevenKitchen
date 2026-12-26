@@ -56,11 +56,11 @@ describe('识别入口 · 都走同一条"提清晰度"的路', () => {
     expect(source).toContain('await prepareScanImages(filePaths)')
   })
 
-  it('手填表单里的普通附件保持轻量上传（不为了识别把附件也放大）', () => {
+  it('手填表单里的医疗原件附件也保持高清采样（X光片与化验单小字不被微信 compressed 压糊）', () => {
     const editor = read('src/components/dog-profile/HealthVisitEditor.vue')
 
-    expect(editor).toContain("sizeType: ['compressed']")
-    expect(editor).not.toContain('prepareScanImages')
+    expect(editor).toContain('sizeType: SCAN_IMAGE_SIZE_TYPE')
+    expect(editor).toContain('prepareScanImages')
   })
 })
 

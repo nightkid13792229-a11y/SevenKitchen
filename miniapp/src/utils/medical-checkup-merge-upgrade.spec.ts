@@ -435,8 +435,8 @@ describe('看病/体检合并升级：8大交互闭环与底线静态契约', ()
     const scanSrc = readSrc('src/components/dog-profile/HealthDocumentScan.vue')
     const workbenchSrc = readSrc('src/components/dog-profile/HealthScanWorkbench.vue')
 
-    // 1. 顶部3页签（「看病 / 体检」合并，无独立 checkup 一级 tab）
-    expect(pageSrc).toContain("label: '看病 / 体检'")
+    // 1. 顶部3页签（「看病 / 检查」合并，无独立 checkup 一级 tab）
+    expect(pageSrc).toContain("label: '看病 / 检查'")
     expect(pageSrc).not.toContain("{ key: 'checkup', label:")
 
     // 2. 详情抽屉、状态快捷切换、右上角编辑直开锁定表单、+ 记复诊、复诊提醒抽屉、三选一菜单

@@ -21,9 +21,10 @@ export type HealthRecordType = 'medical' | 'checkup' | 'allergy'
  * 之前这里的类型比实际支持的范围窄，扫描疫苗本时类型对不上。
  */
 export type HealthAttachmentUploadType = HealthRecordType | 'vaccine'
-export type HealthAttachmentSelectionType = 'image' | 'pdf' | 'document'
+export type HealthAttachmentSelectionType = 'image' | 'pdf' | 'document' | 'video'
 export type HealthAttachmentPreviewType =
   | 'image'
+  | 'video'
   | 'pdf'
   | 'doc'
   | 'docx'
@@ -31,10 +32,35 @@ export type HealthAttachmentPreviewType =
   | 'xlsx'
   | 'file'
 
+export type HealthAttachmentCategory =
+  | 'MEDICAL_DOC'
+  | 'LAB_REPORT'
+  | 'IMAGING'
+  | 'SPECIAL_REPORT'
+  | 'SYMPTOM_VIDEO'
+  | 'OTHER'
+
+export type HealthEntrySourceType = 'REPORT_AI' | 'MIXED' | 'OWNER'
+
+export interface StructuredAttachmentItem {
+  url: string
+  category: HealthAttachmentCategory
+  name?: string
+  durationSec?: number
+}
+
 export type MedicationDailyFreq = 1 | 2 | 3
+export type MedicationMode =
+  | 'DAILY'
+  | 'IN_CLINIC'
+  | 'LONG_TERM'
+  | 'EVERY_OTHER_DAY'
+  | 'AS_NEEDED'
 
 export interface StructuredMedicationItem {
   name: string
+  mode?: MedicationMode | null
+  dose?: string | null
   freq?: MedicationDailyFreq | null
   days?: number | null
   startDate?: string | null
@@ -66,15 +92,16 @@ export interface DogHealthStateSnapshot {
 }
 
 export const HEALTH_RECORD_TYPES: HealthRecordType[] = ['medical', 'checkup', 'allergy']
-export const HEALTH_ATTACHMENT_MAX_SIZE_BYTES = 10 * 1024 * 1024
-export const HEALTH_ATTACHMENT_MAX_SIZE_LABEL = '10MB'
+export const HEALTH_ATTACHMENT_MAX_SIZE_BYTES = 25 * 1024 * 1024
+export const HEALTH_ATTACHMENT_MAX_SIZE_LABEL = '25MB'
+export const HEALTH_VIDEO_MAX_SIZE_BYTES = 30 * 1024 * 1024
+export const HEALTH_VIDEO_MAX_SIZE_LABEL = '30MB'
+export const HEALTH_VIDEO_MAX_DURATION_SECONDS = 15
 /**
- * 附件区的说明（2026-10-02 精简）。
- *
- * 原来把六种格式全列出来，是表单上最长的一行字，家长读不完；
- * 真正有用的信息只有两条：能传什么、多大。格式细节留给出错时的提示。
+ * 附件区的说明：支持高清原图、文档与 15 秒内症状短视频。
  */
-export const HEALTH_ATTACHMENT_HINT_TEXT = '图片或 PDF / Word / Excel，单个不超过 10MB'
+export const HEALTH_ATTACHMENT_HINT_TEXT =
+  '支持高清原图、PDF / Word / Excel（≤25MB）及 15 秒内症状短视频（≤30MB）'
 const HEALTH_RECORD_ATTACHMENT_CACHE_PREFIX = 'dog-health-record-attachments'
 
 const HEALTH_CHECKUP_TYPE_OPTIONS: HealthCheckupTypeOption[] = [
@@ -84,6 +111,40 @@ const HEALTH_CHECKUP_TYPE_OPTIONS: HealthCheckupTypeOption[] = [
   { value: 'PRE_ANESTHESIA', label: '麻醉前检查' },
   { value: 'EMERGENCY', label: '急诊检查' },
   { value: 'FOLLOW_UP', label: '复查' },
+]
+
+/** 「看病 / 检查」板块面向普通家长的 7 类大白话检查场景 */
+const HEALTH_VISIT_CHECKUP_SCENARIO_OPTIONS: HealthCheckupTypeOption[] = [
+  { value: 'ROUTINE', label: '常规体检' },
+  { value: 'PRE_OP', label: '术前检查' },
+  { value: 'FOLLOW_UP', label: '专项复查' },
+  { value: 'IMAGING', label: 'X光/B超影像' },
+  { value: 'ALLERGY', label: '过敏检查' },
+  { value: 'GENETIC', label: '基因检查' },
+  { value: 'INFECTIOUS', label: '传染病筛查' },
+]
+
+const HEALTH_SYMPTOM_QUICK_CHIPS = [
+  '呕吐/拉稀',
+  '精神差/不吃',
+  '咳嗽/打喷嚏',
+  '皮肤痒/红疹',
+  '耳朵发炎',
+  '走路瘸/腿疼',
+  '排尿异常',
+  '外伤/误食',
+] as const
+
+const HEALTH_ATTACHMENT_CATEGORY_OPTIONS: Array<{
+  value: HealthAttachmentCategory
+  label: string
+}> = [
+  { value: 'MEDICAL_DOC', label: '病历处方' },
+  { value: 'LAB_REPORT', label: '化验单' },
+  { value: 'IMAGING', label: 'X光/B超' },
+  { value: 'SPECIAL_REPORT', label: '专项报告' },
+  { value: 'SYMPTOM_VIDEO', label: '症状视频' },
+  { value: 'OTHER', label: '其他原件' },
 ]
 
 const LEGACY_CHECKUP_TYPE_VALUE_MAP: Record<string, string> = {
@@ -98,12 +159,23 @@ const LEGACY_CHECKUP_TYPE_VALUE_MAP: Record<string, string> = {
   老年体检: 'SENIOR_WELLNESS',
   老年健康检查: 'SENIOR_WELLNESS',
   麻醉前检查: 'PRE_ANESTHESIA',
-  术前检查: 'PRE_ANESTHESIA',
+  术前检查: 'PRE_OP',
+  术前筛查: 'PRE_OP',
   急诊: 'EMERGENCY',
   急诊检查: 'EMERGENCY',
   复查: 'FOLLOW_UP',
+  专项复查: 'FOLLOW_UP',
   术后复查: 'FOLLOW_UP',
   牙齿复查: 'FOLLOW_UP',
+  影像检查: 'IMAGING',
+  'X光/B超': 'IMAGING',
+  'X光/B超影像': 'IMAGING',
+  过敏检查: 'ALLERGY',
+  过敏原检测: 'ALLERGY',
+  基因检查: 'GENETIC',
+  基因检测: 'GENETIC',
+  传染病筛查: 'INFECTIOUS',
+  传染病检查: 'INFECTIOUS',
 }
 
 type HealthRecordShape = Record<string, any>
@@ -176,6 +248,36 @@ export function getHealthCheckupTypeOptions() {
   return HEALTH_CHECKUP_TYPE_OPTIONS.map(option => ({ ...option }))
 }
 
+export function getHealthVisitCheckupScenarioOptions(): HealthCheckupTypeOption[] {
+  return HEALTH_VISIT_CHECKUP_SCENARIO_OPTIONS.map(option => ({ ...option }))
+}
+
+export function getHealthSymptomQuickChips(): string[] {
+  return [...HEALTH_SYMPTOM_QUICK_CHIPS]
+}
+
+export function getHealthAttachmentCategoryOptions(): Array<{
+  value: HealthAttachmentCategory
+  label: string
+}> {
+  return HEALTH_ATTACHMENT_CATEGORY_OPTIONS.map(option => ({ ...option }))
+}
+
+export function formatHealthAttachmentCategoryLabel(category: unknown): string {
+  const upper = String(category || '').trim().toUpperCase()
+  return (
+    HEALTH_ATTACHMENT_CATEGORY_OPTIONS.find(option => option.value === upper)?.label ||
+    '其他原件'
+  )
+}
+
+const ALL_KNOWN_CHECKUP_TYPE_OPTIONS: HealthCheckupTypeOption[] = [
+  ...HEALTH_VISIT_CHECKUP_SCENARIO_OPTIONS,
+  ...HEALTH_CHECKUP_TYPE_OPTIONS.filter(
+    legacy => !HEALTH_VISIT_CHECKUP_SCENARIO_OPTIONS.some(sc => sc.value === legacy.value),
+  ),
+]
+
 export function resolveHealthCheckupTypeValue(value: unknown) {
   const normalized = typeof value === 'string' ? value.trim() : ''
   if (!normalized) {
@@ -183,7 +285,7 @@ export function resolveHealthCheckupTypeValue(value: unknown) {
   }
 
   const upperValue = normalized.toUpperCase()
-  if (HEALTH_CHECKUP_TYPE_OPTIONS.some(option => option.value === upperValue)) {
+  if (ALL_KNOWN_CHECKUP_TYPE_OPTIONS.some(option => option.value === upperValue)) {
     return upperValue
   }
 
@@ -192,7 +294,7 @@ export function resolveHealthCheckupTypeValue(value: unknown) {
 
 export function formatHealthCheckupTypeLabel(value: unknown) {
   const resolvedValue = resolveHealthCheckupTypeValue(value)
-  const matchedOption = HEALTH_CHECKUP_TYPE_OPTIONS.find(option => option.value === resolvedValue)
+  const matchedOption = ALL_KNOWN_CHECKUP_TYPE_OPTIONS.find(option => option.value === resolvedValue)
   return matchedOption?.label || (typeof value === 'string' ? value.trim() : '')
 }
 
@@ -286,7 +388,7 @@ export type MedicalStatusValue =
 export interface MedicalRecordPayload {
   chiefComplaint: string
   visitDate: string
-  diagnosis: string
+  diagnosis?: string
   treatment?: string | null
   medications?: string[]
   /** 结构化用药明细（2026-12-15 健康管理优化） */
@@ -296,6 +398,12 @@ export interface MedicalRecordPayload {
   veterinarian?: string | null
   notes?: string | null
   attachments?: string[]
+  /** 结构化附件分类（病历/化验单/影像/症状短视频） */
+  attachmentItems?: StructuredAttachmentItem[]
+  /** 录入来源分级 */
+  entrySource?: HealthEntrySourceType
+  /** 复诊串联父病历 ID */
+  parentRecordId?: string | null
   /** 这次就诊做的化验数据（2026-10-02 新增） */
   labValues?: string | null
   /** 结构化化验指标（2026-12-11 看病/体检合并升级） */
@@ -316,13 +424,19 @@ export interface CheckupRecordPayload {
   labValues?: string | null
   /** 结构化化验指标（2026-12-11 看病/体检合并升级） */
   labItems?: StructuredLabItem[]
-  /** 体检机构/医院 */
+  /** 机构/医院 */
   hospitalName?: string | null
   recommendations?: string | null
   /** 建议复查日期（2026-12-15 健康管理优化） */
   followUpDate?: string | null
   veterinarian?: string | null
   attachments?: string[]
+  /** 结构化附件分类 */
+  attachmentItems?: StructuredAttachmentItem[]
+  /** 录入来源分级 */
+  entrySource?: HealthEntrySourceType
+  /** 专项检查元数据（过敏原阳性结果 / 基因突变风险等） */
+  specialMeta?: Record<string, any> | null
   notes?: string | null
 }
 
@@ -993,7 +1107,16 @@ export function resolveHealthAttachmentUploadErrorMessage(error: unknown): strin
   }
 
   if (
+    rawMessage.includes('File size exceeds 30MB limit') ||
+    rawMessage.includes('单个症状视频不能超过 30MB')
+  ) {
+    return `单个症状视频不能超过 ${HEALTH_VIDEO_MAX_SIZE_LABEL}`
+  }
+
+  if (
+    rawMessage.includes('File size exceeds 25MB limit') ||
     rawMessage.includes('File size exceeds 10MB limit') ||
+    rawMessage.includes('单个附件不能超过 25MB') ||
     rawMessage.includes('单个附件不能超过 10MB')
   ) {
     return `单个附件不能超过 ${HEALTH_ATTACHMENT_MAX_SIZE_LABEL}`
@@ -1008,7 +1131,7 @@ export function resolveHealthAttachmentUploadErrorMessage(error: unknown): strin
   }
 
   if (rawMessage.includes('Invalid file type')) {
-    return '仅支持 JPG、PNG、GIF、WEBP、HEIC、HEIF 或 PDF'
+    return '仅支持图片、PDF / Word / Excel 或 MP4 / MOV 短视频'
   }
 
   return rawMessage
@@ -1031,14 +1154,35 @@ export function readHealthAttachmentFileSize(filePath: string): Promise<number |
   })
 }
 
-export function resolveHealthAttachmentFileSizeError(size: number | null | undefined) {
+export function resolveHealthAttachmentFileSizeError(
+  size: number | null | undefined,
+  kind: HealthAttachmentSelectionType = 'image',
+) {
   if (typeof size !== 'number' || !Number.isFinite(size) || size <= 0) {
     return null
+  }
+
+  if (kind === 'video') {
+    return size > HEALTH_VIDEO_MAX_SIZE_BYTES
+      ? `单个症状视频不能超过 ${HEALTH_VIDEO_MAX_SIZE_LABEL}`
+      : null
   }
 
   return size > HEALTH_ATTACHMENT_MAX_SIZE_BYTES
     ? `单个附件不能超过 ${HEALTH_ATTACHMENT_MAX_SIZE_LABEL}`
     : null
+}
+
+export function resolveHealthVideoDurationError(
+  durationSec: number | null | undefined,
+): string | null {
+  if (typeof durationSec !== 'number' || !Number.isFinite(durationSec) || durationSec <= 0) {
+    return null
+  }
+  if (durationSec > HEALTH_VIDEO_MAX_DURATION_SECONDS + 0.5) {
+    return `症状视频请控制在 ${HEALTH_VIDEO_MAX_DURATION_SECONDS} 秒以内，拍下关键发作片段即可`
+  }
+  return null
 }
 
 export function buildHealthAttachmentFieldHint() {
@@ -1057,6 +1201,13 @@ export const SUPPORTED_HEALTH_DOCUMENT_EXTENSIONS = [
   'xlsx',
 ] as const
 
+export const SUPPORTED_HEALTH_VIDEO_EXTENSIONS = [
+  'mp4',
+  'mov',
+  'm4v',
+  'webm',
+] as const
+
 export function isHealthDocumentPreviewType(
   previewType: HealthAttachmentPreviewType,
 ): previewType is 'pdf' | 'doc' | 'docx' | 'xls' | 'xlsx' {
@@ -1069,6 +1220,10 @@ export function isHealthDocumentPreviewType(
   )
 }
 
+export function isHealthVideoAttachment(value: string): boolean {
+  return resolveHealthAttachmentPreviewType(value) === 'video'
+}
+
 export function resolveHealthAttachmentSelectionError(
   type: HealthAttachmentSelectionType,
   fileName: string,
@@ -1077,11 +1232,13 @@ export function resolveHealthAttachmentSelectionError(
   if (!normalized) {
     if (type === 'pdf') return '请选择 PDF 文件'
     if (type === 'document') return '请选择 PDF / Word / Excel 文档'
+    if (type === 'video') return '请选择 MP4 / MOV 症状短视频'
     return '请选择图片文件'
   }
 
   const isPdf = normalized.endsWith('.pdf')
   const isDoc = /\.(pdf|docx?|xlsx?)$/.test(normalized)
+  const isVideo = /\.(mp4|mov|m4v|webm)$/.test(normalized)
   const isImage = /\.(png|jpe?g|gif|webp|bmp|heic|heif)$/i.test(normalized)
 
   if (type === 'pdf') {
@@ -1089,6 +1246,9 @@ export function resolveHealthAttachmentSelectionError(
   }
   if (type === 'document') {
     return isDoc ? null : '仅支持 PDF / Word / Excel 文档'
+  }
+  if (type === 'video') {
+    return isVideo ? null : '仅支持 MP4 / MOV / M4V / WEBM 短视频'
   }
 
   return isImage ? null : '请选择图片文件'
@@ -1104,11 +1264,81 @@ export function resolveHealthAttachmentPreviewType(
   if (normalized.endsWith('.xlsx')) return 'xlsx'
   if (normalized.endsWith('.xls')) return 'xls'
 
+  if (/\.(mp4|mov|m4v|webm)$/.test(normalized)) {
+    return 'video'
+  }
+
   if (/\.(png|jpe?g|gif|webp|bmp|heic|heif)$/i.test(normalized)) {
     return 'image'
   }
 
   return 'file'
+}
+
+const VALID_ATTACHMENT_CATEGORIES = new Set<HealthAttachmentCategory>([
+  'MEDICAL_DOC',
+  'LAB_REPORT',
+  'IMAGING',
+  'SPECIAL_REPORT',
+  'SYMPTOM_VIDEO',
+  'OTHER',
+])
+
+export function normalizeStructuredAttachmentItems(
+  rawItems: unknown,
+  fallbackUrls?: unknown,
+  defaultCategory: HealthAttachmentCategory = 'OTHER',
+): StructuredAttachmentItem[] {
+  const byUrl = new Map<string, StructuredAttachmentItem>()
+  const order: string[] = []
+
+  const inferCategory = (url: string, explicit?: unknown): HealthAttachmentCategory => {
+    if (isHealthVideoAttachment(url)) {
+      return 'SYMPTOM_VIDEO'
+    }
+    const upper = String(explicit || '').trim().toUpperCase() as HealthAttachmentCategory
+    if (VALID_ATTACHMENT_CATEGORIES.has(upper)) {
+      return upper
+    }
+    return defaultCategory
+  }
+
+  if (Array.isArray(rawItems)) {
+    for (const entry of rawItems) {
+      if (!entry || typeof entry !== 'object') continue
+      const obj = entry as Record<string, any>
+      const url = typeof obj.url === 'string' ? obj.url.trim() : ''
+      if (!url) continue
+      const category = inferCategory(url, obj.category)
+      const name = typeof obj.name === 'string' && obj.name.trim() ? obj.name.trim() : undefined
+      const dur = Number(obj.durationSec)
+      const durationSec = Number.isFinite(dur) && dur > 0 ? Math.round(dur * 10) / 10 : undefined
+      const item: StructuredAttachmentItem = { url, category }
+      if (name) item.name = name
+      if (durationSec !== undefined) item.durationSec = durationSec
+      if (!byUrl.has(url)) order.push(url)
+      byUrl.set(url, item)
+    }
+  }
+
+  const urls = normalizeAttachments(fallbackUrls)
+  if (urls.length > 0) {
+    const aligned: StructuredAttachmentItem[] = []
+    const seen = new Set<string>()
+    for (const url of urls) {
+      if (seen.has(url)) continue
+      seen.add(url)
+      const existing = byUrl.get(url)
+      if (existing) {
+        aligned.push(existing)
+      } else {
+        aligned.push({ url, category: inferCategory(url) })
+      }
+    }
+    return aligned
+  }
+
+  return order.map(url => byUrl.get(url)!).filter(Boolean)
 }
 
 /**
@@ -1128,6 +1358,19 @@ export async function previewHealthAttachment(
       urls: imageUrls.length > 0 ? imageUrls : [url],
       current: url,
     })
+    return
+  }
+
+  if (previewType === 'video') {
+    const previewMedia = (uni as any).previewMedia
+    if (typeof previewMedia === 'function') {
+      previewMedia({
+        sources: [{ url, type: 'video' }],
+        current: 0,
+      })
+      return
+    }
+    uni.showToast({ title: '请点击卡片上的视频直接播放', icon: 'none' })
     return
   }
 
@@ -1179,7 +1422,11 @@ function readHealthAttachmentFileName(value: string) {
   }
 }
 
-export function buildHealthAttachmentDisplayMeta(value: string, index: number) {
+export function buildHealthAttachmentDisplayMeta(
+  value: string,
+  index: number,
+  structuredItem?: StructuredAttachmentItem | null,
+) {
   const previewType = resolveHealthAttachmentPreviewType(value)
   const typeLabel = previewType === 'pdf'
     ? 'PDF 文档'
@@ -1187,16 +1434,25 @@ export function buildHealthAttachmentDisplayMeta(value: string, index: number) {
       ? 'Word 文档'
       : previewType === 'xls' || previewType === 'xlsx'
         ? 'Excel 表格'
-        : previewType === 'image'
-          ? '图片附件'
-          : '附件'
-  const fileName = readHealthAttachmentFileName(value)
+        : previewType === 'video'
+          ? '症状视频'
+          : previewType === 'image'
+            ? '图片附件'
+            : '附件'
+  const fileName = structuredItem?.name || readHealthAttachmentFileName(value)
   const fallbackIndex = Number.isFinite(index) && index >= 0 ? index + 1 : 1
+  const categoryText = structuredItem?.category
+    ? formatHealthAttachmentCategoryLabel(structuredItem.category)
+    : ''
 
   return {
-    title: `${typeLabel} ${fallbackIndex}`,
+    title: structuredItem?.name || (categoryText && previewType === 'video' ? categoryText : `${typeLabel} ${fallbackIndex}`),
     detail: fileName ? `${fileName} · 点击预览` : '点击预览',
-    shortExt: isHealthDocumentPreviewType(previewType) ? previewType.toUpperCase() : 'IMG',
+    shortExt: isHealthDocumentPreviewType(previewType)
+      ? previewType.toUpperCase()
+      : previewType === 'video'
+        ? '视频'
+        : 'IMG',
   }
 }
 
@@ -1410,7 +1666,7 @@ export const HEALTH_VISIT_KINDS: HealthVisitKind[] = ['medical', 'checkup']
 /** 给顾客看的类型叫法（不叫"病史/体检"，而是他填的时候选的那两个词） */
 export const HEALTH_VISIT_KIND_LABELS: Record<HealthVisitKind, string> = {
   medical: '就诊',
-  checkup: '体检',
+  checkup: '检查',
 }
 
 /** 合并列表里挂在每条记录上的归属标记（只在内存里用，不落库） */
@@ -1545,9 +1801,9 @@ const HEALTH_VISIT_FIELD_CONFIG: Record<HealthVisitKind, HealthVisitFieldConfig>
     kind: 'checkup',
     kindLabel: HEALTH_VISIT_KIND_LABELS.checkup,
     dateKey: 'checkupDate',
-    dateLabel: '体检日期',
+    dateLabel: '检查日期',
     primaryKey: 'findings',
-    // 体检没有"诊断"：措辞上不能让家长以为体检也能下诊断
+    // 检查没有"诊断"：措辞上不能让家长以为检查也能下诊断
     primaryLabel: '检查结论',
     primaryPlaceholder: '例如：血常规正常，生化轻度升高',
     complaintKey: null,
@@ -1558,8 +1814,6 @@ const HEALTH_VISIT_FIELD_CONFIG: Record<HealthVisitKind, HealthVisitFieldConfig>
     adviceKey: 'recommendations',
     adviceLabel: '医生建议',
     advicePlaceholder: '例如：两周后复查，注意饮水',
-    // 检查项目与体征只有就诊表有这两列（2026-10-02）：体检的检查项目由
-    // 体检类型 + 化验数据本身表达，体征写进「补充说明」就够
     examsKey: null,
     examsLabel: '',
     examsPlaceholder: '',
@@ -1576,7 +1830,7 @@ const HEALTH_VISIT_FIELD_CONFIG: Record<HealthVisitKind, HealthVisitFieldConfig>
     followUpKey: null,
     followUpLabel: '',
     checkupTypeKey: 'checkupType',
-    checkupTypeLabel: '体检类型',
+    checkupTypeLabel: '检查类型',
   },
 }
 
@@ -1701,10 +1955,26 @@ export function normalizeHealthVisitRecord(
     ? record.record
     : (record || {})
 
+  const normalizedAttachments = normalizeAttachments(source.attachments)
+  const defaultAttCategory: HealthAttachmentCategory =
+    kind === 'checkup' ? 'LAB_REPORT' : 'MEDICAL_DOC'
+  const normalizedAttachmentItems = normalizeStructuredAttachmentItems(
+    source.attachmentItems,
+    normalizedAttachments,
+    defaultAttCategory,
+  )
+
   const base: HealthRecordShape = {
     ...source,
     [HEALTH_VISIT_KIND_FIELD]: kind,
-    attachments: normalizeAttachments(source.attachments),
+    attachments: normalizedAttachments,
+    attachmentItems: normalizedAttachmentItems,
+    entrySource:
+      source.entrySource === 'REPORT_AI' ||
+      source.entrySource === 'MIXED' ||
+      source.entrySource === 'OWNER'
+        ? source.entrySource
+        : undefined,
     hospitalName: source.hospitalName ?? '',
     veterinarian: source.veterinarian ?? '',
     labItems: Array.isArray(source.labItems)
@@ -1722,6 +1992,10 @@ export function normalizeHealthVisitRecord(
       recommendations: source.recommendations ?? '',
       followUpDate: source.followUpDate ?? '',
       notes: source.notes ?? '',
+      specialMeta:
+        source.specialMeta && typeof source.specialMeta === 'object' && !Array.isArray(source.specialMeta)
+          ? source.specialMeta
+          : null,
     }
   }
 
@@ -1747,6 +2021,10 @@ export function normalizeHealthVisitRecord(
     followUpDate: source.followUpDate ?? '',
     labValues: source.labValues ?? '',
     notes: source.notes ?? '',
+    parentRecordId:
+      typeof source.parentRecordId === 'string' && source.parentRecordId.trim()
+        ? source.parentRecordId.trim()
+        : null,
   }
 }
 
@@ -1966,6 +2244,181 @@ export function dedupeLabValues(text: string): string {
   return result.join('\n')
 }
 
+const ALLERGY_LEVEL_DISPLAY_LABELS: Record<string, string> = {
+  STRONG_POSITIVE: '强阳性',
+  POSITIVE: '阳性',
+  WEAK_POSITIVE: '弱阳性',
+  SUSPECTED: '疑似',
+}
+
+function convertAllergyDraftsToCheckupDraft(
+  allergyDrafts: Record<string, any>[],
+): Record<string, any> | null {
+  if (!Array.isArray(allergyDrafts) || allergyDrafts.length === 0) return null
+  const merged = mergeScannedReportDrafts(allergyDrafts)[0] || {}
+  const rawResults: Array<Record<string, any>> = []
+  for (const d of allergyDrafts) {
+    if (Array.isArray(d?.results)) {
+      rawResults.push(...d.results)
+    } else if (typeof d?.allergen === 'string' && d.allergen.trim()) {
+      for (const token of d.allergen.split(/[、,，;；\n]/).map((s: string) => s.trim()).filter(Boolean)) {
+        rawResults.push({ allergen: token, level: 'POSITIVE' })
+      }
+    }
+  }
+
+  const dedupedResults: Array<{
+    allergen: string
+    level: string
+    category?: string
+    notes?: string
+  }> = []
+  const seen = new Set<string>()
+  for (const item of rawResults) {
+    const allergen = String(item?.allergen || '').trim()
+    if (!allergen) continue
+    const key = allergen.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    const level = String(item?.level || 'POSITIVE').trim().toUpperCase() || 'POSITIVE'
+    dedupedResults.push({
+      allergen,
+      level,
+      ...(item?.category ? { category: String(item.category).trim().toUpperCase() } : {}),
+      ...(item?.notes ? { notes: String(item.notes).trim() } : {}),
+    })
+  }
+
+  const positiveItems = dedupedResults.filter(
+    (r) => r.level !== 'NEGATIVE' && r.level !== 'NONE',
+  )
+  const positiveSummary =
+    positiveItems.length > 0
+      ? `检出阳性/可疑过敏原：${positiveItems
+          .slice(0, 10)
+          .map((r) => {
+            const lvl = ALLERGY_LEVEL_DISPLAY_LABELS[r.level]
+            return lvl ? `${r.allergen}（${lvl}）` : r.allergen
+          })
+          .join('、')}${positiveItems.length > 10 ? ` 等 ${positiveItems.length} 项` : ''}`
+      : String(merged.summary || merged.findings || '过敏原检测未见明显阳性项').trim()
+
+  return {
+    checkupType: 'ALLERGY',
+    checkupDate: String(merged.testDate || merged.checkupDate || '').slice(0, 10),
+    hospitalName: String(merged.institution || merged.hospitalName || '').trim(),
+    findings: String(merged.summary || positiveSummary).trim() || positiveSummary,
+    notes: String(merged.notes || '').trim(),
+    patientName: merged.patientName,
+    attachments: Array.isArray(merged.attachments) ? merged.attachments : [],
+    specialMeta: {
+      kind: 'ALLERGY',
+      testMethod: String(merged.testMethod || 'UNKNOWN').trim().toUpperCase() || 'UNKNOWN',
+      results: dedupedResults,
+    },
+  }
+}
+
+function convertGeneticDraftsToCheckupDraft(
+  geneticDrafts: Record<string, any>[],
+): Record<string, any> | null {
+  if (!Array.isArray(geneticDrafts) || geneticDrafts.length === 0) return null
+  const merged = mergeScannedReportDrafts(geneticDrafts)[0] || {}
+  const items: Array<Record<string, any>> = []
+  const seen = new Set<string>()
+  for (const d of geneticDrafts) {
+    const rawList = Array.isArray(d?.specialMeta?.items)
+      ? d.specialMeta.items
+      : Array.isArray(d?.geneticItems)
+        ? d.geneticItems
+        : Array.isArray(d?.items)
+          ? d.items
+          : []
+    for (const rawItem of rawList) {
+      if (!rawItem || typeof rawItem !== 'object') continue
+      const gene = String(rawItem.gene || rawItem.name || '').trim()
+      if (!gene) continue
+      const key = gene.toLowerCase()
+      if (seen.has(key)) continue
+      seen.add(key)
+      items.push({
+        gene,
+        label: String(rawItem.label || gene).trim(),
+        genotype: String(rawItem.genotype || rawItem.result || '').trim(),
+        riskLevel: String(rawItem.riskLevel || 'NORMAL').trim().toUpperCase(),
+        ...(rawItem.clinicalNote ? { clinicalNote: String(rawItem.clinicalNote).trim() } : {}),
+      })
+    }
+  }
+
+  const autoFindings =
+    items.length > 0
+      ? items
+          .map((it) => `${it.gene}${it.genotype ? ` ${it.genotype}` : ''}`)
+          .join('；')
+      : ''
+
+  return {
+    checkupType: 'GENETIC',
+    checkupDate: String(merged.checkupDate || merged.testDate || '').slice(0, 10),
+    hospitalName: String(merged.hospitalName || merged.institution || '').trim(),
+    findings: String(merged.findings || merged.summary || autoFindings).trim(),
+    recommendations: String(merged.recommendations || '').trim(),
+    notes: String(merged.notes || '').trim(),
+    patientName: merged.patientName,
+    attachments: Array.isArray(merged.attachments) ? merged.attachments : [],
+    specialMeta:
+      merged.specialMeta && typeof merged.specialMeta === 'object'
+        ? { kind: 'GENETIC', ...merged.specialMeta, ...(items.length > 0 ? { items } : {}) }
+        : { kind: 'GENETIC', items },
+  }
+}
+
+export function buildAllergyReportSyncPayload(
+  record: Record<string, any> | null | undefined,
+): {
+  testDate?: string | null
+  testMethod?: 'SERUM' | 'INTRADERMAL' | 'ELIMINATION' | 'OTHER' | 'UNKNOWN'
+  institution?: string | null
+  summary?: string | null
+  attachments?: string[]
+  results: Array<{ allergen: string; level?: string; notes?: string | null }>
+} | null {
+  if (!record || typeof record !== 'object') return null
+  const meta = record.specialMeta
+  const rawResults = Array.isArray(meta?.results) ? meta.results : []
+  const positiveResults = rawResults
+    .map((item: any) => ({
+      allergen: String(item?.allergen || '').trim(),
+      level: String(item?.level || 'POSITIVE').trim().toUpperCase(),
+      notes: item?.notes ? String(item.notes).trim() : null,
+    }))
+    .filter(
+      (item: { allergen: string; level: string }) =>
+        Boolean(item.allergen) && item.level !== 'NEGATIVE' && item.level !== 'NONE',
+    )
+
+  if (positiveResults.length === 0) return null
+
+  const validMethods = new Set(['SERUM', 'INTRADERMAL', 'ELIMINATION', 'OTHER', 'UNKNOWN'])
+  const rawMethod = String(meta?.testMethod || 'UNKNOWN').trim().toUpperCase()
+  const testMethod = (validMethods.has(rawMethod) ? rawMethod : 'UNKNOWN') as
+    | 'SERUM'
+    | 'INTRADERMAL'
+    | 'ELIMINATION'
+    | 'OTHER'
+    | 'UNKNOWN'
+
+  return {
+    testDate: normalizeOptionalText(record.checkupDate || record.visitDate),
+    testMethod,
+    institution: normalizeOptionalText(record.hospitalName),
+    summary: normalizeOptionalText(record.findings || record.diagnosis),
+    attachments: normalizeAttachments(record.attachments),
+    results: positiveResults,
+  }
+}
+
 export function buildSingleScannedRecord(
   groups: { type: string; drafts: Record<string, any>[] }[],
   targetType: 'MEDICAL_RECORD' | 'CHECKUP_REPORT',
@@ -1973,7 +2426,7 @@ export function buildSingleScannedRecord(
   draft: Record<string, any> | null
   /** 这一批里有没有"入口那一类"的内容（没有 → 卡片上要说明一句） */
   matchedEntryType: boolean
-  /** 被排除在外的页（疫苗本 / 过敏报告），用于提示顾客去对应板块 */
+  /** 被排除在外的页（疫苗本 / 抗体报告），用于提示顾客去对应板块 */
   ignored: { type: string; count: number }[]
 } {
   const normalized = (value: string) => String(value || '').toUpperCase()
@@ -1985,13 +2438,23 @@ export function buildSingleScannedRecord(
     byType.set(key, [...(byType.get(key) || []), ...list])
   }
 
+  const allergyConverted = convertAllergyDraftsToCheckupDraft(byType.get('ALLERGY_REPORT') || [])
+  const geneticConverted = convertGeneticDraftsToCheckupDraft(byType.get('GENETIC_REPORT') || [])
+  const extraCheckupDrafts = [allergyConverted, geneticConverted].filter(
+    (item): item is Record<string, any> => Boolean(item),
+  )
+
+  if (extraCheckupDrafts.length > 0) {
+    byType.set('CHECKUP_REPORT', [...(byType.get('CHECKUP_REPORT') || []), ...extraCheckupDrafts])
+  }
+
   const otherType = targetType === 'MEDICAL_RECORD' ? 'CHECKUP_REPORT' : 'MEDICAL_RECORD'
   const targetDrafts = byType.get(targetType) || []
   const otherDrafts = byType.get(otherType) || []
   const imagingDrafts = byType.get('IMAGING') || []
 
   const ignored: { type: string; count: number }[] = []
-  for (const type of ['VACCINE_BOOK', 'ANTIBODY_REPORT', 'ALLERGY_REPORT', 'NOT_MEDICAL']) {
+  for (const type of ['VACCINE_BOOK', 'ANTIBODY_REPORT', 'NOT_MEDICAL']) {
     const list = byType.get(type) || []
     if (list.length > 0) ignored.push({ type, count: list.length })
   }
@@ -2054,6 +2517,9 @@ export function buildSingleScannedRecord(
       appendText('exams', imaging.notes)
     } else {
       appendText('notes', imaging.notes)
+      if (!draft.checkupType && targetDrafts.length === 0) {
+        draft.checkupType = 'IMAGING'
+      }
     }
     if (!draft.hospitalName && imaging.hospitalName) {
       draft.hospitalName = imaging.hospitalName
@@ -2341,8 +2807,30 @@ export function getHealthVisitValidationError(
     return null
   }
 
-  // 只留了原件的记录也放行（2026-10-02）：X 光片、超声图像这类资料没有文字可抄，
-  // 家长的诉求就是"把片子存进档案" —— 有了日期 + 附件，这条记录就是有意义的。
+  // 结构化用药、化验数据、专项检查结果或医嘱建议任一有值也放行，绝不强迫家长编造专业诊断术语
+  const hasMeds =
+    kind === 'medical' &&
+    (normalizeMedicationList(record?.medications).length > 0 ||
+      (Array.isArray(record?.medicationItems) &&
+        record.medicationItems.some((m: any) => Boolean(String(m?.name || '').trim()))))
+  const hasLabData =
+    Boolean(normalizeOptionalText(record?.labValues)) ||
+    (Array.isArray(record?.labItems) &&
+      record.labItems.some((item: any) => Boolean(String(item?.name || item?.value || '').trim())))
+  const hasSpecialMeta =
+    kind === 'checkup' &&
+    record?.specialMeta &&
+    typeof record.specialMeta === 'object' &&
+    Object.keys(record.specialMeta).length > 0
+  const hasTreatmentOrNotes =
+    Boolean(normalizeOptionalText(record?.treatment)) ||
+    Boolean(normalizeOptionalText(record?.notes))
+
+  if (hasMeds || hasLabData || hasSpecialMeta || hasTreatmentOrNotes) {
+    return null
+  }
+
+  // 只留了原件/症状短视频的记录也放行
   const hasAttachment = normalizeAttachments(record?.attachments).length > 0
   if (hasAttachment) {
     return null
@@ -2373,8 +2861,34 @@ export function buildHealthVisitPayload(
     const finalLabText = hasExplicitLabItems && rawLabItems.length === 0
       ? null
       : (labValuesText || (labItems.length > 0 ? formatStructuredLabItemsToText(labItems) : null))
+    const normalizedCheckupType =
+      resolveHealthCheckupTypeValue(record?.checkupType) || HEALTH_VISIT_DEFAULT_CHECKUP_TYPE
+    const attachments = normalizeAttachments(record?.attachments)
+    const defaultCat: HealthAttachmentCategory =
+      normalizedCheckupType === 'IMAGING'
+        ? 'IMAGING'
+        : normalizedCheckupType === 'ALLERGY' || normalizedCheckupType === 'GENETIC'
+          ? 'SPECIAL_REPORT'
+          : 'LAB_REPORT'
+    const attachmentItems = normalizeStructuredAttachmentItems(
+      record?.attachmentItems,
+      attachments,
+      defaultCat,
+    )
+    const entrySource: HealthEntrySourceType | undefined =
+      record?.entrySource === 'REPORT_AI' ||
+      record?.entrySource === 'MIXED' ||
+      record?.entrySource === 'OWNER'
+        ? record.entrySource
+        : undefined
+    const specialMeta =
+      record?.specialMeta &&
+      typeof record.specialMeta === 'object' &&
+      !Array.isArray(record.specialMeta)
+        ? record.specialMeta
+        : undefined
     return {
-      checkupType: resolveHealthCheckupTypeValue(record?.checkupType) || HEALTH_VISIT_DEFAULT_CHECKUP_TYPE,
+      checkupType: normalizedCheckupType,
       checkupDate: normalizeOptionalText(record?.checkupDate) || '',
       findings: normalizeOptionalText(record?.findings),
       labValues: finalLabText,
@@ -2382,11 +2896,12 @@ export function buildHealthVisitPayload(
       hospitalName: normalizeOptionalText(record?.hospitalName),
       recommendations: normalizeOptionalText(record?.recommendations),
       followUpDate: normalizeOptionalText(record?.followUpDate),
-      // 备注：体检表 2026-10-01（第五期）才加这一列，此前合并表单里
-      // "就诊能写备注、体检不能"说不通，现在补齐。
       notes: normalizeOptionalText(record?.notes),
       veterinarian: normalizeOptionalText(record?.veterinarian),
-      attachments: normalizeAttachments(record?.attachments),
+      attachments,
+      ...(attachmentItems.length > 0 ? { attachmentItems } : {}),
+      ...(entrySource ? { entrySource } : {}),
+      ...(specialMeta ? { specialMeta } : {}),
     }
   }
 
@@ -2412,10 +2927,23 @@ export function buildHealthVisitPayload(
     ? medicationItems.map((m) => m.name)
     : normalizeMedicationList(record?.medications)
 
+  const attachments = normalizeAttachments(record?.attachments)
+  const attachmentItems = normalizeStructuredAttachmentItems(
+    record?.attachmentItems,
+    attachments,
+    'MEDICAL_DOC',
+  )
+  const entrySource: HealthEntrySourceType | undefined =
+    record?.entrySource === 'REPORT_AI' ||
+    record?.entrySource === 'MIXED' ||
+    record?.entrySource === 'OWNER'
+      ? record.entrySource
+      : undefined
+  const parentRecordId = normalizeOptionalText(record?.parentRecordId)
+
   return {
     visitDate,
-    // chiefComplaint 在后端是必填字符串（@IsString），这里给空串而不是 null：
-    // 家长可能只填了诊断结果，后端本来就允许这一栏是空串。
+    // chiefComplaint 在后端是必填字符串（@IsString），这里给空串而不是 null
     chiefComplaint: normalizeOptionalText(record?.chiefComplaint) || '',
     diagnosis: normalizeOptionalText(record?.diagnosis) || '',
     labValues: finalLabText,
@@ -2427,14 +2955,16 @@ export function buildHealthVisitPayload(
     vitals: normalizeOptionalText(record?.vitals),
     medications,
     medicationItems: hasExplicitMedItems ? medicationItems : (medicationItems.length > 0 ? medicationItems : undefined),
-    // 默认统一为"治疗中"（2026-12-11 看病/体检合并升级定稿）
     status: (getMedicalStatusOptions().some((option) => option.value === status)
       ? status
       : 'TREATING') as MedicalStatusValue,
     followUpDate: normalizeOptionalText(record?.followUpDate),
     veterinarian: normalizeOptionalText(record?.veterinarian),
     notes,
-    attachments: normalizeAttachments(record?.attachments),
+    attachments,
+    ...(attachmentItems.length > 0 ? { attachmentItems } : {}),
+    ...(entrySource ? { entrySource } : {}),
+    ...(parentRecordId ? { parentRecordId } : {}),
   }
 }
 
@@ -2453,6 +2983,14 @@ function normalizeMedicationItemKey(name: unknown): string {
     .toLowerCase()
 }
 
+const VALID_MEDICATION_MODES = new Set<MedicationMode>([
+  'DAILY',
+  'IN_CLINIC',
+  'LONG_TERM',
+  'EVERY_OTHER_DAY',
+  'AS_NEEDED',
+])
+
 export function normalizeStructuredMedicationItems(
   rawItems: unknown,
   fallbackNames?: unknown,
@@ -2469,10 +3007,15 @@ export function normalizeStructuredMedicationItems(
     const name = String(item.name || '').trim()
     const key = normalizeMedicationItemKey(name)
     if (!key) return
+    const rawMode = String(item.mode || '').trim().toUpperCase() as MedicationMode
+    const mode = VALID_MEDICATION_MODES.has(rawMode) ? rawMode : undefined
+    const dose = typeof item.dose === 'string' && item.dose.trim() ? item.dose.trim() : undefined
     const prev = byKey.get(key)
     if (prev) {
       byKey.set(key, {
         name: prev.name.length >= name.length ? prev.name : name,
+        mode: prev.mode ?? mode ?? undefined,
+        dose: prev.dose ?? dose ?? undefined,
         freq: prev.freq ?? item.freq ?? undefined,
         days: prev.days ?? item.days ?? undefined,
         startDate: prev.startDate ?? item.startDate ?? undefined,
@@ -2482,16 +3025,27 @@ export function normalizeStructuredMedicationItems(
     }
     order.push(key)
     const cleaned: StructuredMedicationItem = { name }
-    if (item.freq === 1 || item.freq === 2 || item.freq === 3) cleaned.freq = item.freq
-    if (typeof item.days === 'number' && Number.isFinite(item.days) && item.days >= 1 && item.days <= 365) {
+    if (mode) cleaned.mode = mode
+    if (dose) cleaned.dose = dose
+    if (mode !== 'IN_CLINIC' && (item.freq === 1 || item.freq === 2 || item.freq === 3)) {
+      cleaned.freq = item.freq
+    }
+    if (
+      mode !== 'IN_CLINIC' &&
+      mode !== 'LONG_TERM' &&
+      typeof item.days === 'number' &&
+      Number.isFinite(item.days) &&
+      item.days >= 1 &&
+      item.days <= 365
+    ) {
       cleaned.days = Math.round(item.days)
     }
     if (item.startDate && /^\d{4}-\d{2}-\d{2}$/.test(item.startDate.slice(0, 10))) {
       cleaned.startDate = item.startDate.slice(0, 10)
-    } else if ((cleaned.freq || cleaned.days) && validStart) {
+    } else if ((cleaned.freq || cleaned.days || mode === 'LONG_TERM' || mode === 'EVERY_OTHER_DAY') && validStart) {
       cleaned.startDate = validStart
     }
-    if (Array.isArray(item.times) && item.times.length > 0) {
+    if (mode !== 'IN_CLINIC' && Array.isArray(item.times) && item.times.length > 0) {
       const validTimes = item.times
         .map((t) => String(t || '').trim())
         .filter((t) => /^([01]\d|2[0-3]):([0-5]\d)$/.test(t))
@@ -2513,6 +3067,8 @@ export function normalizeStructuredMedicationItems(
         const days = Number.isFinite(rawDays) && rawDays >= 1 && rawDays <= 365 ? Math.round(rawDays) : undefined
         upsert({
           name: String(obj.name || obj.drugName || '').trim(),
+          mode: typeof obj.mode === 'string' ? (obj.mode as MedicationMode) : undefined,
+          dose: typeof obj.dose === 'string' ? obj.dose : undefined,
           freq,
           days,
           startDate: typeof obj.startDate === 'string' ? obj.startDate : undefined,
@@ -2597,6 +3153,8 @@ export function isMedicationActiveOnDate(
   recordStatus?: string,
 ): boolean {
   if (recordStatus === 'RECOVERED') return false
+  if (item.mode === 'IN_CLINIC') return false
+  if (item.mode === 'LONG_TERM') return true
   const course = resolveMedicationCourseDates(item, recordVisitDate || today)
   if (course.endDate) {
     return today <= course.endDate
@@ -2627,11 +3185,28 @@ export function isFollowUpPendingOnDate(
 
 export function formatMedicationCompactLabel(item: StructuredMedicationItem): string {
   const parts: string[] = []
-  if (item.freq === 1 || item.freq === 2 || item.freq === 3) {
-    parts.push(`每日${item.freq}次`)
+  if (item.dose && item.dose.trim()) {
+    parts.push(`每次${item.dose.trim()}`)
   }
-  if (item.days && item.days > 0) {
-    parts.push(`${item.days}天`)
+  if (item.mode === 'IN_CLINIC') {
+    parts.push('医院已打针')
+  } else if (item.mode === 'LONG_TERM') {
+    if (item.freq === 1 || item.freq === 2 || item.freq === 3) {
+      parts.push(`每日${item.freq}次`)
+    }
+    parts.push('长期维持')
+  } else if (item.mode === 'EVERY_OTHER_DAY') {
+    parts.push('隔天1次')
+    if (item.days && item.days > 0) parts.push(`${item.days}天`)
+  } else if (item.mode === 'AS_NEEDED') {
+    parts.push('按需使用')
+  } else {
+    if (item.freq === 1 || item.freq === 2 || item.freq === 3) {
+      parts.push(`每日${item.freq}次`)
+    }
+    if (item.days && item.days > 0) {
+      parts.push(`${item.days}天`)
+    }
   }
   return parts.length > 0 ? `${item.name}（${parts.join(' · ')}）` : item.name
 }
@@ -2767,7 +3342,7 @@ export function buildHealthVisitSummary(
 
   const title = candidates
     .map((value) => String(value || '').trim())
-    .find(Boolean) || (kind === 'checkup' ? '体检记录' : '就诊记录')
+    .find(Boolean) || (kind === 'checkup' ? '检查记录' : '就诊记录')
 
   // 摘要行只留"这条里有什么"：**日期挪到卡片头部、医嘱不再重复**（老板：信息太多）。
   const labValues = String(record?.labValues || '').trim()
@@ -2789,32 +3364,17 @@ export function buildHealthVisitSummary(
 export function getHealthVisitSectionMeta(
   kind: HealthVisitKind = 'medical',
 ): HealthRecordTypeMeta {
-  // 2026-10-02：就诊与体检**已拆成两个标签**，
-  // 所以空态文案也要跟着分开 —— 原来那句"还没有病历或检查记录"
-  // 会在两个标签下都出现，等于又把两类混在一起说了。
   return {
     type: 'medical',
-    label: kind === 'checkup' ? '体检' : '就诊',
+    label: kind === 'checkup' ? '检查' : '就诊',
     addLabel: '新增记录',
-    emptyTitle: kind === 'checkup' ? '还没有体检记录' : '还没有就诊记录',
+    emptyTitle: kind === 'checkup' ? '还没有检查记录' : '还没有就诊记录',
     accentClass: 'health-records--visit',
   }
 }
 
-/**
- * 空态文案：**按当前标签取**（2026-10-03 老板报的 bug 修）。
- *
- * 原来这里是 `getHealthVisitSectionMeta(props.visitKind)`，而页面在「过敏」标签下
- * visitKind 传的是 `medical`（合并模式的遗留）—— 于是过敏标签的空态显示成
- * 「还没有就诊记录」，跟标签对不上（老板实测发现）。
- *
- * 现在一律按标签取，五类各自说自己的名字：
- *   就诊 → 还没有就诊记录 / 体检 → 还没有体检记录 / 过敏 → 还没有过敏记录
- *
- * 只有这一句，**下面不再跟小字说明**（老板：没有记录就写没有记录即可）。
- */
 export function getHealthTabEmptyTitle(tabKind: HealthRecordType): string {
-  if (tabKind === 'checkup') return '还没有体检记录'
+  if (tabKind === 'checkup') return '还没有检查记录'
   if (tabKind === 'allergy') return '还没有过敏记录'
   return '还没有就诊记录'
 }

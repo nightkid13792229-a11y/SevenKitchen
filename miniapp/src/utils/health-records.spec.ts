@@ -749,9 +749,9 @@ describe('health-records', () => {
   })
 
   it('rejects files larger than the supported upload size', () => {
-    expect(resolveHealthAttachmentFileSizeError(10 * 1024 * 1024)).toBeNull()
-    expect(resolveHealthAttachmentFileSizeError(10 * 1024 * 1024 + 1)).toBe(
-      '单个附件不能超过 10MB',
+    expect(resolveHealthAttachmentFileSizeError(25 * 1024 * 1024)).toBeNull()
+    expect(resolveHealthAttachmentFileSizeError(25 * 1024 * 1024 + 1)).toBe(
+      '单个附件不能超过 25MB',
     )
   })
 
@@ -784,7 +784,7 @@ describe('health-records', () => {
 
   it('builds a clearer attachment hint with preview and size guidance', () => {
     expect(buildHealthAttachmentFieldHint()).toBe(
-      '图片或 PDF / Word / Excel，单个不超过 10MB',
+      '支持高清原图、PDF / Word / Excel（≤25MB）及 15 秒内症状短视频（≤30MB）',
     )
   })
 

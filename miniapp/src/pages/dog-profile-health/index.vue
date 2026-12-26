@@ -410,7 +410,7 @@ type HealthTabKey = 'medical' | 'vaccine' | 'weight'
  * 健康管理的 3 个温和合并页签（看病 / 体检 | 疫苗 | 体重）。
  */
 const HEALTH_TABS: { key: HealthTabKey; label: string }[] = [
-  { key: 'medical', label: '看病 / 体检' },
+  { key: 'medical', label: '看病 / 检查' },
   { key: 'vaccine', label: '疫苗' },
   { key: 'weight', label: '体重' },
 ]
@@ -1526,6 +1526,14 @@ async function saveHealthRecord({
       : normalizeHealthVisitRecord(type, res.data)
     writeHealthRecordAttachmentCache(targetDogId, type, nextRecord)
     recordsByType[type] = replaceHealthRecordInList(recordsByType[type], nextRecord)
+    if (
+      type === 'medical' &&
+      nextRecord.status === 'RECOVERED' &&
+      (nextRecord.parentRecordId ||
+        recordsByType.medical.some((item) => item?.parentRecordId === nextRecord.id))
+    ) {
+      void loadHealthRecordList('medical', targetDogId)
+    }
     healthRecordFocusIdentity[type] = buildHealthRecordFocusIdentity(type, nextRecord)
     healthRecordFocusSeq.value += 1
     lastVisitRecordType.value = type
@@ -1654,6 +1662,13 @@ async function updateMedicalRecordStatus({
     const nextRecord = normalizeHealthVisitRecord('medical', res.data)
     writeHealthRecordAttachmentCache(targetDogId, 'medical', nextRecord)
     recordsByType.medical = replaceHealthRecordInList(recordsByType.medical, nextRecord)
+    if (
+      status === 'RECOVERED' &&
+      (nextRecord.parentRecordId ||
+        recordsByType.medical.some((item) => item?.parentRecordId === nextRecord.id))
+    ) {
+      void loadHealthRecordList('medical', targetDogId)
+    }
     const label = getMedicalStatusBadge(status)?.label || '已更新'
     uni.showToast({ title: `已更新状态为「${label}」`, icon: 'none' })
     void loadHealthTimelineSummary(targetDogId)
@@ -1958,7 +1973,7 @@ function openTimelineDrawer() {
 }
 
 function timelineTypeLabel(type?: string): string {
-  if (type === 'checkup') return '体检'
+  if (type === 'checkup') return '检查'
   if (type === 'vaccine') return '疫苗'
   if (type === 'weight') return '体重'
   return '看病'

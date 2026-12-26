@@ -12,7 +12,7 @@ import { getHealthTabEmptyTitle } from './health-records'
 describe('各板块空态文案', () => {
   it('按标签说自己的名字', () => {
     expect(getHealthTabEmptyTitle('medical')).toBe('还没有就诊记录')
-    expect(getHealthTabEmptyTitle('checkup')).toBe('还没有体检记录')
+    expect(getHealthTabEmptyTitle('checkup')).toBe('还没有检查记录')
     expect(getHealthTabEmptyTitle('allergy')).toBe('还没有过敏记录')
   })
 

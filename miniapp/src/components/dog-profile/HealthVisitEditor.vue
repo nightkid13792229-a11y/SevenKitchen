@@ -15,7 +15,7 @@
         <text class="hve-head__close" @tap="onCancelTap">取消</text>
       </view>
 
-      <!-- 顶部极简看病 | 体检切换（支持新建切换与已保存记录原子互转） -->
+      <!-- 顶部极简看病 | 检查切换（支持新建切换与已保存记录原子互转） -->
       <view class="hve-seg-wrap">
         <view class="hve-seg">
           <view
@@ -30,7 +30,7 @@
             :class="{ 'hve-seg__item--on hve-seg__item--checkup': activeKind === 'checkup' }"
             @tap="switchActiveKind('checkup')"
           >
-            <text>体检</text>
+            <text>检查</text>
           </view>
         </view>
       </view>
@@ -60,7 +60,7 @@
             </view>
 
             <view class="hve-block hve-block--half">
-              <text class="hve-label">{{ activeKind === 'checkup' ? '体检医院' : '就诊医院' }}</text>
+              <text class="hve-label">{{ activeKind === 'checkup' ? '检查医院' : '就诊医院' }}</text>
               <input
                 class="hve-input"
                 type="text"
@@ -76,9 +76,32 @@
 
           <template v-if="activeKind === 'medical'">
             <view class="hve-block">
+              <text class="hve-label">症状（点选或手写都可以）</text>
+              <view class="hve-chips hve-chips--symptom">
+                <text
+                  v-for="chip in symptomQuickChips"
+                  :key="chip"
+                  class="hve-chip hve-chip--symptom"
+                  :class="{ 'hve-chip--symptom-on': isSymptomChipSelected(chip) }"
+                  @tap="toggleSymptomChip(chip)"
+                >{{ chip }}</text>
+              </view>
+              <textarea
+                class="hve-textarea"
+                auto-height
+                :cursor-spacing="120"
+                :maxlength="-1"
+                :disabled="saving"
+                :value="form.chiefComplaint"
+                placeholder="例如：今早吐了两次黄水、精神不太好"
+                placeholder-class="hve-ph"
+                @input="onFieldInput('chiefComplaint', $event)"
+              />
+            </view>
+
+            <view class="hve-block">
               <view class="hve-label-row">
-                <text class="hve-label">医生诊断</text>
-                <text class="hve-req">*</text>
+                <text class="hve-label">医生诊断（不确定可留空）</text>
               </view>
               <textarea
                 class="hve-textarea"
@@ -87,24 +110,9 @@
                 :maxlength="-1"
                 :disabled="saving"
                 :value="form.diagnosis"
-                placeholder="例如：急性肠胃炎"
+                placeholder="选填，医生还没确诊时不用填（如：急性肠胃炎）"
                 placeholder-class="hve-ph"
                 @input="onFieldInput('diagnosis', $event)"
-              />
-            </view>
-
-            <view class="hve-block">
-              <text class="hve-label">症状</text>
-              <textarea
-                class="hve-textarea"
-                auto-height
-                :cursor-spacing="120"
-                :maxlength="-1"
-                :disabled="saving"
-                :value="form.chiefComplaint"
-                placeholder="例如：呕吐、拉稀"
-                placeholder-class="hve-ph"
-                @input="onFieldInput('chiefComplaint', $event)"
               />
             </view>
 
@@ -121,7 +129,7 @@
               </view>
             </view>
 
-            <!-- 紧凑单行用药列表：药名 | 每日1/2/3次▾ | 天数▾ | × -->
+            <!-- 紧凑用药列表：支持回家频次 / 长期维持 / 隔天 / 按需 / 医院已打针 + 单次用量 -->
             <view class="hve-block">
               <view class="hve-label-row">
                 <text class="hve-label">用药</text>
@@ -142,18 +150,28 @@
                     placeholder="药名"
                     @input="onMedNameInput(mIdx, $event)"
                   />
+                  <input
+                    class="hve-med-dose"
+                    type="text"
+                    :cursor-spacing="120"
+                    :disabled="saving"
+                    :value="med.dose || ''"
+                    placeholder="用量(选填)"
+                    @input="onMedDoseInput(mIdx, $event)"
+                  />
                   <picker
                     mode="selector"
-                    :range="MED_FREQ_LABELS"
-                    :value="medFreqIndex(med.freq)"
+                    :range="MED_USAGE_LABELS"
+                    :value="medUsageIndex(med)"
                     :disabled="saving"
-                    @change="onMedFreqChange(mIdx, $event)"
+                    @change="onMedUsageChange(mIdx, $event)"
                   >
                     <view class="hve-med-pill">
-                      <text class="hve-med-pill__text">{{ medFreqLabel(med.freq) }}▾</text>
+                      <text class="hve-med-pill__text">{{ medUsageLabel(med) }}▾</text>
                     </view>
                   </picker>
                   <picker
+                    v-if="shouldShowMedDays(med)"
                     mode="selector"
                     :range="MED_DAYS_LABELS"
                     :value="medDaysIndex(med.days)"
@@ -200,9 +218,21 @@
 
           <template v-else>
             <view class="hve-block">
+              <text class="hve-label">检查类型</text>
+              <view class="hve-chips">
+                <text
+                  v-for="sc in checkupScenarioOptions"
+                  :key="sc.value"
+                  class="hve-chip"
+                  :class="{ 'hve-chip--on-checkup': form.checkupType === sc.value }"
+                  @tap="selectCheckupScenario(sc.value)"
+                >{{ sc.label }}</text>
+              </view>
+            </view>
+
+            <view class="hve-block">
               <view class="hve-label-row">
-                <text class="hve-label">检查结论</text>
-                <text class="hve-req">*</text>
+                <text class="hve-label">检查结论（不确定可留空）</text>
               </view>
               <textarea
                 class="hve-textarea"
@@ -211,7 +241,7 @@
                 :maxlength="-1"
                 :disabled="saving"
                 :value="form.findings"
-                placeholder="例如：血常规正常，ALT 轻度偏高"
+                placeholder="选填，只传检查单/X光片也可以直接保存"
                 placeholder-class="hve-ph"
                 @input="onFieldInput('findings', $event)"
               />
@@ -368,31 +398,46 @@
             </view>
           </view>
 
-          <!-- 原件上传与管理 -->
+          <!-- 原件、影像与症状短视频上传与分类 -->
           <view class="hve-block">
             <text class="hve-label">{{ attachmentsLabel }}</text>
+            <text class="hve-att-hint">{{ attachmentHintText }}</text>
             <view class="hve-photos">
               <view
                 v-for="(url, index) in form.attachments"
                 :key="`${url}-${index}`"
-                class="hve-photo"
+                class="hve-photo-wrap"
               >
-                <image
-                  v-if="isImageAttachment(url)"
-                  class="hve-photo-img"
-                  :src="url"
-                  mode="aspectFill"
-                  @tap="previewAttachment(url)"
-                />
-                <view
-                  v-else
-                  class="hve-photo-file"
-                  @tap="previewAttachment(url)"
-                >
-                  <text class="hve-photo-file-ext">{{ attachmentShortExt(url, index) }}</text>
-                  <text class="hve-photo-file-name">{{ attachmentFileName(url, index) }}</text>
+                <view class="hve-photo">
+                  <image
+                    v-if="isImageAttachment(url)"
+                    class="hve-photo-img"
+                    :src="url"
+                    mode="aspectFill"
+                    @tap="previewAttachment(url)"
+                  />
+                  <view
+                    v-else-if="isVideoAttachment(url)"
+                    class="hve-photo-file hve-photo-file--video"
+                    @tap="previewAttachment(url)"
+                  >
+                    <text class="hve-photo-file-ext">▶ 视频</text>
+                    <text class="hve-photo-file-name">{{ attachmentFileName(url, index) }}</text>
+                  </view>
+                  <view
+                    v-else
+                    class="hve-photo-file"
+                    @tap="previewAttachment(url)"
+                  >
+                    <text class="hve-photo-file-ext">{{ attachmentShortExt(url, index) }}</text>
+                    <text class="hve-photo-file-name">{{ attachmentFileName(url, index) }}</text>
+                  </view>
+                  <text class="hve-photo-del" @tap.stop="removeAttachment(index)">×</text>
                 </view>
-                <text class="hve-photo-del" @tap.stop="removeAttachment(index)">×</text>
+                <text
+                  class="hve-photo-cat"
+                  @tap="cycleAttachmentCategory(index)"
+                >{{ attachmentCategoryLabel(url, index) }}▾</text>
               </view>
 
               <view
@@ -401,7 +446,7 @@
                 @tap="chooseAttachment"
               >
                 <text class="hve-photo-add-plus">{{ uploading ? '…' : '＋' }}</text>
-                <text class="hve-photo-add-text">{{ uploading ? '上传中' : '添加' }}</text>
+                <text class="hve-photo-add-text">{{ uploading ? '上传中' : '传单子/视频' }}</text>
               </view>
             </view>
           </view>
@@ -437,12 +482,19 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { dogApi } from '../../api/dogs'
 import { todayDateText } from '../../utils/date'
 import {
+  HEALTH_ATTACHMENT_HINT_TEXT,
   HEALTH_VISIT_DEFAULT_CHECKUP_TYPE,
   buildHealthAttachmentDisplayMeta,
   extractHealthAttachmentKey,
+  formatHealthAttachmentCategoryLabel,
+  getHealthAttachmentCategoryOptions,
+  getHealthSymptomQuickChips,
+  getHealthVisitCheckupScenarioOptions,
   getHealthVisitValidationError,
   getSelectableMedicalStatusOptions,
+  isHealthVideoAttachment,
   normalizeHealthAttachmentList,
+  normalizeStructuredAttachmentItems,
   normalizeStructuredMedicationItems,
   previewHealthAttachment,
   readHealthAttachmentFileSize,
@@ -451,7 +503,11 @@ import {
   resolveHealthAttachmentSelectionError,
   resolveHealthAttachmentUploadErrorMessage,
   resolveHealthCheckupTypeValue,
+  resolveHealthVideoDurationError,
+  type HealthAttachmentCategory,
   type MedicationDailyFreq,
+  type MedicationMode,
+  type StructuredAttachmentItem,
   type StructuredMedicationItem,
 } from '../../utils/health-records'
 import {
@@ -461,13 +517,31 @@ import {
   normalizeStructuredLabItems,
   type StructuredLabItem,
 } from '../../utils/lab-values'
+import {
+  SCAN_IMAGE_SIZE_TYPE,
+  prepareScanImages,
+} from '../../utils/scan-image'
 
 const MAX_ATTACHMENT_PICK = 9
-const MED_FREQ_VALUES: Array<MedicationDailyFreq | null> = [null, 1, 2, 3]
-const MED_FREQ_LABELS = ['频次', '每日1次', '每日2次', '每日3次']
+const MED_USAGE_OPTIONS: Array<{
+  label: string
+  mode?: MedicationMode
+  freq?: MedicationDailyFreq | null
+}> = [
+  { label: '频次/用法', mode: undefined, freq: null },
+  { label: '每日1次', mode: 'DAILY', freq: 1 },
+  { label: '每日2次', mode: 'DAILY', freq: 2 },
+  { label: '每日3次', mode: 'DAILY', freq: 3 },
+  { label: '隔天1次', mode: 'EVERY_OTHER_DAY', freq: null },
+  { label: '长期维持', mode: 'LONG_TERM', freq: 1 },
+  { label: '按需使用', mode: 'AS_NEEDED', freq: null },
+  { label: '医院已打针', mode: 'IN_CLINIC', freq: null },
+]
+const MED_USAGE_LABELS = MED_USAGE_OPTIONS.map((o) => o.label)
 const MED_DAYS_VALUES: Array<number | null> = [null, 3, 5, 7, 10, 14, 21, 30]
 const MED_DAYS_LABELS = ['天数', '3天', '5天', '7天', '10天', '14天', '21天', '30天']
 const FLAG_CYCLE = ['正常', '偏高', '偏低', '阳性', '异常'] as const
+const ATTACHMENT_CATEGORY_OPTIONS = getHealthAttachmentCategoryOptions()
 
 const props = withDefaults(defineProps<{
   visible: boolean
@@ -505,8 +579,12 @@ const initialSnapshot = ref('')
 const sessionUploadedUrls = ref<string[]>([])
 const labList = ref<StructuredLabItem[]>([])
 const medList = ref<StructuredMedicationItem[]>([])
+const attachmentItems = ref<StructuredAttachmentItem[]>([])
 const rawLabMode = ref(false)
 const keyboardHeight = ref(0)
+const symptomQuickChips = getHealthSymptomQuickChips()
+const checkupScenarioOptions = getHealthVisitCheckupScenarioOptions()
+const attachmentHintText = HEALTH_ATTACHMENT_HINT_TEXT
 
 const keyboardPaddingStyle = computed(() =>
   keyboardHeight.value > 0 ? { paddingBottom: `${keyboardHeight.value + 24}px` } : {},
@@ -560,14 +638,14 @@ const isEditingSavedRecord = computed(() => Boolean(form.id))
 const followUpHint = computed(() => String((props.record as any)?.__followUpFromLabel || '').trim())
 const editorTitle = computed(() => {
   if (isEditingSavedRecord.value) {
-    return activeKind.value === 'checkup' ? '编辑体检' : '编辑看病'
+    return activeKind.value === 'checkup' ? '编辑检查' : '编辑看病'
   }
   if (followUpHint.value) return '记一次复诊'
   return '手动填写'
 })
-const dateLabel = computed(() => (activeKind.value === 'checkup' ? '体检日期' : '就诊日期'))
+const dateLabel = computed(() => (activeKind.value === 'checkup' ? '检查日期' : '就诊日期'))
 const draftDate = computed(() => (activeKind.value === 'checkup' ? form.checkupDate : form.visitDate))
-const attachmentsLabel = computed(() => (activeKind.value === 'checkup' ? '报告与影像原件' : '病历与报告原件'))
+const attachmentsLabel = computed(() => (activeKind.value === 'checkup' ? '检查单、影像与视频' : '病历、检查单与症状视频'))
 const displayError = computed(() => validationError.value || props.serverError || '')
 
 // 视觉展示异常置顶，底层 labList 严格保持原分组顺序不打碎
@@ -603,6 +681,7 @@ function snapshotForm(): string {
     followUpDate: form.followUpDate,
     veterinarian: form.veterinarian,
     attachments: form.attachments,
+    attachmentItems: attachmentItems.value,
   })
 }
 
@@ -684,6 +763,11 @@ watch(
     form.followUpDate = String(source.followUpDate || '').slice(0, 10)
     form.veterinarian = String(source.veterinarian || '')
     form.attachments = normalizeHealthAttachmentList(source.attachments)
+    attachmentItems.value = normalizeStructuredAttachmentItems(
+      source.attachmentItems,
+      form.attachments,
+      isMedical ? 'MEDICAL_DOC' : 'LAB_REPORT',
+    )
 
     medList.value = normalizeStructuredMedicationItems(
       source.medicationItems,
@@ -772,7 +856,36 @@ function toggleStatus(value: 'TREATING' | 'CHRONIC' | 'RECOVERED') {
   form.status = value
 }
 
-// ── 紧凑单行用药编辑 ──────────────────────────────────────────────
+function selectCheckupScenario(value: string) {
+  if (props.saving) return
+  form.checkupType = value
+}
+
+function isSymptomChipSelected(chip: string): boolean {
+  return form.chiefComplaint.includes(chip)
+}
+
+function toggleSymptomChip(chip: string) {
+  if (props.saving) return
+  const current = form.chiefComplaint.trim()
+  if (!current) {
+    form.chiefComplaint = chip
+    validationError.value = ''
+    return
+  }
+  const parts = current
+    .split(/[、，,；;\n]+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+  if (parts.includes(chip)) {
+    form.chiefComplaint = parts.filter((s) => s !== chip).join('、')
+  } else {
+    form.chiefComplaint = [...parts, chip].join('、')
+  }
+  validationError.value = ''
+}
+
+// ── 紧凑单行用药编辑（支持临床用法 mode + 单次用量 dose） ────────────────
 function addMedRow() {
   medList.value = [...medList.value, { name: '' }]
 }
@@ -787,20 +900,44 @@ function onMedNameInput(index: number, event: any) {
   medList.value[index] = { ...cur, name: String(event?.detail?.value ?? '') }
 }
 
-function medFreqIndex(freq?: number | null): number {
-  const idx = MED_FREQ_VALUES.indexOf((freq ?? null) as any)
-  return idx >= 0 ? idx : 0
-}
-
-function medFreqLabel(freq?: number | null): string {
-  return MED_FREQ_LABELS[medFreqIndex(freq)]
-}
-
-function onMedFreqChange(index: number, event: any) {
+function onMedDoseInput(index: number, event: any) {
   const cur = medList.value[index]
   if (!cur) return
-  const picked = MED_FREQ_VALUES[Number(event?.detail?.value)] ?? null
-  medList.value[index] = { ...cur, freq: picked }
+  medList.value[index] = { ...cur, dose: String(event?.detail?.value ?? '') }
+}
+
+function shouldShowMedDays(med: StructuredMedicationItem): boolean {
+  return med.mode !== 'IN_CLINIC' && med.mode !== 'LONG_TERM'
+}
+
+function medUsageIndex(med: StructuredMedicationItem): number {
+  if (med.mode === 'IN_CLINIC') return 7
+  if (med.mode === 'AS_NEEDED') return 6
+  if (med.mode === 'LONG_TERM') return 5
+  if (med.mode === 'EVERY_OTHER_DAY') return 4
+  if (med.freq === 3) return 3
+  if (med.freq === 2) return 2
+  if (med.freq === 1) return 1
+  return 0
+}
+
+function medUsageLabel(med: StructuredMedicationItem): string {
+  return MED_USAGE_LABELS[medUsageIndex(med)] || '频次/用法'
+}
+
+function onMedUsageChange(index: number, event: any) {
+  const cur = medList.value[index]
+  if (!cur) return
+  const picked = MED_USAGE_OPTIONS[Number(event?.detail?.value)] || MED_USAGE_OPTIONS[0]
+  medList.value[index] = {
+    ...cur,
+    mode: picked.mode,
+    freq: picked.freq ?? null,
+    days:
+      picked.mode === 'IN_CLINIC' || picked.mode === 'LONG_TERM'
+        ? null
+        : cur.days,
+  }
 }
 
 function medDaysIndex(days?: number | null): number {
@@ -866,17 +1003,54 @@ function isAbnormalFlag(flag?: string | null): boolean {
   return isAbnormalLabFlag(flag)
 }
 
-// ── 原件上传（图片 + PDF / Word / Excel） ─────────────────────────
+// ── 原件、影像与 15 秒内症状短视频上传 ─────────────────────────
 function isImageAttachment(url: string): boolean {
   return resolveHealthAttachmentPreviewType(url) === 'image'
 }
 
+function isVideoAttachment(url: string): boolean {
+  return isHealthVideoAttachment(url)
+}
+
+function attachmentItemAt(url: string, index: number): StructuredAttachmentItem | null {
+  return (
+    attachmentItems.value[index] && attachmentItems.value[index].url === url
+      ? attachmentItems.value[index]
+      : attachmentItems.value.find((it) => it.url === url) || null
+  )
+}
+
+function attachmentCategoryLabel(url: string, index: number): string {
+  const item = attachmentItemAt(url, index)
+  if (isVideoAttachment(url)) return '症状视频'
+  return formatHealthAttachmentCategoryLabel(
+    item?.category || (activeKind.value === 'checkup' ? 'LAB_REPORT' : 'MEDICAL_DOC'),
+  )
+}
+
+function cycleAttachmentCategory(index: number) {
+  if (props.saving || uploading.value) return
+  const url = form.attachments[index]
+  if (!url || isVideoAttachment(url)) return
+  const aligned = normalizeStructuredAttachmentItems(
+    attachmentItems.value,
+    form.attachments,
+    activeKind.value === 'checkup' ? 'LAB_REPORT' : 'MEDICAL_DOC',
+  )
+  const current = aligned[index]?.category || 'MEDICAL_DOC'
+  const nonVideo = ATTACHMENT_CATEGORY_OPTIONS.filter((o) => o.value !== 'SYMPTOM_VIDEO')
+  const pos = nonVideo.findIndex((o) => o.value === current)
+  const nextCat = nonVideo[(pos + 1) % nonVideo.length]?.value || 'MEDICAL_DOC'
+  aligned[index] = { ...aligned[index], url, category: nextCat }
+  attachmentItems.value = aligned
+}
+
 function attachmentFileName(url: string, index: number): string {
-  return buildHealthAttachmentDisplayMeta(url, index).title
+  return buildHealthAttachmentDisplayMeta(url, index, attachmentItemAt(url, index)).title
 }
 
 function attachmentShortExt(url: string, index: number): string {
-  return buildHealthAttachmentDisplayMeta(url, index).shortExt
+  return buildHealthAttachmentDisplayMeta(url, index, attachmentItemAt(url, index)).shortExt
 }
 
 function previewAttachment(url: string) {
@@ -902,6 +1076,7 @@ async function removeAttachment(index: number) {
   if (!confirmed) return
 
   form.attachments = form.attachments.filter((_, at) => at !== index)
+  attachmentItems.value = attachmentItems.value.filter((it) => it.url !== removedUrl)
 
   const originalUrls = new Set(normalizeHealthAttachmentList(props.record?.attachments))
   const removedKey = extractHealthAttachmentKey(removedUrl)
@@ -918,25 +1093,41 @@ async function chooseAttachment() {
 
   const tapIndex = await new Promise<number | null>((resolve) => {
     uni.showActionSheet({
-      itemList: ['上传图片', '从微信聊天选文档（PDF / Word / Excel）'],
+      itemList: [
+        '拍照片 / 从相册选高清原图',
+        '拍/选症状短视频（15秒内，如咳嗽/抽搐/跛行）',
+        '从微信聊天选图或文档（PDF / Word / Excel）',
+      ],
       success: (res: any) => resolve(res.tapIndex),
       fail: () => resolve(null),
     } as any)
   })
   if (tapIndex == null) return
 
-  const selectedFiles = tapIndex === 0 ? await chooseImageFiles() : await chooseDocumentFiles()
+  const selectedFiles =
+    tapIndex === 0
+      ? await chooseImageFiles()
+      : tapIndex === 1
+        ? await chooseVideoFiles()
+        : await chooseDocumentFiles()
   if (selectedFiles.length === 0) return
 
-  const fileKind = tapIndex === 0 ? 'image' : 'document'
-  const accepted: { path: string; name: string; size: number | null }[] = []
+  const accepted: Array<{
+    path: string
+    name: string
+    size: number | null
+    kind: 'image' | 'document' | 'video'
+    durationSec?: number
+  }> = []
   const rejected: string[] = []
 
   for (const file of selectedFiles) {
-    const selectionError = resolveHealthAttachmentSelectionError(fileKind, file.name)
-    const fileSizeError = resolveHealthAttachmentFileSizeError(file.size)
-    if (selectionError || fileSizeError) {
-      rejected.push(`${file.name}：${selectionError || fileSizeError}`)
+    const selectionError = resolveHealthAttachmentSelectionError(file.kind, file.name)
+    const fileSizeError = resolveHealthAttachmentFileSizeError(file.size, file.kind)
+    const durationError =
+      file.kind === 'video' ? resolveHealthVideoDurationError(file.durationSec) : null
+    if (selectionError || fileSizeError || durationError) {
+      rejected.push(`${file.name}：${durationError || selectionError || fileSizeError}`)
       continue
     }
     accepted.push(file)
@@ -962,7 +1153,25 @@ async function chooseAttachment() {
           file.name,
         )
         if (uploaded?.url) {
+          const defaultCat: HealthAttachmentCategory =
+            file.kind === 'video'
+              ? 'SYMPTOM_VIDEO'
+              : activeKind.value === 'checkup'
+                ? form.checkupType === 'IMAGING'
+                  ? 'IMAGING'
+                  : form.checkupType === 'ALLERGY' || form.checkupType === 'GENETIC'
+                    ? 'SPECIAL_REPORT'
+                    : 'LAB_REPORT'
+                : 'MEDICAL_DOC'
           form.attachments = [...form.attachments, uploaded.url]
+          attachmentItems.value = [
+            ...attachmentItems.value,
+            {
+              url: uploaded.url,
+              category: defaultCat,
+              ...(file.durationSec ? { durationSec: file.durationSec } : {}),
+            },
+          ]
           sessionUploadedUrls.value = [...sessionUploadedUrls.value, uploaded.url]
           added += 1
         }
@@ -973,7 +1182,7 @@ async function chooseAttachment() {
     uni.hideLoading()
 
     if (added > 0) {
-      uni.showToast({ title: added > 1 ? `已添加 ${added} 份原件` : '原件已添加', icon: 'none' })
+      uni.showToast({ title: added > 1 ? `已添加 ${added} 份资料` : '资料已添加', icon: 'none' })
     }
     if (rejected.length > 0) {
       setTimeout(() => {
@@ -987,24 +1196,37 @@ async function chooseAttachment() {
 }
 
 function chooseImageFiles() {
-  return new Promise<{ path: string; name: string; size: number | null }[]>((resolve) => {
+  return new Promise<Array<{ path: string; name: string; size: number | null; kind: 'image' }>>((resolve) => {
     uni.chooseImage({
       count: MAX_ATTACHMENT_PICK,
-      sizeType: ['compressed'],
+      // 保留医疗高清分辨率，经 prepareScanImages 控宽 2000px，避免微信 compressed 压糊 X 光片和化验单小字
+      sizeType: SCAN_IMAGE_SIZE_TYPE,
       sourceType: ['album', 'camera'],
       success: async (res: any) => {
-        const paths: string[] = Array.isArray(res.tempFilePaths) ? res.tempFilePaths : []
+        const rawPaths: string[] = Array.isArray(res.tempFilePaths)
+          ? res.tempFilePaths.filter(Boolean)
+          : []
+        let finalPaths = rawPaths
+        try {
+          const prepared = await prepareScanImages(rawPaths)
+          if (prepared.length === rawPaths.length) {
+            finalPaths = prepared
+          }
+        } catch {
+          finalPaths = rawPaths
+        }
         const files = await Promise.all(
-          paths.filter(Boolean).map(async (filePath: string, position: number) => {
-            const reportedFileSize =
-              typeof res.tempFiles?.[position]?.size === 'number'
-                ? res.tempFiles[position].size
-                : null
-            const size = reportedFileSize ?? await readHealthAttachmentFileSize(filePath)
+          finalPaths.map(async (filePath: string, position: number) => {
+            const size = await readHealthAttachmentFileSize(filePath)
+            const origName = rawPaths[position]?.split('/').pop() || `image-${position + 1}.jpg`
+            const lowerOrig = origName.toLowerCase()
             return {
               path: filePath,
-              name: filePath.split('/').pop() || `image-${position + 1}.jpg`,
+              name: /\.(png|jpe?g|gif|webp|bmp|heic|heif)$/.test(lowerOrig)
+                ? origName
+                : `${origName}.jpg`,
               size,
+              kind: 'image' as const,
             }
           }),
         )
@@ -1015,12 +1237,60 @@ function chooseImageFiles() {
   })
 }
 
+function chooseVideoFiles() {
+  return new Promise<
+    Array<{
+      path: string
+      name: string
+      size: number | null
+      kind: 'video'
+      durationSec?: number
+    }>
+  >((resolve) => {
+    uni.chooseVideo({
+      sourceType: ['album', 'camera'],
+      maxDuration: 15,
+      compressed: false,
+      success: async (res: any) => {
+        const tempPath = String(res?.tempFilePath || '')
+        if (!tempPath) {
+          resolve([])
+          return
+        }
+        const reportedSize = typeof res?.size === 'number' ? res.size : null
+        const size = reportedSize ?? (await readHealthAttachmentFileSize(tempPath))
+        const duration = typeof res?.duration === 'number' ? Math.round(res.duration * 10) / 10 : undefined
+        const rawName = tempPath.split('/').pop() || ['symptom_clip', 'mp4'].join('.')
+        const lowerRaw = rawName.toLowerCase()
+        const name = /\.(mp4|mov|m4v|webm)$/.test(lowerRaw) ? rawName : `${rawName}.mp4`
+        resolve([{ path: tempPath, name, size, kind: 'video', durationSec: duration }])
+      },
+      fail: () => resolve([]),
+    })
+  })
+}
+
 function chooseDocumentFiles() {
-  return new Promise<{ path: string; name: string; size: number | null }[]>((resolve) => {
+  return new Promise<
+    Array<{
+      path: string
+      name: string
+      size: number | null
+      kind: 'image' | 'document' | 'video'
+      durationSec?: number
+    }>
+  >((resolve) => {
     uni.chooseMessageFile({
       count: MAX_ATTACHMENT_PICK,
-      type: 'file',
-      extension: ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'PDF', 'DOC', 'DOCX', 'XLS', 'XLSX'],
+      type: 'all',
+      extension: [
+        'pdf', 'doc', 'docx', 'xls', 'xlsx',
+        'jpg', 'jpeg', 'png', 'webp', 'heic', 'heif',
+        'mp4', 'mov', 'm4v', 'webm',
+        'PDF', 'DOC', 'DOCX', 'XLS', 'XLSX',
+        'JPG', 'JPEG', 'PNG', 'WEBP', 'HEIC', 'HEIF',
+        'MP4', 'MOV', 'M4V', 'WEBM',
+      ],
       success: async (res: any) => {
         const list = Array.isArray(res.tempFiles) ? res.tempFiles : []
         const files = await Promise.all(
@@ -1029,10 +1299,23 @@ function chooseDocumentFiles() {
             .map(async (file: any, position: number) => {
               const reportedFileSize = typeof file.size === 'number' ? file.size : null
               const size = reportedFileSize ?? await readHealthAttachmentFileSize(file.path)
+              const name = String(file.name || file.path.split('/').pop() || `document-${position + 1}.pdf`)
+              const lower = name.toLowerCase()
+              const kind: 'image' | 'document' | 'video' = /\.(mp4|mov|m4v|webm)$/.test(lower)
+                ? 'video'
+                : /\.(png|jpe?g|gif|webp|bmp|heic|heif)$/.test(lower)
+                  ? 'image'
+                  : 'document'
+              const durationSec =
+                typeof file.time === 'number' && kind === 'video' && file.time <= 60
+                  ? file.time
+                  : undefined
               return {
                 path: file.path,
-                name: file.name || file.path.split('/').pop() || `document-${position + 1}.pdf`,
+                name,
                 size,
+                kind,
+                durationSec,
               }
             }),
         )
@@ -1097,6 +1380,17 @@ async function onSaveTap() {
     form.visitDate || undefined,
   )
 
+  const prevEntrySource = props.record?.entrySource
+  const resolvedEntrySource =
+    prevEntrySource === 'REPORT_AI' || prevEntrySource === 'MIXED'
+      ? 'MIXED'
+      : 'OWNER'
+  const alignedAttachmentItems = normalizeStructuredAttachmentItems(
+    attachmentItems.value,
+    form.attachments,
+    activeKind.value === 'checkup' ? 'LAB_REPORT' : 'MEDICAL_DOC',
+  )
+
   const candidate: Record<string, any> = {
     ...(props.record || {}),
     id: form.id || undefined,
@@ -1119,7 +1413,9 @@ async function onSaveTap() {
     notes: form.notes,
     followUpDate: form.followUpDate,
     veterinarian: form.veterinarian,
+    entrySource: resolvedEntrySource,
     attachments: [...form.attachments],
+    attachmentItems: alignedAttachmentItems,
   }
 
   const err = getHealthVisitValidationError(activeKind.value, candidate)
@@ -1287,6 +1583,69 @@ defineExpose({
 
 .hve-seg__item--checkup {
   color: #1c6591;
+}
+
+.hve-chips--symptom {
+  margin-bottom: 14rpx;
+}
+
+.hve-chip--symptom {
+  background: #f4f7f4;
+  border-color: #dce4dd;
+  color: #3a4a3f;
+}
+
+.hve-chip--symptom-on {
+  background: #e7f4ec;
+  border-color: #0f6b43;
+  color: #0f6b43;
+  font-weight: 600;
+}
+
+.hve-chip--on-checkup {
+  background: #e9f3fa;
+  border-color: #1c6591;
+  color: #1c6591;
+  font-weight: 600;
+}
+
+.hve-med-dose {
+  width: 132rpx;
+  height: 62rpx;
+  padding: 0 12rpx;
+  border-radius: 12rpx;
+  background: #f5f7f5;
+  font-size: 23rpx;
+  color: #1e2620;
+  box-sizing: border-box;
+}
+
+.hve-att-hint {
+  display: block;
+  margin-bottom: 14rpx;
+  font-size: 22rpx;
+  line-height: 1.45;
+  color: #7c877e;
+}
+
+.hve-photo-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8rpx;
+}
+
+.hve-photo-cat {
+  font-size: 20rpx;
+  padding: 4rpx 12rpx;
+  border-radius: 999rpx;
+  background: #eef3ef;
+  color: #2c523d;
+}
+
+.hve-photo-file--video {
+  background: #1e2f26;
+  color: #f4f8f5;
 }
 
 .hve-scroll {

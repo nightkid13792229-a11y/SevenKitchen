@@ -114,7 +114,7 @@ describe('多页识别 · 入口决定记录类型', () => {
     ]);
   });
 
-  it('疫苗本 / 过敏报告不并进来，单独回报（各自的板块更合适）', () => {
+  it('疫苗本不并进来单独回报；过敏报告归入过敏检查补充而不丢弃（2026-12-26 临床升级）', () => {
     const { draft, matchedEntryType, ignored } = buildSingleScannedRecord(
       [
         { type: 'MEDICAL_RECORD', drafts: [medicalDraft] },
@@ -127,9 +127,9 @@ describe('多页识别 · 入口决定记录类型', () => {
     expect(matchedEntryType).toBe(true);
     expect(ignored).toEqual([
       { type: 'VACCINE_BOOK', count: 2 },
-      { type: 'ALLERGY_REPORT', count: 1 },
     ]);
     expect(draft?.diagnosis).toBe('胆汁淤积');
+    expect(draft?.notes).toContain('鸡肉');
     expect(JSON.stringify(draft)).not.toContain('犬四联');
   });
 

@@ -1,11 +1,13 @@
 <template>
-  <view class="page">
-    <!-- ⚠️ 这一页**不需要登录**（老板第 6 条：医生点开链接不需要登录）。
-         所以它不读本地登录态、不跳登录页，失败也只提示"链接可能已失效"。 -->
+  <view class="page" :class="{ 'page--friend': audienceMode === 'FRIEND' }">
+    <!-- 医生与朋友打开链接均无需登录；家长也可在本机点「直接打开给医生看」开启只读诊室模式 -->
+    <view v-if="isOwnerPreview" class="preview-banner">
+      <text class="preview-banner__text">本机只读模式 · 可直接递给{{ audienceMode === 'FRIEND' ? '朋友' : '医生' }}翻阅（不含任何修改/删除按钮）</text>
+    </view>
 
     <view v-if="isLoading" class="state">
       <text class="state__title">正在打开</text>
-      <text class="state__desc">正在读取这份健康摘要，请稍候。</text>
+      <text class="state__desc">正在读取这份健康资料，请稍候。</text>
     </view>
 
     <view v-else-if="isStopped" class="state">
@@ -16,30 +18,379 @@
     </view>
 
     <view v-else-if="loadError" class="state">
-      <text class="state__title">打不开这个链接</text>
+      <text class="state__title">打不开这份资料</text>
       <text class="state__desc">{{ loadError }}</text>
     </view>
 
-    <template v-else>
-      <view class="hero">
-        <text class="hero__eyebrow">健康摘要</text>
+    <!-- ═══════════════════════════════════════════════════════════════════
+         视图 B：给朋友 / 寄养看 · 暖心照护交代卡
+         ═══════════════════════════════════════════════════════════════════ -->
+    <template v-else-if="audienceMode === 'FRIEND'">
+      <view class="hero hero--friend">
+        <text class="hero__eyebrow">照护交代卡 · 朋友 / 寄养参考</text>
         <text class="hero__title">{{ snapshot.dogName || '爱犬' }}</text>
         <text v-if="snapshot.dogLine" class="hero__subtitle">{{ snapshot.dogLine }}</text>
-        <text class="hero__time">生成于 {{ generatedAtText }}</text>
+        <text v-if="generatedAtText" class="hero__time">整理于 {{ generatedAtText }}</text>
       </view>
 
-      <!-- 摘要部分：只渲染主人勾选过的分区 -->
-      <view v-if="hasSummary" class="block health-card">
-        <view v-if="summary.allergies" class="section">
-          <text class="section__title">过敏</text>
-          <view v-if="summary.allergies.length === 0" class="section__empty">没有已记录的过敏原</view>
-          <view v-else class="chips">
-            <text v-for="item in summary.allergies" :key="item.allergen" class="chip">
-              {{ item.allergen }}
-            </text>
+      <!-- 1. 饮食与过敏禁忌（绝不能喂） -->
+      <view v-if="summary.allergies || summary.diet" class="block health-card friend-card">
+        <text class="friend-card__step">第一条 · 嘴巴管住（饮食与过敏禁忌）</text>
+        <template v-if="summary.allergies">
+          <view v-if="summary.allergies.length > 0" class="friend-danger-box">
+            <text class="friend-danger-box__title">以下食物/物品过敏，千万不能碰：</text>
+            <view class="chips">
+              <text v-for="item in summary.allergies" :key="item.allergen" class="chip">
+                {{ item.allergen }}
+              </text>
+            </view>
+          </view>
+          <text v-else class="friend-safe-line">目前没有已记录的明确食物过敏原（换新零食仍建议先少量试喂）。</text>
+        </template>
+
+        <view v-if="summary.diet" class="friend-diet-lines">
+          <text v-if="summary.diet.preferredFoods" class="row__detail">平时爱吃：{{ summary.diet.preferredFoods }}</text>
+          <text v-if="summary.diet.pickyFoods" class="row__detail">挑食/不吃：{{ summary.diet.pickyFoods }}</text>
+        </view>
+      </view>
+
+      <!-- 2. 每日喂药与生活照护提醒 -->
+      <view
+        v-if="friendHomeMedications.length > 0 || (summary.ongoingConditions && summary.ongoingConditions.length > 0)"
+        class="block health-card friend-card"
+      >
+        <text class="friend-card__step">第二条 · 按时喂药与近期照看</text>
+
+        <view v-if="friendHomeMedications.length > 0" class="friend-med-list">
+          <text class="section__sublabel">日常需要喂的药：</text>
+          <view
+            v-for="(med, mIdx) in friendHomeMedications"
+            :key="`fmed-${med.name}-${mIdx}`"
+            class="friend-med-item"
+          >
+            <text class="friend-med-item__name">{{ med.name }}</text>
+            <text class="friend-med-item__usage">{{ formatFriendMedSchedule(med) }}</text>
           </view>
         </view>
 
+        <view v-if="summary.ongoingConditions && summary.ongoingConditions.length > 0" class="friend-care-list">
+          <text class="section__sublabel">近期身体需要留心：</text>
+          <view v-for="cond in summary.ongoingConditions" :key="cond.id" class="row">
+            <text class="row__title">{{ cond.diagnosis || cond.chiefComplaint || '日常观察事项' }}</text>
+            <text v-if="cond.treatment" class="row__detail">照顾注意：{{ cond.treatment }}</text>
+            <text v-if="cond.followUpDate" class="row__detail">计划复查日：{{ cond.followUpDate }}</text>
+          </view>
+        </view>
+      </view>
+
+      <!-- 3. 免疫安心状态、体重与常去医院 -->
+      <view v-if="summary.vaccines || summary.weight || latestKnownHospital" class="block health-card friend-card">
+        <text class="friend-card__step">第三条 · 疫苗状态与应急参考</text>
+
+        <view v-if="latestKnownHospital" class="friend-hosp-line">
+          <text class="friend-hosp-line__label">平时常去医院：</text>
+          <text class="friend-hosp-line__val">{{ latestKnownHospital }}</text>
+        </view>
+
+        <view v-if="summary.weight" class="weight">
+          <text class="weight__value">{{ summary.weight.current }} kg</text>
+          <text
+            v-if="summary.weight.recentChangeKg !== null && summary.weight.recentChangeKg !== undefined"
+            class="weight__change"
+          >
+            较上次 {{ summary.weight.recentChangeKg > 0 ? '+' : '' }}{{ summary.weight.recentChangeKg }} kg
+          </text>
+        </view>
+
+        <view v-if="summary.vaccines && summary.vaccines.latestByCategory" class="vaccine-summary-grid friend-vac-grid">
+          <view v-if="summary.vaccines.latestByCategory.core" class="vaccine-cat-row vaccine-cat-row--core">
+            <text class="vaccine-cat-row__title">核心疫苗（犬瘟、细小、腺病毒）</text>
+            <text class="vaccine-cat-row__val">{{ summary.vaccines.latestByCategory.core.date }} · {{ summary.vaccines.latestByCategory.core.name }}</text>
+          </view>
+          <view v-if="summary.vaccines.latestByCategory.rabies" class="vaccine-cat-row vaccine-cat-row--rabies">
+            <text class="vaccine-cat-row__title">狂犬疫苗</text>
+            <text class="vaccine-cat-row__val">{{ summary.vaccines.latestByCategory.rabies.date }} · {{ summary.vaccines.latestByCategory.rabies.name }}</text>
+          </view>
+        </view>
+      </view>
+
+      <!-- 4. 附带的照片/症状视频（如有） -->
+      <view v-if="attachments.length > 0" class="block health-card">
+        <text class="block__title">附带资料与视频（{{ attachments.length }}）</text>
+        <view class="gallery-list">
+          <view
+            v-for="(att, idx) in attachments"
+            :key="`fatt-${idx}`"
+            class="gallery-item"
+          >
+            <video
+              v-if="isAttachmentVideo(att)"
+              class="att-video"
+              :src="resolveAttachmentUrl(att)"
+              controls
+              object-fit="contain"
+            />
+            <view v-else class="file" @tap="openAttachmentItem(att)">
+              <text class="file__label">{{ att.label }}</text>
+              <text class="file__name">{{ att.name }}</text>
+              <text class="file__action">查看</text>
+            </view>
+          </view>
+        </view>
+      </view>
+
+      <view class="footer">
+        <text class="footer__text">{{ snapshot.note || '以上信息由主人整理，供日常照护参考。' }}</text>
+      </view>
+    </template>
+
+    <!-- ═══════════════════════════════════════════════════════════════════
+         视图 A：给兽医看 · 临床转诊单（默认）
+         ═══════════════════════════════════════════════════════════════════ -->
+    <template v-else>
+      <view class="hero">
+        <view class="hero__badge-row">
+          <text class="hero__eyebrow">临床转诊单</text>
+          <text class="hero__scope-pill">{{ scopeBadgeText }}</text>
+        </view>
+        <text class="hero__title">{{ snapshot.dogName || '爱犬' }}</text>
+        <text v-if="snapshot.dogLine" class="hero__subtitle">{{ snapshot.dogLine }}</text>
+        <text v-if="generatedAtText" class="hero__time">快照生成于 {{ generatedAtText }}</text>
+      </view>
+
+      <!-- ① 医疗安全红线置顶区（过敏原 + 既往严重疫苗反应 + MDR1 等高风险药敏基因） -->
+      <view v-if="resolvedSafetyAlerts.length > 0" class="block safety-card">
+        <text class="safety-card__title">医疗安全红线 · 接诊用药与处置前请先核对</text>
+        <view
+          v-for="(alert, aIdx) in resolvedSafetyAlerts"
+          :key="`sa-${aIdx}`"
+          class="safety-alert-row"
+        >
+          <text class="safety-alert-row__tag">{{ safetyAlertKindLabel(alert.kind) }}</text>
+          <view class="safety-alert-row__body">
+            <text class="safety-alert-row__head">{{ alert.title }}</text>
+            <text v-if="alert.detail" class="safety-alert-row__detail">{{ alert.detail }}</text>
+          </view>
+        </view>
+      </view>
+      <view v-else-if="summary.allergies" class="block safety-calm-bar">
+        <text class="safety-calm-bar__text">安全底线：未记录已知食物/药物过敏原、严重疫苗反应或高风险药敏基因</text>
+      </view>
+
+      <!-- ② 当前在吃 / 长期维持用药 -->
+      <view v-if="activeMedications.length > 0" class="block active-med-card">
+        <text class="active-med-card__title">当前在吃 / 长期维持药物（{{ activeMedications.length }}）</text>
+        <view
+          v-for="(med, idx) in activeMedications"
+          :key="`amed-${med.name}-${idx}`"
+          class="active-med-row"
+        >
+          <text class="active-med-row__name">{{ med.name }}</text>
+          <text class="active-med-row__meta">{{ formatVetActiveMedMeta(med) }}</text>
+        </view>
+      </view>
+
+      <!-- ③ 影像、化验单与症状短视频分类速览夹 -->
+      <view v-if="attachments.length > 0" class="block health-card">
+        <text class="block__title">全部原件、影像与症状视频（{{ attachments.length }}）</text>
+        <view class="cat-tabs">
+          <text
+            v-for="tab in attachmentCategoryTabs"
+            :key="tab.key"
+            class="cat-tab"
+            :class="{ 'cat-tab--on': activeAttachmentTab === tab.key }"
+            @tap="activeAttachmentTab = tab.key"
+          >{{ tab.label }} ({{ tab.count }})</text>
+        </view>
+
+        <view class="gallery-list">
+          <view
+            v-for="(item, index) in filteredAttachments"
+            :key="`${item.url}-${index}`"
+            class="gallery-item"
+          >
+            <template v-if="isAttachmentVideo(item)">
+              <text class="gallery-video-caption">{{ item.label }} · {{ item.name }}</text>
+              <video
+                class="att-video"
+                :src="resolveAttachmentUrl(item)"
+                controls
+                object-fit="contain"
+              />
+            </template>
+            <view
+              v-else-if="isAttachmentImage(item)"
+              class="gallery-img-row"
+              @tap="openAttachmentItem(item)"
+            >
+              <image
+                class="gallery-img-row__thumb"
+                :src="resolveAttachmentUrl(item)"
+                mode="aspectFill"
+              />
+              <view class="gallery-img-row__info">
+                <text class="gallery-img-row__cat">{{ attachmentCategoryBadge(item.category) }}</text>
+                <text class="gallery-img-row__label">{{ item.label }}</text>
+                <text class="gallery-img-row__hint">点击放大查看高清原图</text>
+              </view>
+            </view>
+            <view
+              v-else
+              class="file"
+              @tap="openAttachmentItem(item)"
+            >
+              <text class="gallery-doc-badge">{{ (item.fileType || 'DOC').toUpperCase() }}</text>
+              <text class="file__label">{{ item.label }}</text>
+              <text class="file__action">打开文档</text>
+            </view>
+          </view>
+        </view>
+      </view>
+
+      <!-- ④ 完整去重病程与检查时间轴（支持筛选、内联原件视频与展开完整化验单+参考范围） -->
+      <view v-if="clinicalFeed.length > 0" class="block health-card">
+        <view class="feed-head">
+          <text class="block__title">完整病程与检查记录（{{ clinicalFeed.length }}）</text>
+          <view class="feed-filters">
+            <text
+              v-for="fp in feedFilterOptions"
+              :key="fp.key"
+              class="feed-filter"
+              :class="{ 'feed-filter--on': activeFeedFilter === fp.key }"
+              @tap="activeFeedFilter = fp.key"
+            >{{ fp.label }}</text>
+          </view>
+        </view>
+
+        <view v-if="filteredClinicalFeed.length === 0" class="section__empty">
+          当前筛选下暂无记录
+        </view>
+
+        <view
+          v-for="item in filteredClinicalFeed"
+          :key="`${item.kind}-${item.id}`"
+          class="feed-card"
+        >
+          <view class="feed-card__top">
+            <text
+              class="feed-card__kind"
+              :class="item.kind === 'checkup' ? 'feed-card__kind--checkup' : ''"
+            >{{ item.kind === 'checkup' ? (item.checkupTypeLabel || '检查') : '看病' }}</text>
+            <text class="feed-card__date">{{ item.date }}</text>
+            <text v-if="item.hospitalName" class="feed-card__hosp">{{ item.hospitalName }}</text>
+            <text
+              v-if="item.statusLabel"
+              class="feed-card__status"
+              :class="item.status === 'RECOVERED' ? 'feed-card__status--recovered' : 'feed-card__status--active'"
+            >{{ item.statusLabel }}</text>
+            <text class="feed-card__prov">
+              {{ item.entrySource === 'REPORT_AI' || item.entrySource === 'MIXED' ? '有原件依据' : '主人记录' }}
+            </text>
+          </view>
+
+          <text class="feed-card__title">{{ item.title || item.diagnosis || item.findings || '医疗记录' }}</text>
+
+          <text v-if="item.chiefComplaint && item.chiefComplaint !== item.title" class="row__detail">
+            主诉症状：{{ item.chiefComplaint }}
+          </text>
+          <text v-if="item.diagnosis && item.diagnosis !== item.title" class="row__detail">
+            医生诊断：{{ item.diagnosis }}
+          </text>
+          <text v-if="item.findings && item.findings !== item.title" class="row__detail">
+            检查结论：{{ item.findings }}
+          </text>
+          <text v-if="item.vitals" class="row__detail">体征：{{ item.vitals }}</text>
+          <text v-if="item.exams" class="row__detail">检查项目：{{ item.exams }}</text>
+          <text v-if="formatFeedMedications(item)" class="row__detail">
+            用药：{{ formatFeedMedications(item) }}
+          </text>
+          <text v-if="item.treatment" class="row__detail">处置与医嘱：{{ item.treatment }}</text>
+          <text v-if="item.recommendations" class="row__detail">医生建议：{{ item.recommendations }}</text>
+          <text v-if="item.notes" class="row__detail">补充说明：{{ item.notes }}</text>
+          <text v-if="item.followUpDate" class="row__detail">计划复查日：{{ item.followUpDate }}</text>
+
+          <!-- 化验摘要 + 一键展开完整化验单（含仪器原始 refRange） -->
+          <view v-if="(item.labSummary && item.labSummary.previewText) || (item.labItems && item.labItems.length > 0)" class="feed-lab-box">
+            <text
+              v-if="item.labSummary && item.labSummary.previewText"
+              class="row__detail feed-lab-box__preview"
+              :class="{ 'row__detail--alert': item.labSummary.abnormalCount > 0 }"
+            >{{ item.labSummary.abnormalCount > 0 ? '异常化验：' : '化验概览：' }}{{ item.labSummary.previewText }}</text>
+
+            <view
+              v-if="item.labItems && item.labItems.length > 0"
+              class="feed-lab-toggle"
+              @tap="toggleFeedLabExpand(item.id)"
+            >
+              <text class="feed-lab-toggle__text">
+                {{
+                  isFeedLabExpanded(item.id)
+                    ? '收起完整化验单 ▴'
+                    : `展开完整化验单（共 ${item.labItems.length} 项，含仪器参考范围）▾`
+                }}
+              </text>
+            </view>
+
+            <view v-if="item.labItems && item.labItems.length > 0 && isFeedLabExpanded(item.id)" class="feed-lab-table">
+              <view
+                v-for="(lab, lIdx) in item.labItems"
+                :key="`flab-${item.id}-${lIdx}`"
+                class="feed-lab-row"
+                :class="{ 'feed-lab-row--abn': lab.abnormal || Boolean(lab.flag && lab.flag !== '正常' && lab.flag !== '阴性') }"
+              >
+                <view class="feed-lab-row__left">
+                  <text class="feed-lab-row__name">{{ lab.group ? `[${lab.group}] ` : '' }}{{ lab.name }}</text>
+                  <text v-if="lab.refRange" class="feed-lab-row__ref">参考范围：{{ lab.refRange }}</text>
+                </view>
+                <view class="feed-lab-row__right">
+                  <text class="feed-lab-row__val">{{ lab.value }}{{ lab.unit ? ` ${lab.unit}` : '' }}</text>
+                  <text v-if="lab.flag" class="feed-lab-row__flag">（{{ lab.flag }}）</text>
+                </view>
+              </view>
+            </view>
+          </view>
+
+          <!-- 当次记录关联的原件与症状短视频就近内联展示 -->
+          <view v-if="item.inlineAttachments && item.inlineAttachments.length > 0" class="feed-inline-atts">
+            <view
+              v-for="(att, attIdx) in item.inlineAttachments"
+              :key="`inl-${item.id}-${attIdx}`"
+              class="feed-inline-att"
+            >
+              <video
+                v-if="isAttachmentVideo(att)"
+                class="att-video att-video--inline"
+                :src="resolveAttachmentUrl(att)"
+                controls
+                object-fit="contain"
+              />
+              <view
+                v-else-if="isAttachmentImage(att)"
+                class="feed-inline-img-wrap"
+                @tap="openAttachmentItem(att)"
+              >
+                <image
+                  class="feed-inline-img"
+                  :src="resolveAttachmentUrl(att)"
+                  mode="aspectFill"
+                />
+                <text class="feed-inline-img-tag">{{ attachmentCategoryBadge(att.category) }}</text>
+              </view>
+              <view
+                v-else
+                class="feed-inline-doc"
+                @tap="openAttachmentItem(att)"
+              >
+                <text class="feed-inline-doc__ext">{{ (att.fileType || 'PDF').toUpperCase() }}</text>
+                <text class="feed-inline-doc__name">{{ att.label || att.name }}</text>
+              </view>
+            </view>
+          </view>
+        </view>
+      </view>
+
+      <!-- 兼容历史老分享快照（尚未生成 clinicalFeed 字段时的兜底展示） -->
+      <view v-else-if="hasLegacyVisitSummary" class="block health-card">
         <view v-if="summary.ongoingConditions" class="section">
           <text class="section__title">还没结束的问题</text>
           <view v-if="summary.ongoingConditions.length === 0" class="section__empty">没有进行中的病史</view>
@@ -66,35 +417,30 @@
             <text class="row__head">{{ item.date }}{{ item.status ? ` · ${item.status}` : '' }}{{ item.hospitalName ? ` · ${item.hospitalName}` : '' }}</text>
             <text class="row__title">{{ item.diagnosis }}</text>
             <text v-if="item.chiefComplaint" class="row__detail">症状：{{ item.chiefComplaint }}</text>
-            <text v-if="item.vitals" class="row__detail">体征：{{ item.vitals }}</text>
             <text v-if="item.medications && item.medications.length" class="row__detail">用药：{{ item.medications.join('、') }}</text>
             <text
               v-if="item.labSummary && item.labSummary.previewText"
               class="row__detail"
               :class="{ 'row__detail--alert': item.labSummary.abnormalCount > 0 }"
             >{{ item.labSummary.abnormalCount > 0 ? '异常化验：' : '化验：' }}{{ item.labSummary.previewText }}</text>
-            <text v-if="item.treatment" class="row__detail">处理：{{ item.treatment }}</text>
           </view>
         </view>
 
         <view v-if="summary.recentCheckups" class="section">
-          <text class="section__title">最近体检</text>
-          <view v-if="summary.recentCheckups.length === 0" class="section__empty">没有体检记录</view>
+          <text class="section__title">最近检查</text>
+          <view v-if="summary.recentCheckups.length === 0" class="section__empty">没有检查记录</view>
           <view v-for="item in summary.recentCheckups" :key="item.id" class="row">
             <text class="row__head">{{ item.date }}{{ item.hospitalName ? ` · ${item.hospitalName}` : '' }}</text>
             <text class="row__title">{{ item.findings || '未填写检查结论' }}</text>
-            <text
-              v-if="item.labSummary && item.labSummary.previewText"
-              class="row__detail"
-              :class="{ 'row__detail--alert': item.labSummary.abnormalCount > 0 }"
-            >{{ item.labSummary.abnormalCount > 0 ? '异常化验：' : '化验：' }}{{ item.labSummary.previewText }}</text>
             <text v-if="item.recommendations" class="row__detail">建议：{{ item.recommendations }}</text>
           </view>
         </view>
+      </view>
 
+      <!-- ⑤ 免疫接种与抗体检测汇总 -->
+      <view v-if="summary.vaccines || summary.weight || summary.diet || summary.medicalHistory" class="block health-card">
         <view v-if="summary.vaccines" class="section">
-          <text class="section__title">疫苗</text>
-          <!-- 过敏史置顶红色警示（P1-1） -->
+          <text class="section__title">免疫与抗体记录</text>
           <view
             v-if="summary.vaccines.allergyAlerts && summary.vaccines.allergyAlerts.length > 0"
             class="vaccine-allergy-alert"
@@ -109,7 +455,6 @@
             </text>
           </view>
 
-          <!-- 按类别汇总最新有效记录，永不截断（P1-1） -->
           <view v-if="summary.vaccines.latestByCategory" class="vaccine-summary-grid">
             <view v-if="summary.vaccines.latestByCategory.core" class="vaccine-cat-row vaccine-cat-row--core">
               <text class="vaccine-cat-row__title">核心疫苗（犬瘟、细小、腺病毒）</text>
@@ -163,10 +508,13 @@
         </view>
 
         <view v-if="summary.weight" class="section">
-          <text class="section__title">体重</text>
+          <text class="section__title">体重记录</text>
           <view class="weight">
             <text class="weight__value">{{ summary.weight.current }} kg</text>
-            <text v-if="summary.weight.recentChangeKg !== null && summary.weight.recentChangeKg !== undefined" class="weight__change">
+            <text
+              v-if="summary.weight.recentChangeKg !== null && summary.weight.recentChangeKg !== undefined"
+              class="weight__change"
+            >
               较上次 {{ summary.weight.recentChangeKg > 0 ? '+' : '' }}{{ summary.weight.recentChangeKg }} kg
             </text>
           </view>
@@ -176,37 +524,16 @@
           <text class="section__title">饮食偏好</text>
           <text v-if="summary.diet.preferredFoods" class="row__detail">爱吃：{{ summary.diet.preferredFoods }}</text>
           <text v-if="summary.diet.pickyFoods" class="row__detail">不吃：{{ summary.diet.pickyFoods }}</text>
-          <text
-            v-if="!summary.diet.preferredFoods && !summary.diet.pickyFoods"
-            class="section__empty"
-          >没有填写饮食偏好</text>
         </view>
 
         <view v-if="summary.medicalHistory" class="section">
-          <text class="section__title">档案里的病史描述</text>
+          <text class="section__title">建档基础病史备注</text>
           <text class="row__detail">{{ summary.medicalHistory }}</text>
         </view>
       </view>
 
-      <!-- 报告原件：走令牌校验的转发地址，停止分享后一起失效 -->
-      <view v-if="attachments.length > 0" class="block health-card">
-        <text class="block__title">报告原件（{{ attachments.length }}）</text>
-        <view class="files">
-          <view
-            v-for="(item, index) in attachments"
-            :key="`${item.name}-${index}`"
-            class="file"
-            @tap="previewAttachment(index)"
-          >
-            <text class="file__label">{{ item.label }}</text>
-            <text class="file__name">{{ item.name }}</text>
-            <text class="file__action">查看</text>
-          </view>
-        </view>
-      </view>
-
       <view class="footer">
-        <text class="footer__text">{{ snapshot.note || '本摘要仅供参考，不构成诊断。' }}</text>
+        <text class="footer__text">{{ snapshot.note || '本转诊资料由宠主提供，仅供接诊兽医临床参考。' }}</text>
       </view>
     </template>
   </view>
@@ -216,33 +543,96 @@
 import { computed, ref } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import { getBaseUrl } from '../../utils/config'
+import { formatMedicationCompactLabel } from '../../utils/health-records'
 
-/**
- * 分享出去的只读页（2026-10-01，第三期）。
- *
- * ⚠️ **不需要登录**（老板第 6 条）：医生不是我们的用户。
- *    安全性靠令牌本身 —— 32 位随机十六进制 + 内容在生成时已定稿，
- *    主人一按"停止分享"这里立刻变成"已停止"。
- *
- * 这一页不走 dogApi：dogApi 的拦截器会在 401 时把用户往登录页带，
- * 而医生根本没有账号，那样只会转圈。
- */
 interface SharedAttachment {
   label: string
   name: string
   url: string
-  fileType?: 'pdf' | 'doc' | 'docx' | 'xls' | 'xlsx' | 'image'
+  category?: string
+  durationSec?: number
+  recordId?: string
+  recordLabel?: string
+  fileType?: 'pdf' | 'doc' | 'docx' | 'xls' | 'xlsx' | 'image' | 'video'
 }
 
 const token = ref('')
+const isOwnerPreview = ref(false)
 const isLoading = ref(true)
 const isStopped = ref(false)
 const loadError = ref('')
 const snapshot = ref<Record<string, any>>({})
 const attachments = ref<SharedAttachment[]>([])
+const activeAttachmentTab = ref<'ALL' | 'IMAGING' | 'LAB_REPORT' | 'SYMPTOM_VIDEO' | 'DOC'>('ALL')
+const activeFeedFilter = ref<'ALL' | 'ACTIVE' | 'MEDICAL' | 'CHECKUP'>('ALL')
+const expandedLabFeedIds = ref<Record<string, boolean>>({})
+
+const audienceMode = computed<'VET' | 'FRIEND'>(() =>
+  snapshot.value?.audienceMode === 'FRIEND' ? 'FRIEND' : 'VET',
+)
+
+const scopeBadgeText = computed(() => {
+  const mode = String(snapshot.value?.scopeMode || 'ALL')
+  if (mode === 'YEAR_1') return '近 1 年记录'
+  if (mode === 'SELECTED') return '指定病程记录'
+  return '全部历史病程'
+})
 
 const summary = computed<Record<string, any>>(() => snapshot.value.summary || {})
-const hasSummary = computed(() => Object.keys(summary.value).length > 0)
+const safetyAlerts = computed<Array<{ kind: string; title: string; detail?: string }>>(() =>
+  Array.isArray(snapshot.value.safetyAlerts) ? snapshot.value.safetyAlerts : [],
+)
+const activeMedications = computed<Array<Record<string, any>>>(() =>
+  Array.isArray(snapshot.value.activeMedications) ? snapshot.value.activeMedications : [],
+)
+const clinicalFeed = computed<Array<Record<string, any>>>(() =>
+  Array.isArray(snapshot.value.clinicalFeed) ? snapshot.value.clinicalFeed : [],
+)
+
+const hasLegacyVisitSummary = computed(() =>
+  Boolean(
+    summary.value.ongoingConditions ||
+      summary.value.recentVisits ||
+      summary.value.recentCheckups,
+  ),
+)
+
+const resolvedSafetyAlerts = computed(() => {
+  if (safetyAlerts.value.length > 0) return safetyAlerts.value
+  const fallback: Array<{ kind: string; title: string; detail?: string }> = []
+  if (Array.isArray(summary.value.allergies) && summary.value.allergies.length > 0) {
+    fallback.push({
+      kind: 'ALLERGY',
+      title: `过敏禁忌：${summary.value.allergies.map((a: any) => a.allergen).join('、')}`,
+    })
+  }
+  const vacAlerts = summary.value.vaccines?.allergyAlerts
+  if (Array.isArray(vacAlerts)) {
+    for (const va of vacAlerts) {
+      fallback.push({
+        kind: 'VACCINE_REACTION',
+        title: `既往疫苗严重反应：${va.vaccineName || '疫苗'}`,
+        detail: `${va.date || ''}${va.reactionTags?.length ? ` · ${va.reactionTags.join('、')}` : ''}`,
+      })
+    }
+  }
+  return fallback
+})
+
+const friendHomeMedications = computed(() =>
+  activeMedications.value.filter((med) => med?.mode !== 'IN_CLINIC'),
+)
+
+const latestKnownHospital = computed(() => {
+  for (const item of clinicalFeed.value) {
+    if (item?.hospitalName) return String(item.hospitalName)
+  }
+  const recent = summary.value.recentVisits || []
+  for (const item of recent) {
+    if (item?.hospitalName) return String(item.hospitalName)
+  }
+  return ''
+})
 
 const generatedAtText = computed(() => {
   const value = String(snapshot.value.generatedAt || '')
@@ -254,12 +644,93 @@ const generatedAtText = computed(() => {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
 })
 
+const attachmentCategoryTabs = computed(() => {
+  const all = attachments.value
+  const countBy = (fn: (att: SharedAttachment) => boolean) => all.filter(fn).length
+  return [
+    { key: 'ALL' as const, label: '全部', count: all.length },
+    { key: 'IMAGING' as const, label: 'X光/B超', count: countBy((a) => a.category === 'IMAGING') },
+    { key: 'LAB_REPORT' as const, label: '化验单', count: countBy((a) => a.category === 'LAB_REPORT') },
+    { key: 'SYMPTOM_VIDEO' as const, label: '症状视频', count: countBy((a) => isAttachmentVideo(a)) },
+    {
+      key: 'DOC' as const,
+      label: '病历与专项',
+      count: countBy(
+        (a) =>
+          !isAttachmentVideo(a) &&
+          a.category !== 'IMAGING' &&
+          a.category !== 'LAB_REPORT',
+      ),
+    },
+  ].filter((tab) => tab.key === 'ALL' || tab.count > 0)
+})
+
+const filteredAttachments = computed(() => {
+  const tab = activeAttachmentTab.value
+  if (tab === 'ALL') return attachments.value
+  if (tab === 'IMAGING') return attachments.value.filter((a) => a.category === 'IMAGING')
+  if (tab === 'LAB_REPORT') return attachments.value.filter((a) => a.category === 'LAB_REPORT')
+  if (tab === 'SYMPTOM_VIDEO') return attachments.value.filter((a) => isAttachmentVideo(a))
+  return attachments.value.filter(
+    (a) => !isAttachmentVideo(a) && a.category !== 'IMAGING' && a.category !== 'LAB_REPORT',
+  )
+})
+
+const feedFilterOptions = computed(() => [
+  { key: 'ALL' as const, label: '全部' },
+  { key: 'ACTIVE' as const, label: '治疗中/慢性' },
+  { key: 'MEDICAL' as const, label: '看病' },
+  { key: 'CHECKUP' as const, label: '检查' },
+])
+
+const filteredClinicalFeed = computed(() => {
+  const f = activeFeedFilter.value
+  if (f === 'ALL') return clinicalFeed.value
+  if (f === 'MEDICAL') return clinicalFeed.value.filter((item) => item.kind === 'medical')
+  if (f === 'CHECKUP') return clinicalFeed.value.filter((item) => item.kind === 'checkup')
+  return clinicalFeed.value.filter(
+    (item) => item.kind === 'medical' && item.status !== 'RECOVERED',
+  )
+})
+
 onLoad((options: any) => {
+  const previewFlag = Array.isArray(options?.preview) ? options.preview[0] : options?.preview
+  if (String(previewFlag || '') === '1') {
+    isOwnerPreview.value = true
+    loadOwnerPreview()
+    return
+  }
+
   const value = Array.isArray(options?.token) ? options.token[0] : options?.token
   token.value = typeof value === 'string' ? value : ''
-  uni.setNavigationBarTitle({ title: '健康摘要' })
+  uni.setNavigationBarTitle({ title: '健康资料' })
   void load()
 })
+
+function applySnapshotData(data: Record<string, any>) {
+  snapshot.value = data || {}
+  attachments.value = Array.isArray(data?.attachments) ? data.attachments : []
+  const suffix = data?.audienceMode === 'FRIEND' ? '照护交代卡' : '临床转诊单'
+  uni.setNavigationBarTitle({
+    title: data?.dogName ? `${data.dogName} · ${suffix}` : suffix,
+  })
+}
+
+function loadOwnerPreview() {
+  isLoading.value = true
+  loadError.value = ''
+  try {
+    const cached = uni.getStorageSync('health_share_owner_preview')
+    if (!cached || !cached.snapshot) {
+      throw new Error('预览已过期，请返回分享页重新打开')
+    }
+    applySnapshotData(cached.snapshot)
+  } catch (error: any) {
+    loadError.value = error?.message || '预览读取失败，请返回分享页重试'
+  } finally {
+    isLoading.value = false
+  }
+}
 
 async function load() {
   if (!token.value) {
@@ -277,7 +748,6 @@ async function load() {
       uni.request({
         url,
         method: 'GET',
-        // 不建登录态：这是给医生的公开页
         header: { 'Content-Type': 'application/json' },
         success: resolve,
         fail: reject,
@@ -294,17 +764,74 @@ async function load() {
       throw new Error(body?.message || '链接可能已失效')
     }
 
-    snapshot.value = body.data
-    attachments.value = Array.isArray(body.data.attachments)
-      ? body.data.attachments
-      : []
-    uni.setNavigationBarTitle({
-      title: body.data.dogName ? `${body.data.dogName} · 健康摘要` : '健康摘要',
-    })
+    applySnapshotData(body.data)
   } catch (error: any) {
     loadError.value = error?.message || '链接可能已失效'
   } finally {
     isLoading.value = false
+  }
+}
+
+function safetyAlertKindLabel(kind: string): string {
+  if (kind === 'GENETIC_RISK') return '基因药敏风险'
+  if (kind === 'VACCINE_REACTION') return '疫苗严重反应'
+  return '过敏禁忌'
+}
+
+function formatVetActiveMedMeta(med: Record<string, any>): string {
+  const parts: string[] = []
+  if (med.dose) parts.push(`单次 ${med.dose}`)
+  if (med.mode === 'LONG_TERM') {
+    if (med.freq) parts.push(`每日${med.freq}次`)
+    parts.push('长期维持')
+  } else if (med.mode === 'EVERY_OTHER_DAY') {
+    parts.push('隔天1次')
+  } else if (med.mode === 'AS_NEEDED') {
+    parts.push('按需使用')
+  } else if (med.freq) {
+    parts.push(`每日${med.freq}次`)
+  }
+  if (med.days) parts.push(`疗程${med.days}天`)
+  if (med.endDate) parts.push(`至 ${med.endDate}`)
+  else if (med.startDate) parts.push(`${med.startDate} 起`)
+  return parts.join(' · ') || '疗程内用药'
+}
+
+function formatFriendMedSchedule(med: Record<string, any>): string {
+  const parts: string[] = []
+  if (med.dose) parts.push(`每次喂 ${med.dose}`)
+  if (med.mode === 'EVERY_OTHER_DAY') parts.push('隔天喂 1 次')
+  else if (med.mode === 'AS_NEEDED') parts.push('出现症状时按医嘱喂')
+  else if (med.freq) parts.push(`每天 ${med.freq} 次`)
+  if (med.times && Array.isArray(med.times) && med.times.length > 0) {
+    parts.push(`时间参考 ${med.times.join(' / ')}`)
+  }
+  if (med.endDate) parts.push(`喂到 ${med.endDate}`)
+  else if (med.mode === 'LONG_TERM') parts.push('每天长期维持')
+  return parts.join(' · ') || '按主人交代喂服'
+}
+
+function formatFeedMedications(item: Record<string, any>): string {
+  if (Array.isArray(item.medicationItems) && item.medicationItems.length > 0) {
+    return item.medicationItems
+      .map((m: any) => formatMedicationCompactLabel(m))
+      .filter(Boolean)
+      .join('、')
+  }
+  if (Array.isArray(item.medications) && item.medications.length > 0) {
+    return item.medications.join('、')
+  }
+  return ''
+}
+
+function isFeedLabExpanded(id: string): boolean {
+  return Boolean(expandedLabFeedIds.value[id])
+}
+
+function toggleFeedLabExpand(id: string) {
+  expandedLabFeedIds.value = {
+    ...expandedLabFeedIds.value,
+    [id]: !expandedLabFeedIds.value[id],
   }
 }
 
@@ -324,16 +851,45 @@ function formatAntigenDetails(details: Record<string, { result?: string; value?:
   return parts.length > 0 ? `：${parts.join(' · ')}` : ''
 }
 
-async function previewAttachment(index: number) {
-  const item = attachments.value[index]
-  if (!item) {
-    return
-  }
+function resolveAttachmentUrl(att: SharedAttachment | Record<string, any>): string {
+  const raw = String(att?.url || '').trim()
+  if (!raw) return ''
+  if (/^https?:\/\//i.test(raw)) return raw
+  return `${getBaseUrl().replace(/\/+$/, '')}${raw.replace(/^\/api\/v1/, '')}`
+}
 
-  const buildFullUrl = (att: any) =>
-    `${getBaseUrl().replace(/\/+$/, '')}${String(att.url || '').replace(/^\/api\/v1/, '')}`
-  const url = buildFullUrl(item)
-  const cleanName = String(item.name || '').split('?')[0].split('#')[0].toLowerCase()
+function isAttachmentVideo(att: SharedAttachment | Record<string, any>): boolean {
+  if (String(att?.fileType || '').toLowerCase() === 'video') return true
+  if (String(att?.category || '').toUpperCase() === 'SYMPTOM_VIDEO') return true
+  const target = `${att?.name || ''} ${att?.url || ''}`.split('?')[0].toLowerCase()
+  return /\.(mp4|mov|m4v|webm)\b/.test(target)
+}
+
+function isAttachmentImage(att: SharedAttachment | Record<string, any>): boolean {
+  if (isAttachmentVideo(att)) return false
+  const ft = String(att?.fileType || '').toLowerCase()
+  if (ft === 'image') return true
+  if (['pdf', 'doc', 'docx', 'xls', 'xlsx'].includes(ft)) return false
+  const cleanName = String(att?.name || att?.url || '').split('?')[0].split('#')[0].toLowerCase()
+  return !['pdf', 'doc', 'docx', 'xls', 'xlsx'].some((ext) => cleanName.endsWith(`.${ext}`))
+}
+
+function attachmentCategoryBadge(category?: string): string {
+  const upper = String(category || '').toUpperCase()
+  if (upper === 'IMAGING') return 'X光/B超'
+  if (upper === 'LAB_REPORT') return '化验单'
+  if (upper === 'SPECIAL_REPORT') return '专项报告'
+  if (upper === 'SYMPTOM_VIDEO') return '症状视频'
+  if (upper === 'MEDICAL_DOC') return '病历处方'
+  return '医疗原件'
+}
+
+async function openAttachmentItem(item: SharedAttachment | Record<string, any>) {
+  if (!item) return
+  const url = resolveAttachmentUrl(item)
+  if (!url) return
+
+  const cleanName = String(item.name || item.url || '').split('?')[0].split('#')[0].toLowerCase()
   const rawType = String(item.fileType || '').toLowerCase()
   const docFileType = (['pdf', 'doc', 'docx', 'xls', 'xlsx'] as const).find(
     (ext) => rawType === ext || cleanName.endsWith(`.${ext}`),
@@ -369,15 +925,13 @@ async function previewAttachment(index: number) {
     return
   }
 
-  const imageUrls = attachments.value
-    .filter((att) => {
-      const t = String(att?.fileType || '').toLowerCase()
-      const n = String(att?.name || '').split('?')[0].split('#')[0].toLowerCase()
-      return !['pdf', 'doc', 'docx', 'xls', 'xlsx'].some((ext) => t === ext || n.endsWith(`.${ext}`))
-    })
-    .map(buildFullUrl)
+  const allImageUrls = attachments.value
+    .filter((att) => isAttachmentImage(att))
+    .map((att) => resolveAttachmentUrl(att))
+    .filter(Boolean)
+
   uni.previewImage({
-    urls: imageUrls.length > 0 ? imageUrls : [url],
+    urls: allImageUrls.length > 0 ? allImageUrls : [url],
     current: url,
   })
 }
@@ -388,8 +942,28 @@ async function previewAttachment(index: number) {
 
 .page {
   min-height: 100vh;
-  padding: 24rpx 24rpx calc(48rpx + env(safe-area-inset-bottom));
-  background: linear-gradient(180deg, #f0f3e9 0%, #f2f4ea 100%);
+  padding: 22rpx 24rpx calc(56rpx + env(safe-area-inset-bottom));
+  background: #f2f5f1;
+}
+
+.page--friend {
+  background: #f8f4ec;
+}
+
+.preview-banner {
+  margin-bottom: 18rpx;
+  padding: 14rpx 20rpx;
+  border-radius: 16rpx;
+  background: #e3f1e8;
+  border: 1rpx solid #b7d8c4;
+}
+
+.preview-banner__text {
+  display: block;
+  font-size: 22rpx;
+  font-weight: 600;
+  color: #165436;
+  text-align: center;
 }
 
 .state {
@@ -417,24 +991,44 @@ async function previewAttachment(index: number) {
 }
 
 .hero {
-  padding: 32rpx;
-  border-radius: 28rpx;
+  padding: 30rpx 32rpx;
+  border-radius: 26rpx;
   color: #f3eddd;
-  background: linear-gradient(150deg, #2b5040 0%, #1e3a2f 100%);
-  box-shadow: 0 18rpx 36rpx rgba(27, 92, 64, 0.18);
+  background: linear-gradient(150deg, #214537 0%, #152d24 100%);
+  box-shadow: 0 16rpx 34rpx rgba(21, 45, 36, 0.18);
+}
+
+.hero--friend {
+  background: linear-gradient(150deg, #7f512c 0%, #5b381d 100%);
+  box-shadow: 0 16rpx 34rpx rgba(91, 56, 29, 0.18);
+}
+
+.hero__badge-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
 }
 
 .hero__eyebrow {
-  display: block;
   font-size: 22rpx;
-  letter-spacing: 0.12em;
-  color: #d8bc85;
+  letter-spacing: 0.1em;
+  color: #e0c58e;
+  font-weight: 600;
+}
+
+.hero__scope-pill {
+  padding: 4rpx 14rpx;
+  border-radius: 999rpx;
+  font-size: 20rpx;
+  background: rgba(255, 255, 255, 0.14);
+  color: #f4eedf;
 }
 
 .hero__title {
   display: block;
-  margin-top: 14rpx;
-  font-size: 40rpx;
+  margin-top: 12rpx;
+  font-size: 42rpx;
   font-weight: 800;
 }
 
@@ -442,27 +1036,570 @@ async function previewAttachment(index: number) {
   display: block;
   margin-top: 8rpx;
   font-size: 24rpx;
-  color: rgba(243, 237, 221, 0.72);
+  line-height: 1.5;
+  color: rgba(243, 237, 221, 0.88);
 }
 
 .hero__time {
   display: block;
   margin-top: 12rpx;
   font-size: 21rpx;
-  color: rgba(243, 237, 221, 0.5);
+  color: rgba(243, 237, 221, 0.56);
 }
 
 .block {
-  margin-top: 24rpx;
+  margin-top: 22rpx;
 }
 
 .block__title {
   display: block;
   font-size: 30rpx;
   font-weight: 700;
-  color: #1e3a2f;
+  color: #1c352a;
 }
 
+/* 医疗安全红线置顶卡 */
+.safety-card {
+  padding: 24rpx 26rpx;
+  border-radius: 24rpx;
+  background: #fef2f1;
+  border: 2rpx solid #d94a3d;
+}
+
+.safety-card__title {
+  display: block;
+  font-size: 27rpx;
+  font-weight: 800;
+  color: #a9281d;
+}
+
+.safety-alert-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 14rpx;
+  margin-top: 16rpx;
+  padding-top: 14rpx;
+  border-top: 1rpx solid rgba(217, 74, 61, 0.18);
+}
+
+.safety-alert-row__tag {
+  flex: none;
+  padding: 4rpx 12rpx;
+  border-radius: 8rpx;
+  background: #d94a3d;
+  color: #ffffff;
+  font-size: 20rpx;
+  font-weight: 700;
+}
+
+.safety-alert-row__body {
+  flex: 1;
+  min-width: 0;
+}
+
+.safety-alert-row__head {
+  display: block;
+  font-size: 26rpx;
+  font-weight: 700;
+  color: #5b1812;
+  line-height: 1.45;
+}
+
+.safety-alert-row__detail {
+  display: block;
+  margin-top: 4rpx;
+  font-size: 23rpx;
+  line-height: 1.5;
+  color: #7c2c24;
+}
+
+.safety-calm-bar {
+  padding: 18rpx 22rpx;
+  border-radius: 18rpx;
+  background: #ebf4ee;
+  border: 1rpx solid #c8dfd0;
+}
+
+.safety-calm-bar__text {
+  font-size: 23rpx;
+  color: #26593e;
+  font-weight: 600;
+}
+
+/* 当前在吃药物卡 */
+.active-med-card {
+  padding: 24rpx 26rpx;
+  border-radius: 24rpx;
+  background: #fff9ee;
+  border: 2rpx solid #e7b971;
+}
+
+.active-med-card__title {
+  display: block;
+  font-size: 27rpx;
+  font-weight: 700;
+  color: #8a4d0e;
+}
+
+.active-med-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10rpx;
+  margin-top: 14rpx;
+  padding-top: 12rpx;
+  border-top: 1rpx solid rgba(231, 185, 113, 0.35);
+}
+
+.active-med-row__name {
+  font-size: 27rpx;
+  font-weight: 700;
+  color: #3a2610;
+}
+
+.active-med-row__meta {
+  font-size: 23rpx;
+  color: #7e5220;
+}
+
+/* 原件分类速览夹 */
+.cat-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10rpx;
+  margin-top: 16rpx;
+}
+
+.cat-tab {
+  padding: 8rpx 18rpx;
+  border-radius: 999rpx;
+  font-size: 22rpx;
+  background: #eff3ed;
+  color: #4f5e53;
+}
+
+.cat-tab--on {
+  background: #1c4734;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.gallery-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16rpx;
+  margin-top: 18rpx;
+}
+
+.gallery-item {
+  width: 100%;
+}
+
+.gallery-video-caption {
+  display: block;
+  margin-bottom: 8rpx;
+  font-size: 23rpx;
+  font-weight: 600;
+  color: #2b3a30;
+}
+
+.att-video {
+  width: 100%;
+  height: 360rpx;
+  border-radius: 18rpx;
+  background: #141c17;
+}
+
+.att-video--inline {
+  width: 360rpx;
+  height: 220rpx;
+}
+
+.gallery-img-row {
+  display: flex;
+  align-items: center;
+  gap: 18rpx;
+  padding: 14rpx;
+  border-radius: 18rpx;
+  background: #f7f9f4;
+  border: 1rpx solid #e3e8dd;
+}
+
+.gallery-img-row__thumb {
+  flex: none;
+  width: 120rpx;
+  height: 120rpx;
+  border-radius: 12rpx;
+  background: #e9eee6;
+}
+
+.gallery-img-row__info {
+  flex: 1;
+  min-width: 0;
+}
+
+.gallery-img-row__cat {
+  display: inline-block;
+  padding: 2rpx 10rpx;
+  border-radius: 6rpx;
+  font-size: 20rpx;
+  font-weight: 600;
+  background: #e2efe7;
+  color: #185839;
+}
+
+.gallery-img-row__label {
+  display: block;
+  margin-top: 6rpx;
+  font-size: 25rpx;
+  font-weight: 600;
+  color: #222c25;
+}
+
+.gallery-img-row__hint {
+  display: block;
+  margin-top: 4rpx;
+  font-size: 21rpx;
+  color: #7c877d;
+}
+
+.gallery-doc-badge {
+  flex: none;
+  padding: 4rpx 12rpx;
+  border-radius: 8rpx;
+  background: #dcebf5;
+  color: #1c5f87;
+  font-size: 20rpx;
+  font-weight: 700;
+}
+
+/* 完整病程时间轴 */
+.feed-head {
+  display: flex;
+  flex-direction: column;
+  gap: 14rpx;
+}
+
+.feed-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10rpx;
+}
+
+.feed-filter {
+  padding: 8rpx 18rpx;
+  border-radius: 999rpx;
+  font-size: 22rpx;
+  background: #eff3ed;
+  color: #516054;
+}
+
+.feed-filter--on {
+  background: #1c4734;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.feed-card {
+  margin-top: 22rpx;
+  padding-top: 22rpx;
+  border-top: 1rpx solid #e8ede4;
+}
+
+.feed-card__top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10rpx;
+}
+
+.feed-card__kind {
+  padding: 3rpx 12rpx;
+  border-radius: 8rpx;
+  font-size: 21rpx;
+  font-weight: 700;
+  background: #e4f2ea;
+  color: #145a38;
+}
+
+.feed-card__kind--checkup {
+  background: #e4eff8;
+  color: #195d8a;
+}
+
+.feed-card__date {
+  font-size: 24rpx;
+  font-weight: 700;
+  color: #2c3830;
+}
+
+.feed-card__hosp {
+  font-size: 22rpx;
+  color: #6b766c;
+}
+
+.feed-card__status {
+  padding: 2rpx 10rpx;
+  border-radius: 999rpx;
+  font-size: 20rpx;
+  font-weight: 600;
+}
+
+.feed-card__status--active {
+  background: #fff0e5;
+  color: #b54708;
+}
+
+.feed-card__status--recovered {
+  background: #ecfdf3;
+  color: #176b41;
+}
+
+.feed-card__prov {
+  margin-left: auto;
+  font-size: 20rpx;
+  color: #7c877d;
+}
+
+.feed-card__title {
+  display: block;
+  margin-top: 10rpx;
+  font-size: 30rpx;
+  font-weight: 700;
+  color: #1e2821;
+  line-height: 1.4;
+}
+
+.feed-lab-box {
+  margin-top: 12rpx;
+  padding: 16rpx 18rpx;
+  border-radius: 16rpx;
+  background: #f6f8f4;
+  border: 1rpx solid #e3e8df;
+}
+
+.feed-lab-box__preview {
+  margin-top: 0;
+}
+
+.feed-lab-toggle {
+  margin-top: 10rpx;
+  padding-top: 10rpx;
+  border-top: 1rpx dashed #d8e0d4;
+}
+
+.feed-lab-toggle__text {
+  font-size: 23rpx;
+  font-weight: 600;
+  color: #1a5b3c;
+}
+
+.feed-lab-table {
+  margin-top: 12rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+}
+
+.feed-lab-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16rpx;
+  padding: 10rpx 12rpx;
+  border-radius: 10rpx;
+  background: #ffffff;
+}
+
+.feed-lab-row--abn {
+  background: #fff6f0;
+}
+
+.feed-lab-row__left {
+  flex: 1;
+  min-width: 0;
+}
+
+.feed-lab-row__name {
+  display: block;
+  font-size: 23rpx;
+  color: #263129;
+  font-weight: 600;
+}
+
+.feed-lab-row__ref {
+  display: block;
+  margin-top: 2rpx;
+  font-size: 20rpx;
+  color: #7d887e;
+}
+
+.feed-lab-row__right {
+  flex: none;
+  text-align: right;
+}
+
+.feed-lab-row__val {
+  font-size: 24rpx;
+  font-weight: 700;
+  color: #1e2821;
+}
+
+.feed-lab-row__flag {
+  font-size: 22rpx;
+  font-weight: 600;
+  color: #c24b18;
+}
+
+.feed-inline-atts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12rpx;
+  margin-top: 14rpx;
+}
+
+.feed-inline-img-wrap {
+  position: relative;
+  width: 156rpx;
+  height: 156rpx;
+  border-radius: 14rpx;
+  overflow: hidden;
+  background: #e9eee8;
+}
+
+.feed-inline-img {
+  width: 156rpx;
+  height: 156rpx;
+}
+
+.feed-inline-img-tag {
+  position: absolute;
+  left: 8rpx;
+  bottom: 8rpx;
+  padding: 2rpx 10rpx;
+  border-radius: 8rpx;
+  font-size: 18rpx;
+  background: rgba(20, 32, 24, 0.72);
+  color: #ffffff;
+}
+
+.feed-inline-doc {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  padding: 14rpx 18rpx;
+  border-radius: 14rpx;
+  background: #f3f7fa;
+  border: 1rpx solid #d6e4ef;
+}
+
+.feed-inline-doc__ext {
+  font-size: 20rpx;
+  font-weight: 700;
+  color: #1c5f87;
+}
+
+.feed-inline-doc__name {
+  font-size: 23rpx;
+  color: #273742;
+}
+
+/* 朋友照护交代卡专属样式 */
+.friend-card__step {
+  display: block;
+  font-size: 28rpx;
+  font-weight: 800;
+  color: #653c1b;
+  margin-bottom: 14rpx;
+}
+
+.friend-danger-box {
+  padding: 18rpx 20rpx;
+  border-radius: 18rpx;
+  background: #fef1ef;
+  border: 1rpx solid #efc1ba;
+}
+
+.friend-danger-box__title {
+  display: block;
+  font-size: 24rpx;
+  font-weight: 700;
+  color: #9e2a1f;
+}
+
+.friend-safe-line {
+  display: block;
+  font-size: 24rpx;
+  color: #3f5b47;
+  line-height: 1.5;
+}
+
+.friend-diet-lines {
+  margin-top: 12rpx;
+}
+
+.friend-med-list {
+  margin-top: 8rpx;
+}
+
+.section__sublabel {
+  display: block;
+  font-size: 24rpx;
+  font-weight: 700;
+  color: #4f3a27;
+  margin-bottom: 10rpx;
+}
+
+.friend-med-item {
+  padding: 16rpx 18rpx;
+  margin-bottom: 10rpx;
+  border-radius: 14rpx;
+  background: #fdf7ee;
+  border: 1rpx solid #ecd8bc;
+}
+
+.friend-med-item__name {
+  display: block;
+  font-size: 27rpx;
+  font-weight: 700;
+  color: #332313;
+}
+
+.friend-med-item__usage {
+  display: block;
+  margin-top: 4rpx;
+  font-size: 23rpx;
+  color: #714c28;
+}
+
+.friend-care-list {
+  margin-top: 14rpx;
+}
+
+.friend-hosp-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8rpx;
+  margin-bottom: 14rpx;
+}
+
+.friend-hosp-line__label {
+  font-size: 24rpx;
+  color: #7a6856;
+}
+
+.friend-hosp-line__val {
+  font-size: 26rpx;
+  font-weight: 700;
+  color: #332415;
+}
+
+.friend-vac-grid {
+  margin-top: 14rpx;
+}
+
+/* 通用分区样式 */
 .section {
   margin-top: 24rpx;
 }
@@ -489,7 +1626,7 @@ async function previewAttachment(index: number) {
   display: flex;
   flex-wrap: wrap;
   gap: 12rpx;
-  margin-top: 14rpx;
+  margin-top: 12rpx;
 }
 
 .chip {
@@ -503,8 +1640,8 @@ async function previewAttachment(index: number) {
 }
 
 .row {
-  margin-top: 18rpx;
-  padding-top: 18rpx;
+  margin-top: 16rpx;
+  padding-top: 16rpx;
   border-top: 1rpx solid #eef1e8;
 }
 
@@ -527,24 +1664,8 @@ async function previewAttachment(index: number) {
   display: block;
   margin-top: 8rpx;
   font-size: 24rpx;
-  line-height: 1.5;
-  color: #6b6653;
-}
-
-.notice {
-  margin-top: 14rpx;
-  padding: 16rpx 20rpx;
-  border-radius: 14rpx;
-  font-size: 24rpx;
-  color: #8a6f3d;
-  background: #f6efe0;
-  border: 1rpx solid #e6d7b8;
-}
-
-.notice--danger {
-  color: #a5311f;
-  background: #fbe9e5;
-  border-color: #f0c4ba;
+  line-height: 1.55;
+  color: #575447;
 }
 
 .row__detail--alert {
@@ -560,7 +1681,7 @@ async function previewAttachment(index: number) {
 }
 
 .weight__value {
-  font-size: 44rpx;
+  font-size: 42rpx;
   font-weight: 800;
   color: #0e6f78;
 }
@@ -570,15 +1691,10 @@ async function previewAttachment(index: number) {
   color: #6b6653;
 }
 
-.files {
-  margin-top: 16rpx;
-}
-
 .file {
   display: flex;
   align-items: center;
   gap: 16rpx;
-  margin-top: 16rpx;
   padding: 20rpx;
   border-radius: 16rpx;
   background: #f7f9f1;
@@ -600,12 +1716,13 @@ async function previewAttachment(index: number) {
 
 .file__action {
   flex-shrink: 0;
-  font-size: 26rpx;
-  color: var(--health-accent, #1e3a2f);
+  font-size: 25rpx;
+  font-weight: 600;
+  color: #1e3a2f;
 }
 
 .footer {
-  margin-top: 32rpx;
+  margin-top: 30rpx;
   padding: 0 8rpx;
 }
 
@@ -642,6 +1759,7 @@ async function previewAttachment(index: number) {
   display: flex;
   flex-direction: column;
   gap: 10rpx;
+  margin-top: 14rpx;
   margin-bottom: 18rpx;
 }
 

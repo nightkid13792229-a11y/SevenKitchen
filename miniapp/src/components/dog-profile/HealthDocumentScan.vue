@@ -326,9 +326,8 @@ type ExplicitDocumentType =
   | 'CHECKUP_REPORT'
   | 'VACCINE_BOOK'
   | 'MEDICAL_RECORD'
-  // 2026-10-16 自检 V42：抗体检测报告是第五类（后端已支持），
-  // 这里漏了它 → 传进来类型对不上、下面的标签表也查不到（会显示成"资料"）
   | 'ANTIBODY_REPORT'
+  | 'GENETIC_REPORT'
 /**
  * `AUTO`（2026-10-01）：由后端判断这是哪一类文档。
  * 病历/检查板块两个入口合并成一个"从相册选择"就是靠它 ——
@@ -551,7 +550,7 @@ function mergePageDrafts(pages: { type: string; drafts: Record<string, any>[] }[
       }
     }
     if (skippedNonVaccine > 0) {
-      ignoredNote = `有 ${skippedNonVaccine} 页看起来是病历/体检或其他资料，请在「看病 / 体检」板块识别。`
+      ignoredNote = `有 ${skippedNonVaccine} 页看起来是病历/检查或其他资料，请在「看病 / 检查」板块识别。`
     }
   } else if (props.documentType === 'AUTO') {
     // 就诊 / 体检入口：入口决定记录类型，这一批纸合成一条记录
@@ -1005,10 +1004,11 @@ const requestedImageCount = ref(0)
 
 const TYPE_LABELS: Record<ExplicitDocumentType, string> = {
   MEDICAL_RECORD: '病历',
-  CHECKUP_REPORT: '体检报告',
+  CHECKUP_REPORT: '检查报告',
   VACCINE_BOOK: '疫苗本',
   ALLERGY_REPORT: '过敏原检测报告',
   ANTIBODY_REPORT: '抗体检测报告',
+  GENETIC_REPORT: '基因检测报告',
 }
 
 /** 有没有没识别成功的张（决定要不要多写一句引导） */
@@ -1148,8 +1148,8 @@ function describeDraft(
   // 顾客核对时看到的，就是他接下来在表单里能改的那些 ——
   // 表单里已经删掉的字段（兽医 / 处理与提醒）不该再出现在这里，
   // 表单里叫「医生诊断」的，这里也不能写成「诊断结果」。
-  if (documentType === 'CHECKUP_REPORT') {
-    push('体检日期', draft.checkupDate)
+  if (documentType === 'CHECKUP_REPORT' || documentType === 'GENETIC_REPORT') {
+    push('检查日期', draft.checkupDate)
     push('检查结论', draft.findings)
     push('医生建议', draft.recommendations)
     push('化验数据', draft.labValues, 'lab')
@@ -1206,7 +1206,13 @@ function pickAndScan(sourceType: ('album' | 'camera')[] = ['album']) {
 }
 
 async function processFileBatch(
-  entries: Array<{ path: string; originalFilename?: string; isDocument?: boolean }>,
+  entries: Array<{
+    path: string
+    originalFilename?: string
+    isDocument?: boolean
+    isVideo?: boolean
+    durationSec?: number
+  }>,
   options: { append?: boolean } = {},
 ) {
   const append = Boolean(options.append)
@@ -1283,6 +1289,37 @@ async function processFileBatch(
           uploadedUrl = String(uploaded.url)
           uploadedUrls.value.push(uploadedUrl)
 
+          if (entry.isVideo) {
+            const videoTargetType =
+              props.entryKind === 'checkup' ? 'CHECKUP_REPORT' : 'MEDICAL_RECORD'
+            nextPageDrafts[index] = {
+              type: videoTargetType,
+              drafts: [
+                {
+                  attachments: [uploaded.url],
+                  attachmentItems: [
+                    {
+                      url: uploaded.url,
+                      category: 'SYMPTOM_VIDEO',
+                      ...(entry.originalFilename ? { name: entry.originalFilename } : {}),
+                      ...(entry.durationSec ? { durationSec: entry.durationSec } : {}),
+                    },
+                  ],
+                },
+              ],
+            }
+            scannedImageCount.value += 1
+            nextPageResults[index] = {
+              index: baseOffset + index + 1,
+              path: '',
+              fileName: entry.originalFilename || '症状视频',
+              status: 'ok',
+              label: '症状视频',
+              warnings: [],
+            }
+            continue
+          }
+
           const res: any = await dogApi.extractHealthReport({
             imageUrl: uploaded.url,
             ...(entry.originalFilename ? { originalFilename: entry.originalFilename } : {}),
@@ -1304,7 +1341,7 @@ async function processFileBatch(
 
           const isWrongSection =
             isVisitWorkbench &&
-            (type === 'VACCINE_BOOK' || type === 'ANTIBODY_REPORT' || type === 'ALLERGY_REPORT')
+            (type === 'VACCINE_BOOK' || type === 'ANTIBODY_REPORT')
 
           if (type === 'NOT_MEDICAL') {
             notMedicalCount += 1
@@ -1658,7 +1695,7 @@ async function scanAll(filePaths: string[], append = false) {
 
           const isWrongSection =
             isVisitWorkbench &&
-            (type === 'VACCINE_BOOK' || type === 'ANTIBODY_REPORT' || type === 'ALLERGY_REPORT')
+            (type === 'VACCINE_BOOK' || type === 'ANTIBODY_REPORT')
 
           if (type === 'NOT_MEDICAL') {
             notMedicalCount += 1
@@ -1883,7 +1920,7 @@ function finishScan() {
     const fallbackMsg =
       props.entryKind === 'vaccine'
         ? '未识别到可用的疫苗本或抗体检测报告，请换更清晰的图片或改用手动填写'
-        : '未识别到可用的看病或体检记录，请换更清晰的报告或改用手动填写'
+        : '未识别到可用的看病或检查记录，请换更清晰的报告或改用手动填写'
     const message = blockers || fallbackMsg
     failureNotice.value = message
     const keys = uploadedUrls.value.map(extractHealthAttachmentKey).filter((k): k is string => Boolean(k))
@@ -1943,35 +1980,48 @@ function finishScan() {
   syncLeaveGuard()
 }
 
-function pickDocumentFiles(): Promise<{ path: string; name: string }[]> {
+function pickDocumentFiles(): Promise<Array<{ path: string; name: string; isDocument: boolean }>> {
   return new Promise((resolve) => {
     const choose = (uni as unknown as { chooseMessageFile?: (options: any) => void })
       .chooseMessageFile
     if (typeof choose !== 'function') {
-      uni.showToast({ title: '当前环境不支持选文档，请在手机微信里打开', icon: 'none' })
+      uni.showToast({ title: '当前环境不支持选聊天文件，请在手机微信里打开', icon: 'none' })
       resolve([])
       return
     }
+    const allowAll = props.entryKind !== 'vaccine'
     choose({
-      count: 5,
-      type: 'file',
-      extension: ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'PDF', 'DOC', 'DOCX', 'XLS', 'XLSX'],
+      count: 6,
+      type: allowAll ? 'all' : 'file',
+      extension: [
+        'pdf', 'doc', 'docx', 'xls', 'xlsx',
+        'PDF', 'DOC', 'DOCX', 'XLS', 'XLSX',
+        ...(allowAll
+          ? ['jpg', 'jpeg', 'png', 'webp', 'heic', 'heif', 'JPG', 'JPEG', 'PNG', 'WEBP', 'HEIC', 'HEIF']
+          : []),
+      ],
       success: (res: any) => {
         const list = Array.isArray(res?.tempFiles) ? res.tempFiles : []
         const picked = list
           .filter((file: any) => Boolean(file?.path))
           .map((file: any) => ({
             path: String(file.path || ''),
-            name: String(file.name || 'report.pdf'),
+            name: String(file.name || file.path.split('/').pop() || 'report.pdf'),
           }))
-        const valid = picked.filter((f: { path: string; name: string }) => {
-          const err = resolveHealthAttachmentSelectionError('document', f.name)
-          if (err) {
-            uni.showToast({ title: '仅支持 PDF / Word / Excel 文档', icon: 'none' })
-            return false
+        const valid: Array<{ path: string; name: string; isDocument: boolean }> = []
+        for (const f of picked) {
+          const docErr = resolveHealthAttachmentSelectionError('document', f.name)
+          const imgErr = allowAll ? resolveHealthAttachmentSelectionError('image', f.name) : 'not-img'
+          if (docErr && imgErr) {
+            uni.showToast({ title: '仅支持图片或 PDF / Word / Excel 文档', icon: 'none' })
+            continue
           }
-          return true
-        })
+          valid.push({
+            path: f.path,
+            name: f.name,
+            isDocument: !docErr,
+          })
+        }
         resolve(valid)
       },
       fail: () => resolve([]),
@@ -1989,16 +2039,61 @@ async function startDocumentScan(append = false) {
     return
   }
 
+  const docs = pickedList.filter((f) => f.isDocument)
+  const imgs = pickedList.filter((f) => !f.isDocument)
+  if (docs.length === 0 && imgs.length > 0) {
+    await scanAll(imgs.map((f) => f.path), append)
+    return
+  }
+
   await processFileBatch(
-    pickedList.map((f) => ({ path: f.path, originalFilename: f.name, isDocument: true })),
+    pickedList.map((f) => ({ path: f.path, originalFilename: f.name, isDocument: f.isDocument })),
     { append },
   )
 }
 
-async function startMixedAppend(source: 'album' | 'camera' | 'pdf') {
+async function startMixedAppend(source: 'album' | 'camera' | 'pdf' | 'video') {
   if (isBusy.value) return
   if (source === 'pdf') {
     await startDocumentScan(true)
+    return
+  }
+  if (source === 'video') {
+    uni.chooseVideo({
+      sourceType: ['album', 'camera'],
+      maxDuration: 15,
+      compressed: false,
+      success: (res: any) => {
+        const tempFilePath = String(res?.tempFilePath || '')
+        const duration = Number(res?.duration || 0)
+        const size = Number(res?.size || 0)
+        if (!tempFilePath) return
+        if (duration > 15.5) {
+          uni.showToast({ title: '症状视频请控制在 15 秒以内', icon: 'none', duration: 2600 })
+          return
+        }
+        if (size > 30 * 1024 * 1024) {
+          uni.showToast({ title: '单个症状视频不能超过 30MB', icon: 'none', duration: 2600 })
+          return
+        }
+        const fileName = tempFilePath.split('/').pop() || ['symptom_clip', 'mp4'].join('.')
+        const lowerFileName = fileName.toLowerCase()
+        void processFileBatch(
+          [
+            {
+              path: tempFilePath,
+              originalFilename: /\.(mp4|mov|m4v|webm)$/.test(lowerFileName)
+                ? fileName
+                : `${fileName}.mp4`,
+              isDocument: true,
+              isVideo: true,
+              durationSec: duration > 0 ? Math.round(duration * 10) / 10 : undefined,
+            },
+          ],
+          { append: true },
+        )
+      },
+    })
     return
   }
   uni.chooseImage({

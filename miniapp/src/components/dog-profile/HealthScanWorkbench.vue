@@ -25,7 +25,7 @@
         </view>
       </view>
 
-      <!-- 顶部极简分类切换：看病 | 体检 -->
+      <!-- 顶部极简分类切换：看病 | 检查 -->
       <view class="wb-seg-wrap">
         <view class="wb-seg">
           <view
@@ -40,7 +40,7 @@
             :class="{ 'wb-seg__item--on wb-seg__item--checkup': targetType === 'CHECKUP_REPORT' }"
             @tap="selectTargetType('CHECKUP_REPORT')"
           >
-            <text>体检</text>
+            <text>检查</text>
           </view>
         </view>
       </view>
@@ -90,7 +90,7 @@
         <view class="wb-section">
           <view class="wb-field-row">
             <view class="wb-field wb-field--half">
-              <text class="wb-label">{{ targetType === 'CHECKUP_REPORT' ? '体检日期' : '就诊日期' }}</text>
+              <text class="wb-label">{{ targetType === 'CHECKUP_REPORT' ? '检查日期' : '就诊日期' }}</text>
               <picker mode="date" :disabled="saving" :value="draftDate" @change="onDateChange">
                 <view class="wb-picker">
                   <text :class="draftDate ? 'wb-value' : 'wb-ph'">{{ draftDate || '选择日期' }}</text>
@@ -100,7 +100,7 @@
             </view>
 
             <view class="wb-field wb-field--half">
-              <text class="wb-label">{{ targetType === 'CHECKUP_REPORT' ? '体检医院' : '就诊医院' }}</text>
+              <text class="wb-label">{{ targetType === 'CHECKUP_REPORT' ? '检查医院' : '就诊医院' }}</text>
               <input
                 class="wb-input"
                 type="text"
@@ -115,20 +115,6 @@
 
           <template v-if="targetType === 'MEDICAL_RECORD'">
             <view class="wb-field">
-              <text class="wb-label">医生诊断</text>
-              <textarea
-                class="wb-textarea"
-                auto-height
-                :cursor-spacing="120"
-                :maxlength="-1"
-                :disabled="saving"
-                :value="form.diagnosis"
-                placeholder="例如：急性肠胃炎"
-                @input="onTextInput('diagnosis', $event)"
-              />
-            </view>
-
-            <view class="wb-field">
               <text class="wb-label">症状</text>
               <textarea
                 class="wb-textarea"
@@ -139,6 +125,20 @@
                 :value="form.chiefComplaint"
                 placeholder="例如：呕吐、拉稀"
                 @input="onTextInput('chiefComplaint', $event)"
+              />
+            </view>
+
+            <view class="wb-field">
+              <text class="wb-label">医生诊断（不确定可留空）</text>
+              <textarea
+                class="wb-textarea"
+                auto-height
+                :cursor-spacing="120"
+                :maxlength="-1"
+                :disabled="saving"
+                :value="form.diagnosis"
+                placeholder="选填，例如：急性肠胃炎"
+                @input="onTextInput('diagnosis', $event)"
               />
             </view>
 
@@ -155,7 +155,7 @@
               </view>
             </view>
 
-            <!-- 紧凑单行用药列表：药名 | 每日1/2/3次▾ | 天数▾ | × -->
+            <!-- 紧凑用药列表：支持回家喂药频次 / 长期维持 / 隔天 / 按需 / 医院已打针 + 单次用量 -->
             <view class="wb-field">
               <view class="wb-label-row">
                 <text class="wb-label">用药</text>
@@ -176,18 +176,28 @@
                     placeholder="药名"
                     @input="onMedNameInput(mIdx, $event)"
                   />
+                  <input
+                    class="wb-med-dose"
+                    type="text"
+                    :cursor-spacing="120"
+                    :disabled="saving"
+                    :value="med.dose || ''"
+                    placeholder="用量(选填)"
+                    @input="onMedDoseInput(mIdx, $event)"
+                  />
                   <picker
                     mode="selector"
-                    :range="MED_FREQ_LABELS"
-                    :value="medFreqIndex(med.freq)"
+                    :range="MED_USAGE_LABELS"
+                    :value="medUsageIndex(med)"
                     :disabled="saving"
-                    @change="onMedFreqChange(mIdx, $event)"
+                    @change="onMedUsageChange(mIdx, $event)"
                   >
                     <view class="wb-med-pill">
-                      <text class="wb-med-pill__text">{{ medFreqLabel(med.freq) }}▾</text>
+                      <text class="wb-med-pill__text">{{ medUsageLabel(med) }}▾</text>
                     </view>
                   </picker>
                   <picker
+                    v-if="shouldShowMedDays(med)"
                     mode="selector"
                     :range="MED_DAYS_LABELS"
                     :value="medDaysIndex(med.days)"
@@ -233,7 +243,34 @@
 
           <template v-else>
             <view class="wb-field">
-              <text class="wb-label">检查结论</text>
+              <text class="wb-label">检查类型</text>
+              <view class="wb-chips">
+                <text
+                  v-for="sc in checkupScenarioOptions"
+                  :key="sc.value"
+                  class="wb-chip"
+                  :class="{ 'wb-chip--on-checkup': form.checkupType === sc.value }"
+                  @tap="setCheckupType(sc.value)"
+                >{{ sc.label }}</text>
+              </view>
+            </view>
+
+            <view
+              v-if="hasSyncableAllergyItems"
+              class="wb-allergy-sync"
+              @tap="syncAllergyToProfile = !syncAllergyToProfile"
+            >
+              <view class="wb-allergy-sync__box" :class="{ 'wb-allergy-sync__box--on': syncAllergyToProfile }">
+                <text v-if="syncAllergyToProfile" class="wb-allergy-sync__tick">✓</text>
+              </view>
+              <view class="wb-allergy-sync__body">
+                <text class="wb-allergy-sync__title">同步阳性过敏原到爱犬忌口库</text>
+                <text class="wb-allergy-sync__desc">勾选后，定制食谱与过敏档案将自动避开本次检出的阳性/可疑项</text>
+              </view>
+            </view>
+
+            <view class="wb-field">
+              <text class="wb-label">检查结论（不确定可留空）</text>
               <textarea
                 class="wb-textarea"
                 auto-height
@@ -241,7 +278,7 @@
                 :maxlength="-1"
                 :disabled="saving"
                 :value="form.findings"
-                placeholder="例如：血常规正常，ALT 轻度偏高"
+                placeholder="选填，例如：血常规正常，ALT 轻度偏高"
                 @input="onTextInput('findings', $event)"
               />
             </view>
@@ -289,19 +326,33 @@
           </view>
         </view>
 
-        <!-- 紧凑单行化验指标核对表：指标名 | 数值 | 单位 | 状态▾ | × -->
+        <!-- 大白话化验结果概览（默认收起四列表格，仅前置存疑项，保留参考范围 refRange） -->
         <view v-if="labList.length > 0" class="wb-lab-section">
           <view class="wb-lab-head">
-            <text class="wb-lab-title">化验指标（{{ labList.length }} 项）</text>
-            <text class="wb-inline-add" @tap="addLabItem">+ 加一项</text>
+            <text class="wb-lab-title">化验指标（共 {{ labList.length }} 项）</text>
+            <text class="wb-inline-add" @tap="addLabItemAndExpand">+ 加一项</text>
           </view>
 
-          <view v-if="attentionIndices.length > 0" class="wb-lab-table">
+          <view class="wb-lab-summary-card">
+            <text class="wb-lab-summary-card__headline">{{ labPlainHeadline }}</text>
+            <view v-if="abnormalOnlyIndices.length > 0" class="wb-lab-abn-tags">
+              <text
+                v-for="abnIdx in abnormalOnlyIndices.slice(0, 6)"
+                :key="`abn-tag-${abnIdx}`"
+                class="wb-lab-abn-tag"
+              >
+                {{ labList[abnIdx].name }} {{ labList[abnIdx].value }}{{ labList[abnIdx].unit ? ` ${labList[abnIdx].unit}` : '' }}（{{ labList[abnIdx].flag || '异常' }}）{{ labList[abnIdx].refRange ? ` [参考 ${labList[abnIdx].refRange}]` : '' }}
+              </text>
+            </view>
+          </view>
+
+          <!-- 仅当机器识别存疑（局部模糊/缺单位/量级异常）时才默认露出让家长核对 -->
+          <view v-if="doubtIndices.length > 0" class="wb-lab-table">
+            <text class="wb-lab-subhead">以下 {{ doubtIndices.length }} 项机器没看太清，请对照原图核对：</text>
             <view
-              v-for="itemIdx in attentionIndices"
-              :key="`lab-att-${itemIdx}`"
-              class="wb-lab-item"
-              :class="labList[itemIdx].doubtReason ? 'wb-lab-item--doubt' : 'wb-lab-item--abn'"
+              v-for="itemIdx in doubtIndices"
+              :key="`lab-doubt-${itemIdx}`"
+              class="wb-lab-item wb-lab-item--doubt"
             >
               <view class="wb-lab-line">
                 <input
@@ -332,6 +383,9 @@
                 </view>
                 <text class="wb-row-del" @tap="removeLabItem(itemIdx)">×</text>
               </view>
+              <text v-if="labList[itemIdx].refRange" class="wb-lab-ref">
+                仪器参考范围：{{ labList[itemIdx].refRange }}
+              </text>
               <text v-if="labList[itemIdx].doubtReason" class="wb-lab-doubt">
                 {{ labList[itemIdx].doubtReason }}
               </text>
@@ -339,48 +393,53 @@
           </view>
 
           <view
-            v-if="normalIndices.length > 0"
             class="wb-normal-toggle"
-            @tap="normalExpanded = !normalExpanded"
+            @tap="labDetailExpanded = !labDetailExpanded"
           >
             <text class="wb-normal-toggle__text">
-              {{ normalExpanded ? '收起正常指标 ▴' : `展开 ${normalIndices.length} 项正常指标 ▾` }}
+              {{ labDetailExpanded ? '收起指标明细表 ▴' : `查看 / 微调全部 ${labList.length} 项指标明细 ▾` }}
             </text>
           </view>
 
-          <view v-if="normalExpanded && normalIndices.length > 0" class="wb-lab-table">
+          <view v-if="labDetailExpanded" class="wb-lab-table">
             <view
-              v-for="itemIdx in normalIndices"
-              :key="`lab-norm-${itemIdx}`"
+              v-for="(labItem, itemIdx) in labList"
+              :key="`lab-all-${itemIdx}`"
               class="wb-lab-item"
+              :class="isAbnormalFlag(labItem.flag) ? 'wb-lab-item--abn' : ''"
             >
               <view class="wb-lab-line">
                 <input
                   class="wb-lab-cell wb-lab-cell--name"
                   :cursor-spacing="120"
-                  :value="labList[itemIdx].name"
+                  :value="labItem.name"
                   placeholder="指标名"
                   @input="onLabInput(itemIdx, 'name', $event)"
                 />
                 <input
                   class="wb-lab-cell wb-lab-cell--val"
                   :cursor-spacing="120"
-                  :value="labList[itemIdx].value"
+                  :value="labItem.value"
                   placeholder="数值"
                   @input="onLabInput(itemIdx, 'value', $event)"
                 />
                 <input
                   class="wb-lab-cell wb-lab-cell--unit"
                   :cursor-spacing="120"
-                  :value="labList[itemIdx].unit || ''"
+                  :value="labItem.unit || ''"
                   placeholder="单位"
                   @input="onLabInput(itemIdx, 'unit', $event)"
                 />
                 <view class="wb-lab-flag" @tap="cycleLabFlag(itemIdx)">
-                  <text class="wb-lab-flag--norm">{{ labList[itemIdx].flag || '正常' }}▾</text>
+                  <text :class="isAbnormalFlag(labItem.flag) ? 'wb-lab-flag--alert' : 'wb-lab-flag--norm'">
+                    {{ labItem.flag || '正常' }}▾
+                  </text>
                 </view>
                 <text class="wb-row-del" @tap="removeLabItem(itemIdx)">×</text>
               </view>
+              <text v-if="labItem.refRange" class="wb-lab-ref">
+                参考范围：{{ labItem.refRange }}
+              </text>
             </view>
           </view>
         </view>
@@ -388,10 +447,9 @@
         <text v-if="displayError" class="wb-error">{{ displayError }}</text>
       </scroll-view>
 
-      <!-- 底部固定操作栏 -->
+      <!-- 底部固定操作栏（粘贴微信文字后也同样允许 + 补传图片/PDF/症状视频） -->
       <view class="wb-footer">
         <view
-          v-if="sourceKind === 'scan'"
           class="wb-btn wb-btn--ghost"
           @tap="onAppendScanTap"
         >
@@ -415,14 +473,21 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import {
+  HEALTH_VISIT_DEFAULT_CHECKUP_TYPE,
+  buildAllergyReportSyncPayload,
   buildSingleScannedRecord,
+  getHealthVisitCheckupScenarioOptions,
   getHealthVisitValidationError,
   getSelectableMedicalStatusOptions,
   mergeStructuredMedicationItems,
+  normalizeStructuredAttachmentItems,
   normalizeStructuredMedicationItems,
   previewHealthAttachment,
   resolveHealthAttachmentPreviewType,
+  resolveHealthCheckupTypeValue,
   type MedicationDailyFreq,
+  type MedicationMode,
+  type StructuredAttachmentItem,
   type StructuredMedicationItem,
 } from '../../utils/health-records'
 import {
@@ -434,8 +499,21 @@ import {
   type StructuredLabItem,
 } from '../../utils/lab-values'
 
-const MED_FREQ_VALUES: Array<MedicationDailyFreq | null> = [null, 1, 2, 3]
-const MED_FREQ_LABELS = ['频次', '每日1次', '每日2次', '每日3次']
+const MED_USAGE_OPTIONS: Array<{
+  label: string
+  mode?: MedicationMode
+  freq?: MedicationDailyFreq | null
+}> = [
+  { label: '频次/用法', mode: undefined, freq: null },
+  { label: '每日1次', mode: 'DAILY', freq: 1 },
+  { label: '每日2次', mode: 'DAILY', freq: 2 },
+  { label: '每日3次', mode: 'DAILY', freq: 3 },
+  { label: '隔天1次', mode: 'EVERY_OTHER_DAY', freq: null },
+  { label: '长期维持', mode: 'LONG_TERM', freq: 1 },
+  { label: '按需使用', mode: 'AS_NEEDED', freq: null },
+  { label: '医院已打针', mode: 'IN_CLINIC', freq: null },
+]
+const MED_USAGE_LABELS = MED_USAGE_OPTIONS.map((o) => o.label)
 const MED_DAYS_VALUES: Array<number | null> = [null, 3, 5, 7, 10, 14, 21, 30]
 const MED_DAYS_LABELS = ['天数', '3天', '5天', '7天', '10天', '14天', '21天', '30天']
 
@@ -473,16 +551,19 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   (event: 'save', payload: { kind: 'medical' | 'checkup'; record: Record<string, any> }): void
   (event: 'discard'): void
-  (event: 'append-scan', source: 'album' | 'camera' | 'pdf'): void
+  (event: 'append-scan', source: 'album' | 'camera' | 'pdf' | 'video'): void
 }>()
 
 const targetType = ref<'MEDICAL_RECORD' | 'CHECKUP_REPORT'>('MEDICAL_RECORD')
 const originalsOpen = ref(false)
-const normalExpanded = ref(false)
+const labDetailExpanded = ref(false)
+const syncAllergyToProfile = ref(true)
 const validationError = ref('')
 const statusOptions = getSelectableMedicalStatusOptions()
+const checkupScenarioOptions = getHealthVisitCheckupScenarioOptions()
 const labList = ref<StructuredLabItem[]>([])
 const medList = ref<StructuredMedicationItem[]>([])
+const attachmentItemsList = ref<StructuredAttachmentItem[]>([])
 const sessionActive = ref(false)
 const dirtyFields = ref<Set<string>>(new Set())
 const labDirty = ref(false)
@@ -512,6 +593,7 @@ onBeforeUnmount(() => {
 type WorkbenchDraftSnapshot = {
   visitDate: string
   checkupDate: string
+  checkupType: string
   hospitalName: string
   diagnosis: string
   chiefComplaint: string
@@ -526,13 +608,16 @@ type WorkbenchDraftSnapshot = {
   notes: string
   followUpDate: string
   veterinarian: string
+  specialMeta: Record<string, any> | null
   attachments: string[]
+  attachmentItems: StructuredAttachmentItem[]
 }
 const cachedByType = reactive<Partial<Record<'MEDICAL_RECORD' | 'CHECKUP_REPORT', WorkbenchDraftSnapshot>>>({})
 
 const form = reactive({
   visitDate: '',
   checkupDate: '',
+  checkupType: HEALTH_VISIT_DEFAULT_CHECKUP_TYPE,
   hospitalName: '',
   diagnosis: '',
   chiefComplaint: '',
@@ -546,6 +631,7 @@ const form = reactive({
   notes: '',
   followUpDate: '',
   veterinarian: '',
+  specialMeta: null as Record<string, any> | null,
   attachments: [] as string[],
 })
 
@@ -569,25 +655,40 @@ const topWarnings = computed(() => {
   return list
 })
 
-const attentionIndices = computed(() => {
+const doubtIndices = computed(() => {
   const out: number[] = []
   labList.value.forEach((item, idx) => {
-    if (item.abnormal || isAbnormalLabFlag(item.flag) || Boolean(item.doubtReason)) {
+    if (Boolean(item.doubtReason)) {
       out.push(idx)
     }
   })
   return out
 })
 
-const normalIndices = computed(() => {
+const abnormalOnlyIndices = computed(() => {
   const out: number[] = []
   labList.value.forEach((item, idx) => {
-    if (!(item.abnormal || isAbnormalLabFlag(item.flag) || Boolean(item.doubtReason))) {
+    if (item.abnormal || isAbnormalLabFlag(item.flag)) {
       out.push(idx)
     }
   })
   return out
 })
+
+const labPlainHeadline = computed(() => {
+  const total = labList.value.length
+  const abnCount = abnormalOnlyIndices.value.length
+  const normalCount = Math.max(0, total - abnCount)
+  if (abnCount === 0) {
+    return `全部 ${total} 项指标均在正常/阴性范围内`
+  }
+  return `检出 ${abnCount} 项指标偏高/偏低或阳性，其余 ${normalCount} 项正常`
+})
+
+const hasSyncableAllergyItems = computed(() =>
+  targetType.value === 'CHECKUP_REPORT' &&
+  Boolean(buildAllergyReportSyncPayload({ ...form, specialMeta: form.specialMeta })),
+)
 
 function markDirty(field: string) {
   dirtyFields.value.add(field)
@@ -602,6 +703,7 @@ function snapshotCurrentDraft(): WorkbenchDraftSnapshot {
   return {
     visitDate: form.visitDate,
     checkupDate: form.checkupDate,
+    checkupType: form.checkupType,
     hospitalName: form.hospitalName,
     diagnosis: form.diagnosis,
     chiefComplaint: form.chiefComplaint,
@@ -616,7 +718,9 @@ function snapshotCurrentDraft(): WorkbenchDraftSnapshot {
     notes: form.notes,
     followUpDate: form.followUpDate,
     veterinarian: form.veterinarian,
+    specialMeta: form.specialMeta ? { ...form.specialMeta } : null,
     attachments: [...form.attachments],
+    attachmentItems: attachmentItemsList.value.map((it) => ({ ...it })),
   }
 }
 
@@ -653,6 +757,8 @@ function loadFromRawGroups(
   form.checkupDate = nextTarget === 'CHECKUP_REPORT' ? resolvedDate : ''
 
   if (mode === 'fresh') {
+    form.checkupType =
+      resolveHealthCheckupTypeValue(draft.checkupType) || HEALTH_VISIT_DEFAULT_CHECKUP_TYPE
     form.hospitalName = String(draft.hospitalName || '')
     form.diagnosis = String(draft.diagnosis || '')
     form.chiefComplaint = String(draft.chiefComplaint || '')
@@ -671,7 +777,15 @@ function loadFromRawGroups(
     form.notes = String(draft.notes || '')
     form.followUpDate = String(draft.followUpDate || '').slice(0, 10)
     form.veterinarian = String(draft.veterinarian || '')
+    form.specialMeta =
+      draft.specialMeta && typeof draft.specialMeta === 'object' ? { ...draft.specialMeta } : null
     form.attachments = Array.isArray(draft.attachments) ? [...draft.attachments] : []
+    attachmentItemsList.value = normalizeStructuredAttachmentItems(
+      draft.attachmentItems,
+      form.attachments,
+      nextTarget === 'CHECKUP_REPORT' ? 'LAB_REPORT' : 'MEDICAL_DOC',
+    )
+    syncAllergyToProfile.value = true
 
     const rawItems = dedupeStructuredLabItems(
       normalizeStructuredLabItems(draft.labItems, draft.labValues),
@@ -679,6 +793,17 @@ function loadFromRawGroups(
     const warnings = flatPageWarnings.value.map((w) => w.text)
     labList.value = evaluateLabDoubts(rawItems, warnings)
     return
+  }
+
+  if (!dirtyFields.value.has('checkupType')) {
+    form.checkupType =
+      resolveHealthCheckupTypeValue(cached?.checkupType || draft.checkupType || form.checkupType) ||
+      HEALTH_VISIT_DEFAULT_CHECKUP_TYPE
+  }
+  if (draft.specialMeta && typeof draft.specialMeta === 'object') {
+    form.specialMeta = { ...(form.specialMeta || {}), ...draft.specialMeta }
+  } else if (cached?.specialMeta) {
+    form.specialMeta = { ...cached.specialMeta }
   }
 
   if (!dirtyFields.value.has('hospitalName')) {
@@ -724,6 +849,16 @@ function loadFromRawGroups(
 
   const incomingAtts = Array.isArray(draft.attachments) ? draft.attachments : []
   form.attachments = Array.from(new Set([...prevAttachments, ...(cached?.attachments || []), ...incomingAtts].filter(Boolean)))
+  const rawIncomingAttItems = [
+    ...attachmentItemsList.value,
+    ...(cached?.attachmentItems || []),
+    ...(Array.isArray(draft.attachmentItems) ? draft.attachmentItems : []),
+  ]
+  attachmentItemsList.value = normalizeStructuredAttachmentItems(
+    rawIncomingAttItems,
+    form.attachments,
+    nextTarget === 'CHECKUP_REPORT' ? 'LAB_REPORT' : 'MEDICAL_DOC',
+  )
 
   if (mode === 'append') {
     const incomingItems = dedupeStructuredLabItems(
@@ -762,7 +897,7 @@ watch(
       cachedByType.MEDICAL_RECORD = undefined
       cachedByType.CHECKUP_REPORT = undefined
       originalsOpen.value = false
-      normalExpanded.value = false
+      labDetailExpanded.value = false
       validationError.value = ''
       return
     }
@@ -775,7 +910,7 @@ watch(
       cachedByType.CHECKUP_REPORT = undefined
       targetType.value = props.initialTargetType
       originalsOpen.value = false
-      normalExpanded.value = false
+      labDetailExpanded.value = false
       validationError.value = ''
       loadFromRawGroups(props.initialTargetType, 'fresh')
       return
@@ -797,6 +932,11 @@ function selectTargetType(next: 'MEDICAL_RECORD' | 'CHECKUP_REPORT') {
 function setStatus(status: string) {
   form.status = status
   markDirty('status')
+}
+
+function setCheckupType(typeVal: string) {
+  form.checkupType = typeVal
+  markDirty('checkupType')
 }
 
 function clearFollowUpDate() {
@@ -888,21 +1028,46 @@ function onMedNameInput(index: number, event: any) {
   medList.value[index] = { ...cur, name: String(event?.detail?.value ?? '') }
 }
 
-function medFreqIndex(freq?: number | null): number {
-  const idx = MED_FREQ_VALUES.indexOf((freq ?? null) as any)
-  return idx >= 0 ? idx : 0
-}
-
-function medFreqLabel(freq?: number | null): string {
-  return MED_FREQ_LABELS[medFreqIndex(freq)]
-}
-
-function onMedFreqChange(index: number, event: any) {
+function onMedDoseInput(index: number, event: any) {
   const cur = medList.value[index]
   if (!cur) return
-  const picked = MED_FREQ_VALUES[Number(event?.detail?.value)] ?? null
   medDirty.value = true
-  medList.value[index] = { ...cur, freq: picked }
+  medList.value[index] = { ...cur, dose: String(event?.detail?.value ?? '') }
+}
+
+function shouldShowMedDays(med: StructuredMedicationItem): boolean {
+  return med.mode !== 'IN_CLINIC' && med.mode !== 'LONG_TERM'
+}
+
+function medUsageIndex(med: StructuredMedicationItem): number {
+  if (med.mode === 'IN_CLINIC') return 7
+  if (med.mode === 'AS_NEEDED') return 6
+  if (med.mode === 'LONG_TERM') return 5
+  if (med.mode === 'EVERY_OTHER_DAY') return 4
+  if (med.freq === 3) return 3
+  if (med.freq === 2) return 2
+  if (med.freq === 1) return 1
+  return 0
+}
+
+function medUsageLabel(med: StructuredMedicationItem): string {
+  return MED_USAGE_LABELS[medUsageIndex(med)] || '频次/用法'
+}
+
+function onMedUsageChange(index: number, event: any) {
+  const cur = medList.value[index]
+  if (!cur) return
+  const picked = MED_USAGE_OPTIONS[Number(event?.detail?.value)] || MED_USAGE_OPTIONS[0]
+  medDirty.value = true
+  medList.value[index] = {
+    ...cur,
+    mode: picked.mode,
+    freq: picked.freq ?? null,
+    days:
+      picked.mode === 'IN_CLINIC' || picked.mode === 'LONG_TERM'
+        ? null
+        : cur.days,
+  }
 }
 
 function medDaysIndex(days?: number | null): number {
@@ -951,7 +1116,8 @@ function cycleLabFlag(index: number) {
   }
 }
 
-function addLabItem() {
+function addLabItemAndExpand() {
+  labDetailExpanded.value = true
   labDirty.value = true
   labList.value = [
     ...labList.value,
@@ -970,11 +1136,17 @@ function isAbnormalFlag(flag?: string | null): boolean {
 
 function onAppendScanTap() {
   uni.showActionSheet({
-    itemList: ['从相册补充图片', '拍照补充', '从微信聊天补充文档（PDF / Word / Excel）'],
+    itemList: [
+      '从相册补充高清原图',
+      '拍照补充',
+      '拍/选症状短视频（15秒内）',
+      '从微信聊天补充图片或文档（PDF / Word / Excel）',
+    ],
     success: ({ tapIndex }) => {
       if (tapIndex === 0) emit('append-scan', 'album')
       else if (tapIndex === 1) emit('append-scan', 'camera')
-      else if (tapIndex === 2) emit('append-scan', 'pdf')
+      else if (tapIndex === 2) emit('append-scan', 'video')
+      else if (tapIndex === 3) emit('append-scan', 'pdf')
     },
   })
 }
@@ -1018,9 +1190,31 @@ function onSaveTap() {
   )
   const medicationNames = cleanedMedItems.map((m) => m.name)
 
+  const hasEdits = dirtyFields.value.size > 0 || labDirty.value || medDirty.value
+  const entrySource =
+    props.sourceKind === 'wechat' && form.attachments.length === 0
+      ? 'OWNER'
+      : hasEdits
+        ? 'MIXED'
+        : 'REPORT_AI'
+  const defaultAttCat =
+    kind === 'checkup'
+      ? form.checkupType === 'IMAGING'
+        ? 'IMAGING'
+        : form.checkupType === 'ALLERGY' || form.checkupType === 'GENETIC'
+          ? 'SPECIAL_REPORT'
+          : 'LAB_REPORT'
+      : 'MEDICAL_DOC'
+  const alignedAttachmentItems = normalizeStructuredAttachmentItems(
+    attachmentItemsList.value,
+    form.attachments,
+    defaultAttCat,
+  )
+
   const candidate: Record<string, any> = {
     visitDate: form.visitDate,
     checkupDate: form.checkupDate,
+    checkupType: form.checkupType,
     hospitalName: form.hospitalName,
     diagnosis: form.diagnosis,
     chiefComplaint: form.chiefComplaint,
@@ -1035,9 +1229,13 @@ function onSaveTap() {
     notes: form.notes,
     followUpDate: form.followUpDate,
     veterinarian: form.veterinarian,
+    specialMeta: form.specialMeta,
+    entrySource,
     labItems: cleanedLabItems,
     labValues: labValuesText,
     attachments: [...form.attachments],
+    attachmentItems: alignedAttachmentItems,
+    __syncAllergyToProfile: Boolean(syncAllergyToProfile.value && hasSyncableAllergyItems.value),
   }
 
   const err = getHealthVisitValidationError(kind, candidate)
@@ -1142,6 +1340,126 @@ function onSaveTap() {
 
 .wb-seg__item--checkup {
   color: #1c6591;
+}
+
+.wb-chip--on-checkup {
+  background: #e9f3fa;
+  border-color: #1c6591;
+  color: #1c6591;
+  font-weight: 600;
+}
+
+.wb-allergy-sync {
+  display: flex;
+  align-items: flex-start;
+  gap: 14rpx;
+  margin-bottom: 18rpx;
+  padding: 18rpx 20rpx;
+  border-radius: 16rpx;
+  background: #eef8f2;
+  border: 1rpx solid #b9dec8;
+}
+
+.wb-allergy-sync__box {
+  flex: none;
+  width: 36rpx;
+  height: 36rpx;
+  margin-top: 2rpx;
+  border-radius: 10rpx;
+  border: 2rpx solid #94b5a1;
+  background: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.wb-allergy-sync__box--on {
+  background: #0f6b43;
+  border-color: #0f6b43;
+}
+
+.wb-allergy-sync__tick {
+  font-size: 24rpx;
+  color: #ffffff;
+  line-height: 1;
+}
+
+.wb-allergy-sync__body {
+  flex: 1;
+  min-width: 0;
+}
+
+.wb-allergy-sync__title {
+  display: block;
+  font-size: 25rpx;
+  font-weight: 600;
+  color: #144d33;
+}
+
+.wb-allergy-sync__desc {
+  display: block;
+  margin-top: 4rpx;
+  font-size: 21rpx;
+  line-height: 1.45;
+  color: #4f6f5e;
+}
+
+.wb-med-dose {
+  width: 132rpx;
+  height: 60rpx;
+  padding: 0 12rpx;
+  border-radius: 12rpx;
+  background: #f5f7f5;
+  font-size: 23rpx;
+  color: #1e2620;
+  box-sizing: border-box;
+}
+
+.wb-lab-summary-card {
+  margin-bottom: 14rpx;
+  padding: 18rpx 20rpx;
+  border-radius: 16rpx;
+  background: #f5f8f5;
+  border: 1rpx solid #e2ebe4;
+}
+
+.wb-lab-summary-card__headline {
+  display: block;
+  font-size: 25rpx;
+  font-weight: 600;
+  color: #1e3326;
+}
+
+.wb-lab-abn-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10rpx;
+  margin-top: 12rpx;
+}
+
+.wb-lab-abn-tag {
+  padding: 8rpx 14rpx;
+  border-radius: 10rpx;
+  background: #fff3eb;
+  color: #b44b18;
+  font-size: 22rpx;
+  line-height: 1.4;
+}
+
+.wb-lab-subhead {
+  display: block;
+  margin-bottom: 8rpx;
+  font-size: 22rpx;
+  font-weight: 600;
+  color: #a85518;
+}
+
+.wb-lab-ref {
+  display: block;
+  margin-top: 4rpx;
+  padding-left: 8rpx;
+  font-size: 21rpx;
+  color: #7c877e;
 }
 
 .wb-scroll {

@@ -312,7 +312,7 @@ describe('dog-profile-health · 板块书签', () => {
     const page = readPage()
 
     expect(page).toContain("type HealthTabKey = 'medical' | 'vaccine' | 'weight'")
-    expect(page).toContain("{ key: 'medical', label: '看病 / 体检' }")
+    expect(page).toContain("{ key: 'medical', label: '看病 / 检查' }")
     expect(page).toContain("{ key: 'vaccine', label: '疫苗' }")
     expect(page).toContain("{ key: 'weight', label: '体重' }")
     expect(page).not.toContain("{ key: 'diet'")
@@ -567,9 +567,9 @@ describe('dog-profile-health · 新增记录直接路由', () => {
     )
 
     expect(section).toContain('uni.showActionSheet({')
-    expect(section).toContain("'拍照片 / 从相册选图'")
+    expect(section).toContain("'拍照片 / 从相册选高清图'")
     expect(section).toContain("'粘贴医生微信文字'")
-    expect(section).toContain("'从微信聊天选文档（PDF / Word / Excel）'")
+    expect(section).toContain("'从微信聊天选图或文档（PDF / Word / Excel）'")
     expect(page).toContain("'从相册选照片（支持多张）'")
     expect(page).toContain("'现在拍一张'")
     expect(page).toContain("'从微信聊天选 PDF 文档'")

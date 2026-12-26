@@ -36,7 +36,12 @@
           </view>
         </template>
         <template v-else>
-          <text class="lab__name">{{ row.name }}</text>
+          <view class="lab__name-col">
+            <text class="lab__name">{{ row.name }}</text>
+            <text v-if="rowRefRange(row, block.title)" class="lab__ref">
+              参考 {{ rowRefRange(row, block.title) }}
+            </text>
+          </view>
           <text class="lab__value">
             {{ row.value
             }}<text
@@ -66,9 +71,11 @@ import { dedupeLabValues } from '../../utils/health-records'
 import {
   isAbnormalLabFlag,
   isLabTitleLine,
+  normalizeLabItemKey,
   parseLabBlocks,
   type LabBlock,
   type LabRow,
+  type StructuredLabItem,
 } from '../../utils/lab-values'
 
 /**
@@ -91,6 +98,8 @@ import {
  */
 const props = withDefaults(defineProps<{
   text?: string | null
+  /** 结构化指标列表（用于附带仪器原始参考范围 refRange） */
+  items?: StructuredLabItem[] | null
   /**
    * 默认折叠（2026-10-02 老板：化验那一栏 45 行，占的行数太多）。
    * 折叠时只显示「报告名 + 项数 + 报告标了偏高/偏低的那些行」，
@@ -98,7 +107,40 @@ const props = withDefaults(defineProps<{
    * 识别确认卡片上不折叠（那一步就是逐项核对）。
    */
   collapsible?: boolean
-}>(), { collapsible: false })
+}>(), {
+  items: null,
+  collapsible: false,
+})
+
+const refRangeLookup = computed(() => {
+  const byGroupAndName = new Map<string, string>()
+  const byName = new Map<string, string>()
+  const list = Array.isArray(props.items) ? props.items : []
+  for (const item of list) {
+    const refText = String(item?.refRange || '').trim()
+    const key = normalizeLabItemKey(item?.name)
+    if (!refText || !key) continue
+    const groupKey = String(item?.group || '').trim().toLowerCase()
+    if (groupKey && !byGroupAndName.has(`${groupKey}::${key}`)) {
+      byGroupAndName.set(`${groupKey}::${key}`, refText)
+    }
+    if (!byName.has(key)) {
+      byName.set(key, refText)
+    }
+  }
+  return { byGroupAndName, byName }
+})
+
+function rowRefRange(row: LabRow, blockTitle: string): string {
+  const key = normalizeLabItemKey(row?.name)
+  if (!key) return ''
+  const groupKey = String(blockTitle || '').trim().toLowerCase()
+  return (
+    (groupKey ? refRangeLookup.value.byGroupAndName.get(`${groupKey}::${key}`) : '') ||
+    refRangeLookup.value.byName.get(key) ||
+    ''
+  )
+}
 
 const expanded = ref(false)
 
@@ -205,11 +247,25 @@ const flaggedCount = computed(() =>
   gap: 4rpx;
 }
 
+.lab__name-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2rpx;
+}
+
 .lab__name {
   flex: 1;
   font-size: 24rpx;
   line-height: 1.5;
   color: #6b6653;
+}
+
+.lab__ref {
+  font-size: 20rpx;
+  line-height: 1.35;
+  color: #8f9a8c;
 }
 
 .lab__stacked-head {

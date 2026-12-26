@@ -158,9 +158,46 @@ export const dogApi = {
    */
   createHealthShare: (
     dogId: string,
-    data: { contentMode?: string; sections?: string[] },
+    data: {
+      contentMode?: string
+      sections?: string[]
+      audienceMode?: 'VET' | 'FRIEND'
+      scopeMode?: 'ALL' | 'YEAR_1' | 'SELECTED'
+      selectedRecordIds?: string[]
+    },
   ) => request({
     url: `/dogs/${dogId}/health/shares`,
+    method: 'POST',
+    data,
+    suppressErrorToast: true,
+  }),
+  updateHealthShare: (
+    dogId: string,
+    token: string,
+    data: {
+      contentMode?: string
+      sections?: string[]
+      audienceMode?: 'VET' | 'FRIEND'
+      scopeMode?: 'ALL' | 'YEAR_1' | 'SELECTED'
+      selectedRecordIds?: string[]
+    },
+  ) => request({
+    url: `/dogs/${dogId}/health/shares/${encodeURIComponent(token)}`,
+    method: 'PUT',
+    data,
+    suppressErrorToast: true,
+  }),
+  previewHealthShare: (
+    dogId: string,
+    data: {
+      contentMode?: string
+      sections?: string[]
+      audienceMode?: 'VET' | 'FRIEND'
+      scopeMode?: 'ALL' | 'YEAR_1' | 'SELECTED'
+      selectedRecordIds?: string[]
+    },
+  ) => request({
+    url: `/dogs/${dogId}/health/shares/preview`,
     method: 'POST',
     data,
     suppressErrorToast: true,
@@ -484,6 +521,7 @@ export const dogApi = {
       | 'VACCINE_BOOK'
       | 'ANTIBODY_REPORT'
       | 'MEDICAL_RECORD'
+      | 'GENETIC_REPORT'
   }) => request<{
     /** 本次识别的是哪类文档（传 AUTO 时这里是后端判定出来的类型） */
     documentType:
@@ -492,6 +530,7 @@ export const dogApi = {
       | 'VACCINE_BOOK'
       | 'ANTIBODY_REPORT'
       | 'MEDICAL_RECORD'
+      | 'GENETIC_REPORT'
       | 'IMAGING'
       | 'NOT_MEDICAL'
     /** 可直接填表的草稿；疫苗本可能多条，其余类型一条 */
@@ -513,7 +552,7 @@ export const dogApi = {
   /** 从粘贴的医生微信沟通/诊断文字中提取结构化记录 */
   extractHealthText: (data: {
     text: string
-    documentType?: 'AUTO' | 'MEDICAL_RECORD' | 'CHECKUP_REPORT'
+    documentType?: 'AUTO' | 'MEDICAL_RECORD' | 'CHECKUP_REPORT' | 'GENETIC_REPORT'
   }) =>
     request<{
       documentType:
@@ -522,6 +561,7 @@ export const dogApi = {
         | 'ALLERGY_REPORT'
         | 'VACCINE_BOOK'
         | 'ANTIBODY_REPORT'
+        | 'GENETIC_REPORT'
       drafts: Record<string, any>[]
       warnings: string[]
       doubtWarnings?: string[]

@@ -131,13 +131,13 @@
         :class="visitCardClasses(record)"
         @tap="openRecordDetail(record, index)"
       >
-        <!-- 第 1 层：看病/体检标 + 日期 + 医院 + 静态状态/概括标 -->
+        <!-- 第 1 层：看病/具体检查场景标 + 日期 + 医院 + 静态状态/概括标 -->
         <view class="visit-card__head">
           <view class="visit-card__meta">
             <text
               class="visit-card__kind-tag"
               :class="recordKindOf(record) === 'checkup' ? 'visit-card__kind-tag--checkup' : 'visit-card__kind-tag--medical'"
-            >{{ recordKindOf(record) === 'checkup' ? '体检' : '看病' }}</text>
+            >{{ recordKindOf(record) === 'checkup' ? checkupCardTagLabel(record) : '看病' }}</text>
             <text class="visit-card__date">{{ recordDateText(record, index) }}</text>
             <text v-if="record.hospitalName" class="visit-card__hospital">{{ record.hospitalName }}</text>
           </view>
@@ -264,7 +264,7 @@
             <text
               class="visit-card__kind-tag"
               :class="detailKind === 'checkup' ? 'visit-card__kind-tag--checkup' : 'visit-card__kind-tag--medical'"
-            >{{ detailKind === 'checkup' ? '体检' : '看病' }}</text>
+            >{{ detailKind === 'checkup' ? checkupCardTagLabel(detailRecord) : '看病' }}</text>
             <text class="hs-sheet__date">{{ recordDateText(detailRecord, detailIndex) }}</text>
           </view>
           <view class="hs-sheet__head-actions">
@@ -316,6 +316,7 @@
               <LabValuesView
                 v-if="row.rich === 'lab'"
                 :text="row.text"
+                :items="detailRecord.labItems"
                 collapsible
               />
               <text v-else class="visit-card__detail-value">{{ row.text }}</text>
@@ -335,6 +336,13 @@
                   mode="aspectFill"
                   @tap.stop="previewRecordAttachment(detailRecord, att)"
                 />
+                <video
+                  v-else-if="isVideoAttachment(att)"
+                  class="visit-card__video-lg"
+                  :src="att"
+                  controls
+                  object-fit="contain"
+                />
                 <view
                   v-else
                   class="visit-card__file-lg"
@@ -348,7 +356,17 @@
           </view>
         </scroll-view>
 
-        <view v-if="detailKind === 'medical' || detailRecord.followUpDate" class="hs-sheet__footer">
+        <view
+          v-if="detailRecord.id || detailKind === 'medical' || detailRecord.followUpDate"
+          class="hs-sheet__footer"
+        >
+          <view
+            v-if="detailRecord.id"
+            class="hs-sheet__btn hs-sheet__btn--ghost"
+            @tap="shareFromDetail"
+          >
+            <text>分享这次记录</text>
+          </view>
           <view
             v-if="detailRecord.followUpDate || (detailKind === 'medical' && detailMedications(detailRecord).length > 0)"
             class="hs-sheet__btn hs-sheet__btn--ghost"
@@ -422,12 +440,36 @@
             </view>
           </template>
         </view>
+        <view class="hs-notext__chips">
+          <text
+            v-for="sc in noTextScenarioOptions"
+            :key="sc.value"
+            class="hs-notext__chip"
+            :class="{ 'hs-notext__chip--on': noTextCheckupType === sc.value }"
+            @tap="selectNoTextScenario(sc.value)"
+          >{{ sc.label }}</text>
+        </view>
+        <view class="hs-notext__meta-row">
+          <picker mode="date" :value="noTextDate" @change="onNoTextDateChange">
+            <view class="hs-notext__date-pill">
+              <text>{{ noTextDate || '检查日期' }} ›</text>
+            </view>
+          </picker>
+          <input
+            class="hs-notext__hospital-input"
+            type="text"
+            :cursor-spacing="120"
+            :value="noTextHospital"
+            placeholder="检查医院（选填）"
+            @input="onNoTextHospitalInput"
+          />
+        </view>
         <input
           class="hs-notext__input"
           type="text"
           :cursor-spacing="120"
           :value="noTextNote"
-          placeholder="选填：检查部位或说明（如 胸片正位）"
+          placeholder="选填：检查部位或说明（如 胸片正侧位）"
           @input="onNoTextNoteInput"
         />
         <view class="hs-sheet__footer">
@@ -707,6 +749,7 @@ import {
   type HealthRecordType,
   type HealthVisitKind,
   type StructuredMedicationItem,
+  buildAllergyReportSyncPayload,
   buildHealthAttachmentDisplayMeta,
   buildHealthRecordFocusIdentity,
   buildHealthRecordSummary,
@@ -722,6 +765,7 @@ import {
   getHealthRecordValidationError,
   getHealthTabEmptyHint,
   getHealthTabEmptyTitle,
+  getHealthVisitCheckupScenarioOptions,
   getHealthVisitFieldConfig,
   getHealthVisitSectionMeta,
   getMedicalStatusBadge,
@@ -729,6 +773,7 @@ import {
   getSelectableMedicalStatusOptions,
   isCheckupImagingOnly,
   isFollowUpPendingOnDate,
+  isHealthVideoAttachment,
   isMedicationActiveOnDate,
   normalizeHealthAttachmentList,
   normalizeHealthVisitRecord,
@@ -849,7 +894,7 @@ const editorRef = ref<{
 const scanRef = ref<{
   startScan?: (sourceType?: ('album' | 'camera')[]) => void
   startDocumentScan?: () => void
-  startMixedAppend?: (source: 'album' | 'camera' | 'pdf') => void
+  startMixedAppend?: (source: 'album' | 'camera' | 'pdf' | 'video') => void
   unconfirmedDraftCount?: () => number
   reset?: () => void
   consumeSession?: () => void
@@ -870,9 +915,13 @@ const noTextSheetVisible = ref(false)
 const noTextUrls = ref<string[]>([])
 const noTextPreviews = ref<string[]>([])
 const noTextIsDocument = ref(false)
+const noTextCheckupType = ref('IMAGING')
+const noTextDate = ref('')
+const noTextHospital = ref('')
 const noTextNote = ref('')
 const noTextIgnoredNote = ref('')
 const pendingNoTextSaveKey = ref('')
+const noTextScenarioOptions = getHealthVisitCheckupScenarioOptions()
 
 const workbenchVisible = ref(false)
 const workbenchSourceKind = ref<'scan' | 'wechat'>('scan')
@@ -945,7 +994,7 @@ const checkupVisitCount = computed(() =>
 const visitFilterPills = computed(() => [
   { key: 'all' as const, label: `全部 (${draftRecords.value.length})` },
   { key: 'medical' as const, label: `看病 (${medicalVisitCount.value})` },
-  { key: 'checkup' as const, label: `体检 (${checkupVisitCount.value})` },
+  { key: 'checkup' as const, label: `检查 (${checkupVisitCount.value})` },
 ])
 const displayedRecords = computed(() => {
   if (!isVisitMode.value || activeVisitFilter.value === 'all') {
@@ -956,8 +1005,8 @@ const displayedRecords = computed(() => {
 const emptyStateTitle = computed(() => {
   if (!isVisitMode.value) return getHealthTabEmptyTitle(activeTabKind.value)
   if (activeVisitFilter.value === 'medical') return '还没有看病记录'
-  if (activeVisitFilter.value === 'checkup') return '还没有体检记录'
-  return '还没有看病或体检记录'
+  if (activeVisitFilter.value === 'checkup') return '还没有检查记录'
+  return '还没有看病或检查记录'
 })
 const emptyStateHint = computed(() => {
   if (!isVisitMode.value) return getHealthTabEmptyHint(activeTabKind.value)
@@ -1241,6 +1290,15 @@ function attachmentDisplay(url: string, index: number) {
 
 function isImageAttachment(url: string): boolean {
   return resolveHealthAttachmentPreviewType(url) === 'image'
+}
+
+function isVideoAttachment(url: string): boolean {
+  return isHealthVideoAttachment(url)
+}
+
+function checkupCardTagLabel(record: Record<string, any> | null | undefined): string {
+  const label = formatHealthCheckupTypeLabel(record?.checkupType)
+  return label || '检查'
 }
 
 function firstImageAttachment(record: Record<string, any>): string {
@@ -1669,6 +1727,15 @@ function followUpFromDetail() {
   void openFollowUpFromRecord(target)
 }
 
+function shareFromDetail() {
+  if (!detailRecord.value?.id || !props.dogId) return
+  const recordId = String(detailRecord.value.id)
+  closeDetailDrawer()
+  uni.navigateTo({
+    url: `/pages/dog-health/share?dogId=${encodeURIComponent(props.dogId)}&name=${encodeURIComponent(props.dogName || '')}&recordId=${encodeURIComponent(recordId)}`,
+  })
+}
+
 function collapsedDetailText(record: Record<string, any>, index: number): string {
   return cardSecondaryLine(record, index)
 }
@@ -1717,7 +1784,11 @@ function readOnlyRows(
     return rows
   }
 
-  pushIfFilled('hospitalName', '体检医院', record?.hospitalName)
+  pushIfFilled('hospitalName', '检查医院', record?.hospitalName)
+  const checkTypeLabel = formatHealthCheckupTypeLabel(record?.checkupType)
+  if (checkTypeLabel && checkTypeLabel !== title) {
+    pushIfFilled('checkupTypeLabel', '检查类型', checkTypeLabel)
+  }
   const findings = String(record?.findings || '').trim()
   if (findings && findings !== title) {
     pushIfFilled('findings', '检查结论', findings)
@@ -1726,7 +1797,6 @@ function readOnlyRows(
   pushIfFilled('followUpDate', '复查日期', String(record?.followUpDate || '').slice(0, 10))
   pushIfFilled('labValues', '化验数据', record?.labValues, 'lab')
   pushIfFilled('notes', '补充说明', record?.notes)
-  void formatHealthCheckupTypeLabel
   return rows
 }
 
@@ -1892,6 +1962,12 @@ async function openFollowUpFromRecord(sourceRecord: Record<string, any>) {
   const originDate = String(sourceRecord?.visitDate || '').slice(0, 10)
   const originDiag = String(sourceRecord?.diagnosis || sourceRecord?.chiefComplaint || '').trim()
   const label = [originDate, originDiag].filter(Boolean).join(' · ') || '上次看病记录'
+  const rootParentId =
+    typeof sourceRecord?.parentRecordId === 'string' && sourceRecord.parentRecordId.trim()
+      ? sourceRecord.parentRecordId.trim()
+      : typeof sourceRecord?.id === 'string' && sourceRecord.id.trim()
+        ? sourceRecord.id.trim()
+        : null
 
   scanDraftQueue.value = []
   pendingDeleteId.value = ''
@@ -1904,9 +1980,13 @@ async function openFollowUpFromRecord(sourceRecord: Record<string, any>) {
     medications: Array.isArray(sourceRecord?.medications)
       ? sourceRecord.medications.join('、')
       : (sourceRecord?.medications || ''),
+    medicationItems: Array.isArray(sourceRecord?.medicationItems)
+      ? sourceRecord.medicationItems.map((m: any) => ({ ...m }))
+      : undefined,
     status: 'TREATING',
     followUpDate: '',
     attachments: [],
+    parentRecordId: rootParentId,
     __followUpFromLabel: label,
   }
   editorServerError.value = ''
@@ -1985,9 +2065,24 @@ function onNoTextReady(payload: {
   noTextUrls.value = [...payload.urls]
   noTextPreviews.value = [...payload.previews]
   noTextIsDocument.value = payload.isDocument
+  noTextCheckupType.value = payload.isDocument ? 'ROUTINE' : 'IMAGING'
+  noTextDate.value = todayDateText()
+  noTextHospital.value = ''
   noTextNote.value = payload.note || ''
   noTextIgnoredNote.value = payload.ignoredNote || ''
   noTextSheetVisible.value = true
+}
+
+function selectNoTextScenario(val: string) {
+  noTextCheckupType.value = val
+}
+
+function onNoTextDateChange(event: any) {
+  noTextDate.value = String(event?.detail?.value || '')
+}
+
+function onNoTextHospitalInput(event: any) {
+  noTextHospital.value = String(event?.detail?.value ?? '')
 }
 
 function onNoTextNoteInput(event: any) {
@@ -1999,19 +2094,25 @@ function cancelNoTextSheet() {
   cleanupNoTextTempUploads()
   noTextSheetVisible.value = false
   noTextNote.value = ''
+  noTextHospital.value = ''
   noTextIgnoredNote.value = ''
   scanRef.value?.reset?.()
 }
 
 function saveNoTextAsCheckup() {
   if (hasSavingRecord.value || noTextUrls.value.length === 0) return
+  const chosenType = noTextCheckupType.value || 'IMAGING'
+  const cat = chosenType === 'IMAGING' ? 'IMAGING' : 'LAB_REPORT'
   const payload = {
-    checkupDate: todayDateText(),
-    checkupType: 'ROUTINE',
+    checkupDate: noTextDate.value || todayDateText(),
+    checkupType: chosenType,
+    hospitalName: noTextHospital.value.trim(),
     findings: '',
     recommendations: '',
     notes: noTextNote.value.trim(),
+    entrySource: 'REPORT_AI',
     attachments: [...noTextUrls.value],
+    attachmentItems: noTextUrls.value.map((url) => ({ url, category: cat })),
   }
   const key = `notext-${Date.now()}`
   pendingNoTextSaveKey.value = key
@@ -2042,20 +2143,25 @@ async function submitWechatText() {
     if (docType === 'VACCINE_BOOK' || docType === 'ANTIBODY_REPORT') {
       throw new Error('这段文字看起来像疫苗/抗体记录，请去「疫苗」板块记录')
     }
-    if (docType === 'ALLERGY_REPORT') {
-      throw new Error('这段文字看起来像过敏检测信息，请在定制食谱流程中填写')
-    }
     const list = Array.isArray(res.data.drafts) ? res.data.drafts : []
     if (list.length === 0) {
-      throw new Error('未从文字中识别到有效看病或体检信息，可改用手动填写')
+      throw new Error('未从文字中识别到有效看病或检查信息，可改用手动填写')
     }
 
     pasteModalVisible.value = false
     pasteText.value = ''
+    const isCheckupDoc =
+      docType === 'CHECKUP_REPORT' ||
+      docType === 'ALLERGY_REPORT' ||
+      docType === 'GENETIC_REPORT'
     const resolved: 'MEDICAL_RECORD' | 'CHECKUP_REPORT' =
-      docType === 'CHECKUP_REPORT' ? 'CHECKUP_REPORT' : 'MEDICAL_RECORD'
+      isCheckupDoc ? 'CHECKUP_REPORT' : 'MEDICAL_RECORD'
+    const groupType =
+      docType === 'ALLERGY_REPORT' || docType === 'GENETIC_REPORT'
+        ? docType
+        : resolved
     workbenchSourceKind.value = 'wechat'
-    workbenchGroups.value = [{ type: resolved, drafts: list }]
+    workbenchGroups.value = [{ type: groupType, drafts: list }]
     workbenchInitialType.value = resolved
     workbenchPageOutcomes.value = []
     workbenchNameMismatch.value = ''
@@ -2081,9 +2187,9 @@ function openScanMenu() {
   // 2026-12-15 极简纯文字操作表：无图标、无副标题，粘贴医生微信文字归位主识别入口
   uni.showActionSheet({
     itemList: [
-      '拍照片 / 从相册选图',
+      '拍照片 / 从相册选高清图',
       '粘贴医生微信文字',
-      '从微信聊天选文档（PDF / Word / Excel）',
+      '从微信聊天选图或文档（PDF / Word / Excel）',
     ],
     success: ({ tapIndex }) => {
       if (tapIndex === 0) {
@@ -2242,7 +2348,10 @@ function onWorkbenchReady(payload: {
   workbenchSourceKind.value = 'scan'
   workbenchGroups.value = payload.groups
   workbenchInitialType.value =
-    payload.resolvedDocumentType === 'CHECKUP_REPORT' || payload.resolvedDocumentType === 'IMAGING'
+    payload.resolvedDocumentType === 'CHECKUP_REPORT' ||
+    payload.resolvedDocumentType === 'IMAGING' ||
+    payload.resolvedDocumentType === 'ALLERGY_REPORT' ||
+    payload.resolvedDocumentType === 'GENETIC_REPORT'
       ? 'CHECKUP_REPORT'
       : 'MEDICAL_RECORD'
   workbenchPageOutcomes.value = payload.pageOutcomes
@@ -2261,6 +2370,15 @@ function onWorkbenchAppendError(message: string) {
 
 function onWorkbenchSave(payload: { kind: 'medical' | 'checkup'; record: Record<string, any> }) {
   preSaveScheduleSnapshot.value = { followUpDate: '', medNames: [] }
+  const shouldSyncAllergy = Boolean(payload.record?.__syncAllergyToProfile && props.dogId)
+  if (shouldSyncAllergy) {
+    const syncPayload = buildAllergyReportSyncPayload(payload.record)
+    if (syncPayload) {
+      void dogApi.allergyReports.create(props.dogId, syncPayload).catch(() => {
+        uni.showToast({ title: '检查记录已保存，忌口库同步稍后可在食谱页查看', icon: 'none' })
+      })
+    }
+  }
   const key = buildHealthRecordFocusIdentity(payload.kind, payload.record) || `wb-${Date.now()}`
   pendingWorkbenchSaveKey.value = key
   editorServerError.value = ''
@@ -2285,16 +2403,11 @@ function onWorkbenchDiscard() {
   scanRef.value?.reset?.()
 }
 
-function onWorkbenchAppendScan(source: 'album' | 'camera' | 'pdf') {
+function onWorkbenchAppendScan(source: 'album' | 'camera' | 'pdf' | 'video') {
   scanRef.value?.startMixedAppend?.(source)
 }
 
 function onScanned(payload: { drafts: Record<string, any>[]; documentType: string }) {
-  if (payload.documentType === 'ALLERGY_REPORT') {
-    scanActive.value = false
-    uni.showToast({ title: '这看起来是过敏原检测报告，请在定制食谱流程中上传', icon: 'none', duration: 3000 })
-    return
-  }
   if (payload.documentType === 'VACCINE_BOOK') {
     scanActive.value = false
     uni.showToast({ title: '这看起来是疫苗本，请到「疫苗」板块上传', icon: 'none', duration: 3000 })
@@ -2308,8 +2421,13 @@ function onScanned(payload: { drafts: Record<string, any>[]; documentType: strin
   const normalized = list.map((draft) => {
     const draftType = String(draft?.__documentType || '').toUpperCase()
     const isCheckupSide = draftType
-      ? draftType === 'CHECKUP_REPORT' || draftType === 'IMAGING'
-      : payload.documentType === 'CHECKUP_REPORT'
+      ? draftType === 'CHECKUP_REPORT' ||
+        draftType === 'IMAGING' ||
+        draftType === 'ALLERGY_REPORT' ||
+        draftType === 'GENETIC_REPORT'
+      : payload.documentType === 'CHECKUP_REPORT' ||
+        payload.documentType === 'ALLERGY_REPORT' ||
+        payload.documentType === 'GENETIC_REPORT'
     const kind: HealthVisitKind = isCheckupSide ? 'checkup' : 'medical'
     return {
       kind,
@@ -3846,6 +3964,62 @@ defineExpose({
   border: 1rpx solid #e3eae5;
   font-size: 26rpx;
   color: #1e2722;
+}
+
+.visit-card__video-lg {
+  width: 320rpx;
+  height: 200rpx;
+  border-radius: 16rpx;
+  background: #141c17;
+}
+
+.hs-notext__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10rpx;
+  margin-bottom: 16rpx;
+}
+
+.hs-notext__chip {
+  padding: 8rpx 18rpx;
+  border-radius: 999rpx;
+  background: #f3f6f3;
+  border: 1rpx solid #dde5df;
+  font-size: 23rpx;
+  color: #4b594e;
+}
+
+.hs-notext__chip--on {
+  background: #e9f3fa;
+  border-color: #1c6591;
+  color: #1c6591;
+  font-weight: 600;
+}
+
+.hs-notext__meta-row {
+  display: flex;
+  align-items: center;
+  gap: 14rpx;
+  margin-bottom: 14rpx;
+}
+
+.hs-notext__date-pill {
+  padding: 14rpx 20rpx;
+  border-radius: 14rpx;
+  background: #f5f7f5;
+  font-size: 25rpx;
+  color: #1e2a22;
+}
+
+.hs-notext__hospital-input {
+  flex: 1;
+  height: 68rpx;
+  padding: 0 18rpx;
+  border-radius: 14rpx;
+  background: #f5f7f5;
+  font-size: 25rpx;
+  color: #1e2a22;
+  box-sizing: border-box;
 }
 
 .hs-reminder-med-card {

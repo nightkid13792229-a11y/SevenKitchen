@@ -121,20 +121,20 @@ describe('病历/检查阶段一 · 结构与体验契约', () => {
   it('编辑卡核心字段与可折叠选填字段顺序清晰（核心直填 + 更多选填自动展开已有内容）', () => {
     const editor = readEditor()
 
-    // 看病核心顺序：医生诊断 → 症状 → 当前状态 → 用药 → 复诊日期 → 医嘱
+    // 看病核心顺序（2026-12-26 零术语门槛升级）：症状前置 → 医生诊断（选填） → 当前状态 → 用药 → 复诊日期 → 医嘱
     const medicalCore = editor.slice(
       editor.indexOf('<template v-if="activeKind === \'medical\'">'),
       editor.indexOf('<template v-else>'),
     )
-    const diagPos = medicalCore.indexOf('医生诊断')
     const complaintPos = medicalCore.indexOf('症状')
+    const diagPos = medicalCore.indexOf('医生诊断')
     const statusPos = medicalCore.indexOf('当前状态')
     const medPos = medicalCore.indexOf('用药')
     const followUpPos = medicalCore.indexOf('复诊日期')
     const treatmentPos = medicalCore.indexOf('医嘱')
-    expect(diagPos).toBeGreaterThan(-1)
-    expect(complaintPos).toBeGreaterThan(diagPos)
-    expect(statusPos).toBeGreaterThan(complaintPos)
+    expect(complaintPos).toBeGreaterThan(-1)
+    expect(diagPos).toBeGreaterThan(complaintPos)
+    expect(statusPos).toBeGreaterThan(diagPos)
     expect(medPos).toBeGreaterThan(statusPos)
     expect(followUpPos).toBeGreaterThan(medPos)
     expect(treatmentPos).toBeGreaterThan(followUpPos)
@@ -322,11 +322,11 @@ describe('病历/检查阶段一 · 结构与体验契约', () => {
       'utf-8',
     )
 
-    expect(section).toContain('这段文字看起来像过敏检测信息，请在定制食谱流程中填写')
+    expect(section).toContain("docType === 'ALLERGY_REPORT'")
     expect(section).not.toContain('请到「过敏」板块上传')
     expect(scan).toContain('formatIgnoredScanPagesNote(single.ignored)')
     expect(scan).not.toContain('那些请到对应的板块上传')
-    expect(utils).toContain('请在定制食谱流程中上传')
+    expect(utils).toContain('buildAllergyReportSyncPayload')
 
     // 瑕疵 2：状态点击在保存中/编辑中互不竞态
     expect(section).toContain('function isEditingRecord(record: Record<string, any>): boolean')

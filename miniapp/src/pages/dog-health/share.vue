@@ -264,7 +264,7 @@ const CONTENT_MODES: { value: ContentMode; label: string; desc: string }[] = [
 
 const SECTIONS: { key: SectionKey; label: string; desc: string }[] = [
   { key: 'allergies', label: '过敏与安全禁忌', desc: '食物/药物过敏原与基因药敏提醒' },
-  { key: 'ongoing', label: '进行中或慢性的问题', desc: '治疗中、慢性观察的病史与当前在吃药' },
+  { key: 'ongoing', label: '近期跟进与在吃药', desc: '待复诊/复查事项与当前疗程内用药' },
   { key: 'visits', label: '看病就诊记录', desc: '历次症状、诊断、用药与医嘱' },
   { key: 'checkups', label: '各项检查记录', desc: '体检、术前、影像、过敏与基因检查结论及参考值' },
   { key: 'vaccines', label: '疫苗与抗体', desc: '接种记录、疫苗反应史与核心抗体结果' },
@@ -536,15 +536,36 @@ async function loadAttachmentCounts() {
   }
 }
 
+function findMatchingHistoricalShareToken(): string {
+  const currentSections = [...selectedSections.value].sort().join(',')
+  const currentSelectedIds = [...selectedRecordIds.value].sort().join(',')
+  for (const item of shares.value) {
+    if (!item?.token) continue
+    if ((item.audienceMode || 'VET') !== audienceMode.value) continue
+    if ((item.scopeMode || 'ALL') !== scopeMode.value) continue
+    if ((item.contentMode || 'BOTH') !== contentMode.value) continue
+    const itemSections = Array.isArray(item.sections) ? [...item.sections].sort().join(',') : ''
+    if (itemSections !== currentSections) continue
+    if (scopeMode.value === 'SELECTED') {
+      const itemSelected = Array.isArray((item as any).selectedRecordIds)
+        ? [...(item as any).selectedRecordIds].sort().join(',')
+        : ''
+      if (itemSelected !== currentSelectedIds) continue
+    }
+    return String(item.token)
+  }
+  return ''
+}
+
 onShareAppMessage(() => {
   const titlePrefix = audienceMode.value === 'FRIEND' ? '【照护交代卡】' : '【临床转诊单】'
   const titleSuffix =
     audienceMode.value === 'FRIEND' ? '的饮食禁忌与日常照顾' : '的过往病程与检查原件'
   const title = `${titlePrefix}${dogName.value || '爱犬'}${titleSuffix}`
-  const fallbackToken = shares.value[0]?.token || ''
-  const fallbackPath = fallbackToken
-    ? `/pages/shared-health/index?token=${encodeURIComponent(fallbackToken)}`
-    : '/pages/home/index'
+  const matchedToken = findMatchingHistoricalShareToken()
+  const fallbackPath = matchedToken
+    ? `/pages/shared-health/index?token=${encodeURIComponent(matchedToken)}`
+    : '/pages/shared-health/index?retry=1'
 
   // 仅在家长真正点击微信转发按钮时才创建快照与令牌，避免只进页面看一眼就产生幽灵分享记录
   const promise = (async () => {
@@ -565,7 +586,7 @@ onShareAppMessage(() => {
         }
       }
     } catch {
-      // 网络波动回退
+      uni.showToast({ title: '网络较慢，请稍后再试一次转发', icon: 'none' })
     }
     return { title, path: fallbackPath }
   })()
@@ -1178,6 +1199,10 @@ async function stopShare(item: { token: string; contentMode: string }) {
   display: flex;
   align-items: center;
   gap: 12rpx;
+}
+
+.audience-card__head .audience-card__title {
+  margin-top: 0;
 }
 
 .audience-card__icon {

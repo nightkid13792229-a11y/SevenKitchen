@@ -748,6 +748,7 @@ import {
   getSelectableMedicalStatusOptions,
   isCheckupImagingOnly,
   isFollowUpPendingOnDate,
+  isHealthDocumentPreviewType,
   isHealthVideoAttachment,
   isMedicationActiveOnDate,
   normalizeHealthAttachmentList,
@@ -757,6 +758,7 @@ import {
   previewHealthAttachment,
   readHealthAttachmentFileSize,
   resolveHealthAttachmentFileSizeError,
+  resolveHealthAttachmentSelectionError,
   resolveHealthAttachmentUploadErrorMessage,
   resolveHealthCheckupTypeValue,
   resolveHealthRecordSecondaryActionText,
@@ -844,6 +846,7 @@ const emit = defineEmits<{
     status: 'TREATING' | 'CHRONIC' | 'RECOVERED'
   }): void
   (event: 'delete-record', value: { type: HealthRecordType; record: Record<string, any> }): void
+  (event: 'record-patched', value: { type: HealthRecordType; record: Record<string, any> }): void
   (event: 'dirty-change', value: boolean): void
   (event: 'overlay-change', value: boolean): void
   (event: 'record-saved', identity: string): void
@@ -888,8 +891,8 @@ const scanActive = ref(false)
 type VisitFilterKey = 'all' | 'medical' | 'checkup'
 const activeVisitFilter = ref<VisitFilterKey>(props.initialVisitFilter || 'all')
 const detailRecordKey = ref<string | null>(null)
-const detailStatusPickerOpen = ref(false)
 const detailAddingAttachment = ref(false)
+const quickVideoUploading = ref(false)
 const pasteModalVisible = ref(false)
 const pasteText = ref('')
 const extractingText = ref(false)
@@ -1017,7 +1020,10 @@ const detailKind = computed<HealthRecordType>(() => (
 
 const savedRecordCount = computed(() => sourceRecords.value.length)
 const hasUploadingRecords = computed(() => (
-  editorUploading.value || Object.values(uploadingKeys.value).some(Boolean)
+  editorUploading.value ||
+  detailAddingAttachment.value ||
+  quickVideoUploading.value ||
+  Object.values(uploadingKeys.value).some(Boolean)
 ))
 const hasSavingRecord = computed(() => Boolean(props.savingRecordKey))
 
@@ -1087,8 +1093,7 @@ watch(
     workbenchVisible.value = false
     workbenchAppendError.value = ''
     detailRecordKey.value = null
-    detailStatusPickerOpen.value = false
-    pasteModalVisible.value = false
+      pasteModalVisible.value = false
     noTextSheetVisible.value = false
     reminderDrawerVisible.value = false
     dismissPostSavePrompt()
@@ -1672,7 +1677,10 @@ function onAddStructuredMedCalendar(med: ReminderMedScheduleItem) {
 
 function onEnableFollowUpReminder(fu: { followUpDate: string; diagnosis: string; hospitalName: string; kind?: 'medical' | 'checkup' }) {
   const templateId = props.followUpSummary?.templateId || null
-  if (templateId && props.dogId) {
+  const canUseBeforeDayWechat = Boolean(
+    fu.followUpDate && fu.followUpDate.slice(0, 10) > todayDateText(),
+  )
+  if (templateId && props.dogId && canUseBeforeDayWechat) {
     void requestFollowUpSubscribe({
       dogId: props.dogId,
       templateId,
@@ -1686,30 +1694,41 @@ function onEnableFollowUpReminder(fu: { followUpDate: string; diagnosis: string;
   onAddFollowUpCalendar(fu)
 }
 
-function onSubscribeFollowUp() {
-  if (!props.dogId) return
-  void requestFollowUpSubscribe({
-    dogId: props.dogId,
-    templateId: props.followUpSummary?.templateId || null,
-  }).then((res) => {
-    if (res?.accepted) {
-      emit('refresh-reminders')
-    }
-  })
-}
-
 async function openDetailAddAttachment() {
   const target = detailRecord.value
-  if (!target?.id || detailAddingAttachment.value || hasSavingRecord.value) return
+  if (!target?.id || !props.dogId || detailAddingAttachment.value || hasSavingRecord.value) return
   const kind = detailKind.value === 'checkup' ? 'checkup' : 'medical'
   const uploadType = kind === 'checkup' ? 'checkup' : 'medical'
-  const defaultCategory = kind === 'checkup' ? 'LAB_REPORT' : 'MEDICAL_DOC'
+  const resolvedCheckupType = kind === 'checkup' ? resolveHealthCheckupTypeValue(target.checkupType) : ''
+  const defaultCategory =
+    kind === 'checkup'
+      ? resolvedCheckupType === 'IMAGING'
+        ? 'IMAGING'
+        : resolvedCheckupType === 'ALLERGY' || resolvedCheckupType === 'GENETIC'
+          ? 'SPECIAL_REPORT'
+          : 'LAB_REPORT'
+      : 'MEDICAL_DOC'
+  const MAX_ATTACHMENTS = 30
+  const existingUrls = normalizeHealthAttachmentList(target.attachments)
+  const remainingSlots = Math.max(0, MAX_ATTACHMENTS - existingUrls.length)
+  if (remainingSlots <= 0) {
+    uni.showToast({ title: `单条记录最多保存 ${MAX_ATTACHMENTS} 份资料`, icon: 'none' })
+    return
+  }
 
-  const appendAndSave = (
-    uploaded: Array<{ url: string; category: string; fileType: string; durationSec?: number }>,
+  const cleanupUploadedUrls = (urls: string[]) => {
+    const keys = urls
+      .map((u) => extractHealthAttachmentKey(u))
+      .filter((k): k is string => Boolean(k))
+    if (keys.length > 0) {
+      void dogApi.cleanupTempHealthAttachments(keys).catch(() => {})
+    }
+  }
+
+  const appendAndPatch = async (
+    uploaded: Array<{ url: string; category: string; fileType?: string; durationSec?: number }>,
   ) => {
     if (uploaded.length === 0) return
-    const existingUrls = normalizeHealthAttachmentList(target.attachments)
     const existingItems = normalizeStructuredAttachmentItems(
       target.attachmentItems,
       existingUrls,
@@ -1723,21 +1742,26 @@ async function openDetailAddAttachment() {
         nextItems.push({
           url: item.url,
           category: item.category as any,
-          fileType: item.fileType as any,
+          ...(item.fileType ? { fileType: item.fileType as any } : {}),
           ...(item.durationSec ? { durationSec: item.durationSec } : {}),
         })
       }
     }
-    const updatedRecord = {
-      ...stripLocalFields(target),
+    const patchPayload = {
       attachments: nextUrls,
       attachmentItems: nextItems,
     }
-    const key = String(target.id)
-    emit('save-record', {
+    const recordId = String(target.id)
+    const res: any =
+      kind === 'checkup'
+        ? await dogApi.healthRecords.checkup.update(props.dogId, recordId, patchPayload as any)
+        : await dogApi.healthRecords.medical.update(props.dogId, recordId, patchPayload as any)
+    if (res?.code !== 0 || !res?.data) {
+      throw new Error(res?.message || '保存失败，请稍后重试')
+    }
+    emit('record-patched', {
       type: kind,
-      record: updatedRecord,
-      recordKey: key,
+      record: res.data,
     })
   }
 
@@ -1746,7 +1770,7 @@ async function openDetailAddAttachment() {
     success: async ({ tapIndex }) => {
       if (tapIndex === 0) {
         uni.chooseImage({
-          count: 9,
+          count: Math.min(9, remainingSlots),
           sizeType: [...SCAN_IMAGE_SIZE_TYPE],
           sourceType: ['album', 'camera'],
           success: async (res: any) => {
@@ -1754,30 +1778,32 @@ async function openDetailAddAttachment() {
             if (rawPaths.length === 0) return
             detailAddingAttachment.value = true
             uni.showLoading({ title: '上传中…', mask: true })
+            const uploaded: Array<{ url: string; category: string; fileType?: string }> = []
             try {
               const prepared = await prepareScanImages(rawPaths)
-              const uploaded: Array<{ url: string; category: string; fileType: string }> = []
               for (const path of prepared) {
                 const fileSize = await readHealthAttachmentFileSize(path)
-                const sizeErr = resolveHealthAttachmentFileSizeError(fileSize, path)
+                const sizeErr = resolveHealthAttachmentFileSizeError(fileSize, 'image')
                 if (sizeErr) throw new Error(sizeErr)
-                const upRes: any = await dogApi.uploadHealthAttachment(path, uploadType)
-                if (upRes?.code !== 0 || !upRes?.data?.url) {
-                  throw new Error(upRes?.message || '上传失败')
+                const upRes = await dogApi.uploadHealthAttachment(uploadType, path)
+                if (!upRes?.url) {
+                  throw new Error('上传失败，请稍后重试')
                 }
                 uploaded.push({
-                  url: String(upRes.data.url),
+                  url: String(upRes.url),
                   category: defaultCategory,
                   fileType: 'image',
                 })
               }
-              appendAndSave(uploaded)
+              await appendAndPatch(uploaded)
+              uni.hideLoading()
               uni.showToast({ title: '已补充到记录', icon: 'success' })
             } catch (err: any) {
+              cleanupUploadedUrls(uploaded.map((item) => item.url))
+              uni.hideLoading()
               uni.showToast({ title: resolveHealthAttachmentUploadErrorMessage(err), icon: 'none' })
             } finally {
               detailAddingAttachment.value = false
-              uni.hideLoading()
             }
           },
         })
@@ -1799,32 +1825,38 @@ async function openDetailAddAttachment() {
               return
             }
             const fileSize = Number(res?.size || 0) || (await readHealthAttachmentFileSize(tempPath))
-            const sizeErr = resolveHealthAttachmentFileSizeError(fileSize, ['symptom', 'mp4'].join('.'))
+            const sizeErr = resolveHealthAttachmentFileSizeError(fileSize, 'video')
             if (sizeErr) {
               uni.showToast({ title: sizeErr, icon: 'none' })
               return
             }
             detailAddingAttachment.value = true
             uni.showLoading({ title: '上传视频…', mask: true })
+            const uploadedUrls: string[] = []
             try {
-              const upRes: any = await dogApi.uploadHealthAttachment(tempPath, uploadType, {
-                filename: ['symptom_clip', 'mp4'].join('.'),
-              })
-              if (upRes?.code !== 0 || !upRes?.data?.url) {
-                throw new Error(upRes?.message || '视频上传失败')
+              const upRes = await dogApi.uploadHealthAttachment(
+                uploadType,
+                tempPath,
+                ['symptom_clip', 'mp4'].join('.'),
+              )
+              if (!upRes?.url) {
+                throw new Error('视频上传失败，请稍后重试')
               }
-              appendAndSave([{
-                url: String(upRes.data.url),
+              uploadedUrls.push(String(upRes.url))
+              await appendAndPatch([{
+                url: String(upRes.url),
                 category: 'SYMPTOM_VIDEO',
                 fileType: 'video',
                 durationSec: durationSec > 0 ? Math.max(1, Math.round(durationSec)) : undefined,
               }])
+              uni.hideLoading()
               uni.showToast({ title: '视频已补充到记录', icon: 'success' })
             } catch (err: any) {
+              cleanupUploadedUrls(uploadedUrls)
+              uni.hideLoading()
               uni.showToast({ title: resolveHealthAttachmentUploadErrorMessage(err), icon: 'none' })
             } finally {
               detailAddingAttachment.value = false
-              uni.hideLoading()
             }
           },
         })
@@ -1837,23 +1869,27 @@ async function openDetailAddAttachment() {
         return
       }
       chooseMsg({
-        count: 5,
+        count: Math.min(5, remainingSlots),
         type: 'all',
         success: async (res: any) => {
           const files = Array.isArray(res?.tempFiles) ? res.tempFiles : []
           if (files.length === 0) return
           detailAddingAttachment.value = true
           uni.showLoading({ title: '上传中…', mask: true })
+          const uploaded: Array<{ url: string; category: string; fileType?: string; durationSec?: number }> = []
           try {
-            const uploaded: Array<{ url: string; category: string; fileType: string; durationSec?: number }> = []
             for (const f of files) {
               const path = String(f?.path || '').trim()
               const name = String(f?.name || '').trim()
               if (!path) continue
+              const previewType = resolveHealthAttachmentPreviewType(name || path)
+              const isVid = previewType === 'video' || isHealthVideoAttachment(name || path)
+              const selectionKind = isVid ? 'video' : previewType === 'image' ? 'image' : 'document'
+              const selErr = resolveHealthAttachmentSelectionError(selectionKind, name || path)
+              if (selErr) throw new Error(selErr)
               const size = Number(f?.size || 0) || (await readHealthAttachmentFileSize(path))
-              const sizeErr = resolveHealthAttachmentFileSizeError(size, name || path)
+              const sizeErr = resolveHealthAttachmentFileSizeError(size, selectionKind)
               if (sizeErr) throw new Error(sizeErr)
-              const isVid = isHealthVideoAttachment(name || path)
               let durationSec: number | undefined
               if (isVid) {
                 const info: any = await new Promise((resolve) => {
@@ -1875,27 +1911,37 @@ async function openDetailAddAttachment() {
                   durationSec = Math.max(1, Math.round(rawDur))
                 }
               }
-              const upRes: any = await dogApi.uploadHealthAttachment(path, uploadType, {
-                filename: name || undefined,
-              })
-              if (upRes?.code !== 0 || !upRes?.data?.url) {
-                throw new Error(upRes?.message || '上传失败')
+              const upRes = await dogApi.uploadHealthAttachment(
+                uploadType,
+                path,
+                name || undefined,
+              )
+              if (!upRes?.url) {
+                throw new Error('上传失败，请稍后重试')
               }
-              const previewType = resolveHealthAttachmentPreviewType(name || path)
+              const resolvedFileType = isVid
+                ? 'video'
+                : previewType === 'image'
+                  ? 'image'
+                  : isHealthDocumentPreviewType(previewType)
+                    ? previewType
+                    : undefined
               uploaded.push({
-                url: String(upRes.data.url),
+                url: String(upRes.url),
                 category: isVid ? 'SYMPTOM_VIDEO' : defaultCategory,
-                fileType: isVid ? 'video' : previewType === 'image' ? 'image' : 'pdf',
+                ...(resolvedFileType ? { fileType: resolvedFileType } : {}),
                 ...(durationSec ? { durationSec } : {}),
               })
             }
-            appendAndSave(uploaded)
+            await appendAndPatch(uploaded)
+            uni.hideLoading()
             uni.showToast({ title: '资料已补充到记录', icon: 'success' })
           } catch (err: any) {
+            cleanupUploadedUrls(uploaded.map((item) => item.url))
+            uni.hideLoading()
             uni.showToast({ title: resolveHealthAttachmentUploadErrorMessage(err), icon: 'none' })
           } finally {
             detailAddingAttachment.value = false
-            uni.hideLoading()
           }
         },
       })
@@ -1933,12 +1979,10 @@ function openRecordDetail(record: Record<string, any>, index: number) {
     toggleRecordExpanded(index)
     return
   }
-  detailStatusPickerOpen.value = false
   detailRecordKey.value = recordKey(record, index)
 }
 
 function closeDetailDrawer() {
-  detailStatusPickerOpen.value = false
   detailRecordKey.value = null
 }
 
@@ -2096,8 +2140,7 @@ async function onQuickStatusTap(record: Record<string, any>, status: 'TREATING' 
     return
   }
   if (record.status === status) {
-    detailStatusPickerOpen.value = false
-    return
+      return
   }
   if (status === 'RECOVERED') {
     const confirmed = await new Promise<boolean>((resolve) => {
@@ -2112,7 +2155,6 @@ async function onQuickStatusTap(record: Record<string, any>, status: 'TREATING' 
     })
     if (!confirmed) return
   }
-  detailStatusPickerOpen.value = false
   emit('update-status', { record: stripLocalFields(record), status })
 }
 
@@ -2446,6 +2488,7 @@ function openAddMenu() {
 }
 
 async function quickAddSymptomVideo() {
+  if (quickVideoUploading.value || hasUploadingRecords.value) return
   if (!(await confirmDiscardTransientWork())) return
   uni.chooseVideo({
     sourceType: ['camera', 'album'],
@@ -2461,20 +2504,23 @@ async function quickAddSymptomVideo() {
         return
       }
       const fileSize = Number(res?.size || 0) || (await readHealthAttachmentFileSize(tempPath))
-      const sizeErr = resolveHealthAttachmentFileSizeError(fileSize, ['symptom', 'mp4'].join('.'))
+      const sizeErr = resolveHealthAttachmentFileSizeError(fileSize, 'video')
       if (sizeErr) {
         uni.showToast({ title: sizeErr, icon: 'none' })
         return
       }
+      quickVideoUploading.value = true
       uni.showLoading({ title: '上传视频…', mask: true })
       try {
-        const upRes: any = await dogApi.uploadHealthAttachment(tempPath, 'medical', {
-          filename: ['symptom_clip', 'mp4'].join('.'),
-        })
-        if (upRes?.code !== 0 || !upRes?.data?.url) {
-          throw new Error(upRes?.message || '视频上传失败')
+        const upRes = await dogApi.uploadHealthAttachment(
+          'medical',
+          tempPath,
+          ['symptom_clip', 'mp4'].join('.'),
+        )
+        if (!upRes?.url) {
+          throw new Error('视频上传失败，请稍后重试')
         }
-        const videoUrl = String(upRes.data.url)
+        const videoUrl = String(upRes.url)
         scanDraftQueue.value = []
         pendingDeleteId.value = ''
         editorKind.value = 'medical'
@@ -2488,14 +2534,17 @@ async function quickAddSymptomVideo() {
             fileType: 'video',
             ...(durationSec > 0 ? { durationSec: Math.max(1, Math.round(durationSec)) } : {}),
           }],
+          __sessionUploadedUrls: [videoUrl],
         }
         editorServerError.value = ''
         pendingEditorSaveKey.value = ''
+        uni.hideLoading()
         editorVisible.value = true
       } catch (err: any) {
+        uni.hideLoading()
         uni.showToast({ title: resolveHealthAttachmentUploadErrorMessage(err), icon: 'none' })
       } finally {
-        uni.hideLoading()
+        quickVideoUploading.value = false
       }
     },
   })
@@ -3036,8 +3085,7 @@ defineExpose({
     scanRef.value?.reset?.()
     expandedRecordKey.value = null
     detailRecordKey.value = null
-    detailStatusPickerOpen.value = false
-    pasteModalVisible.value = false
+      pasteModalVisible.value = false
     noTextSheetVisible.value = false
     reminderDrawerVisible.value = false
     dismissPostSavePrompt()
@@ -3879,26 +3927,6 @@ defineExpose({
   color: #53665a;
 }
 
-.hs-reminder-card__actions--single {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 12rpx;
-}
-
-.hs-reminder-btn--primary {
-  width: 100%;
-  background: #1e3a2f;
-  color: #ffffff;
-  border-color: #1e3a2f;
-}
-
-.hs-reminder-sub-link {
-  text-align: center;
-  font-size: 22rpx;
-  color: #6b7a6b;
-  padding: 4rpx 0;
-}
-
 .visit-card__hospital {
   font-size: 21rpx;
   color: #708176;
@@ -4224,6 +4252,29 @@ defineExpose({
   background: #eaf5ee;
   border-color: #c2e0cc;
   color: #1f6b43;
+}
+
+.hs-reminder-card__actions--single {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12rpx;
+}
+
+.hs-reminder-btn--primary {
+  flex: none;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 18rpx 16rpx;
+  background: #1e3a2f;
+  color: #ffffff;
+  border-color: #1e3a2f;
+}
+
+.hs-reminder-sub-link {
+  text-align: center;
+  font-size: 22rpx;
+  color: #6b7a6b;
+  padding: 4rpx 0;
 }
 
 .hs-reminder-med {

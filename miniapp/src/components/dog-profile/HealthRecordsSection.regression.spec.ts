@@ -337,10 +337,66 @@ describe('病历/检查阶段一 · 结构与体验契约', () => {
 
     // 瑕疵 3：保存成功后同步清空本次临时上传记录（绝不误删），放弃/切换/卸载只清未落库临时图
     expect(editor).toContain('function clearSessionUploads()')
-    expect(editor).toContain('const originalUrls = new Set(normalizeHealthAttachmentList(props.record?.attachments))')
+    expect(editor).toContain('new Set(normalizeHealthAttachmentList(props.record?.attachments))')
     expect(editor).toContain('sessionUploadedUrls.value.filter((url) => !originalUrls.has(url))')
     expect(section).toContain('editorRef.value?.clearSessionUploads?.()')
     expect(section).toContain('editorRef.value?.cleanupSessionUploads?.()')
     expect(section).toContain('expandedRecordKey.value = null')
+  })
+
+  it('极简重构质检回归：上传参数顺序、局部补传防清空、样式层叠顺序、视频徽章对比度与弱网分享隔离', () => {
+    const section = readSection()
+    const editor = readEditor()
+    const sharePage = readFileSync(
+      resolve(process.cwd(), 'src/pages/dog-health/share.vue'),
+      'utf-8',
+    )
+    const sharedViewer = readFileSync(
+      resolve(process.cwd(), 'src/pages/shared-health/index.vue'),
+      'utf-8',
+    )
+
+    // 1. uploadHealthAttachment 绝不能把 path 作为第 1 参数传给 type
+    expect(section).not.toContain('uploadHealthAttachment(path,')
+    expect(section).not.toContain('uploadHealthAttachment(tempPath,')
+    expect(section).toContain('dogApi.uploadHealthAttachment(uploadType, path')
+    expect(section).toContain('dogApi.uploadHealthAttachment(\n                uploadType,\n                tempPath,')
+
+    // 2. 补充资料采用定向局部更新（不把旧 labValues 经由全量 save-record 覆盖清空）
+    const addAttBlock = functionSource(section, 'async function openDetailAddAttachment()', 'function visitCardClasses(')
+    expect(addAttBlock).toContain('dogApi.healthRecords.checkup.update(')
+    expect(addAttBlock).toContain('dogApi.healthRecords.medical.update(')
+    expect(addAttBlock).toContain("emit('record-patched'")
+    expect(addAttBlock).toContain("resolveHealthAttachmentFileSizeError(fileSize, 'video')")
+    expect(addAttBlock).not.toContain("emit('save-record'")
+
+    // 3. CSS 层叠顺序：modifier 必须在 base class 之后，且症状芯片容器支持自动换行
+    expect(section.indexOf('.hs-reminder-btn--primary {')).toBeGreaterThan(
+      section.indexOf('.hs-reminder-btn {'),
+    )
+    expect(editor.indexOf('.hve-chip--symptom-on {')).toBeGreaterThan(
+      editor.indexOf('.hve-chip {'),
+    )
+    expect(editor.indexOf('.hve-photo-file--video {')).toBeGreaterThan(
+      editor.indexOf('.hve-photo-file {'),
+    )
+    const chipsStyle = editor.slice(
+      editor.indexOf('.hve-chips {'),
+      editor.indexOf('.hve-chip {'),
+    )
+    expect(chipsStyle).toContain('flex-wrap: wrap;')
+
+    // 4. 分享页禁止残留“治疗中/慢性观察”，弱网兜底必须严格匹配当前受众与范围
+    expect(sharePage).not.toContain('治疗中、慢性观察')
+    expect(sharePage).toContain('findMatchingHistoricalShareToken')
+    expect(sharePage).not.toContain('const fallbackToken = shares.value[0]?.token')
+
+    // 5. 转诊单/照护卡视频标签使用浅绿底色配深绿图标，保证高对比度
+    const videoBadgeStyle = sharedViewer.slice(
+      sharedViewer.indexOf('.gallery-video-badge {'),
+      sharedViewer.indexOf('.gallery-video-badge {') + 300,
+    )
+    expect(videoBadgeStyle).toContain('background: #e6f2ec;')
+    expect(videoBadgeStyle).toContain('color: #1e3a2f;')
   })
 })

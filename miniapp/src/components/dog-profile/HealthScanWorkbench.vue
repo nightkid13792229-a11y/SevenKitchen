@@ -467,8 +467,8 @@ import {
   buildAllergyReportSyncPayload,
   buildSingleScannedRecord,
   getHealthVisitCheckupScenarioOptions,
+  formatHealthCheckupTypeLabel,
   getHealthVisitValidationError,
-  getSelectableMedicalStatusOptions,
   mergeStructuredMedicationItems,
   normalizeStructuredAttachmentItems,
   normalizeStructuredMedicationItems,
@@ -549,7 +549,6 @@ const originalsOpen = ref(false)
 const labDetailExpanded = ref(false)
 const syncAllergyToProfile = ref(true)
 const validationError = ref('')
-const statusOptions = getSelectableMedicalStatusOptions()
 const checkupScenarioOptions = getHealthVisitCheckupScenarioOptions()
 const checkupScenarioLabels = computed(() =>
   checkupScenarioOptions.map((item) => item.label),
@@ -558,9 +557,11 @@ const selectedCheckupScenarioIndex = computed(() => {
   const idx = checkupScenarioOptions.findIndex((item) => item.value === form.checkupType)
   return idx >= 0 ? idx : 0
 })
-const selectedCheckupScenarioLabel = computed(
-  () => checkupScenarioOptions[selectedCheckupScenarioIndex.value]?.label || '常规体检',
-)
+const selectedCheckupScenarioLabel = computed(() => {
+  const matched = checkupScenarioOptions.find((item) => item.value === form.checkupType)
+  if (matched) return matched.label
+  return formatHealthCheckupTypeLabel(form.checkupType) || '常规体检'
+})
 function onCheckupScenarioPickerChange(event: any) {
   const idx = Number(event?.detail?.value)
   const picked = Number.isInteger(idx) ? checkupScenarioOptions[idx] : null
@@ -774,7 +775,7 @@ function loadFromRawGroups(
     form.hospitalName = String(draft.hospitalName || '')
     form.diagnosis = String(draft.diagnosis || '')
     form.chiefComplaint = String(draft.chiefComplaint || '')
-    form.status = String(draft.status || 'TREATING') || 'TREATING'
+    form.status = 'TREATING'
     form.treatment = String(draft.treatment || '')
     medList.value = normalizeStructuredMedicationItems(
       draft.medicationItems,
@@ -838,7 +839,7 @@ function loadFromRawGroups(
   const isAppendMode = mode === 'append'
   assignNonDirtyOrFallback('diagnosis', String(draft.diagnosis || ''), cached?.diagnosis, isAppendMode)
   assignNonDirtyOrFallback('chiefComplaint', String(draft.chiefComplaint || ''), cached?.chiefComplaint, isAppendMode)
-  assignNonDirtyOrFallback('status', String(draft.status || 'TREATING') || 'TREATING', cached?.status, isAppendMode)
+  form.status = 'TREATING'
   assignNonDirtyOrFallback('treatment', String(draft.treatment || ''), cached?.treatment, isAppendMode)
   assignNonDirtyOrFallback('exams', String(draft.exams || ''), cached?.exams, isAppendMode)
   assignNonDirtyOrFallback('vitals', String(draft.vitals || ''), cached?.vitals, isAppendMode)

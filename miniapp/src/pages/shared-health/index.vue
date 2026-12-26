@@ -869,7 +869,13 @@ onLoad((options: any) => {
 
   const value = Array.isArray(options?.token) ? options.token[0] : options?.token
   token.value = typeof value === 'string' ? value : ''
+  const retryFlag = Array.isArray(options?.retry) ? options.retry[0] : options?.retry
   uni.setNavigationBarTitle({ title: '健康资料' })
+  if (!token.value && retryFlag === '1') {
+    loadError.value = '分享链接生成超时，请让家长在网络稳定后重新发送一次。'
+    isLoading.value = false
+    return
+  }
   void load()
 })
 
@@ -1110,7 +1116,7 @@ async function openAttachmentItem(item: SharedAttachment | Record<string, any>) 
     .filter(Boolean)
 
   uni.previewImage({
-    urls: allImageUrls.length > 0 ? allImageUrls : [url],
+    urls: allImageUrls.includes(url) ? allImageUrls : [url],
     current: url,
   })
 }
@@ -1996,8 +2002,9 @@ async function openAttachmentItem(item: SharedAttachment | Record<string, any>) 
   border-radius: 999rpx;
   font-size: 20rpx;
   font-weight: 700;
-  color: #ffffff;
-  background: #1d5b46;
+  color: #1e3a2f;
+  background: #e6f2ec;
+  border: 1rpx solid #c4dfd1;
 }
 
 .feed-special-box {

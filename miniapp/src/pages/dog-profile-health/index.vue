@@ -119,6 +119,7 @@
           @delete-record="deleteHealthRecord"
           @dirty-change="hasUnsavedRecordDraft = $event"
           @overlay-change="hasRecordsOverlayOpen = $event"
+          @record-patched="onHealthRecordPatched"
           @refresh-reminders="refreshFollowUpReminders"
         />
 
@@ -1681,6 +1682,24 @@ async function updateMedicalRecordStatus({
       statusUpdatingId.value = ''
     }
   }
+}
+
+async function onHealthRecordPatched({
+  type,
+  record,
+}: {
+  type: HealthRecordType
+  record: Record<string, any>
+}) {
+  if (!dogId.value || !record?.id) return
+  const targetDogId = dogId.value
+  const normalized =
+    type === 'medical' || type === 'checkup'
+      ? normalizeHealthVisitRecord(type, record)
+      : record
+  writeHealthRecordAttachmentCache(targetDogId, type, normalized)
+  recordsByType[type] = replaceHealthRecordInList(recordsByType[type], normalized)
+  void loadHealthTimelineSummary(targetDogId)
 }
 
 async function deleteHealthRecord({

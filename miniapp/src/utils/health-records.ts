@@ -3277,7 +3277,7 @@ export function normalizeSharedSafetyAlerts(
  * 判断某条用药是否仍在疗程内（用于顶条与提醒抽屉自动退场，避免老药永远挂屏）：
  *   - 病历已痊愈：直接退场
  *   - 有明确天数：过了疗程结束日（today > endDate）自动退场
- *   - 老记录无天数：慢性病保留，治疗中超过就诊日 30 天后自动退场
+ *   - 老记录无天数：慢性病保留，其余超过就诊日 14 天后自动退场（与后端口径一致）
  */
 export function isMedicationActiveOnDate(
   item: StructuredMedicationItem,
@@ -3295,7 +3295,7 @@ export function isMedicationActiveOnDate(
   if (recordStatus === 'CHRONIC') return true
   if (recordVisitDate && /^\d{4}-\d{2}-\d{2}$/.test(recordVisitDate.slice(0, 10))) {
     const elapsed = diffDateTextDaysLocal(today, recordVisitDate.slice(0, 10))
-    return elapsed <= 30
+    return elapsed <= 14
   }
   return true
 }

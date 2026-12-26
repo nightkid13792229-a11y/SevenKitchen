@@ -518,6 +518,7 @@ import {
   buildHealthAttachmentDisplayMeta,
   extractHealthAttachmentKey,
   formatHealthAttachmentCategoryLabel,
+  formatHealthCheckupTypeLabel,
   getHealthAttachmentCategoryOptions,
   getHealthSymptomQuickChips,
   getHealthVisitCheckupScenarioOptions,
@@ -687,9 +688,11 @@ const selectedCheckupScenarioIndex = computed(() => {
   const idx = checkupScenarioOptions.findIndex((item) => item.value === form.checkupType)
   return idx >= 0 ? idx : 0
 })
-const selectedCheckupScenarioLabel = computed(
-  () => checkupScenarioOptions[selectedCheckupScenarioIndex.value]?.label || '常规体检',
-)
+const selectedCheckupScenarioLabel = computed(() => {
+  const matched = checkupScenarioOptions.find((item) => item.value === form.checkupType)
+  if (matched) return matched.label
+  return formatHealthCheckupTypeLabel(form.checkupType) || '常规体检'
+})
 function onCheckupScenarioPickerChange(event: any) {
   const idx = Number(event?.detail?.value)
   const picked = Number.isInteger(idx) ? checkupScenarioOptions[idx] : null
@@ -794,10 +797,11 @@ watch(
       sessionUploadedUrls.value = []
       return
     }
-    sessionUploadedUrls.value = []
-    activeKind.value = props.kind
-
     const source = props.record || {}
+    sessionUploadedUrls.value = Array.isArray((source as any).__sessionUploadedUrls)
+      ? [...(source as any).__sessionUploadedUrls]
+      : []
+    activeKind.value = props.kind
     const defaultDate = todayDateText()
     const isMedical = props.kind === 'medical'
 
@@ -890,6 +894,22 @@ function switchActiveKind(next: 'medical' | 'checkup') {
     }
   }
   activeKind.value = next
+  const targetHasStage2 = next === 'medical'
+    ? Boolean(
+        form.hospitalName.trim() ||
+        form.diagnosis.trim() ||
+        form.treatment.trim() ||
+        form.followUpDate.trim() ||
+        medList.value.length > 0,
+      )
+    : Boolean(
+        form.hospitalName.trim() ||
+        form.recommendations.trim() ||
+        form.followUpDate.trim(),
+      )
+  if (targetHasStage2) {
+    hospitalSectionOpen.value = true
+  }
   validationError.value = ''
 }
 
@@ -1429,27 +1449,6 @@ async function onSaveTap() {
     return
   }
 
-  // 与详情页口径一致：将进行中的看病改为「已痊愈」时弹出二次确认
-  const prevStatus = String(props.record?.status || 'TREATING')
-  if (
-    activeKind.value === 'medical' &&
-    isEditingSavedRecord.value &&
-    prevStatus !== 'RECOVERED' &&
-    form.status === 'RECOVERED'
-  ) {
-    const confirmed = await new Promise<boolean>((resolve) => {
-      uni.showModal({
-        title: '标记为已痊愈？',
-        content: '标记后将同步结束该病历的待复诊与用药提醒。',
-        confirmText: '确认痊愈',
-        cancelText: '再想想',
-        success: (res: any) => resolve(Boolean(res.confirm)),
-        fail: () => resolve(false),
-      })
-    })
-    if (!confirmed) return
-  }
-
   let resolvedLabItems: StructuredLabItem[] = []
   let resolvedLabValues = ''
   if (rawLabMode.value) {
@@ -1558,7 +1557,9 @@ function clearSessionUploads() {
 }
 
 function cleanupSessionUploads() {
-  const originalUrls = new Set(normalizeHealthAttachmentList(props.record?.attachments))
+  const originalUrls = form.id
+    ? new Set(normalizeHealthAttachmentList(props.record?.attachments))
+    : new Set<string>()
   const leftovers = sessionUploadedUrls.value.filter((url) => !originalUrls.has(url))
   sessionUploadedUrls.value = []
   const keys = leftovers.map((url) => extractHealthAttachmentKey(url)).filter((k): k is string => Boolean(k))
@@ -1683,30 +1684,6 @@ defineExpose({
   color: #1c6591;
 }
 
-.hve-chips--symptom {
-  margin-bottom: 14rpx;
-}
-
-.hve-chip--symptom {
-  background: #f4f7f4;
-  border-color: #dce4dd;
-  color: #3a4a3f;
-}
-
-.hve-chip--symptom-on {
-  background: #e7f4ec;
-  border-color: #0f6b43;
-  color: #0f6b43;
-  font-weight: 600;
-}
-
-.hve-chip--on-checkup {
-  background: #e9f3fa;
-  border-color: #1c6591;
-  color: #1c6591;
-  font-weight: 600;
-}
-
 .hve-med-dose {
   width: 132rpx;
   height: 62rpx;
@@ -1739,11 +1716,6 @@ defineExpose({
   border-radius: 999rpx;
   background: #eef3ef;
   color: #2c523d;
-}
-
-.hve-photo-file--video {
-  background: #1e2f26;
-  color: #f4f8f5;
 }
 
 .hve-scroll {
@@ -1880,6 +1852,7 @@ defineExpose({
 
 .hve-chips {
   display: flex;
+  flex-wrap: wrap;
   gap: 12rpx;
 }
 
@@ -1889,6 +1862,31 @@ defineExpose({
   font-size: 24rpx;
   color: #5c665f;
   background: #f2f5f2;
+  border: 1rpx solid transparent;
+}
+
+.hve-chips--symptom {
+  margin-bottom: 14rpx;
+}
+
+.hve-chip--symptom {
+  background: #f4f7f4;
+  border-color: #dce4dd;
+  color: #3a4a3f;
+}
+
+.hve-chip--symptom-on {
+  background: #e7f4ec;
+  border-color: #0f6b43;
+  color: #0f6b43;
+  font-weight: 600;
+}
+
+.hve-chip--on-checkup {
+  background: #e9f3fa;
+  border-color: #1c6591;
+  color: #1c6591;
+  font-weight: 600;
 }
 
 .hve-chip--on-treating {
@@ -2088,6 +2086,11 @@ defineExpose({
   justify-content: center;
   gap: 6rpx;
   background: #eef4f7;
+}
+
+.hve-photo-file--video {
+  background: #e9f3ee;
+  color: #1e3a2f;
 }
 
 .hve-photo-file-ext {

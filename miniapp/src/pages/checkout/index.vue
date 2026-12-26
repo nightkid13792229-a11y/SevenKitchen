@@ -197,7 +197,7 @@
             <view
               class="stepper-btn"
               :class="{
-                'is-disabled': orderConfig.sets <= 1 || repricing,
+                'is-disabled': orderConfig.sets <= 1 || repricing || submitting,
               }"
               @tap="changeStockSets(-1)"
               >−</view
@@ -207,7 +207,7 @@
               class="stepper-btn"
               :class="{
                 'is-disabled':
-                  orderConfig.sets >= stockMaxSets || repricing,
+                  orderConfig.sets >= stockMaxSets || repricing || submitting,
               }"
               @tap="changeStockSets(1)"
               >+</view
@@ -219,6 +219,7 @@
         <view
           v-else-if="canEditFreshConfigInPlace"
           class="edit-config-trigger"
+          :class="{ 'is-disabled': repricing || submitting }"
           @tap="openConfigEditor"
         >
           <text class="edit-config-trigger-text">{{
@@ -696,6 +697,7 @@
                       class="custom-input"
                       type="number"
                       :value="row.specText"
+                      @focus="enableSingleDraftCustom"
                       @input="onCustomDraftInput(rowIdx, 'specText', $event)"
                     />
                     <text class="custom-unit">g/袋</text>
@@ -706,6 +708,7 @@
                       class="custom-input"
                       type="number"
                       :value="row.countText"
+                      @focus="enableSingleDraftCustom"
                       @input="onCustomDraftInput(rowIdx, 'countText', $event)"
                     />
                     <text class="custom-unit">袋</text>
@@ -785,26 +788,6 @@ import {
   sortAddressesDefaultFirst,
 } from '../../utils/address-smart-parse';
 
-interface CartItem {
-  id: string;
-  dogId: string;
-  dogName: string;
-  dogBreedName?: string;
-  dogWeightKg?: number;
-  recipeId: string;
-  recipeName: string;
-  lifeStageLabel?: string;
-  recipeCoverImage?: string;
-  cycleDays: number;
-  dailyIntakeG: number;
-  totalGrams: number;
-  packageCount: number;
-  packageSpecG: number;
-  unitPrice: number;
-  totalPrice: number;
-  cookingMethod?: string;
-}
-
 interface PackagePlanItem {
   packageSpecG: number;
   packageCount: number;
@@ -882,7 +865,6 @@ interface MultiDraftRow {
   quantityG: number;
 }
 
-const cartItems = ref<CartItem[]>([]);
 const selectedAddress = ref<Address | null>(null);
 const pricingSnapshotId = ref<string | null>(null);
 const orderConfig = ref<OrderConfig>({
@@ -933,9 +915,10 @@ const isSelfUseOrder = ref(false);
 
 // ========== 就地修改份量 / 分装 / 套数 ==========
 const repricing = ref(false);
-const stockMaxSets = ref(5);
+const stockMaxSets = ref(10);
 const stockPerSetPacks = ref(0);
 const stockPerSetGrams = ref(0);
+const stockPackSpecG = ref(100);
 
 const showConfigEditor = ref(false);
 const configEditorError = ref('');
@@ -1579,7 +1562,7 @@ function onProductionDateChange(e: any) {
 
 // ========== 就地修改份量 / 分装 / 套数 ==========
 function openConfigEditor() {
-  if (!canEditFreshConfigInPlace.value || repricing.value) return;
+  if (!canEditFreshConfigInPlace.value || repricing.value || submitting.value) return;
   configEditorError.value = '';
 
   if (isMultiFreshOrder.value) {
@@ -1884,7 +1867,7 @@ async function confirmConfigEditor() {
 }
 
 async function changeStockSets(delta: number) {
-  if (!canEditStockSetsInPlace.value || repricing.value) return;
+  if (!canEditStockSetsInPlace.value || repricing.value || submitting.value) return;
   const currentSets = orderConfig.value.sets || 1;
   const nextSets = currentSets + delta;
   if (nextSets < 1 || nextSets > stockMaxSets.value) return;
@@ -1914,13 +1897,18 @@ async function changeStockSets(delta: number) {
     const perSetGrams =
       stockPerSetGrams.value ||
       Math.max(100, Math.round(orderConfig.value.totalGrams / currentSets));
+    const packSpecG =
+      stockPackSpecG.value ||
+      orderConfig.value.packagePlan[0]?.packageSpecG ||
+      Math.max(MIN_PACKAGE_SPEC_G, Math.round(perSetGrams / perSetPacks)) ||
+      100;
 
     pricingSnapshotId.value = res.data.snapshotId;
     orderConfig.value.sets = res.data.sets;
     orderConfig.value.totalPackages = perSetPacks * res.data.sets;
     orderConfig.value.totalGrams = perSetGrams * res.data.sets;
     orderConfig.value.packagePlan = [
-      { packageSpecG: 100, packageCount: perSetPacks * res.data.sets },
+      { packageSpecG: packSpecG, packageCount: perSetPacks * res.data.sets },
     ];
     orderConfig.value.estimatedShippingDate = res.data.estimatedShippingDate;
     orderConfig.value.isShipsToday = res.data.isShipsToday;
@@ -2052,38 +2040,29 @@ function loadDirectBuyItem(options: any) {
     orderConfig.value.orderKind === 'TASTING_PACK' &&
     (orderConfig.value.sets || 0) > 0
   ) {
+    const setsCount = orderConfig.value.sets || 1;
     stockPerSetPacks.value = Math.max(
       1,
-      Math.round(orderConfig.value.totalPackages / (orderConfig.value.sets || 1)),
+      Math.round(orderConfig.value.totalPackages / setsCount),
     );
     stockPerSetGrams.value = Math.max(
       100,
-      Math.round(orderConfig.value.totalGrams / (orderConfig.value.sets || 1)),
+      Math.round(orderConfig.value.totalGrams / setsCount),
+    );
+    stockPackSpecG.value =
+      readPositiveInteger(storedConfig.packSpecG) ||
+      orderConfig.value.packagePlan[0]?.packageSpecG ||
+      Math.max(
+        MIN_PACKAGE_SPEC_G,
+        Math.round(stockPerSetGrams.value / stockPerSetPacks.value),
+      ) ||
+      100;
+    const configuredMaxSets = readPositiveInteger(storedConfig.maxSetsPerOrder);
+    stockMaxSets.value = Math.max(
+      setsCount,
+      configuredMaxSets > 0 ? configuredMaxSets : 10,
     );
   }
-
-  const item: CartItem = {
-    id: 'direct-buy-temp',
-    dogId: orderConfig.value.dogId || '',
-    dogName: orderConfig.value.dogName,
-    dogBreedName: orderConfig.value.breedName,
-    dogWeightKg: orderConfig.value.weightKg,
-    recipeId: orderConfig.value.recipeId || '',
-    recipeName: orderConfig.value.recipeName,
-    recipeCoverImage: orderConfig.value.recipeCoverImage,
-    cycleDays: orderConfig.value.cycleDays,
-    dailyIntakeG: orderConfig.value.dailyIntakeG,
-    totalGrams: orderConfig.value.totalGrams,
-    packageCount: orderConfig.value.totalPackages,
-    packageSpecG:
-      orderConfig.value.packagePlan[0]?.packageSpecG ||
-      orderConfig.value.perMealG,
-    unitPrice: 0,
-    totalPrice: directBuyPrice.value.amountTotal,
-    cookingMethod: orderConfig.value.cookingMethod,
-  };
-
-  cartItems.value = [item];
 }
 
 async function loadDefaultAddress() {
@@ -2938,9 +2917,14 @@ function goToEditAddress(addressId: string) {
 
 .quick-date-picker {
   width: 100%;
+  height: 100%;
+  display: block;
 }
 
 .quick-date-pill {
+  width: 100%;
+  height: 100%;
+  min-height: 92rpx;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -3116,6 +3100,10 @@ function goToEditAddress(addressId: string) {
   padding: 8rpx 18rpx;
   border-radius: 999rpx;
   background-color: #f6efe0;
+}
+
+.edit-config-trigger.is-disabled {
+  opacity: 0.5;
 }
 
 .edit-config-trigger-text {
@@ -3483,14 +3471,13 @@ function goToEditAddress(addressId: string) {
 }
 
 .order-note-editor {
-  position: relative;
   margin-top: 16rpx;
 }
 
 .order-note-input {
   width: 100%;
-  min-height: 136rpx;
-  padding: 18rpx 18rpx 44rpx;
+  min-height: 132rpx;
+  padding: 18rpx;
   box-sizing: border-box;
   border-radius: 14rpx;
   background-color: #f3f5ec;
@@ -3501,9 +3488,9 @@ function goToEditAddress(addressId: string) {
 }
 
 .order-note-count {
-  position: absolute;
-  right: 18rpx;
-  bottom: 14rpx;
+  display: block;
+  margin-top: 8rpx;
+  text-align: right;
   font-size: 21rpx;
   color: #968f6d;
 }
@@ -3551,6 +3538,7 @@ function goToEditAddress(addressId: string) {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
+  gap: 16rpx;
   padding-top: 18rpx;
   border-top: 1rpx solid #eaecdc;
 }
@@ -3558,13 +3546,16 @@ function goToEditAddress(addressId: string) {
 .bill-total-left {
   display: flex;
   align-items: baseline;
+  flex-wrap: wrap;
   gap: 6rpx;
+  min-width: 0;
 }
 
 .price-label {
   font-size: 27rpx;
   font-weight: 700;
   color: #26261f;
+  white-space: nowrap;
 }
 
 .bill-unit-hint {
@@ -3576,12 +3567,15 @@ function goToEditAddress(addressId: string) {
   display: flex;
   align-items: baseline;
   gap: 12rpx;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .price-ref-strike {
   font-size: 23rpx;
   color: #968f6d;
   text-decoration: line-through;
+  white-space: nowrap;
 }
 
 .price-value-large {
@@ -3589,6 +3583,7 @@ function goToEditAddress(addressId: string) {
   font-weight: 800;
   color: #b4553f;
   line-height: 1.1;
+  white-space: nowrap;
 }
 
 .checkout-assurance {
@@ -3671,6 +3666,7 @@ function goToEditAddress(addressId: string) {
   flex-direction: column;
   align-items: flex-end;
   gap: 4rpx;
+  overflow: hidden;
   text-align: right;
 }
 
@@ -3678,6 +3674,7 @@ function goToEditAddress(addressId: string) {
   display: flex;
   align-items: center;
   gap: 8rpx;
+  max-width: 100%;
 }
 
 .bottom-total {
@@ -3685,6 +3682,7 @@ function goToEditAddress(addressId: string) {
   color: #b4553f;
   font-weight: 800;
   line-height: 1.15;
+  white-space: nowrap;
   text-align: right;
 }
 

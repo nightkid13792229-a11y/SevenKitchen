@@ -225,5 +225,11 @@ describe('checkout direct-buy storage contract', () => {
     expect(source).not.toContain('默认顺丰特快，1至2日送达')
     expect(source).not.toContain('payment-guide-section')
     expect(source).not.toContain('payment-modal-overlay')
+    // 质量审查 5 项加固：独立行字数统计、动态套数上限与单袋克重、聚焦自动切自定义、提交锁与清理旧 cartItems
+    expect(source).toContain('stockPackSpecG')
+    expect(source).toContain('storedConfig.maxSetsPerOrder')
+    expect(templateSource).toContain('@focus="enableSingleDraftCustom"')
+    expect(source).toContain('repricing.value || submitting.value')
+    expect(source).not.toContain('cartItems')
   })
 })

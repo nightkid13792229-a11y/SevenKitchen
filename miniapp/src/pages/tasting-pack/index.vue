@@ -363,11 +363,14 @@ async function buyNow() {
       totalGrams: pack.value.totalNetWeightG * res.data.sets,
       totalPackages: pack.value.totalPacks * res.data.sets,
       sets: res.data.sets,
+      maxSetsPerOrder:
+        res.data.maxSetsPerOrder || pack.value.maxSetsPerOrder || 10,
+      packSpecG: pack.value.packSpecG || 100,
       estimatedShippingDate: res.data.estimatedShippingDate,
       isShipsToday: res.data.isShipsToday,
       packagePlan: [
         {
-          packageSpecG: 100,
+          packageSpecG: pack.value.packSpecG || 100,
           packageCount: pack.value.totalPacks * res.data.sets,
         },
       ],

@@ -68,6 +68,12 @@ export interface CustomerServiceConfigResponse {
   sameCustomerPriority: boolean;
   serviceTimeoutMinutes: number;
   defaultServicerUserId: string | null;
+  welcomeMenuEnabled: boolean;
+  welcomeMenuHead: string | null;
+  welcomeMenuButtonText: string | null;
+  welcomeMenuTail: string | null;
+  friendQrImageUrl: string | null;
+  friendQrReplyText: string | null;
   lastSyncedAt: Date | null;
   lastSyncError: string | null;
   syncCursorConfigured: boolean;
@@ -110,6 +116,12 @@ export interface UpdateCustomerServiceConfigInput {
   sameCustomerPriority?: boolean;
   serviceTimeoutMinutes?: number;
   defaultServicerUserId?: string | null;
+  welcomeMenuEnabled?: boolean;
+  welcomeMenuHead?: string | null;
+  welcomeMenuButtonText?: string | null;
+  welcomeMenuTail?: string | null;
+  friendQrImageUrl?: string | null;
+  friendQrReplyText?: string | null;
 }
 
 @Injectable()
@@ -301,6 +313,36 @@ export class PlatformConfigService {
       'defaultServicerUserId',
       this.normalizeNullable(input.defaultServicerUserId),
     );
+    this.assignIfDefined(
+      data,
+      'welcomeMenuEnabled',
+      input.welcomeMenuEnabled,
+    );
+    this.assignIfDefined(
+      data,
+      'welcomeMenuHead',
+      this.normalizeNullable(input.welcomeMenuHead),
+    );
+    this.assignIfDefined(
+      data,
+      'welcomeMenuButtonText',
+      this.normalizeNullable(input.welcomeMenuButtonText),
+    );
+    this.assignIfDefined(
+      data,
+      'welcomeMenuTail',
+      this.normalizeNullable(input.welcomeMenuTail),
+    );
+    this.assignIfDefined(
+      data,
+      'friendQrImageUrl',
+      this.normalizeNullable(input.friendQrImageUrl),
+    );
+    this.assignIfDefined(
+      data,
+      'friendQrReplyText',
+      this.normalizeNullable(input.friendQrReplyText),
+    );
 
     const config = await this.prisma.customerServiceConfig.upsert({
       where: { id: 'singleton' },
@@ -390,6 +432,12 @@ export class PlatformConfigService {
       sameCustomerPriority: config.sameCustomerPriority,
       serviceTimeoutMinutes: config.serviceTimeoutMinutes,
       defaultServicerUserId: config.defaultServicerUserId ?? null,
+      welcomeMenuEnabled: config.welcomeMenuEnabled ?? true,
+      welcomeMenuHead: config.welcomeMenuHead ?? null,
+      welcomeMenuButtonText: config.welcomeMenuButtonText ?? null,
+      welcomeMenuTail: config.welcomeMenuTail ?? null,
+      friendQrImageUrl: config.friendQrImageUrl ?? null,
+      friendQrReplyText: config.friendQrReplyText ?? null,
       lastSyncedAt: config.lastSyncedAt ?? null,
       lastSyncError: config.lastSyncError ?? null,
       syncCursorConfigured: Boolean(config.syncCursor),

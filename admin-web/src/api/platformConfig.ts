@@ -67,6 +67,12 @@ export interface CustomerServiceConfig {
   sameCustomerPriority: boolean;
   serviceTimeoutMinutes: number;
   defaultServicerUserId: string | null;
+  welcomeMenuEnabled: boolean;
+  welcomeMenuHead: string | null;
+  welcomeMenuButtonText: string | null;
+  welcomeMenuTail: string | null;
+  friendQrImageUrl: string | null;
+  friendQrReplyText: string | null;
   lastSyncedAt: string | null;
   lastSyncError: string | null;
   syncCursorConfigured: boolean;
@@ -109,6 +115,12 @@ export interface CustomerServiceConfigUpdate {
   sameCustomerPriority?: boolean;
   serviceTimeoutMinutes?: number;
   defaultServicerUserId?: string | null;
+  welcomeMenuEnabled?: boolean;
+  welcomeMenuHead?: string | null;
+  welcomeMenuButtonText?: string | null;
+  welcomeMenuTail?: string | null;
+  friendQrImageUrl?: string | null;
+  friendQrReplyText?: string | null;
 }
 
 export const platformConfigApi = {

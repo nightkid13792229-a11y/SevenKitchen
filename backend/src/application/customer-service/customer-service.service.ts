@@ -1,6 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
+import axios from 'axios';
 import { createDecipheriv, createHash } from 'crypto';
+import * as fs from 'fs';
+import * as path from 'path';
 import { PrismaService } from '../../infrastructure/prisma.service';
 import { PlatformConfigService } from '../platform-config/platform-config.service';
 import {
@@ -43,6 +46,12 @@ interface RawCustomerServiceConfig {
   customerServiceSecret: string | null;
   autoAssignEnabled: boolean;
   defaultServicerUserId: string | null;
+  welcomeMenuEnabled: boolean;
+  welcomeMenuHead: string | null;
+  welcomeMenuButtonText: string | null;
+  welcomeMenuTail: string | null;
+  friendQrImageUrl: string | null;
+  friendQrReplyText: string | null;
   syncCursor: string | null;
 }
 
@@ -81,6 +90,15 @@ export interface CustomerSummaryView {
 
 const PROVIDER_WECOM_KF = 'WECHAT_CUSTOMER_SERVICE';
 const MAX_SYNC_PAGES_PER_RUN = 20;
+const MENU_ID_ADD_WECOM_FRIEND = 'ADD_WECOM_FRIEND';
+const DEFAULT_WELCOME_MENU_HEAD =
+  '哈喽，你好呀！我是Seven和Star的爸爸 🐾 想要问我点什么呢？';
+const DEFAULT_WELCOME_MENU_BUTTON =
+  '添加专属顾问企业微信（随时联系不受 48 小时限制）';
+const DEFAULT_WELCOME_MENU_TAIL =
+  '您也可以直接打字咨询，人工顾问马上为您回复～';
+const WELCOME_CODE_MAX_AGE_MS = 18 * 1000;
+const MAX_FRIEND_QR_BYTES = 2 * 1024 * 1024;
 
 @Injectable()
 export class CustomerServiceService {
@@ -308,8 +326,28 @@ export class CustomerServiceService {
     let syncedMessages = 0;
     let skippedDuplicates = 0;
     const touchedConversations = new Set<string>();
+    const pendingWelcomeMenus = new Map<
+      string,
+      {
+        openKfid: string;
+        externalUserId: string;
+        conversationId: string;
+        welcomeCode: string;
+        sendTimeMs: number;
+      }
+    >();
+    const pendingFriendQrRequests = new Map<
+      string,
+      {
+        openKfid: string;
+        externalUserId: string;
+        conversationId: string;
+      }
+    >();
     const pendingAutoAssign = new Map<string, { openKfid: string; externalUserId: string; conversationId: string }>();
     const customerProfileCache = new Map<string, WecomKfCustomerProfile>();
+    const configuredMenuButtonText =
+      this.normalize(config.welcomeMenuButtonText) || DEFAULT_WELCOME_MENU_BUTTON;
 
     try {
       let page = 0;
@@ -350,6 +388,7 @@ export class CustomerServiceService {
               item,
               targetOpenKfid,
               customerProfileCache,
+              configuredMenuButtonText,
             );
             if (!processed) continue;
 
@@ -358,6 +397,26 @@ export class CustomerServiceService {
               syncedMessages += 1;
             } else {
               skippedDuplicates += 1;
+            }
+
+            if (processed.welcomeCode && processed.openKfid && processed.externalUserId) {
+              const sessionKey = `${processed.openKfid}:${processed.externalUserId}`;
+              pendingWelcomeMenus.set(sessionKey, {
+                openKfid: processed.openKfid,
+                externalUserId: processed.externalUserId,
+                conversationId: processed.conversationId,
+                welcomeCode: processed.welcomeCode,
+                sendTimeMs: processed.sendTimeMs,
+              });
+            }
+
+            if (processed.isFriendQrClick && processed.openKfid && processed.externalUserId) {
+              const sessionKey = `${processed.openKfid}:${processed.externalUserId}`;
+              pendingFriendQrRequests.set(sessionKey, {
+                openKfid: processed.openKfid,
+                externalUserId: processed.externalUserId,
+                conversationId: processed.conversationId,
+              });
             }
 
             if (processed.shouldAutoAssign && processed.openKfid && processed.externalUserId) {
@@ -376,6 +435,22 @@ export class CustomerServiceService {
         }
         hasMore = batch.hasMore && Boolean(batch.nextCursor);
         callbackToken = null;
+      }
+
+      if (config.welcomeMenuEnabled && pendingWelcomeMenus.size > 0) {
+        await this.handleWelcomeMenus(
+          auth,
+          config,
+          Array.from(pendingWelcomeMenus.values()),
+        );
+      }
+
+      if (config.welcomeMenuEnabled && pendingFriendQrRequests.size > 0) {
+        await this.handleFriendQrRequests(
+          auth,
+          config,
+          Array.from(pendingFriendQrRequests.values()),
+        );
       }
 
       let autoAssignedCount = 0;
@@ -794,10 +869,14 @@ export class CustomerServiceService {
     item: WecomKfSyncMessageItem,
     fallbackOpenKfid: string,
     customerProfileCache: Map<string, WecomKfCustomerProfile>,
+    configuredMenuButtonText = DEFAULT_WELCOME_MENU_BUTTON,
   ): Promise<{
     conversationId: string;
     created: boolean;
     shouldAutoAssign: boolean;
+    welcomeCode: string | null;
+    sendTimeMs: number;
+    isFriendQrClick: boolean;
     openKfid: string | null;
     externalUserId: string | null;
   } | null> {
@@ -937,15 +1016,297 @@ export class CustomerServiceService {
     });
 
     const isCustomerMessage = origin === 3;
+    const welcomeCode =
+      createRes.created &&
+      item.msgtype === 'event' &&
+      item.event?.event_type === 'enter_session' &&
+      item.event?.welcome_code
+        ? String(item.event.welcome_code).trim()
+        : null;
+    const menuId = this.normalize(item.text?.menu_id);
+    const textContent = this.normalize(item.text?.content);
+    const isFriendQrClick =
+      createRes.created &&
+      isCustomerMessage &&
+      item.msgtype === 'text' &&
+      (menuId === MENU_ID_ADD_WECOM_FRIEND ||
+        (Boolean(configuredMenuButtonText) &&
+          textContent === configuredMenuButtonText));
 
     return {
       conversationId: conversation.id,
       created: createRes.created,
-      // 仅对本次新同步进来的顾客消息尝试自动转接，避免 enter_session（未发消息时状态为4）触发无意义 95013 告警
-      shouldAutoAssign: createRes.created && isCustomerMessage,
+      // 仅对本次新同步进来的普通顾客消息自动转人工；纯点选「添加专属顾问」菜单先自动回二维码，不误打扰人工
+      shouldAutoAssign: createRes.created && isCustomerMessage && !isFriendQrClick,
+      welcomeCode,
+      sendTimeMs: sendTime.getTime(),
+      isFriendQrClick,
       openKfid: openKfid || null,
       externalUserId,
     };
+  }
+
+  private async handleWelcomeMenus(
+    auth: WecomKfAuth,
+    config: RawCustomerServiceConfig,
+    events: Array<{
+      openKfid: string;
+      externalUserId: string;
+      conversationId: string;
+      welcomeCode: string;
+      sendTimeMs: number;
+    }>,
+  ) {
+    const headContent =
+      this.normalize(config.welcomeMenuHead) || DEFAULT_WELCOME_MENU_HEAD;
+    const buttonText =
+      this.normalize(config.welcomeMenuButtonText) || DEFAULT_WELCOME_MENU_BUTTON;
+    const tailContent =
+      this.normalize(config.welcomeMenuTail) || DEFAULT_WELCOME_MENU_TAIL;
+
+    for (const evt of events) {
+      // welcome_code 仅 20 秒内有效；历史补拉或超时事件跳过避免无效调用
+      if (Date.now() - evt.sendTimeMs > WELCOME_CODE_MAX_AGE_MS) {
+        continue;
+      }
+      try {
+        const existingFriend = await this.wecomKfClient.getExternalContact(
+          auth,
+          evt.externalUserId,
+        );
+        if (existingFriend) {
+          // 已是企业微信好友的老客：只发温和文本欢迎语，不再重复提示加好友
+          await this.wecomKfClient.sendMsgOnEvent(auth, {
+            code: evt.welcomeCode,
+            msgtype: 'text',
+            text: { content: headContent },
+          });
+          await this.createMessageIdempotent({
+            conversationId: evt.conversationId,
+            provider: PROVIDER_WECOM_KF,
+            providerMessageId: `welcome-text:${evt.welcomeCode}`,
+            direction: 'SYSTEM',
+            eventType: 'WELCOME_TEXT_SENT',
+            messageType: 'text',
+            content: `[欢迎语-老客免加好友] ${headContent}`,
+            rawPayload: { alreadyFriend: true },
+            createdAt: new Date(),
+          });
+        } else {
+          await this.wecomKfClient.sendMsgOnEvent(auth, {
+            code: evt.welcomeCode,
+            msgtype: 'msgmenu',
+            msgmenu: {
+              head_content: headContent,
+              list: [
+                {
+                  type: 'click',
+                  click: {
+                    id: MENU_ID_ADD_WECOM_FRIEND,
+                    content: buttonText,
+                  },
+                },
+              ],
+              tail_content: tailContent,
+            },
+          });
+          await this.createMessageIdempotent({
+            conversationId: evt.conversationId,
+            provider: PROVIDER_WECOM_KF,
+            providerMessageId: `welcome-menu:${evt.welcomeCode}`,
+            direction: 'SYSTEM',
+            eventType: 'WELCOME_MENU_SENT',
+            messageType: 'msgmenu',
+            content: `[欢迎语菜单] ${headContent} | 按钮：${buttonText}`,
+            rawPayload: { buttonId: MENU_ID_ADD_WECOM_FRIEND, buttonText },
+            createdAt: new Date(),
+          });
+        }
+      } catch (error: any) {
+        this.logger.warn(
+          `[CustomerService] Welcome menu send failed for ${evt.externalUserId}: ${
+            error?.message || error
+          }`,
+        );
+      }
+    }
+  }
+
+  private async handleFriendQrRequests(
+    auth: WecomKfAuth,
+    config: RawCustomerServiceConfig,
+    requests: Array<{
+      openKfid: string;
+      externalUserId: string;
+      conversationId: string;
+    }>,
+  ) {
+    let qrAsset: { buffer: Buffer; filename: string; contentType: string } | null = null;
+    try {
+      qrAsset = await this.loadFriendQrImageAsset(config.friendQrImageUrl);
+    } catch (error: any) {
+      this.logger.error(
+        `[CustomerService] Failed to load friend QR image: ${error?.message || error}`,
+      );
+      return;
+    }
+
+    const followUpText = this.normalize(config.friendQrReplyText);
+
+    for (const req of requests) {
+      try {
+        const state = await this.wecomKfClient.getServiceState(auth, {
+          openKfid: req.openKfid,
+          externalUserId: req.externalUserId,
+        });
+        // 仅在 0=未处理 / 1=智能助手 状态下允许调用 kf/send_msg
+        if (state.serviceState !== 0 && state.serviceState !== 1) {
+          this.logger.log(
+            `[CustomerService] Skip auto friend QR for ${req.externalUserId} (serviceState=${state.serviceState})`,
+          );
+          continue;
+        }
+
+        let mediaId = await this.wecomKfClient.uploadTempImage(auth, {
+          buffer: qrAsset.buffer,
+          filename: qrAsset.filename,
+          contentType: qrAsset.contentType,
+        });
+
+        let sendRes: { msgid: string | null };
+        try {
+          sendRes = await this.wecomKfClient.sendKfMessage(auth, {
+            toUser: req.externalUserId,
+            openKfid: req.openKfid,
+            msgtype: 'image',
+            image: { media_id: mediaId },
+          });
+        } catch (err: any) {
+          // 临时素材失效（40007）时强刷一次重试
+          if (Number(err?.errcode) === 40007) {
+            mediaId = await this.wecomKfClient.uploadTempImage(auth, {
+              buffer: qrAsset.buffer,
+              filename: qrAsset.filename,
+              contentType: qrAsset.contentType,
+              forceRefresh: true,
+            });
+            sendRes = await this.wecomKfClient.sendKfMessage(auth, {
+              toUser: req.externalUserId,
+              openKfid: req.openKfid,
+              msgtype: 'image',
+              image: { media_id: mediaId },
+            });
+          } else {
+            throw err;
+          }
+        }
+
+        await this.createMessageIdempotent({
+          conversationId: req.conversationId,
+          provider: PROVIDER_WECOM_KF,
+          providerMessageId:
+            sendRes.msgid || `friend-qr:${req.externalUserId}:${Date.now()}`,
+          direction: 'OUTBOUND',
+          eventType: 'FRIEND_QR_SENT',
+          messageType: 'image',
+          content: '[自动发送] Setar 专属顾问企微二维码名片',
+          rawPayload: { mediaId },
+          createdAt: new Date(),
+        });
+
+        if (followUpText) {
+          const textRes = await this.wecomKfClient.sendKfMessage(auth, {
+            toUser: req.externalUserId,
+            openKfid: req.openKfid,
+            msgtype: 'text',
+            text: { content: followUpText },
+          });
+          await this.createMessageIdempotent({
+            conversationId: req.conversationId,
+            provider: PROVIDER_WECOM_KF,
+            providerMessageId:
+              textRes.msgid || `friend-qr-text:${req.externalUserId}:${Date.now()}`,
+            direction: 'OUTBOUND',
+            eventType: 'FRIEND_QR_TEXT_SENT',
+            messageType: 'text',
+            content: followUpText,
+            rawPayload: {},
+            createdAt: new Date(),
+          });
+        }
+      } catch (error: any) {
+        this.logger.warn(
+          `[CustomerService] Failed to auto-send friend QR to ${req.externalUserId}: ${
+            error?.message || error
+          }`,
+        );
+      }
+    }
+  }
+
+  private async loadFriendQrImageAsset(
+    customUrl?: string | null,
+  ): Promise<{ buffer: Buffer; filename: string; contentType: string }> {
+    const trimmedUrl = this.normalize(customUrl);
+    if (trimmedUrl && /^https:\/\//i.test(trimmedUrl)) {
+      try {
+        const parsed = new URL(trimmedUrl);
+        const host = parsed.hostname.toLowerCase();
+        const isTrustedHost =
+          host === 'sevenkitchen.cloud' ||
+          host === 'www.sevenkitchen.cloud' ||
+          host.endsWith('.sevenkitchen.cloud') ||
+          host.endsWith('.myqcloud.com') ||
+          host.endsWith('.aliyuncs.com');
+        if (isTrustedHost) {
+          const resp = await axios.get<ArrayBuffer>(trimmedUrl, {
+            responseType: 'arraybuffer',
+            timeout: 10000,
+            maxContentLength: MAX_FRIEND_QR_BYTES,
+          });
+          const buf = Buffer.from(resp.data);
+          const ct = String(resp.headers['content-type'] || 'image/png').split(';')[0].trim();
+          if (
+            buf.length > 0 &&
+            buf.length <= MAX_FRIEND_QR_BYTES &&
+            ['image/png', 'image/jpeg', 'image/jpg', 'image/webp'].includes(ct)
+          ) {
+            const ext = ct === 'image/jpeg' || ct === 'image/jpg' ? 'jpg' : 'png';
+            return {
+              buffer: buf,
+              filename: `wecom-friend-qr.${ext}`,
+              contentType: ct === 'image/jpg' ? 'image/jpeg' : ct,
+            };
+          }
+        } else {
+          this.logger.warn(
+            `[CustomerService] Ignored untrusted friendQrImageUrl host: ${host}`,
+          );
+        }
+      } catch (error: any) {
+        this.logger.warn(
+          `[CustomerService] Custom friendQrImageUrl fetch failed, falling back to default asset: ${
+            error?.message || error
+          }`,
+        );
+      }
+    }
+
+    const candidates = [
+      path.resolve(__dirname, '../../assets/wecom-friend-qr.png'),
+      path.resolve(process.cwd(), 'dist/src/assets/wecom-friend-qr.png'),
+      path.resolve(process.cwd(), 'src/assets/wecom-friend-qr.png'),
+    ];
+    for (const filePath of candidates) {
+      if (fs.existsSync(filePath)) {
+        return {
+          buffer: fs.readFileSync(filePath),
+          filename: 'wecom-friend-qr.png',
+          contentType: 'image/png',
+        };
+      }
+    }
+    throw new Error('未找到默认企微二维码名片图片资源');
   }
 
   private async autoAssignSessionsToHuman(
@@ -1461,6 +1822,12 @@ export class CustomerServiceService {
       customerServiceSecret: config.customerServiceSecret || null,
       autoAssignEnabled: config.autoAssignEnabled ?? true,
       defaultServicerUserId: config.defaultServicerUserId || null,
+      welcomeMenuEnabled: config.welcomeMenuEnabled ?? true,
+      welcomeMenuHead: config.welcomeMenuHead || null,
+      welcomeMenuButtonText: config.welcomeMenuButtonText || null,
+      welcomeMenuTail: config.welcomeMenuTail || null,
+      friendQrImageUrl: config.friendQrImageUrl || null,
+      friendQrReplyText: config.friendQrReplyText || null,
       syncCursor: config.syncCursor || null,
     };
   }

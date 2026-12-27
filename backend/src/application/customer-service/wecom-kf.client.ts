@@ -122,7 +122,22 @@ interface CachedAccessToken {
   expiresAt: number;
 }
 
+interface CachedTempMedia {
+  mediaId: string;
+  expiresAt: number;
+}
+
+export interface WecomKfMsgMenuPayload {
+  head_content?: string;
+  list: Array<
+    | { type: 'click'; click: { id: string; content: string } }
+    | { type: 'text'; text: { content: string; no_newline?: 0 | 1 } }
+  >;
+  tail_content?: string;
+}
+
 const TOKEN_EXPIRED_ERRCODES = new Set([40014, 42001, 40001]);
+const TEMP_MEDIA_TTL_MS = 60 * 60 * 60 * 1000; // 60 小时（企微临时素材有效期 72 小时）
 
 @Injectable()
 export class WecomKfClient {
@@ -130,6 +145,7 @@ export class WecomKfClient {
   private readonly tokenCache = new Map<string, CachedAccessToken>();
   private readonly corpTicketCache = new Map<string, CachedAccessToken>();
   private readonly agentTicketCache = new Map<string, CachedAccessToken>();
+  private readonly tempMediaCache = new Map<string, CachedTempMedia>();
 
   private cacheKey(auth: WecomKfAuth): string {
     const secretHash = createHash('sha256')
@@ -540,5 +556,167 @@ export class WecomKfClient {
       );
       return null;
     }
+  }
+
+  /**
+   * 响应微信客服事件（如 enter_session 的 welcome_code，仅 20 秒内有效且只可用一次）。
+   * 官方文档：支持 text 和 msgmenu。
+   */
+  async sendMsgOnEvent(
+    auth: WecomKfAuth,
+    params: {
+      code: string;
+      msgtype: 'text' | 'msgmenu';
+      text?: { content: string };
+      msgmenu?: WecomKfMsgMenuPayload;
+      msgid?: string;
+    },
+  ): Promise<{ msgid: string | null }> {
+    const body: Record<string, unknown> = {
+      code: params.code,
+      msgtype: params.msgtype,
+    };
+    if (params.msgid) body.msgid = params.msgid;
+    if (params.msgtype === 'text' && params.text) body.text = params.text;
+    if (params.msgtype === 'msgmenu' && params.msgmenu) body.msgmenu = params.msgmenu;
+
+    const data = await this.requestWithTokenRetry<any>(auth, async (accessToken) => {
+      const response = await axios.post(
+        `https://qyapi.weixin.qq.com/cgi-bin/kf/send_msg_on_event?access_token=${encodeURIComponent(
+          accessToken,
+        )}`,
+        body,
+        { timeout: 10000 },
+      );
+      return response.data;
+    });
+
+    if (!data || Number(data.errcode) !== 0) {
+      throw new Error(
+        `发送微信客服事件消息失败（${data?.errcode ?? 'unknown'}）：${
+          data?.errmsg || '未知错误'
+        }`,
+      );
+    }
+
+    return {
+      msgid: data.msgid ? String(data.msgid) : null,
+    };
+  }
+
+  /**
+   * 微信客服主动发送消息（仅在 service_state 为 0 未处理 / 1 智能助手 且 48h 内 5 条额度内允许）。
+   */
+  async sendKfMessage(
+    auth: WecomKfAuth,
+    params: {
+      toUser: string;
+      openKfid: string;
+      msgtype: 'text' | 'image';
+      text?: { content: string };
+      image?: { media_id: string };
+      msgid?: string;
+    },
+  ): Promise<{ msgid: string | null; errcode: number; errmsg: string }> {
+    const body: Record<string, unknown> = {
+      touser: params.toUser,
+      open_kfid: params.openKfid,
+      msgtype: params.msgtype,
+    };
+    if (params.msgid) body.msgid = params.msgid;
+    if (params.msgtype === 'text' && params.text) body.text = params.text;
+    if (params.msgtype === 'image' && params.image) body.image = params.image;
+
+    const data = await this.requestWithTokenRetry<any>(auth, async (accessToken) => {
+      const response = await axios.post(
+        `https://qyapi.weixin.qq.com/cgi-bin/kf/send_msg?access_token=${encodeURIComponent(
+          accessToken,
+        )}`,
+        body,
+        { timeout: 10000 },
+      );
+      return response.data;
+    });
+
+    const errcode = Number(data?.errcode ?? -1);
+    const errmsg = String(data?.errmsg || '');
+    if (errcode !== 0) {
+      const err: any = new Error(
+        `发送微信客服消息失败（${errcode}）：${errmsg || '未知错误'}`,
+      );
+      err.errcode = errcode;
+      throw err;
+    }
+
+    return {
+      msgid: data.msgid ? String(data.msgid) : null,
+      errcode: 0,
+      errmsg: errmsg || 'ok',
+    };
+  }
+
+  /**
+   * 上传企业微信临时图片素材（media_id 3 天有效，本机按 corpId + 内容哈希缓存 60 小时）。
+   */
+  async uploadTempImage(
+    auth: WecomKfAuth,
+    params: {
+      buffer: Buffer;
+      filename?: string;
+      contentType?: string;
+      forceRefresh?: boolean;
+    },
+  ): Promise<string> {
+    const hash = createHash('sha256').update(params.buffer).digest('hex').slice(0, 24);
+    const key = `${this.cacheKey(auth)}:img:${hash}`;
+    const cached = this.tempMediaCache.get(key);
+    if (!params.forceRefresh && cached && Date.now() < cached.expiresAt) {
+      return cached.mediaId;
+    }
+
+    const filename = (params.filename || 'wecom-friend-qr.png').replace(/[^a-zA-Z0-9._-]/g, '_');
+    const contentType = params.contentType || 'image/png';
+    const boundary = `----SevenKitchenWecom${randomBytes(8).toString('hex')}`;
+    const header = Buffer.from(
+      `--${boundary}\r\n` +
+        `Content-Disposition: form-data; name="media"; filename="${filename}"; filelength=${params.buffer.length}\r\n` +
+        `Content-Type: ${contentType}\r\n\r\n`,
+      'utf8',
+    );
+    const footer = Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8');
+    const payload = Buffer.concat([header, params.buffer, footer]);
+
+    const data = await this.requestWithTokenRetry<any>(auth, async (accessToken) => {
+      const response = await axios.post(
+        `https://qyapi.weixin.qq.com/cgi-bin/media/upload?access_token=${encodeURIComponent(
+          accessToken,
+        )}&type=image`,
+        payload,
+        {
+          headers: {
+            'Content-Type': `multipart/form-data; boundary=${boundary}`,
+            'Content-Length': payload.length,
+          },
+          timeout: 15000,
+          maxBodyLength: 3 * 1024 * 1024,
+        },
+      );
+      return response.data;
+    });
+
+    if (!data || Number(data.errcode) !== 0 || !data.media_id) {
+      throw new Error(
+        `上传企微临时图片失败（${data?.errcode ?? 'unknown'}）：${
+          data?.errmsg || '未知错误'
+        }`,
+      );
+    }
+
+    const mediaId = String(data.media_id);
+    this.tempMediaCache.set(key, {
+      mediaId,
+      expiresAt: Date.now() + TEMP_MEDIA_TTL_MS,
+    });
+    return mediaId;
   }
 }

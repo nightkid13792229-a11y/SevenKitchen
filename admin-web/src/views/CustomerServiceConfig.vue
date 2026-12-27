@@ -185,6 +185,94 @@
           </div>
         </el-form-item>
 
+        <el-divider content-position="left">欢迎语菜单与自动发企微名片（官方合规方案）</el-divider>
+
+        <el-form-item label="启用欢迎语菜单">
+          <el-switch v-model="form.welcomeMenuEnabled" />
+          <div class="field-help">
+            开启后，未加好友的新客进入微信客服时会收到官方欢迎语 + 可点菜单按钮；顾客主动点一下按钮，系统自动发送您的品牌企微二维码名片图（已是好友的老客自动跳过加好友按钮，不打扰）。
+          </div>
+        </el-form-item>
+
+        <el-form-item label="欢迎语开头文案">
+          <el-input
+            v-model="form.welcomeMenuHead"
+            class="field-control"
+            type="textarea"
+            :rows="2"
+            placeholder="留空使用默认：哈喽，你好呀！我是Seven和Star的爸爸 🐾 想要问我点什么呢？"
+          />
+        </el-form-item>
+
+        <el-form-item label="加好友菜单按钮文案">
+          <el-input
+            v-model="form.welcomeMenuButtonText"
+            class="field-control"
+            maxlength="60"
+            show-word-limit
+            placeholder="留空使用默认：添加专属顾问企业微信（随时联系不受 48 小时限制）"
+          />
+          <div class="field-help">显示在微信对话框里的蓝色可点选项，顾客点击后自动弹出企微二维码名片。</div>
+        </el-form-item>
+
+        <el-form-item label="欢迎语结尾提示">
+          <el-input
+            v-model="form.welcomeMenuTail"
+            class="field-control"
+            maxlength="120"
+            placeholder="留空使用默认：您也可以直接打字咨询，人工顾问马上为您回复～"
+          />
+        </el-form-item>
+
+        <el-form-item label="企微二维码名片图">
+          <div class="icon-upload-panel">
+            <div class="icon-preview-card">
+              <el-image
+                class="icon-preview-image"
+                :src="effectiveFriendQrImageUrl"
+                fit="contain"
+                :preview-src-list="[effectiveFriendQrImageUrl]"
+              />
+              <div class="icon-preview-meta">
+                <div class="icon-preview-title">
+                  {{ form.friendQrImageUrl ? '当前使用自定义名片图' : '当前使用默认 Setar 品牌企微名片图' }}
+                </div>
+                <div class="icon-url-text">{{ effectiveFriendQrImageUrl }}</div>
+                <div class="icon-preview-actions">
+                  <el-button type="primary" :loading="friendQrUploading" @click="openFriendQrPicker">
+                    上传替换图片
+                  </el-button>
+                  <el-button
+                    v-if="form.friendQrImageUrl"
+                    :disabled="friendQrUploading"
+                    @click="resetFriendQrToDefault"
+                  >
+                    恢复默认名片
+                  </el-button>
+                </div>
+              </div>
+            </div>
+            <input
+              ref="friendQrInput"
+              class="hidden-file-input"
+              type="file"
+              accept="image/png,image/jpeg"
+              @change="handleFriendQrSelected"
+            />
+          </div>
+          <div class="field-help">点击图片可放大预览。支持 PNG/JPG（≤ 1MB）；更换企微二维码时可随时上传新图。</div>
+        </el-form-item>
+
+        <el-form-item label="发图后补充文字（选填）">
+          <el-input
+            v-model="form.friendQrReplyText"
+            class="field-control"
+            type="textarea"
+            :rows="2"
+            placeholder="留空则只发一张高清品牌名片图（更干净、少占回复条数）"
+          />
+        </el-form-item>
+
         <el-divider content-position="left">回调安全参数</el-divider>
 
         <el-form-item label="客服 Secret">
@@ -402,11 +490,13 @@ import {
 const loading = ref(false);
 const saving = ref(false);
 const iconUploading = ref(false);
+const friendQrUploading = ref(false);
 const syncing = ref(false);
 const loadingServicers = ref(false);
 const servicerOptions = ref<WecomServicerItem[]>([]);
 const config = ref<CustomerServiceConfig | null>(null);
 const customerServiceIconInput = ref<HTMLInputElement | null>(null);
+const friendQrInput = ref<HTMLInputElement | null>(null);
 
 const form = reactive({
   enabled: false,
@@ -437,6 +527,12 @@ const form = reactive({
   sameCustomerPriority: true,
   serviceTimeoutMinutes: 10,
   defaultServicerUserId: '',
+  welcomeMenuEnabled: true,
+  welcomeMenuHead: '',
+  welcomeMenuButtonText: '',
+  welcomeMenuTail: '',
+  friendQrImageUrl: '',
+  friendQrReplyText: '',
 });
 
 const secretForm = reactive({
@@ -451,6 +547,10 @@ const recommendedCallbackUrl = computed(() => {
 
 const recommendedSidebarUrl = computed(() => {
   return `${window.location.origin}/wecom-sidebar`;
+});
+
+const effectiveFriendQrImageUrl = computed(() => {
+  return form.friendQrImageUrl?.trim() || `${window.location.origin}/wecom-friend-qr.png`;
 });
 
 const readinessItems = computed(() => [
@@ -509,6 +609,12 @@ const applyConfig = (data: CustomerServiceConfig) => {
   form.sameCustomerPriority = data.sameCustomerPriority;
   form.serviceTimeoutMinutes = data.serviceTimeoutMinutes;
   form.defaultServicerUserId = data.defaultServicerUserId || '';
+  form.welcomeMenuEnabled = data.welcomeMenuEnabled ?? true;
+  form.welcomeMenuHead = data.welcomeMenuHead || '';
+  form.welcomeMenuButtonText = data.welcomeMenuButtonText || '';
+  form.welcomeMenuTail = data.welcomeMenuTail || '';
+  form.friendQrImageUrl = data.friendQrImageUrl || '';
+  form.friendQrReplyText = data.friendQrReplyText || '';
   secretForm.customerServiceSecret = '';
   secretForm.token = '';
   secretForm.encodingAesKey = '';
@@ -540,6 +646,12 @@ const saveConfig = async () => {
       orderDetailAftersaleNote: form.orderDetailAftersaleNote || null,
       orderDetailMerchantNote: form.orderDetailMerchantNote || null,
       defaultServicerUserId: form.defaultServicerUserId || null,
+      welcomeMenuEnabled: form.welcomeMenuEnabled,
+      welcomeMenuHead: form.welcomeMenuHead || null,
+      welcomeMenuButtonText: form.welcomeMenuButtonText || null,
+      welcomeMenuTail: form.welcomeMenuTail || null,
+      friendQrImageUrl: form.friendQrImageUrl || null,
+      friendQrReplyText: form.friendQrReplyText || null,
     };
 
     if (secretForm.customerServiceSecret.trim()) {
@@ -581,6 +693,50 @@ const validateCustomerServiceIcon = (file: File) => {
 
 const openCustomerServiceIconPicker = () => {
   customerServiceIconInput.value?.click();
+};
+
+const openFriendQrPicker = () => {
+  friendQrInput.value?.click();
+};
+
+const handleFriendQrSelected = async (event: Event) => {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file || !validateCustomerServiceIcon(file)) return;
+
+  friendQrUploading.value = true;
+  try {
+    const result = await platformConfigApi.uploadCustomerServiceIcon(file);
+    form.friendQrImageUrl = result.url;
+    applyConfig(
+      await platformConfigApi.updateCustomerService({
+        friendQrImageUrl: result.url,
+      }),
+    );
+    ElMessage.success('企微二维码名片图已上传并保存');
+  } catch (error: any) {
+    ElMessage.error(error.message || '名片图上传失败');
+  } finally {
+    friendQrUploading.value = false;
+  }
+};
+
+const resetFriendQrToDefault = async () => {
+  friendQrUploading.value = true;
+  try {
+    form.friendQrImageUrl = '';
+    applyConfig(
+      await platformConfigApi.updateCustomerService({
+        friendQrImageUrl: null,
+      }),
+    );
+    ElMessage.success('已恢复默认 Setar 品牌企微名片图');
+  } catch (error: any) {
+    ElMessage.error(error.message || '恢复默认失败');
+  } finally {
+    friendQrUploading.value = false;
+  }
 };
 
 const handleCustomerServiceIconSelected = async (event: Event) => {

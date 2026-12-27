@@ -192,4 +192,28 @@ export class UpdateCustomerServiceConfigDto {
   @IsOptional()
   @IsString()
   defaultServicerUserId?: string | null;
+
+  @IsOptional()
+  @IsBoolean()
+  welcomeMenuEnabled?: boolean;
+
+  @IsOptional()
+  @IsString()
+  welcomeMenuHead?: string | null;
+
+  @IsOptional()
+  @IsString()
+  welcomeMenuButtonText?: string | null;
+
+  @IsOptional()
+  @IsString()
+  welcomeMenuTail?: string | null;
+
+  @IsOptional()
+  @IsString()
+  friendQrImageUrl?: string | null;
+
+  @IsOptional()
+  @IsString()
+  friendQrReplyText?: string | null;
 }

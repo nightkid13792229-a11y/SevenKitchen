@@ -29,6 +29,12 @@ describe('CustomerServiceService (WeCom KF Phase 1 Sync)', () => {
       encodingAesKey: TEST_AES_KEY,
       autoAssignEnabled: true,
       defaultServicerUserId: null,
+      welcomeMenuEnabled: true,
+      welcomeMenuHead: null,
+      welcomeMenuButtonText: null,
+      welcomeMenuTail: null,
+      friendQrImageUrl: null,
+      friendQrReplyText: null,
       syncCursor: null,
       lastSyncedAt: null,
       lastSyncError: null,
@@ -148,6 +154,10 @@ describe('CustomerServiceService (WeCom KF Phase 1 Sync)', () => {
       listServicers: jest.fn(async () => [{ userid: 'boss_wecom_id', status: 0 }]),
       getServiceState: jest.fn(async () => ({ serviceState: 0, servicerUserId: null })),
       transferServiceState: jest.fn(async () => ({ msgCode: 'code_1' })),
+      getExternalContact: jest.fn(async () => null),
+      sendMsgOnEvent: jest.fn(async () => ({ msgid: 'welcome_msg_1' })),
+      sendKfMessage: jest.fn(async () => ({ msgid: 'kf_msg_1', errcode: 0, errmsg: 'ok' })),
+      uploadTempImage: jest.fn(async () => 'media_qr_123'),
     } as unknown as jest.Mocked<WecomKfClient>;
 
     service = new CustomerServiceService(prisma, {} as any, wecomKfClient);
@@ -369,5 +379,142 @@ describe('CustomerServiceService (WeCom KF Phase 1 Sync)', () => {
       { ExternalUserId: 'attacker', Content: 'fake' },
     );
     expect(unconfigured.ok).toBe(false);
+  });
+
+  it('sends official welcome msgmenu for non-friend enter_session and plain text for existing WeCom friends (Scheme 1A)', async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    wecomKfClient.getExternalContact
+      .mockResolvedValueOnce(null) // new visitor: not yet a friend
+      .mockResolvedValueOnce({
+        externalUserId: 'wm_old_friend',
+        name: '老客户',
+        avatar: null,
+        gender: 1,
+        unionid: 'u_old',
+      });
+
+    wecomKfClient.syncMessages.mockResolvedValueOnce({
+      nextCursor: 'cursor_welcome_1',
+      hasMore: false,
+      msgList: [
+        {
+          msgid: 'evt_enter_new',
+          open_kfid: TEST_OPEN_KFID,
+          external_userid: 'wm_new_visitor',
+          send_time: nowSec,
+          origin: 4,
+          msgtype: 'event',
+          event: {
+            event_type: 'enter_session',
+            open_kfid: TEST_OPEN_KFID,
+            external_userid: 'wm_new_visitor',
+            welcome_code: 'wcode_new_1',
+          },
+        },
+        {
+          msgid: 'evt_enter_old',
+          open_kfid: TEST_OPEN_KFID,
+          external_userid: 'wm_old_friend',
+          send_time: nowSec,
+          origin: 4,
+          msgtype: 'event',
+          event: {
+            event_type: 'enter_session',
+            open_kfid: TEST_OPEN_KFID,
+            external_userid: 'wm_old_friend',
+            welcome_code: 'wcode_old_1',
+          },
+        },
+        {
+          msgid: 'evt_enter_stale',
+          open_kfid: TEST_OPEN_KFID,
+          external_userid: 'wm_stale',
+          send_time: nowSec - 60, // > 18s stale
+          origin: 4,
+          msgtype: 'event',
+          event: {
+            event_type: 'enter_session',
+            open_kfid: TEST_OPEN_KFID,
+            external_userid: 'wm_stale',
+            welcome_code: 'wcode_stale_1',
+          },
+        },
+      ],
+    });
+
+    const res = await service.syncWechatKfMessages();
+    expect(res.ok).toBe(true);
+    expect(wecomKfClient.sendMsgOnEvent).toHaveBeenCalledTimes(2);
+    expect(wecomKfClient.sendMsgOnEvent).toHaveBeenNthCalledWith(
+      1,
+      expect.anything(),
+      expect.objectContaining({
+        code: 'wcode_new_1',
+        msgtype: 'msgmenu',
+        msgmenu: expect.objectContaining({
+          list: [
+            expect.objectContaining({
+              type: 'click',
+              click: expect.objectContaining({ id: 'ADD_WECOM_FRIEND' }),
+            }),
+          ],
+        }),
+      }),
+    );
+    expect(wecomKfClient.sendMsgOnEvent).toHaveBeenNthCalledWith(
+      2,
+      expect.anything(),
+      expect.objectContaining({
+        code: 'wcode_old_1',
+        msgtype: 'text',
+      }),
+    );
+    expect(wecomKfClient.transferServiceState).not.toHaveBeenCalled();
+  });
+
+  it('auto-sends branded WeCom QR image when customer clicks ADD_WECOM_FRIEND menu button without spurious human transfer', async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    wecomKfClient.getServiceState.mockResolvedValue({
+      serviceState: 0,
+      servicerUserId: null,
+    });
+    wecomKfClient.syncMessages.mockResolvedValueOnce({
+      nextCursor: 'cursor_qr_click_1',
+      hasMore: false,
+      msgList: [
+        {
+          msgid: 'msg_click_qr_1',
+          open_kfid: TEST_OPEN_KFID,
+          external_userid: 'wm_click_1',
+          send_time: nowSec,
+          origin: 3,
+          msgtype: 'text',
+          text: {
+            content: '添加专属顾问企业微信（随时联系不受 48 小时限制）',
+            menu_id: 'ADD_WECOM_FRIEND',
+          },
+        },
+      ],
+    });
+
+    const res = await service.syncWechatKfMessages();
+    expect(res.ok).toBe(true);
+    expect(wecomKfClient.uploadTempImage).toHaveBeenCalledTimes(1);
+    expect(wecomKfClient.sendKfMessage).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        toUser: 'wm_click_1',
+        openKfid: TEST_OPEN_KFID,
+        msgtype: 'image',
+        image: { media_id: 'media_qr_123' },
+      }),
+    );
+    // 纯点选二维码菜单时不触发转人工
+    expect(wecomKfClient.transferServiceState).not.toHaveBeenCalled();
+    expect(
+      messagesStore.some(
+        (m) => m.direction === 'OUTBOUND' && m.eventType === 'FRIEND_QR_SENT',
+      ),
+    ).toBe(true);
   });
 });

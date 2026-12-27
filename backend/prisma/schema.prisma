@@ -2671,6 +2671,12 @@ model CustomerServiceConfig {
   sameCustomerPriority     Boolean   @default(true) @map("same_customer_priority")
   serviceTimeoutMinutes    Int       @default(10) @map("service_timeout_minutes")
   defaultServicerUserId    String?   @map("default_servicer_user_id") @db.VarChar(120)
+  welcomeMenuEnabled       Boolean   @default(true) @map("welcome_menu_enabled")
+  welcomeMenuHead          String?   @map("welcome_menu_head") @db.VarChar(500)
+  welcomeMenuButtonText    String?   @map("welcome_menu_button_text") @db.VarChar(120)
+  welcomeMenuTail          String?   @map("welcome_menu_tail") @db.VarChar(300)
+  friendQrImageUrl         String?   @map("friend_qr_image_url") @db.VarChar(500)
+  friendQrReplyText        String?   @map("friend_qr_reply_text") @db.VarChar(500)
   syncCursor               String?   @map("sync_cursor") @db.Text
   lastSyncedAt             DateTime? @map("last_synced_at")
   lastSyncError            String?   @map("last_sync_error") @db.VarChar(500)

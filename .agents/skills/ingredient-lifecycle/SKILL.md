@@ -17,9 +17,12 @@ description: >-
 ## 1. 安全红线与职责边界
 
 1. **严禁直写数据库**：所有读写一律走生产官方 HTTP 接口；正式落库只通过统一提案队列 **`IngredientProposal`**（`source: "EXTERNAL_AGENT"`）。
-2. **严禁自行审批通过**：你只负责查证、传图、校验预览并提交提案至待审（`submitForReview: true` 或调用 `/submit`）。**所有「审核通过 / 退回 / 批量通过」一律由管理员在 Web 原料审核工作台人工完成**（`https://sevenkitchen.cloud/ingredients/proposals?id=<id>`；严禁发裸 IP `1.14.3.2` 链接）。
-3. **凭据安全与认证**：从 `~/.sevenkitchen-auto-buy/config.json`（权限 `0600`）的 `sevenkitchen` 节点读取账号与环境地址，调用 `POST /api/v1/auth/admin-login`（请求体 `{ "username": "...", "password": "..." }`），取响应 **`data.token`** 作为 Bearer Token；严禁把账号、密码或 Token 回显到对话或写入仓库。
-4. **与 `procurement-and-inventory` 的清晰分工**：
+2. **严禁自行审批通过**：你只负责查证、传图、校验预览并提交提案至待审（`submitForReview: false` 先存草稿 → `/preview` 确认 **0 硬阻断** → 再调用 `/submit`）。**所有「审核通过 / 退回 / 批量通过」一律由管理员在 Web 原料审核工作台人工完成**（`https://sevenkitchen.cloud/ingredients/proposals?id=<id>`；严禁发裸 IP `1.14.3.2` 链接）。
+3. **强制「先查全貌体检 → 先草稿预览 → 零阻断再送审」**：
+   - 修改任何已有原料（`UPDATE`）前，必须先调用 `GET /admin/ingredients/:id/full-profile` 检查原档案的历史体检红灯与字段快照：若原档案本身存在硬阻断缺项（例如商城在售补剂缺 `storageCondition`）或成对联动字段（例如改补剂展示单位 `unitDisplayLabel` 时必须同步更新 `properties.display_unit` 与 `properties.serving_unit_label`），必须在本次提案中一并补齐。
+   - **一律两步送审**：先以 `submitForReview: false` 创建草稿，再调用 `POST /admin/ingredient-proposals/:id/preview` 逐项核对 `blockers` 与 `warnings`，确认 `blockers` 为空（且可消除的 `warnings` 已修复）后再调用 `POST /admin/ingredient-proposals/:id/submit`。后端提交接口也会直接拦截所有数据类硬阻断，严禁把带硬阻断的半成品提案推入待审队列。
+4. **凭据安全与认证**：从 `~/.sevenkitchen-auto-buy/config.json`（权限 `0600`）的 `sevenkitchen` 节点读取账号与环境地址，调用 `POST /api/v1/auth/admin-login`（请求体 `{ "username": "...", "password": "..." }`），取响应 **`data.token`** 作为 Bearer Token；严禁把账号、密码或 Token 回显到对话或写入仓库。
+5. **与 `procurement-and-inventory` 的清晰分工**：
    - **`ingredient-lifecycle`（本技能）**：三类标准原料的新增提案、编辑提案、健康巡检整改、营养档案、过敏原、合规目录、等价组与标签证据。
    - **`procurement-and-inventory`**：库存盘点与领用、日采与多渠道补货、物流追踪与拆箱验收/退换货、补剂市场选品排雷比价、给**已有标准原料**新增采购商品（SKU）。
 

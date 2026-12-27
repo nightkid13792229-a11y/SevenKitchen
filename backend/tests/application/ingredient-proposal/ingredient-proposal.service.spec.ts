@@ -155,6 +155,105 @@ describe('IngredientProposalService', () => {
     expect(res.submittedBy).toBe('staff-1');
   });
 
+  it('存在硬阻断时禁止 create(submitForReview=true) / update(submitForReview=true) / submit 进入待审核，但允许保存草稿与带 WARNING 提交', async () => {
+    const { service, prisma, previewService } = makeMocks();
+    previewService.evaluate.mockResolvedValue({
+      blockers: [
+        {
+          level: 'BLOCKER',
+          code: 'SUPPLEMENT_STORAGE_MISSING',
+          field: 'storageCondition',
+          message: '补剂开启商城上架必须填写储存条件',
+        },
+      ],
+      warnings: [],
+      impacts: [],
+      recipeImpactCount: 0,
+      hasConcurrencyConflict: false,
+      conflictFields: [],
+      willForkSharedNutritionFood: false,
+      willDemoteEquivalenceGroup: null,
+      safeForBatchApprove: false,
+    });
+
+    // 1. create + submitForReview=true 被拦下且不落库
+    await expect(
+      service.create(
+        {
+          action: 'CREATE',
+          ingredientType: 'SUPPLEMENT',
+          title: '缺储存条件的补剂',
+          payload: { name: '锌片', baseUnit: 'PCS', supplementRetailEnabled: true },
+          submitForReview: true,
+        },
+        staffActor,
+      ),
+    ).rejects.toThrow(BadRequestException);
+    expect(prisma.ingredientProposal.create).not.toHaveBeenCalled();
+
+    // 2. 保存为 DRAFT（submitForReview=false）允许落库，方便先建草稿再修复
+    prisma.ingredientProposal.create.mockImplementation(async ({ data }: any) => ({
+      id: 'prop-draft',
+      ...data,
+    }));
+    const draft = await service.create(
+      {
+        action: 'CREATE',
+        ingredientType: 'SUPPLEMENT',
+        title: '缺储存条件的补剂草稿',
+        payload: { name: '锌片', baseUnit: 'PCS', supplementRetailEnabled: true },
+        submitForReview: false,
+      },
+      staffActor,
+    );
+    expect(draft.status).toBe('DRAFT');
+
+    // 3. update + submitForReview=true 被拦下
+    prisma.ingredientProposal.findUnique.mockResolvedValue({
+      id: 'prop-draft',
+      action: 'CREATE',
+      ingredientType: 'SUPPLEMENT',
+      targetIngredientId: null,
+      status: 'DRAFT',
+      createdBy: 'staff-1',
+      payload: { name: '锌片', baseUnit: 'PCS', supplementRetailEnabled: true },
+      baseSnapshot: null,
+      updatedAt: new Date('2026-12-27T12:00:00.000Z'),
+    });
+    await expect(
+      service.update('prop-draft', { submitForReview: true }, staffActor),
+    ).rejects.toThrow(BadRequestException);
+    expect(prisma.ingredientProposal.updateMany).not.toHaveBeenCalled();
+
+    // 4. submit() 被拦下
+    await expect(service.submit('prop-draft', staffActor)).rejects.toThrow(
+      BadRequestException,
+    );
+    expect(prisma.ingredientProposal.updateMany).not.toHaveBeenCalled();
+
+    // 5. 仅有 WARNING（或审批人工确认项 CONFIRM_FORCE_REQUIRED）时允许 submit()
+    previewService.evaluate.mockResolvedValueOnce({
+      blockers: [
+        {
+          level: 'BLOCKER',
+          code: 'CONFIRM_FORCE_REQUIRED',
+          message: '关停采购或商城时仍有食谱引用，请审核人勾选 confirmForce 确认',
+        },
+      ],
+      warnings: [{ level: 'WARNING', code: 'W1', message: '普通提醒' }],
+      impacts: [],
+      recipeImpactCount: 1,
+      hasConcurrencyConflict: false,
+      conflictFields: [],
+      willForkSharedNutritionFood: false,
+      willDemoteEquivalenceGroup: null,
+      safeForBatchApprove: false,
+    });
+    prisma.ingredientProposal.updateMany.mockResolvedValueOnce({ count: 1 });
+    await expect(service.submit('prop-draft', staffActor)).resolves.toBeDefined();
+    expect(prisma.ingredientProposal.updateMany).toHaveBeenCalledTimes(1);
+  });
+
   it('update 检查 createdBy 归属与 expectedUpdatedAt 乐观锁，且允许 ADMIN 直接微调 PENDING_REVIEW', async () => {
     const { service, prisma } = makeMocks();
     prisma.ingredientProposal.findUnique.mockResolvedValue({

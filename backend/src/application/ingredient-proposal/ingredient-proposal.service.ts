@@ -317,6 +317,17 @@ export class IngredientProposalService {
 
     const now = new Date();
     const submitNow = dto.submitForReview === true;
+    const payload = (dto.payload ?? {}) as IngredientProposalPayload;
+    if (submitNow) {
+      await this.assertSubmittable({
+        action: dto.action,
+        ingredientType: dto.ingredientType,
+        targetIngredientId:
+          dto.action === 'UPDATE' ? dto.targetIngredientId ?? null : null,
+        payload,
+        baseSnapshot,
+      });
+    }
     return this.prisma.ingredientProposal.create({
       data: {
         action: dto.action,
@@ -330,7 +341,7 @@ export class IngredientProposalService {
         source: dto.source ?? IngredientProposalSource.WEB_ADMIN,
         batchKey: dto.batchKey?.trim() || null,
         batchTitle: dto.batchTitle?.trim() || null,
-        payload: (dto.payload ?? {}) as Prisma.InputJsonValue,
+        payload: payload as Prisma.InputJsonValue,
         rationale: dto.rationale ?? null,
         evidence: (dto.evidence ?? null) as Prisma.InputJsonValue,
         baseSnapshot: (baseSnapshot ?? null) as unknown as Prisma.InputJsonValue,
@@ -403,6 +414,20 @@ export class IngredientProposalService {
     }
 
     const submitNow = dto.submitForReview === true && isEditableDraft;
+    if (submitNow) {
+      const nextPayload = (
+        dto.payload !== undefined ? dto.payload : existing.payload ?? {}
+      ) as IngredientProposalPayload;
+      await this.assertSubmittable({
+        id: existing.id,
+        action: existing.action,
+        ingredientType: existing.ingredientType,
+        targetIngredientId: existing.targetIngredientId,
+        payload: nextPayload,
+        baseSnapshot:
+          (existing.baseSnapshot as IngredientBaseSnapshot | null) ?? null,
+      });
+    }
     const now = new Date();
     const updateResult = await this.prisma.ingredientProposal.updateMany({
       where: {
@@ -458,6 +483,17 @@ export class IngredientProposalService {
       );
     }
 
+    // 存在非确认类硬阻断时，禁止进入待审核队列（WARNING 永远不阻拦提交）
+    await this.assertSubmittable({
+      id: existing.id,
+      action: existing.action,
+      ingredientType: existing.ingredientType,
+      targetIngredientId: existing.targetIngredientId,
+      payload: (existing.payload ?? {}) as IngredientProposalPayload,
+      baseSnapshot:
+        (existing.baseSnapshot as IngredientBaseSnapshot | null) ?? null,
+    });
+
     // 永远不因 WARNING 阻拦提交审核；使用原子状态抢占
     const updated = await this.prisma.ingredientProposal.updateMany({
       where: {
@@ -479,6 +515,37 @@ export class IngredientProposalService {
       throw new ConflictException('提案状态已变更，无法提交审核');
     }
     return this.prisma.ingredientProposal.findUnique({ where: { id } });
+  }
+
+  private async assertSubmittable(input: {
+    id?: string;
+    action: IngredientProposalAction;
+    ingredientType: IngredientType;
+    targetIngredientId?: string | null;
+    payload: IngredientProposalPayload;
+    baseSnapshot?: IngredientBaseSnapshot | null;
+  }) {
+    const preview = await this.previewService.evaluate({
+      ...input,
+      // 审批阶段由人工勾选确认的项（confirmForce / forcePriceChange）允许提交审核；
+      // 其余数据缺失或违规类硬阻断必须在草稿阶段修完，禁止直接推进待审核队列
+      options: {
+        confirmForce: true,
+        forcePriceChange: true,
+      },
+    });
+    const blockingItems = (preview.blockers ?? []).filter(
+      (b) =>
+        b.code !== 'CONFIRM_FORCE_REQUIRED' &&
+        b.code !== 'PRICE_JUMP_TOO_LARGE',
+    );
+    if (blockingItems.length > 0) {
+      throw new BadRequestException({
+        code: 'PROPOSAL_SUBMIT_BLOCKED',
+        message: `提案存在 ${blockingItems.length} 项硬阻断，请先修复后再提交审核：${blockingItems.map((b) => b.message).join('；')}`,
+        blockers: blockingItems,
+      });
+    }
   }
 
   async preview(id: string, options: ApproveProposalOptions = {}) {

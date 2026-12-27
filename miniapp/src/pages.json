@@ -670,6 +670,24 @@
             "navigationBarTextStyle": "black",
             "backgroundColor": "#F4F5F2"
           }
+        },
+        {
+          "path": "share",
+          "style": {
+            "navigationBarTitleText": "体态成果分享",
+            "navigationBarBackgroundColor": "#F4F5F2",
+            "navigationBarTextStyle": "black",
+            "backgroundColor": "#F4F5F2"
+          }
+        },
+        {
+          "path": "share-landing",
+          "style": {
+            "navigationBarTitleText": "测体态与每日饭量",
+            "navigationBarBackgroundColor": "#F4F5F2",
+            "navigationBarTextStyle": "black",
+            "backgroundColor": "#F4F5F2"
+          }
         }
       ]
     },

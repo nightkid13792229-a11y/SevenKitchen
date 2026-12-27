@@ -649,6 +649,7 @@ import { dogApi } from '../../api/dogs'
 import { addDogToCache } from '../../utils/dog-cache'
 import { trackFunnelEvent } from '../../utils/funnel'
 import { DOG_CREATE_SOURCES, type DogCreateSource } from '../../utils/dog-profile-entry'
+import { GUEST_WEIGHT_PREFILL_STORAGE_KEY } from '../../utils/guest-weight-assessment'
 import {
   clearDogProfileDraft,
   loadDogProfileDraft,
@@ -918,6 +919,43 @@ const entrySource = ref<DogCreateSource>('unknown')
 // 是否已成功建档：用于在用户中途离开时判断这是一次放弃
 const hasCreatedProfile = ref(false)
 const createStartedAt = ref(0)
+const pendingGuestAssessmentPrefill = ref<{ weightKg: number | null; bcsScore: number | null } | null>(null)
+
+function applyGuestWeightAssessmentPrefill() {
+  let prefill = pendingGuestAssessmentPrefill.value
+  if (!prefill && entrySource.value === 'weight_share') {
+    try {
+      const stored = uni.getStorageSync(GUEST_WEIGHT_PREFILL_STORAGE_KEY)
+      if (stored && typeof stored === 'object') {
+        prefill = {
+          weightKg: Number(stored.weightKg) || null,
+          bcsScore: Number(stored.bcsScore) || null,
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+  if (!prefill) return
+  if (prefill.weightKg && Number.isFinite(prefill.weightKg) && prefill.weightKg > 0) {
+    formData.value.currentWeightKg = String(prefill.weightKg)
+  }
+  if (
+    prefill.bcsScore &&
+    Number.isFinite(prefill.bcsScore) &&
+    prefill.bcsScore >= 1 &&
+    prefill.bcsScore <= 9
+  ) {
+    formData.value.bcsScore = Math.round(prefill.bcsScore)
+    formData.value.bcsScoreConfirmed = true
+  }
+  pendingGuestAssessmentPrefill.value = null
+  try {
+    uni.removeStorageSync(GUEST_WEIGHT_PREFILL_STORAGE_KEY)
+  } catch {
+    // ignore storage errors
+  }
+}
 
 // 从订购配置页跳转建档：建档成功后回跳订购页继续下单
 const returnToOrderRecipeId = ref('')
@@ -1424,6 +1462,20 @@ onLoad((options: any) => {
     console.log('[DogCreate] Will return to order after create, recipeId:', returnToOrderRecipeId.value)
   }
 
+  // 从体重成果分享落地页「30 秒测体态 · 算饭量」带入体重与体态
+  const prefillWeightParam = Array.isArray(options?.prefillWeightKg)
+    ? options.prefillWeightKg[0]
+    : options?.prefillWeightKg
+  const prefillBcsParam = Array.isArray(options?.prefillBcsScore)
+    ? options.prefillBcsScore[0]
+    : options?.prefillBcsScore
+  if (prefillWeightParam || prefillBcsParam) {
+    pendingGuestAssessmentPrefill.value = {
+      weightKg: Number(prefillWeightParam) || null,
+      bcsScore: Number(prefillBcsParam) || null,
+    }
+  }
+
   console.log('[DogCreate] Create mode, entrySource:', entrySource.value)
 })
 
@@ -1436,6 +1488,7 @@ onMounted(async () => {
   await Promise.all([loadBreeds(), loadHotBreeds()])
   console.log('[DogCreate] onMounted: create mode')
   const restoredDraft = restoreCreateDraft()
+  applyGuestWeightAssessmentPrefill()
 
   if (currentCreateStep.value === 'recommendation' && createPreviewReady.value) {
     scheduleCreateAutoPreview()

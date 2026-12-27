@@ -39,6 +39,7 @@ export const DOG_CREATE_SOURCES = [
   'recipe_diy',
   'calculator',
   'custom_recipe',
+  'weight_share',
   'unknown',
 ] as const
 

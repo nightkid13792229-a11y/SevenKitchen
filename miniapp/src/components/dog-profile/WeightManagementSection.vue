@@ -17,9 +17,14 @@
             <text class="wm-status-text">{{ planStatusShortLabel }}</text>
           </view>
         </view>
-        <view class="wm-manage-btn" @tap="openManageSheet">
-          <text class="wm-manage-btn__text">管理</text>
-          <SynergyIcon name="sliders" color="#6E766C" :size="24" />
+        <view class="wm-hero-head__actions">
+          <view class="wm-manage-btn" @tap="openWeightShare()">
+            <text class="wm-manage-btn__text">晒成果</text>
+          </view>
+          <view class="wm-manage-btn" @tap="openManageSheet">
+            <text class="wm-manage-btn__text">管理</text>
+            <SynergyIcon name="sliders" color="#6E766C" :size="24" />
+          </view>
         </view>
       </view>
 
@@ -113,6 +118,16 @@
         <text class="wm-inline-strip__cta">复评 ›</text>
       </view>
 
+      <!-- 阶段达成 / 目标达成的安静轻提示条（仅达成里程碑时展示，零弹窗打扰） -->
+      <view
+        v-else-if="milestoneShareBanner"
+        class="wm-inline-strip"
+        @tap="openWeightShare(milestoneShareBanner.moment)"
+      >
+        <text class="wm-inline-strip__text">{{ milestoneShareBanner.text }}</text>
+        <text class="wm-inline-strip__cta">晒好消息 ›</text>
+      </view>
+
       <!-- 底部单行干净入口：每日喂食换算（消除重复的第二张大卡） -->
       <view v-if="hasValidWeight" class="wm-divider-row" @tap="goToFeedingPlanner">
         <text class="wm-divider-row__label">每日喂食换算</text>
@@ -162,6 +177,14 @@
         <text class="wm-divider-row__label">每日喂食换算</text>
         <view class="wm-divider-row__right">
           <text class="wm-divider-row__val">鲜食 · 狗粮 · 零食克数</text>
+          <SynergyIcon name="chevron" color="#9BA298" :size="22" />
+        </view>
+      </view>
+
+      <view v-if="hasValidWeight" class="wm-divider-row" @tap="openWeightShare('DAILY_CHECKIN')">
+        <text class="wm-divider-row__label">晒今日体重打卡</text>
+        <view class="wm-divider-row__right">
+          <text class="wm-divider-row__val">生成极简海报</text>
           <SynergyIcon name="chevron" color="#9BA298" :size="22" />
         </view>
       </view>
@@ -786,6 +809,37 @@ function openWeightGuide(section?: 'bcs' | 'muscle' | 'weigh' | 'treats' | 'redf
   const query = section ? `?section=${section}` : ''
   uni.navigateTo({
     url: `/pages/weight-goal-plan/guide${query}`,
+  })
+}
+
+const milestoneShareBanner = computed(() => {
+  const p = plan.value
+  if (!p) return null
+  if (p.status === 'MAINTENANCE' || p.goalReached) {
+    return {
+      moment: 'GOAL_REACHED' as const,
+      text: '理想体态已达成，留张纪念卡分享给朋友吧',
+    }
+  }
+  if (p.status === 'ACTIVE' && !isPuppyMode.value) {
+    if (p.progressPercent >= 75) {
+      return { moment: 'MILESTONE' as const, text: `已完成目标 ${p.progressPercent}%，冲刺阶段达成` }
+    }
+    if (p.progressPercent >= 50) {
+      return { moment: 'MILESTONE' as const, text: `已完成目标 ${p.progressPercent}%，半程达成` }
+    }
+    if (p.progressPercent >= 25) {
+      return { moment: 'MILESTONE' as const, text: `已完成目标 ${p.progressPercent}%，达成第一阶段小目标` }
+    }
+  }
+  return null
+})
+
+function openWeightShare(moment?: 'DAILY_CHECKIN' | 'MILESTONE' | 'GOAL_REACHED') {
+  if (!props.dogId) return
+  const momentQuery = moment ? `&moment=${encodeURIComponent(moment)}` : ''
+  uni.navigateTo({
+    url: `/pages/weight-goal-plan/share?dogId=${encodeURIComponent(props.dogId)}${momentQuery}`,
   })
 }
 
@@ -1722,6 +1776,13 @@ function drawChart() {
   display: flex;
   align-items: center;
   gap: 16rpx;
+}
+
+.wm-hero-head__actions {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  flex-shrink: 0;
 }
 
 .wm-hero-title {

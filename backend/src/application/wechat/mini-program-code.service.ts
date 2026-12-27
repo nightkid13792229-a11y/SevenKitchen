@@ -57,6 +57,74 @@ export class MiniProgramCodeService {
     return this.cachedUrl;
   }
 
+  /**
+   * 为指定页面与 scene 生成小程序码并上传 COS（例如体重成果公开分享页）。
+   * scene 长度受微信接口限制最长 32 字符。
+   */
+  async generateSceneCode(params: {
+    scene: string;
+    page: string;
+    fileName?: string;
+    folder?: string;
+    width?: number;
+  }): Promise<string> {
+    const cleanScene = String(params.scene || '').trim().slice(0, 32);
+    if (!cleanScene) {
+      throw new Error('生成小程序码失败：scene 不能为空');
+    }
+    const accessToken = await this.wechatService.getAccessToken();
+    const url = `https://api.weixin.qq.com/wxa/getwxacodeunlimit?access_token=${accessToken}`;
+    const envVersionRaw = String(
+      process.env.WECHAT_WXACODE_ENV_VERSION || 'release',
+    )
+      .trim()
+      .toLowerCase();
+    const envVersion =
+      envVersionRaw === 'trial' || envVersionRaw === 'develop'
+        ? envVersionRaw
+        : 'release';
+
+    const response = await axios.post(
+      url,
+      {
+        scene: cleanScene,
+        page: params.page.replace(/^\/+/, ''),
+        check_path: false,
+        env_version: envVersion,
+        width: params.width ?? 280,
+        auto_color: false,
+        line_color: { r: 30, g: 58, b: 47 },
+        is_hyaline: false,
+      },
+      { responseType: 'arraybuffer' },
+    );
+
+    const buffer = Buffer.from(response.data as ArrayBuffer);
+    const head = buffer.subarray(0, 1).toString();
+    if (head === '{') {
+      let detail = '';
+      try {
+        const parsed = JSON.parse(buffer.toString());
+        detail = `${parsed.errcode} - ${parsed.errmsg}`;
+      } catch {
+        detail = '无法解析的错误响应';
+      }
+      this.logger.error(`[miniapp-code] scene=${cleanScene} 微信返回错误：${detail}`);
+      throw new Error(`生成小程序码失败：${detail}`);
+    }
+
+    if (buffer.length === 0) {
+      throw new Error('生成小程序码失败：返回内容为空');
+    }
+
+    const uploaded = await this.cosService.uploadImage(
+      buffer,
+      params.fileName || `wxacode-${cleanScene}.png`,
+      params.folder || 'weight-share-codes',
+    );
+    return uploaded.url;
+  }
+
   private async generateAndStore(): Promise<string> {
     const accessToken = await this.wechatService.getAccessToken();
 

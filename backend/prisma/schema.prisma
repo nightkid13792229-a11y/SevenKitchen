@@ -558,7 +558,8 @@ model Dog {
   followUpReminderSubscriptions FollowUpReminderSubscription[]
   followUpReminderLogs          FollowUpReminderLog[]
   weightRecords                 WeightRecord[]
-  weightGoalPlans      WeightGoalPlan[]
+  weightGoalPlans         WeightGoalPlan[]
+  weightAchievementShares WeightAchievementShare[]
 
   @@index([ownerId])
   @@index([ownerId, createdAt])
@@ -1742,6 +1743,31 @@ model DogHealthShareToken {
   @@index([dogId])
   @@index([revokedAt])
   @@map("dog_health_share_token")
+}
+
+/// 体重成果公开分享快照（2026-12-27，V3.0 阶段三）
+///
+/// 与 `dog_health_share_token`（分享给医生的医疗健康摘要）物理隔离：
+/// 只存经过白名单脱敏的昵称、头像与正向体重里程碑数据，绝不触碰病历、化验单、过敏原或家长隐私。
+model WeightAchievementShare {
+  id         String    @id @default(uuid()) @map("id")
+  dogId      String    @map("dog_id")
+  token      String    @unique @map("token") @db.VarChar(32)
+  /// 分享时刻：DAILY_CHECKIN（日常打卡）/ MILESTONE（阶段达成）/ GOAL_REACHED（目标达成）
+  momentType String    @map("moment_type") @db.VarChar(24)
+  /// 白名单脱敏快照（JSON）
+  snapshot   Json      @map("snapshot")
+  /// 小程序码 COS 地址（缓存复用，避免重复调用微信 wxacode）
+  qrCodeUrl  String?   @map("qr_code_url") @db.VarChar(512)
+  createdAt  DateTime  @default(now()) @map("created_at")
+  createdBy  String    @map("created_by")
+  revokedAt  DateTime? @map("revoked_at")
+  dog        Dog       @relation(fields: [dogId], references: [id], onDelete: Cascade)
+
+  @@index([token])
+  @@index([dogId])
+  @@index([revokedAt])
+  @@map("weight_achievement_share")
 }
 
 /// 疫苗计划：顾客对建议程序做出的决定（2026-10-01，第四期）。

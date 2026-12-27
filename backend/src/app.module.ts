@@ -22,6 +22,7 @@ import { SensitiveMediaController } from './interfaces/controllers/sensitive-med
 import { HealthTimelineController } from './interfaces/controllers/health-timeline.controller';
 import { HealthShareController } from './interfaces/controllers/health-share.controller';
 import { SharedHealthController } from './interfaces/controllers/shared-health.controller';
+import { SharedWeightController } from './interfaces/controllers/shared-weight.controller';
 import { VaccinePlanController } from './interfaces/controllers/vaccine-plan.controller';
 import { DietPreferenceController } from './interfaces/controllers/diet-preference.controller';
 import { AllergenVocabularyController } from './interfaces/controllers/allergen-vocabulary.controller';
@@ -258,6 +259,7 @@ import { DogProfileAnalyticsController } from './interfaces/controllers/dog-prof
 import { ProductFunnelAnalyticsController } from './interfaces/controllers/product-funnel-analytics.controller';
 import { AdminDogProfileAnalyticsController } from './interfaces/controllers/admin-dog-profile-analytics.controller';
 import { WeightGoalPlanService } from './application/weight-goal-plan/weight-goal-plan.service';
+import { WeightAchievementShareService } from './application/weight-goal-plan/weight-achievement-share.service';
 import { WeightGoalPlanController } from './interfaces/controllers/weight-goal-plan.controller';
 import { AdminWeightGoalPlanController } from './interfaces/controllers/admin-weight-goal-plan.controller';
 import { ProcurementSkuService } from './application/ingredient/procurement-sku.service';
@@ -490,6 +492,7 @@ validatePrismaConfig();
     HealthTimelineController,
     HealthShareController,
     SharedHealthController,
+    SharedWeightController,
     VaccinePlanController,
     DietPreferenceController,
     AllergenVocabularyController,
@@ -1000,6 +1003,7 @@ validatePrismaConfig();
     DogProfileAnalyticsService,
     ProductFunnelAnalyticsService,
     WeightGoalPlanService,
+    WeightAchievementShareService,
     ProcurementSkuService,
     IngredientCostHistoryService,
     ProcurementSkuDraftQuotaService,

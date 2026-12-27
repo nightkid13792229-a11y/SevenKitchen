@@ -1,4 +1,5 @@
 import { request } from '../utils/api'
+import { getBaseUrl } from '../utils/config'
 
 /**
  * 体重管理计划 API（阶段 B2）
@@ -288,6 +289,90 @@ export const weightGoalPlanApi = {
       url: `/dogs/${dogId}/weight-goal-plan/cancel`,
       method: 'DELETE',
     }),
+
+  createShare: (dogId: string, momentType?: WeightShareMomentType) =>
+    request<WeightAchievementShareView>({
+      url: `/dogs/${dogId}/weight-goal-plan/share`,
+      method: 'POST',
+      data: momentType ? { momentType } : {},
+    }),
+
+  revokeShare: (dogId: string, token: string) =>
+    request<{ revoked: boolean }>({
+      url: `/dogs/${dogId}/weight-goal-plan/share/${encodeURIComponent(token)}`,
+      method: 'DELETE',
+    }),
+}
+
+export type WeightShareMomentType = 'DAILY_CHECKIN' | 'MILESTONE' | 'GOAL_REACHED'
+
+export interface WeightAchievementSnapshot {
+  dogName: string
+  avatarUrl: string | null
+  breedName: string | null
+  momentType: WeightShareMomentType
+  badgeLabel: string
+  headlineValue: string
+  subheadline: string
+  currentWeightKg: number | null
+  startWeightKg: number | null
+  targetWeightKg: number | null
+  changedKg: number | null
+  progressPercent: number | null
+  direction: 'LOSS' | 'GAIN' | null
+  planMode: 'STANDARD' | 'PUPPY_BODY_CONDITION' | null
+  daysElapsed: number | null
+  curvePoints: number[]
+  recordedAt: string
+}
+
+export interface WeightAchievementShareView {
+  token: string
+  momentType: WeightShareMomentType
+  snapshot: WeightAchievementSnapshot
+  qrCodeUrl: string | null
+  sharePath: string
+  createdAt: string
+}
+
+/**
+ * 免登录公开读取体重成果快照（直连 uni.request，不走登录态拦截，兼容朋友圈单页模式）。
+ */
+export async function fetchPublicWeightShare(
+  token: string,
+): Promise<{ ok: boolean; statusCode: number; data?: WeightAchievementShareView; message?: string }> {
+  const cleanToken = String(token || '').trim()
+  if (!cleanToken) {
+    return { ok: false, statusCode: 404, message: '分享链接无效' }
+  }
+  const url = `${getBaseUrl().replace(/\/+$/, '')}/shared-weight/${encodeURIComponent(cleanToken)}`
+  return new Promise((resolve) => {
+    uni.request({
+      url,
+      method: 'GET',
+      header: { 'Content-Type': 'application/json' },
+      timeout: 12000,
+      success: (res: any) => {
+        const statusCode = Number(res?.statusCode || 0)
+        const body = res?.data
+        if (statusCode >= 200 && statusCode < 300 && body?.code === 0 && body?.data) {
+          resolve({ ok: true, statusCode, data: body.data })
+          return
+        }
+        resolve({
+          ok: false,
+          statusCode,
+          message:
+            statusCode === 410
+              ? '该分享已被主人停止'
+              : String(body?.message || '分享卡片已过期或不存在'),
+        })
+      },
+      fail: () => {
+        resolve({ ok: false, statusCode: 0, message: '网络暂时不顺畅' })
+      },
+    })
+  })
 }
 
 // ==================== 展示用文案（纯前端，不含任何算法） ====================

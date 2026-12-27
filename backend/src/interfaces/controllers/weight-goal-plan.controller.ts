@@ -19,6 +19,7 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { WeightGoalPlanService } from '../../application/weight-goal-plan/weight-goal-plan.service';
+import { WeightAchievementShareService } from '../../application/weight-goal-plan/weight-achievement-share.service';
 import { AuthGuard, CurrentUser } from '../auth';
 import type { RequestUser } from '../auth';
 import { ApiResponseDto } from '../dto/common/response.dto';
@@ -67,7 +68,10 @@ function normalizeForcedDirection(
 @UseGuards(AuthGuard)
 @ApiSecurity('X-Customer-Id')
 export class WeightGoalPlanController {
-  constructor(private readonly planService: WeightGoalPlanService) {}
+  constructor(
+    private readonly planService: WeightGoalPlanService,
+    private readonly shareService: WeightAchievementShareService,
+  ) {}
 
   @Get('suggestion')
   @ApiOperation({ summary: '系统建议方案（不落库，供「新建计划」第 1 步展示）' })
@@ -317,5 +321,32 @@ export class WeightGoalPlanController {
   ) {
     await this.planService.finishPlan(user.customerId, dogId, 'CANCEL');
     return ApiResponseDto.success({ cancelled: true });
+  }
+
+  @Post('share')
+  @ApiOperation({ summary: '创建脱敏的体重成果公开分享快照与小程序码（物理隔离医疗隐私）' })
+  @ApiParam({ name: 'dogId', description: 'Dog ID' })
+  async createAchievementShare(
+    @Param('dogId') dogId: string,
+    @CurrentUser() user: RequestUser,
+    @Body() body?: { momentType?: string },
+  ) {
+    const share = await this.shareService.createShare(user.customerId, dogId, {
+      momentType: body?.momentType,
+    });
+    return ApiResponseDto.success(share);
+  }
+
+  @Delete('share/:token')
+  @ApiOperation({ summary: '停止指定的体重成果公开分享链接' })
+  @ApiParam({ name: 'dogId', description: 'Dog ID' })
+  @ApiParam({ name: 'token', description: 'Share Token' })
+  async revokeAchievementShare(
+    @Param('dogId') dogId: string,
+    @Param('token') token: string,
+    @CurrentUser() user: RequestUser,
+  ) {
+    await this.shareService.revokeShare(user.customerId, dogId, token);
+    return ApiResponseDto.success({ revoked: true });
   }
 }

@@ -619,4 +619,66 @@ describe('DogService', () => {
       expect(result.cachedTargetFoodKcal).not.toBe(123);
     });
   });
+
+  describe('feedingPlannerConfig（阶段二 · 按狗云端记忆与零食同步）', () => {
+    it('保存口粮配置并把零食比例同步到狗狗档案，使算克数页与订购/DIY 一致', async () => {
+      const dog = createDogForUpdate();
+      dogRepository.findById.mockResolvedValue(dog);
+      dogRepository.save.mockImplementation(async (d) => d);
+      dogBreedRepository.findById.mockResolvedValue(null);
+      (mockPrismaService as any).dog = {
+        findUnique: jest.fn().mockResolvedValue({ feedingPlannerConfig: null }),
+        update: jest.fn().mockResolvedValue({}),
+      };
+
+      const saved = await service.updateFeedingPlannerConfig('dog-id-1', dog.ownerId, {
+        feedingMode: 'mixed',
+        mixedFreshPct: 70,
+        kibbleEnergyDensity: 380,
+        treatMode: 'PCT10',
+        treatCategory: 'freeze_dried',
+      });
+
+      expect(saved.feedingMode).toBe('mixed');
+      expect(saved.mixedFreshPct).toBe(70);
+      expect(saved.treatCategory).toBe('freeze_dried');
+      expect(dog.treatInputMode).toBe(TreatInputMode.ESTIMATE_LEVEL);
+      expect(dog.treatLevel).toBe(TreatLevel.HIGH);
+      expect(dogRepository.save).toHaveBeenCalledTimes(1);
+      expect((mockPrismaService as any).dog.update).toHaveBeenCalledWith({
+        where: { id: 'dog-id-1' },
+        data: { feedingPlannerConfig: expect.objectContaining({ mixedFreshPct: 70, treatCategory: 'freeze_dried' }) },
+      });
+    });
+
+    it('幼犬温和控体态模式下保存配置不覆盖档案原有零食习惯', async () => {
+      const dog = createDogForUpdate({
+        treatInputMode: TreatInputMode.ESTIMATE_LEVEL,
+        treatLevel: TreatLevel.LOW,
+      });
+      dogRepository.findById.mockResolvedValue(dog);
+      dogRepository.save.mockImplementation(async (d) => d);
+      dogBreedRepository.findById.mockResolvedValue(null);
+      (mockPrismaService as any).dog = {
+        findUnique: jest.fn().mockResolvedValue({ feedingPlannerConfig: null }),
+        update: jest.fn().mockResolvedValue({}),
+      };
+      mockWeightGoalPlanService.applyActivePlanOverride.mockResolvedValueOnce({
+        finalFoodKcal: 1180,
+        grossKcal: 1180,
+        source: 'PLAN',
+        planKcal: 1180,
+        planMode: 'PUPPY_BODY_CONDITION',
+        treatDeductionOverride: 0,
+      });
+
+      await service.updateFeedingPlannerConfig('dog-id-1', dog.ownerId, {
+        feedingMode: 'mixed',
+        treatMode: 'NONE',
+      });
+
+      expect(dog.treatLevel).toBe(TreatLevel.LOW);
+      expect(dogRepository.save).not.toHaveBeenCalled();
+    });
+  });
 });

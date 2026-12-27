@@ -61,6 +61,7 @@ import { CreateDogDto } from '../dto/dogs/create-dog.dto';
 import { UpdateDogDto } from '../dto/dogs/update-dog.dto';
 import { CalcPreviewDto } from '../dto/dogs/calc-preview.dto';
 import { CalcDogForRecipeDto } from '../dto/dogs/calc-for-recipe.dto';
+import { UpdateFeedingPlannerConfigDto } from '../dto/dogs/feeding-planner-config.dto';
 import {
   DogDetailResponseDto,
   DogProfileDto,
@@ -1696,6 +1697,10 @@ export class DogsController {
       calcResult.treatDeduction,
     );
 
+    const feedingPlannerConfig = await this.dogService
+      .getFeedingPlannerConfig(dogId, user.customerId)
+      .catch(() => null);
+
     // 4. Build response
     const response = {
       rer: calcResult.rer,
@@ -1718,10 +1723,54 @@ export class DogsController {
           : calcResult.treatDeduction,
       isTreatCapped:
         override.treatDeductionOverride === 0 ? false : calcResult.isTreatCapped,
+      feedingPlannerConfig,
       calcDetails: calcResult.calcDetails || {},
     };
 
     return ApiResponseDto.success(response);
+  }
+
+  /**
+   * GET /api/v1/dogs/:id/feeding-planner-config
+   * 获取狗狗云端记忆的每日喂食换算配置
+   */
+  @Get(':id/feeding-planner-config')
+  @UseGuards(AuthGuard)
+  @ApiOperation({ summary: 'Get per-dog saved feeding planner configuration' })
+  @ApiSecurity('X-Customer-Id')
+  @ApiParam({ name: 'id', description: 'Dog ID' })
+  async getFeedingPlannerConfig(
+    @Param('id') dogId: string,
+    @CurrentUser() user: RequestUser,
+  ): Promise<ApiResponseDto<any>> {
+    const config = await this.dogService.getFeedingPlannerConfig(
+      dogId,
+      user.customerId,
+    );
+    return ApiResponseDto.success(config);
+  }
+
+  /**
+   * PUT /api/v1/dogs/:id/feeding-planner-config
+   * 保存狗狗每日喂食换算配置（混喂比例、自有狗粮热量、5 类零食换算）并按需同步零食比例到档案
+   */
+  @Put(':id/feeding-planner-config')
+  @UseGuards(AuthGuard)
+  @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
+  @ApiOperation({ summary: 'Save per-dog feeding planner configuration' })
+  @ApiSecurity('X-Customer-Id')
+  @ApiParam({ name: 'id', description: 'Dog ID' })
+  async updateFeedingPlannerConfig(
+    @Param('id') dogId: string,
+    @Body() dto: UpdateFeedingPlannerConfigDto,
+    @CurrentUser() user: RequestUser,
+  ): Promise<ApiResponseDto<any>> {
+    const saved = await this.dogService.updateFeedingPlannerConfig(
+      dogId,
+      user.customerId,
+      dto,
+    );
+    return ApiResponseDto.success(saved);
   }
 
   // ==================== Dog Avatar Upload ====================

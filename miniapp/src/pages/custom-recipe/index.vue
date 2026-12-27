@@ -135,12 +135,21 @@
       <view v-if="selectedPlan" class="plan-banner">
         <view class="plan-banner__head">
           <text class="plan-banner__title">
-            {{ selectedPlan.direction === 'LOSS' ? '减重计划' : '增重计划' }}
+            {{
+              selectedPlan.planMode === 'PUPPY_BODY_CONDITION'
+                ? '幼犬温和控体态'
+                : selectedPlan.direction === 'LOSS'
+                  ? '减重计划'
+                  : '增重计划'
+            }}
           </text>
           <text class="plan-banner__badge">{{ planStatusLabel }}</text>
         </view>
         <view class="plan-banner__rows">
-          <text class="plan-banner__row">
+          <text v-if="selectedPlan.planMode === 'PUPPY_BODY_CONDITION'" class="plan-banner__row">
+            正餐随生长期足量供应 · 零食清零（每 14 天肋骨复评）
+          </text>
+          <text v-else class="plan-banner__row">
             目标体重 {{ selectedPlan.targetWeightKg }}kg
             <template v-if="selectedPlan.remainingKg > 0">（还差 {{ selectedPlan.remainingKg }}kg）</template>
           </text>
@@ -151,7 +160,9 @@
         <text class="plan-banner__hint">
           {{ selectedPlan.status === 'PAUSED'
             ? '计划已暂停，期间按正常维持量喂；可在健康管理中恢复。'
-            : '下面的每日能量已经按这个计划算好了。' }}
+            : selectedPlan.planMode === 'PUPPY_BODY_CONDITION'
+              ? '生长期幼犬不会压减正餐营养，定制食谱将按幼犬生长期全量标准配比。'
+              : '下面的每日能量已经按这个计划算好了。' }}
         </text>
       </view>
 
@@ -1143,6 +1154,10 @@ const BCS_MAINTAIN_GOAL = 'MAINTAIN';
 function resolveTargetGoal(): string {
   const plan = selectedPlan.value;
   if (plan) {
+    // 幼犬温和控体态模式绝不误锁成成犬减重配方，按正常生长期维持配比
+    if (plan.planMode === 'PUPPY_BODY_CONDITION') {
+      return BCS_MAINTAIN_GOAL;
+    }
     if (plan.status === 'ACTIVE') {
       return plan.direction === 'LOSS' ? 'LOSE_WEIGHT' : 'GAIN_WEIGHT';
     }

@@ -14,6 +14,7 @@ describe('体重管理与饮食协同（全 9 条定稿规则 + 阶段二优化�
       'components/common/WeightSynergyBanner.vue',
       'components/dog-profile/WeightManagementSection.vue',
       'pages/calculate-portion/index.vue',
+      'pages/weight-goal-plan/guide.vue',
     ]
     for (const file of files) {
       const source = readSrc(file)
@@ -146,5 +147,33 @@ describe('体重管理与饮食协同（全 9 条定稿规则 + 阶段二优化�
     expect(sheet).toContain("weightBannerMode = ref<'PLAN' | 'RESTORED_ALGORITHM'>('PLAN')")
     expect(sheet).toContain("calc.energySource !== 'PLAN'")
     expect(sheet).toContain("savedSheetPlanMeta.value?.energySource !== 'PLAN'")
+  })
+
+  it('V3.0 阶段二：每日喂食克数页结论前置 + 5 类零食换算 + 按狗云端记忆 + 二级科学控重指南 + 定制页幼犬保护', () => {
+    const planner = readSrc('pages/calculate-portion/index.vue')
+    expect(planner).toContain('TREAT_PRESET_CATEGORIES')
+    expect(planner).toContain('calculateTreatPortionGrams')
+    expect(planner).toContain('/feeding-planner-config')
+    expect(planner).toContain('showAtwaterFold')
+    expect(planner).toContain('openTreatGuide')
+    expect(planner).toContain('已自动记忆')
+
+    const guide = readSrc('pages/weight-goal-plan/guide.vue')
+    expect(guide).toContain('如何 30 秒摸肋骨判断胖瘦？')
+    expect(guide).toContain('抱称相减法')
+    expect(guide).toContain('低卡垫肚子清单')
+    expect(guide).toContain('哪些发胖或消瘦必须先看兽医？')
+
+    const pagesJson = readSrc('pages.json')
+    expect(pagesJson).toContain('"path": "guide"')
+    expect(pagesJson).toContain('科学控重指南')
+
+    const section = readSrc('components/dog-profile/WeightManagementSection.vue')
+    expect(section).toContain('科学控重指南')
+    expect(section).toContain('openWeightGuide')
+
+    const customRecipe = readSrc('pages/custom-recipe/index.vue')
+    expect(customRecipe).toContain("plan.planMode === 'PUPPY_BODY_CONDITION'")
+    expect(customRecipe).toContain('幼犬温和控体态')
   })
 })

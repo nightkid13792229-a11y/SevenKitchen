@@ -32,6 +32,10 @@ import { DogBreed } from '../../domain/dog/dog-breed.entity';
 import { GrowthCurveType } from '../../domain/dog/enums';
 import { SearchGovernanceService } from '../search-governance/search-governance.service';
 import { WeightGoalPlanService } from '../weight-goal-plan/weight-goal-plan.service';
+import type {
+  FeedingPlannerConfigData,
+  UpdateFeedingPlannerConfigDto,
+} from '../../interfaces/dto/dogs/feeding-planner-config.dto';
 
 export interface CreateDogProfileDto {
   ownerId: string;
@@ -949,6 +953,151 @@ export class DogService {
       avgWeight: stat.avg_weight,
       estimatedSizeCategory: this.estimateSizeCategory(stat.avg_weight),
     }));
+  }
+
+  /**
+   * 读取狗狗的「每日喂食克数」云端记忆配置（混喂比例、自有狗粮热量、常喂零食类型等）
+   */
+  async getFeedingPlannerConfig(
+    dogId: string,
+    ownerId?: string,
+  ): Promise<FeedingPlannerConfigData | null> {
+    const dog = await this.dogRepository.findById(dogId);
+    if (!dog) {
+      throw new NotFoundException(`Dog not found: ${dogId}`);
+    }
+    if (ownerId && dog.ownerId !== ownerId) {
+      throw new ForbiddenException('Access denied');
+    }
+    if (typeof this.prisma?.dog?.findUnique !== 'function') {
+      return null;
+    }
+    const row = await this.prisma.dog.findUnique({
+      where: { id: dogId },
+      select: { feedingPlannerConfig: true },
+    });
+    const raw = row?.feedingPlannerConfig;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return null;
+    }
+    return raw as unknown as FeedingPlannerConfigData;
+  }
+
+  /**
+   * 保存狗狗的「每日喂食克数」云端记忆配置，并按需把零食预算同步到狗狗档案，
+   * 确保算克数页、鲜食成品订购页与 DIY 制作单的正餐克重 100% 一致。
+   */
+  async updateFeedingPlannerConfig(
+    dogId: string,
+    ownerId: string,
+    dto: UpdateFeedingPlannerConfigDto,
+  ): Promise<FeedingPlannerConfigData> {
+    const dog = await this.dogRepository.findById(dogId);
+    if (!dog) {
+      throw new NotFoundException(`Dog not found: ${dogId}`);
+    }
+    if (dog.ownerId !== ownerId) {
+      throw new ForbiddenException('Access denied');
+    }
+
+    const existing = await this.getFeedingPlannerConfig(dogId, ownerId);
+    const merged: FeedingPlannerConfigData = {
+      feedingMode: dto.feedingMode ?? existing?.feedingMode ?? 'mixed',
+      mixedFreshPct:
+        typeof dto.mixedFreshPct === 'number' && Number.isFinite(dto.mixedFreshPct)
+          ? Math.min(90, Math.max(10, Math.round(dto.mixedFreshPct)))
+          : (existing?.mixedFreshPct ?? 65),
+      kibbleEnergyDensity:
+        typeof dto.kibbleEnergyDensity === 'number' &&
+        Number.isFinite(dto.kibbleEnergyDensity) &&
+        dto.kibbleEnergyDensity > 0
+          ? dto.kibbleEnergyDensity
+          : (existing?.kibbleEnergyDensity ?? 360),
+      kibbleEnergyUnit:
+        dto.kibbleEnergyUnit ?? existing?.kibbleEnergyUnit ?? 'kcal/100g',
+      selectedStoreRecipeId:
+        dto.selectedStoreRecipeId !== undefined
+          ? dto.selectedStoreRecipeId || null
+          : (existing?.selectedStoreRecipeId ?? null),
+      mealsPerDay:
+        typeof dto.mealsPerDay === 'number' && Number.isFinite(dto.mealsPerDay)
+          ? Math.min(6, Math.max(1, Math.round(dto.mealsPerDay)))
+          : (existing?.mealsPerDay ?? dog.mealsPerDay ?? 2),
+      treatMode: dto.treatMode ?? existing?.treatMode ?? 'PCT5',
+      manualTreatKcal:
+        dto.manualTreatKcal !== undefined
+          ? dto.manualTreatKcal === null
+            ? null
+            : Math.max(0, Math.round(dto.manualTreatKcal))
+          : (existing?.manualTreatKcal ?? null),
+      treatCategory:
+        dto.treatCategory ?? existing?.treatCategory ?? 'freeze_dried',
+      customTreatKcalPer100g:
+        dto.customTreatKcalPer100g !== undefined
+          ? dto.customTreatKcalPer100g === null
+            ? null
+            : Math.max(1, Math.round(dto.customTreatKcalPer100g))
+          : (existing?.customTreatKcalPer100g ?? null),
+      updatedAt: new Date().toISOString(),
+    };
+
+    // 检查是否处于幼犬温和控体态模式（幼犬模式下全站强制 0g 零食，不覆盖档案原本的常规零食习惯）
+    const breed = await this.dogBreedRepository.findById(dog.breedId);
+    const calcResult = calculateDogEnergy(dog, undefined, breed, false);
+    const grossAlgorithmKcal = calcResult.finalFoodKcal + calcResult.treatDeduction;
+    const planOverride = await this.weightGoalPlanService.applyActivePlanOverride(
+      dogId,
+      grossAlgorithmKcal,
+      calcResult.treatDeduction,
+    );
+    const isPuppyZeroTreatMode =
+      planOverride.source === 'PLAN' &&
+      planOverride.planMode === 'PUPPY_BODY_CONDITION';
+
+    const shouldSyncTreat =
+      dto.syncTreatToProfile !== false &&
+      dto.treatMode !== undefined &&
+      !isPuppyZeroTreatMode;
+
+    if (shouldSyncTreat) {
+      const effectiveGrossKcal = planOverride.grossKcal || grossAlgorithmKcal;
+      if (merged.treatMode === 'NONE') {
+        dog.updateProfile({
+          treatInputMode: TreatInputMode.ESTIMATE_LEVEL,
+          treatLevel: TreatLevel.NONE,
+          manualTreatKcal: null,
+        });
+      } else if (merged.treatMode === 'PCT10') {
+        dog.updateProfile({
+          treatInputMode: TreatInputMode.ESTIMATE_LEVEL,
+          treatLevel: TreatLevel.HIGH,
+          manualTreatKcal: null,
+        });
+      } else if (merged.treatMode === 'PCT5') {
+        dog.updateProfile({
+          treatInputMode: TreatInputMode.EXACT_KCAL,
+          treatLevel: TreatLevel.MODERATE,
+          manualTreatKcal: Math.max(0, Math.round(effectiveGrossKcal * 0.05)),
+        });
+      } else if (merged.treatMode === 'MANUAL') {
+        dog.updateProfile({
+          treatInputMode: TreatInputMode.EXACT_KCAL,
+          manualTreatKcal: Math.max(0, Math.round(merged.manualTreatKcal ?? 0)),
+        });
+      }
+      const nextCalc = calculateDogEnergy(dog, undefined, breed, false);
+      dog.cachedTargetFoodKcal = Math.round(nextCalc.finalFoodKcal);
+      await this.dogRepository.save(dog);
+    }
+
+    if (typeof this.prisma?.dog?.update === 'function') {
+      await this.prisma.dog.update({
+        where: { id: dogId },
+        data: { feedingPlannerConfig: merged as any },
+      });
+    }
+
+    return merged;
   }
 
   /**

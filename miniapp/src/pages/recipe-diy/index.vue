@@ -111,10 +111,21 @@
               <text class="feeding-note-toggle-action">{{ feedingNoteExpanded ? '收起' : '展开' }}</text>
             </view>
             <view v-if="feedingNoteExpanded" class="feeding-adjustment-note">
-              <text class="feeding-adjustment-line">① 按它的体重、年龄和每天的活动量，算出它一天大概需要多少热量；</text>
-              <text class="feeding-adjustment-line">② 再根据它是偏胖还是偏瘦、每天吃多少零食，做相应增减；</text>
-              <text class="feeding-adjustment-line">③ 用这个热量除以食谱每 100g 含的热量，就是每天的饭量。</text>
-              <text class="feeding-adjustment-line feeding-adjustment-line--tip">这是首次喂食的保守估算。建议观察 2-4 周，按体重和便便情况增减 5%-10%。</text>
+              <template v-if="weightBannerVisible && !recalledWeightPlan">
+                <text class="feeding-adjustment-line">
+                  {{
+                    dogCalcResult?.planMode === 'PUPPY_BODY_CONDITION'
+                      ? '当前已按幼犬体态管理（生长期正餐足量供应、零食清零），除以本食谱热量密度折算每日制作克数。'
+                      : `当前已按${dogCalcResult?.planDirection === 'GAIN' ? '增重' : '减重'}计划（${dogCalcResult?.planKcal || ''} kcal/天）扣除每日零食预算后，除以本食谱热量密度折算，无需再次手动减量。`
+                  }}
+                </text>
+              </template>
+              <template v-else>
+                <text class="feeding-adjustment-line">① 按它的体重、年龄和每天的活动量，算出它一天大概需要多少热量；</text>
+                <text class="feeding-adjustment-line">② 再根据它是偏胖还是偏瘦、每天吃多少零食，做相应增减；</text>
+                <text class="feeding-adjustment-line">③ 用这个热量除以食谱每 100g 含的热量，就是每天的饭量。</text>
+                <text class="feeding-adjustment-line feeding-adjustment-line--tip">这是首次喂食的保守估算。建议观察 2-4 周，按体重和便便情况增减 5%-10%。</text>
+              </template>
             </view>
           </template>
         </DogContextPanel>

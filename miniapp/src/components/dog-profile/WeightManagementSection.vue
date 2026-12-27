@@ -91,7 +91,10 @@
 
       <!-- 称重后待确认单行轻胶囊（仅触发时出现，零长篇说教） -->
       <view v-if="pendingFeedback" class="wm-pace-pill">
-        <text class="wm-pace-pill__text">{{ compactPendingLabel }}</text>
+        <view class="wm-pace-pill__left">
+          <text class="wm-pace-pill__text">{{ compactPendingLabel }}</text>
+          <text class="wm-pace-pill__help" @tap="openWeightGuide('muscle')">?</text>
+        </view>
         <view class="wm-pace-pill__actions">
           <text
             class="wm-pace-pill__accept"
@@ -237,6 +240,11 @@
           {{ historyExpanded ? '收起记录' : `展开全部 ${records.length} 条` }}
         </text>
       </view>
+    </view>
+
+    <!-- 页面最底部安静的二级科普入口（零打扰，100% 科普藏入二级页） -->
+    <view class="wm-guide-entry" @tap="openWeightGuide()">
+      <text class="wm-guide-entry__text">科学控重指南 ›</text>
     </view>
 
     <!-- ==================== 半屏抽屉 1：极简「记体重 / 修改记录」 ==================== -->
@@ -479,7 +487,10 @@
         <view class="wm-sheet__handle" />
         <view class="wm-sheet__head">
           <text class="wm-sheet__title">{{ bcsSheetIsPuppyReview ? '复评肋骨手感' : '摸一摸胸侧肋骨' }}</text>
-          <text class="wm-sheet__close" @tap="showBcsSheet = false">关闭</text>
+          <view class="wm-sheet__head-right">
+            <text class="wm-sheet__guide-link" @tap="openWeightGuide('bcs')">怎么摸 ›</text>
+            <text class="wm-sheet__close" @tap="showBcsSheet = false">关闭</text>
+          </view>
         </view>
 
         <scroll-view scroll-y class="wm-sheet__body">
@@ -765,6 +776,13 @@ function goToAdjustPlan() {
 function goToFeedingPlanner() {
   uni.navigateTo({
     url: `/pages/calculate-portion/index?dogId=${encodeURIComponent(props.dogId)}&from=weight`,
+  })
+}
+
+function openWeightGuide(section?: 'bcs' | 'muscle' | 'weigh' | 'treats' | 'redflags') {
+  const query = section ? `?section=${section}` : ''
+  uni.navigateTo({
+    url: `/pages/weight-goal-plan/guide${query}`,
   })
 }
 
@@ -1874,12 +1892,31 @@ function drawChart() {
   gap: 16rpx;
 }
 
-.wm-pace-pill__text {
+.wm-pace-pill__left {
   flex: 1;
   min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+}
+
+.wm-pace-pill__text {
   font-size: 23rpx;
   font-weight: 600;
   color: #b94f3a;
+}
+
+.wm-pace-pill__help {
+  width: 30rpx;
+  height: 30rpx;
+  line-height: 30rpx;
+  text-align: center;
+  border-radius: 999rpx;
+  background: rgba(185, 79, 58, 0.14);
+  color: #b94f3a;
+  font-size: 20rpx;
+  font-weight: 700;
+  flex-shrink: 0;
 }
 
 .wm-pace-pill__actions {
@@ -2178,6 +2215,22 @@ function drawChart() {
 .wm-sheet__close {
   font-size: 26rpx;
   color: #8c948a;
+}
+
+.wm-sheet__guide-link {
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #1e3a2f;
+}
+
+.wm-guide-entry {
+  padding: 12rpx 0 24rpx;
+  text-align: center;
+}
+
+.wm-guide-entry__text {
+  font-size: 23rpx;
+  color: #9ba298;
 }
 
 .wm-date-pill {

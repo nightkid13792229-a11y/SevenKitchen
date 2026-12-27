@@ -27,7 +27,10 @@
         </view>
 
         <view v-if="screeningResult.needsVet" class="alert alert--danger">
-          <text class="alert__title">建议先带狗狗去兽医看看</text>
+          <view class="alert__head">
+            <text class="alert__title">建议先带狗狗去兽医看看</text>
+            <text class="alert__link" @tap="openGuide('redflags')">原因 ›</text>
+          </view>
           <text class="alert__text">
             所选情况可能与健康问题有关，建议先由兽医排查确认后再控重。
           </text>
@@ -85,9 +88,12 @@
       <!-- 常规成犬减重 / 增重方案确认 -->
       <template v-else-if="suggestion">
         <view class="card">
-          <text class="card__title">
-            {{ suggestion.direction === 'LOSS' ? '确认减重目标' : '确认增重目标' }}
-          </text>
+          <view class="card__head">
+            <text class="card__title">
+              {{ suggestion.direction === 'LOSS' ? '确认减重目标' : '确认增重目标' }}
+            </text>
+            <text class="card__guide-link" @tap="openGuide('muscle')">计算原理 ›</text>
+          </view>
 
           <!-- 重度肥胖分阶段小目标切换 -->
           <view v-if="suggestion.stagedTargetWeightKg" class="staged-seg">
@@ -592,6 +598,10 @@ function toPositiveKgNumber(kgText: string): number | null {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : null
 }
 
+function openGuide(section: 'bcs' | 'muscle' | 'weigh' | 'treats' | 'redflags') {
+  uni.navigateTo({ url: `/pages/weight-goal-plan/guide?section=${section}` })
+}
+
 function goBack() {
   if (getCurrentPages().length > 1) {
     uni.navigateBack()
@@ -829,6 +839,24 @@ function reasonLabel(reason: string) {
   font-size: 32rpx;
   font-weight: 700;
   color: #18201b;
+}
+
+.card__guide-link {
+  font-size: 23rpx;
+  color: #8c948a;
+}
+
+.alert__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+}
+
+.alert__link {
+  font-size: 23rpx;
+  font-weight: 600;
+  color: #b94f3a;
 }
 
 .card__desc {

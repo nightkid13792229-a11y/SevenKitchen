@@ -661,6 +661,15 @@
           "style": {
             "navigationBarTitleText": "体重管理计划"
           }
+        },
+        {
+          "path": "guide",
+          "style": {
+            "navigationBarTitleText": "科学控重指南",
+            "navigationBarBackgroundColor": "#F4F5F2",
+            "navigationBarTextStyle": "black",
+            "backgroundColor": "#F4F5F2"
+          }
         }
       ]
     },

@@ -52,9 +52,7 @@ export function getProfileEffectiveWeightG(
           ? amount * normalized.meta.densityGPerMl
           : 0;
       }
-      return isPositiveFiniteNumber(normalized.meta.densityGPerMl)
-        ? amount * normalized.meta.densityGPerMl
-        : 0;
+      return amount;
     case 'PER_SERVING':
       if (usesDirectServingUnit(normalized)) {
         return isPositiveFiniteNumber(normalized.meta.servingWeightG)
@@ -73,9 +71,22 @@ function usesDirectAmountUnit(
   return meta.amountUnitLabel === unit || meta.usageUnit === unit;
 }
 
+function isExplicitGramOrMlUnit(unit: unknown): boolean {
+  const normalized = String(unit ?? '').trim().toLowerCase();
+  return normalized === 'g' || normalized === 'ml';
+}
+
 function usesDirectServingUnit(profile: NutritionProfile): boolean {
   const meta = (profile as any).meta ?? {};
-  return Boolean(meta.servingUnitLabel || meta.amountUnitLabel || meta.usageUnit);
+  const explicitAmountUnit = meta.amountUnitLabel || meta.usageUnit;
+  if (explicitAmountUnit) {
+    return !isExplicitGramOrMlUnit(explicitAmountUnit);
+  }
+  const servingUnit = meta.servingUnitLabel;
+  if (!servingUnit) {
+    return false;
+  }
+  return !isExplicitGramOrMlUnit(servingUnit);
 }
 
 function readProfileValuePerGramAmount(

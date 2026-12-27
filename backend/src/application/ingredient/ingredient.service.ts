@@ -369,6 +369,27 @@ export class IngredientService {
       },
     );
 
+    const shouldSyncNutrition =
+      Boolean(normalizedProfile) &&
+      dto.type !== IngredientType.PACKAGING &&
+      Boolean(this.nutritionFoodService);
+
+    if (shouldSyncNutrition) {
+      return this.ingredientRepository.save(ingredient, dto.tagIds, {
+        afterSaveInTx: async (tx) => {
+          await this.nutritionFoodService!.syncIngredientNutritionToPrimaryFoodInTx(
+            tx,
+            {
+              ingredientId: ingredient.id,
+              ingredientName: ingredient.name,
+              ingredientType: ingredient.type,
+              nutritionProfile: normalizedProfile,
+            },
+          );
+        },
+      });
+    }
+
     return this.ingredientRepository.save(ingredient, dto.tagIds);
   }
 

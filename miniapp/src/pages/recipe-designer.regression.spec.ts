@@ -2073,14 +2073,14 @@ describe('recipe designer publish nutrition report', () => {
     })
 
     expect(report.ingredientRows).toEqual([
-      { ingredientName: '鸡胸肉（熟）', amountLabel: '80g', weightPercentLabel: '80.0%' },
+      { ingredientName: '鸡胸肉（熟）', amountLabel: '80g', weightPercentLabel: '100.0%' },
       { ingredientName: '碳酸钙粉 · NOW · 227g/瓶', amountLabel: '2平勺', weightPercentLabel: '-' },
     ])
     expect(report.macroRows.find((row) => row.key === 'crudeProtein')).toMatchObject({
       name: '蛋白质',
       weightPercentLabel: '20.0%',
       dryMatterLabel: '50.0%',
-      energyPercentLabel: '58.3%',
+      energyPercentLabel: '66.7%',
     })
     expect(report.energyDensityRows).toEqual([
       { label: '每公斤干物质', value: '3000 kcal/kg DM' },

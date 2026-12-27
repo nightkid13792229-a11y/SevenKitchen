@@ -117,10 +117,28 @@ function hasUnsupportedExplicitRawBasisType(nutritionProfile: any): boolean {
   )
 }
 
+const DERIVED_SUM_FIELD_PATHS: Record<string, readonly string[]> = {
+  'derived.epaDha': ['fattyAcids.epa', 'fattyAcids.dha'],
+}
+
 export function getNutritionProfileFieldValue(
   nutritionProfile: any,
   fieldPath: string
 ): number | undefined {
+  const derivedSources = DERIVED_SUM_FIELD_PATHS[fieldPath]
+  if (derivedSources) {
+    let total = 0
+    let found = false
+    for (const sourcePath of derivedSources) {
+      const value = getNutritionProfileFieldValue(nutritionProfile, sourcePath)
+      if (typeof value === 'number' && Number.isFinite(value)) {
+        total += value
+        found = true
+      }
+    }
+    return found ? total : undefined
+  }
+
   const [tabKey, fieldKey] = fieldPath.split('.')
   const value = nutritionProfile?.[tabKey]?.[fieldKey]
 

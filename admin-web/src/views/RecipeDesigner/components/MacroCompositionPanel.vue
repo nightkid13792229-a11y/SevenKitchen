@@ -34,9 +34,9 @@ const props = defineProps<{
 /* ============ 宏量构成明细（与小程序宏量营养素板块一致） ============ */
 
 const MACRO_DETAIL_DEFINITIONS = [
-  { key: 'crudeProtein', name: '粗蛋白', energyFactor: 3.5 },
-  { key: 'crudeFat', name: '粗脂肪', energyFactor: 8.5 },
-  { key: 'carbohydrate', name: '净碳水', energyFactor: 3.5 },
+  { key: 'crudeProtein', name: '粗蛋白', energyFactor: 4 },
+  { key: 'crudeFat', name: '粗脂肪', energyFactor: 9 },
+  { key: 'carbohydrate', name: '净碳水', energyFactor: 4 },
   { key: 'fiber', name: '膳食纤维', energyFactor: 0 },
   { key: 'solubleFiber', name: '可溶性纤维', energyFactor: 0 },
   { key: 'insolubleFiber', name: '不可溶性纤维', energyFactor: 0 },

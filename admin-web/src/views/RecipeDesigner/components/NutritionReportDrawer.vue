@@ -131,7 +131,7 @@
                 :key="row.ingredientName"
               >
                 <td class="col-name">{{ row.ingredientName }}</td>
-                <td class="col-number">{{ row.amountLabel }}</td>
+                <td class="col-number">{{ row.concentrationLabel ?? row.amountLabel ?? '-' }}</td>
                 <td class="col-number">{{ row.weightPercentLabel }}</td>
               </tr>
             </tbody>

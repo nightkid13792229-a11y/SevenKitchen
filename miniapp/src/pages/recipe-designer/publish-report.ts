@@ -62,12 +62,12 @@ interface BuildPublishNutritionReportInput {
 }
 
 const MACRO_ROW_DEFINITIONS = [
-  { key: 'crudeProtein', name: '蛋白质', energyFactor: 3.5 },
-  { key: 'crudeFat', name: '脂肪', energyFactor: 8.5 },
+  { key: 'crudeProtein', name: '蛋白质', energyFactor: 4 },
+  { key: 'crudeFat', name: '脂肪', energyFactor: 9 },
   { key: 'ash', name: '灰分', energyFactor: 0 },
   { key: 'moisture', name: '水分', energyFactor: 0 },
   { key: 'fiber', name: '膳食纤维', energyFactor: 0 },
-  { key: 'carbohydrate', name: '碳水', energyFactor: 3.5 },
+  { key: 'carbohydrate', name: '碳水', energyFactor: 4 },
 ] as const
 
 const NUTRIENT_SECTION_DEFINITIONS: Array<{
@@ -105,16 +105,27 @@ function buildIngredientRows(
   draftItemById: Map<string, any>,
 ): PublishIngredientReportRow[] {
   const sourceItems = assessedItems.length > 0 ? assessedItems : draftItems
+  const totalFoodWeightG = sourceItems.reduce((sum: number, item: any) => {
+    const draftItem = draftItemById.get(String(item.id || '')) || item
+    if (isSupplementItem(draftItem) || isSupplementItem(item)) return sum
+    const weight = readNumber(item.weightG ?? draftItem.weightG)
+    return weight !== null && weight > 0 ? sum + weight : sum
+  }, 0)
 
   return sourceItems.map((item: any) => {
     const draftItem = draftItemById.get(String(item.id || '')) || item
     const supplement = isSupplementItem(draftItem) || isSupplementItem(item)
+    const weight = readNumber(item.weightG ?? draftItem.weightG)
+    const foodRatioPercent =
+      !supplement && totalFoodWeightG > 0 && weight !== null && weight > 0
+        ? (weight / totalFoodWeightG) * 100
+        : readNumber(item.ratioPercent ?? draftItem.ratioPercent)
     return {
       ingredientName: getIngredientReportName(draftItem, item, supplement),
       amountLabel: getIngredientAmountLabel(draftItem, item),
       weightPercentLabel: supplement
         ? '-'
-        : formatPercent(readNumber(item.ratioPercent ?? draftItem.ratioPercent), 1),
+        : formatPercent(foodRatioPercent, 1),
     }
   })
 }

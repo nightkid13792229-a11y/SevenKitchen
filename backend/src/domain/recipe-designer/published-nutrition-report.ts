@@ -26,7 +26,12 @@ export interface PublishedReportItemInput {
   isSupplement: boolean;
   /** 每份食谱用量（食材克数；补剂为理论添加量份数/克数/毫升） */
   weightG: number;
+  /** 食材有效克重（用于纯食材归一化占比；缺省时回落到 weightG） */
+  effectiveWeightG?: number | null;
   ratioPercent: number | null;
+  supplementTargets?: unknown;
+  nutrientTargetKey?: string | null;
+  nutrientTargetValue?: number | null;
   brand?: string | null;
   productModel?: string | null;
   unitDisplayLabel?: string | null;
@@ -45,12 +50,12 @@ export interface BuildPublishedNutritionReportInput {
 }
 
 const MACRO_ROW_DEFINITIONS = [
-  { key: 'crudeProtein', name: '蛋白质', energyFactor: 3.5 },
-  { key: 'crudeFat', name: '脂肪', energyFactor: 8.5 },
+  { key: 'crudeProtein', name: '蛋白质', energyFactor: 4 },
+  { key: 'crudeFat', name: '脂肪', energyFactor: 9 },
   { key: 'ash', name: '灰分', energyFactor: 0 },
   { key: 'moisture', name: '水分', energyFactor: 0 },
   { key: 'fiber', name: '膳食纤维', energyFactor: 0 },
-  { key: 'carbohydrate', name: '碳水', energyFactor: 3.5 },
+  { key: 'carbohydrate', name: '碳水', energyFactor: 4 },
 ] as const;
 
 const NUTRIENT_SECTION_DEFINITIONS = [
@@ -244,24 +249,78 @@ function buildIngredientReportRows(
   assessment: DesignRecipeAssessmentResult,
 ) {
   const itemById = new Map(items.map((item) => [String(item.id), item]));
+  // 纯食材占比以纯食材有效总重为分母（相加等于 100%），与详情页及生产拆重保持一致
+  const totalFoodWeightG = assessment.items.reduce((sum, assessedItem) => {
+    const item = itemById.get(String(assessedItem.id));
+    if (item?.isSupplement) return sum;
+    const weight =
+      typeof item?.effectiveWeightG === 'number' &&
+      Number.isFinite(item.effectiveWeightG)
+        ? item.effectiveWeightG
+        : assessedItem.weightG;
+    return Number.isFinite(weight) && weight > 0 ? sum + weight : sum;
+  }, 0);
 
   return assessment.items.map((assessedItem) => {
     const item = itemById.get(String(assessedItem.id));
     const isSupplement = Boolean(item?.isSupplement);
     const baseName =
       assessedItem.name || item?.name || '未命名原料';
+    const foodWeight =
+      typeof item?.effectiveWeightG === 'number' &&
+      Number.isFinite(item.effectiveWeightG)
+        ? item.effectiveWeightG
+        : assessedItem.weightG;
+    const foodRatioPercent =
+      !isSupplement && totalFoodWeightG > 0 && Number.isFinite(foodWeight) && foodWeight > 0
+        ? (foodWeight / totalFoodWeightG) * 100
+        : item?.ratioPercent ?? assessedItem.ratioPercent;
 
     return {
       ingredientName: formatIngredientReportName(item, baseName, isSupplement),
-      amountLabel: formatReportAmount(
-        assessedItem.weightG,
-        isSupplement ? resolveSupplementUnit(item) : 'g',
-      ),
+      concentrationLabel: isSupplement
+        ? formatPublishedSupplementConcentration(item)
+        : '-',
       weightPercentLabel: isSupplement
         ? '-'
-        : formatReportPercent(assessedItem.ratioPercent),
+        : formatReportPercent(foodRatioPercent),
     };
   });
+}
+
+function formatPublishedSupplementConcentration(
+  item: PublishedReportItemInput | undefined,
+): string {
+  const raw = item?.supplementTargets;
+  if (Array.isArray(raw) && raw.length > 0) {
+    const parts = raw
+      .map((entry) => {
+        if (!entry || typeof entry !== 'object') return '';
+        const target = entry as Record<string, unknown>;
+        const value = readFiniteNumber(
+          target.targetValue ?? target.targetValuePerKg,
+        );
+        const unit = String(target.unit ?? '').trim();
+        const label = String(target.label ?? '').trim();
+        if (value === null || !label) return '';
+        return `每kg食材添加${value}${unit}${label}`;
+      })
+      .filter((text) => text.length > 0);
+    if (parts.length > 0) return parts.join('、');
+  }
+
+  const key = String(item?.nutrientTargetKey ?? '').trim();
+  const value = readFiniteNumber(item?.nutrientTargetValue);
+  if (key && value !== null) {
+    return `每kg食材添加${value}${key}`;
+  }
+  return '-';
+}
+
+function readFiniteNumber(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  const num = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(num) ? num : null;
 }
 
 function formatIngredientReportName(
@@ -347,15 +406,15 @@ function buildEnergyDensityRows(assessment: DesignRecipeAssessmentResult) {
 
   return [
     {
-      label: '每公斤干物质',
-      value: formatEnergyDensity(dryMatterEnergyDensity, 'kcal/kg DM'),
-    },
-    {
       label: '每公斤配方',
       value: formatEnergyDensity(
         assessment.energyDensityKcalPerKg,
         'kcal/kg',
       ),
+    },
+    {
+      label: '每公斤干物质',
+      value: formatEnergyDensity(dryMatterEnergyDensity, 'kcal/kg DM'),
     },
   ];
 }

@@ -270,4 +270,35 @@ describe('补剂添加浓度 · 每 kg 配方', () => {
       )
     ).toBe(500)
   })
+
+  it('按克计量的 PER_SERVING 粉剂即使带 servingUnitLabel=勺，标准营养素与自定义成分均按 servingWeightG 折算', () => {
+    const profile = buildProfile((draft) => {
+      draft.meta.rawBasisType = 'PER_SERVING'
+      ;(draft.meta as any).servingUnitLabel = '勺'
+      ;(draft.meta as any).amountUnitLabel = 'g'
+      draft.meta.servingWeightG = 5
+      draft.minerals.calcium = 1000 // 每勺 5g 含 1000mg → 200mg/g
+      draft.customItems = [
+        {
+          name: '绿唇贻贝粉',
+          value: 500, // 每勺 5g 含 500mg → 100mg/g
+          unit: 'mg',
+          rawBasisType: 'PER_SERVING',
+        },
+      ]
+    })
+
+    // 2g 粉剂 → 钙 400mg、绿唇贻贝粉 200mg（绝不可把 2g 当 2 勺放大 5 倍）
+    expect(
+      computeSupplementTargetConcentration(profile, 'minerals.calcium', 2, 1000)
+    ).toBe(400)
+    expect(
+      computeSupplementTargetConcentration(
+        profile,
+        'custom:绿唇贻贝粉',
+        2,
+        1000
+      )
+    ).toBe(200)
+  })
 })

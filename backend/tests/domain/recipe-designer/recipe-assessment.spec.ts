@@ -199,13 +199,13 @@ describe('recipe designer assessment', () => {
     expect(result.totalWeightG).toBe(900);
     expect(result.totalEnergyKcal).toBeCloseTo(1339.5, 3);
     expect(result.energyDensityKcalPerKg).toBeCloseTo(1488.333, 3);
-    expect(result.macroMetrics.carbohydrate.total).toBe(140);
+    expect(result.macroMetrics.carbohydrate.total).toBeCloseTo(149, 6);
     expect(result.macroMetrics.carbohydrate.per1000Kcal).toBeCloseTo(
-      104.517,
+      111.236,
       3,
     );
     expect(result.macroMetrics.carbohydrate.dryMatterPercent).toBeCloseTo(
-      48.276,
+      51.379,
       3,
     );
     expect(result.macroMetrics.solubleFiber.total).toBe(0);

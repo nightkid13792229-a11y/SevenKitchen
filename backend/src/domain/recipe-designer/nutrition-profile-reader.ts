@@ -66,9 +66,7 @@ export function getProfileEffectiveWeightG(
           ? amount * normalized.meta.densityGPerMl
           : 0;
       }
-      return isPositiveFiniteNumber(normalized.meta.densityGPerMl)
-        ? amount * normalized.meta.densityGPerMl
-        : 0;
+      return amount;
     case 'PER_SERVING':
       if (usesDirectServingUnit(normalized)) {
         return isPositiveFiniteNumber(normalized.meta.servingWeightG)
@@ -87,9 +85,24 @@ function usesDirectAmountUnit(
   return meta.amountUnitLabel === unit || meta.usageUnit === unit;
 }
 
+function isExplicitGramOrMlUnit(unit: unknown): boolean {
+  const normalized = String(unit ?? '').trim().toLowerCase();
+  return normalized === 'g' || normalized === 'ml';
+}
+
 function usesDirectServingUnit(profile: NutritionProfile): boolean {
   const meta = (profile as any).meta ?? {};
-  return Boolean(meta.servingUnitLabel || meta.amountUnitLabel || meta.usageUnit);
+  // 若明确标注输入单位为 g 或 ml（如 amountUnitLabel / usageUnit = 'g'），
+  // 说明配方中填入的是克数/毫升数，必须按 servingWeightG 折算，严禁当份数直乘。
+  const explicitAmountUnit = meta.amountUnitLabel || meta.usageUnit;
+  if (explicitAmountUnit) {
+    return !isExplicitGramOrMlUnit(explicitAmountUnit);
+  }
+  const servingUnit = meta.servingUnitLabel;
+  if (!servingUnit) {
+    return false;
+  }
+  return !isExplicitGramOrMlUnit(servingUnit);
 }
 
 function readProfileValuePerGramAmount(

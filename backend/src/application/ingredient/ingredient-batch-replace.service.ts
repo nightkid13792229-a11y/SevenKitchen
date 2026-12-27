@@ -3,10 +3,12 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { IngredientType, Prisma } from '@prisma/client';
 import { FEDIAF_TARGET_PROVIDER } from '../recipe-designer/fediaf-target-provider';
 import type { FediafTargetProvider } from '../recipe-designer/fediaf-target-provider';
+import { RecipeDesignerService } from '../recipe-designer/recipe-designer.service';
 import { PrismaService } from '../../infrastructure/prisma.service';
 import { assessRecipeDraft } from '../../domain/recipe-designer/recipe-assessment';
 import type { DesignRecipeAssessmentResult } from '../../domain/recipe-designer/recipe-assessment';
@@ -137,6 +139,7 @@ interface LoadedRecipe {
   nutritionStandard: string;
   energyDensityKcalPerKg: number;
   seriesLifeStage: string | null;
+  sourceDesignRecipeId?: string | null;
   applicableLifeStages: Prisma.JsonValue;
   nutritionDetailedData: Prisma.JsonValue;
   series: { name: string } | null;
@@ -201,6 +204,8 @@ export class IngredientBatchReplaceService {
     private readonly prisma: PrismaService,
     @Inject(FEDIAF_TARGET_PROVIDER)
     private readonly targetProvider: FediafTargetProvider,
+    @Optional()
+    private readonly recipeDesignerService?: RecipeDesignerService,
   ) {}
 
   async getAffectedRecipes(ingredientId: string): Promise<AffectedRecipeInfo[]> {
@@ -310,7 +315,11 @@ export class IngredientBatchReplaceService {
       const warnings: string[] = [];
       this.appendStandardWarning(recipe, warnings);
 
-      const targets = await this.getTargetsCached(scenario, targetsCache);
+      const targets = await this.resolveEffectiveTargetsForRecipe(
+        recipe,
+        scenario,
+        targetsCache,
+      );
       const build = this.buildAssessmentItems(
         recipe,
         context.fromIngredient.id,
@@ -455,7 +464,11 @@ export class IngredientBatchReplaceService {
       const warnings: string[] = [];
       this.appendStandardWarning(recipe, warnings);
       const scenario = this.resolveScenario(recipe);
-      const targets = await this.getTargetsCached(scenario, targetsCache);
+      const targets = await this.resolveEffectiveTargetsForRecipe(
+        recipe,
+        scenario,
+        targetsCache,
+      );
 
       // 计算替换后的评估项（含补剂新剂量），为报告重算做准备
       const build = this.buildAssessmentItems(
@@ -805,6 +818,25 @@ export class IngredientBatchReplaceService {
     return targets;
   }
 
+  private async resolveEffectiveTargetsForRecipe(
+    recipe: LoadedRecipe,
+    scenario: FediafDogScenarioCode,
+    cache: Map<
+      FediafDogScenarioCode,
+      Awaited<ReturnType<FediafTargetProvider['getTargets']>>
+    >,
+  ) {
+    const baseTargets = await this.getTargetsCached(scenario, cache);
+    if (!recipe.sourceDesignRecipeId || !this.recipeDesignerService) {
+      return baseTargets;
+    }
+    return this.recipeDesignerService.resolveEffectiveTargetsForDraft(
+      recipe.sourceDesignRecipeId,
+      baseTargets,
+      { mode: 'PUBLISH_REPORT' },
+    );
+  }
+
   private resolveItemProfile(
     nutritionFoodData: Prisma.JsonValue | null,
     ingredientProfile: Prisma.JsonValue,
@@ -971,6 +1003,7 @@ export class IngredientBatchReplaceService {
           name,
           isSupplement: false,
           weightG,
+          effectiveWeightG: weightG,
           ratioPercent,
           brand: replaced ? toIngredient.brand : item.ingredient.brand,
           productModel: replaced
@@ -1126,6 +1159,12 @@ export class IngredientBatchReplaceService {
         isSupplement: true,
         weightG: amount,
         ratioPercent: null,
+        supplementTargets: item.supplementTargets,
+        nutrientTargetKey: item.nutrientTargetKey,
+        nutrientTargetValue:
+          override?.nutrientTargetValue !== undefined
+            ? override.nutrientTargetValue
+            : item.nutrientTargetValue,
         brand: replacedIngredient?.brand ?? item.ingredient.brand,
         productModel:
           replacedIngredient?.productModel ?? item.ingredient.productModel,
@@ -1393,12 +1432,7 @@ function withSupplementServingUnit(
     return null;
   }
   const meta = (profile as { meta?: Record<string, unknown> }).meta ?? {};
-  if (
-    meta.rawBasisType !== 'PER_SERVING' ||
-    meta.servingUnitLabel ||
-    meta.amountUnitLabel ||
-    meta.usageUnit
-  ) {
+  if (meta.rawBasisType !== 'PER_SERVING') {
     return profile;
   }
 
@@ -1406,6 +1440,23 @@ function withSupplementServingUnit(
     normalizeText(ingredient.unitDisplayLabel) ||
     readSupplementDisplayUnit(ingredient.properties);
   if (!servingUnitLabel) {
+    return profile;
+  }
+
+  const isExplicitGramOrMl =
+    servingUnitLabel.toLowerCase() === 'g' ||
+    servingUnitLabel.toLowerCase() === 'ml';
+  if (!meta.amountUnitLabel && !meta.usageUnit && isExplicitGramOrMl) {
+    return {
+      ...profile,
+      meta: {
+        ...meta,
+        amountUnitLabel: servingUnitLabel,
+        usageUnit: servingUnitLabel,
+      },
+    } as unknown as NutritionProfile;
+  }
+  if (meta.servingUnitLabel || meta.amountUnitLabel || meta.usageUnit) {
     return profile;
   }
 

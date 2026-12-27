@@ -824,6 +824,7 @@ type DesignRecipeItemWithFood = {
     preparationState?: string | null;
     category?: NutritionFoodCategory | string | null;
     nutritionData: unknown;
+    updatedAt?: Date | string | null;
     mappings?: Array<{
       ingredientId: string;
       isPrimary: boolean;
@@ -6889,9 +6890,33 @@ export class RecipeDesignerService {
       draftId: draft.id,
       generatedAt: draft.nutritionReportGeneratedAt?.toISOString() ?? null,
       revision: draft.nutritionReportRevision ?? null,
-      stale: draft.nutritionReportRevision !== draft.contentRevision,
+      stale: this.isDraftNutritionReportStale(draft),
       report,
     };
+  }
+
+  /**
+   * 判断草稿缓存的营养报告是否已过期：
+   * 1. 草稿自身发生过保存（contentRevision 变化）；
+   * 2. 任意参与评估原料的底层营养档案在报告生成之后被更新过。
+   */
+  private isDraftNutritionReportStale(draft: DesignRecipeWithItems): boolean {
+    if (draft.nutritionReportRevision !== draft.contentRevision) {
+      return true;
+    }
+    const generatedAtMs = draft.nutritionReportGeneratedAt
+      ? new Date(draft.nutritionReportGeneratedAt).getTime()
+      : Number.NaN;
+    if (!Number.isFinite(generatedAtMs)) {
+      return false;
+    }
+    return draft.items.some((item) => {
+      if (!this.isItemIncludedInAssessment(item)) return false;
+      const updatedAt = item.nutritionFood?.updatedAt;
+      if (!updatedAt) return false;
+      const updatedAtMs = new Date(updatedAt).getTime();
+      return Number.isFinite(updatedAtMs) && updatedAtMs > generatedAtMs;
+    });
   }
 
   /**
@@ -12838,13 +12863,12 @@ export class RecipeDesignerService {
       });
     }
 
-    // 已保存报告只读取、不自动生成；revision 与当前 contentRevision 不一致即过期。
+    // 已保存报告只读取、不自动生成；草稿 revision 变更或底层原料营养档案更新均视为过期。
     const reportGenerated =
       draft.nutritionReportJson !== null &&
       draft.nutritionReportJson !== undefined;
     const reportStale =
-      reportGenerated &&
-      (draft.nutritionReportRevision ?? null) !== draft.contentRevision;
+      reportGenerated && this.isDraftNutritionReportStale(draft);
 
     const designMode = draft.series?.designMode ?? RecipeDesignMode.CATALOG;
     /**
@@ -12993,12 +13017,21 @@ export class RecipeDesignerService {
     const draftItemById = new Map(
       draft.items.map((item) => [String(item.id), item]),
     );
+    // 纯食材重量占比以纯食材有效总重为分母（相加等于 100%），与详情页及生产拆重保持一致
+    const publishedFoodRatioMap = this.buildPublishedFoodRatioMap(
+      draft.items
+        .filter((item) => this.isItemIncludedInAssessment(item))
+        .map((item) => ({ item })),
+    );
 
     return assessment.items.map((assessedItem) => {
       const draftItem = draftItemById.get(String(assessedItem.id));
       const isSupplement =
         draftItem &&
         this.resolveIngredientType(draftItem) === IngredientType.SUPPLEMENT;
+      const foodRatioPercent =
+        publishedFoodRatioMap.get(String(assessedItem.id)) ??
+        assessedItem.ratioPercent;
 
       return {
         ingredientName: this.formatPublishedIngredientReportName(
@@ -13017,7 +13050,7 @@ export class RecipeDesignerService {
           : '-',
         weightPercentLabel: isSupplement
           ? '-'
-          : this.formatPublishedReportPercent(assessedItem.ratioPercent),
+          : this.formatPublishedReportPercent(foodRatioPercent),
       };
     });
   }
@@ -13109,12 +13142,12 @@ export class RecipeDesignerService {
     assessment: DesignRecipeAssessmentResult,
   ) {
     const definitions = [
-      { key: 'crudeProtein', name: '蛋白质', energyFactor: 3.5 },
-      { key: 'crudeFat', name: '脂肪', energyFactor: 8.5 },
+      { key: 'crudeProtein', name: '蛋白质', energyFactor: 4 },
+      { key: 'crudeFat', name: '脂肪', energyFactor: 9 },
       { key: 'ash', name: '灰分', energyFactor: 0 },
       { key: 'moisture', name: '水分', energyFactor: 0 },
       { key: 'fiber', name: '膳食纤维', energyFactor: 0 },
-      { key: 'carbohydrate', name: '碳水', energyFactor: 3.5 },
+      { key: 'carbohydrate', name: '碳水', energyFactor: 4 },
     ] as const;
 
     return definitions.map((definition) => {
@@ -13660,16 +13693,28 @@ export class RecipeDesignerService {
   ): NutritionProfile | null {
     if (!profile) return profile;
     const meta = (profile as any).meta ?? {};
-    if (
-      meta.rawBasisType !== 'PER_SERVING' ||
-      meta.servingUnitLabel ||
-      meta.amountUnitLabel ||
-      meta.usageUnit
-    ) {
+    if (meta.rawBasisType !== 'PER_SERVING') {
       return profile;
     }
     const clean = String(unitLabel ?? '').trim();
     if (!clean) {
+      return profile;
+    }
+    const isExplicitGramOrMl =
+      clean.toLowerCase() === 'g' || clean.toLowerCase() === 'ml';
+    // 若原料按 g/ml 计量，即使档案已记录标签份数单位（如 servingUnitLabel='勺'），
+    // 也必须显式写入 amountUnitLabel/usageUnit，确保读取器按 servingWeightG 折算而不把克当勺直乘。
+    if (!meta.amountUnitLabel && !meta.usageUnit && isExplicitGramOrMl) {
+      return {
+        ...profile,
+        meta: {
+          ...meta,
+          amountUnitLabel: clean,
+          usageUnit: clean,
+        },
+      };
+    }
+    if (meta.servingUnitLabel || meta.amountUnitLabel || meta.usageUnit) {
       return profile;
     }
     return {

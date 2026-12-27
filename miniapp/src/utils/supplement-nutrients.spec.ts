@@ -820,4 +820,35 @@ describe('buildSupplementNutrientRowsFromItems · 详情页接线', () => {
       unit: 'g',
     });
   });
+
+  it('resolves derived.epaDha by summing fattyAcids.epa and fattyAcids.dha for fish oil supplements', () => {
+    const item = {
+      base_unit: 'PCS',
+      unit_display_label: '粒',
+      supplement_targets: [
+        {
+          fieldPath: 'derived.epaDha',
+          label: 'EPA + DHA',
+          targetValuePerKg: 1500,
+          unit: 'mg',
+        },
+      ],
+      nutrition_profile_snapshot: {
+        meta: { rawBasisType: 'PER_SERVING', servingUnitLabel: '粒' },
+        fattyAcids: {
+          epa: 360,
+          dha: 240,
+        },
+      },
+    };
+
+    expect(getResolvedSupplementNutrient(item)).toEqual({
+      value: 600,
+      unit: 'mg',
+    });
+    expect(calculateSupplementAmountForProduction(item, 1000)).toEqual({
+      amount: 2.5,
+      unit: '粒',
+    });
+  });
 });

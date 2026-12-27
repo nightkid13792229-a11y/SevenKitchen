@@ -4935,7 +4935,7 @@ describe('RecipeDesignerService', () => {
           fat_dm_pct: 10,
           fiber_dm_pct: 0,
           ash_dm_pct: 3.33,
-          carbs_dm_pct: 0,
+          carbs_dm_pct: 20,
           ca_p_ratio: 1.2,
           energy_density_kcal_per_kg: 1310,
         },
@@ -4954,6 +4954,19 @@ describe('RecipeDesignerService', () => {
               key: 'crudeProtein',
               name: '蛋白质',
               dryMatterLabel: '66.67%',
+              energyPercentLabel: '61.07%',
+            }),
+            expect.objectContaining({
+              key: 'crudeFat',
+              name: '脂肪',
+              dryMatterLabel: '10%',
+              energyPercentLabel: '20.61%',
+            }),
+            expect.objectContaining({
+              key: 'carbohydrate',
+              name: '碳水',
+              dryMatterLabel: '20%',
+              energyPercentLabel: '18.32%',
             }),
           ]),
           energyDensityRows: expect.arrayContaining([

@@ -823,9 +823,12 @@ function buildMacroMetrics(
   const metrics = {} as Record<AssessedMacroMetricKey, AssessedMacroMetric>;
 
   for (const [key, fieldPath] of Object.entries(MACRO_METRIC_FIELD_PATHS)) {
-    const total = getFieldTotal(items, fieldPath, {
-      missingValueAsZero: true,
-    });
+    const total =
+      key === 'carbohydrate'
+        ? getDogAtwaterNfeTotal(items)
+        : getFieldTotal(items, fieldPath, {
+            missingValueAsZero: true,
+          });
     metrics[key as Exclude<AssessedMacroMetricKey, 'energyDensity'>] =
       createMacroMetric(total, energyTotal, dryMatterG, key === 'moisture');
   }
@@ -1660,12 +1663,12 @@ function getItemCombinedFieldAmount(
   let missingAsZero = false;
 
   for (const fieldPath of fieldPaths) {
-    const read = readProfileFieldAmount(
-      item.nutritionProfile,
-      fieldPath,
-      item.weightG,
-      { missingValueAsZero: true },
-    );
+    const read =
+      fieldPath === MACRO_METRIC_FIELD_PATHS.carbohydrate
+        ? readItemDogAtwaterNfeAmount(item)
+        : readProfileFieldAmount(item.nutritionProfile, fieldPath, item.weightG, {
+            missingValueAsZero: true,
+          });
 
     if (read.missing || read.amount === null) {
       return { amount: null, missing: true };
@@ -1814,13 +1817,94 @@ function getDogAtwaterEnergyTotal(
       continue;
     }
 
-    total += (calculation.energyKcalPer100g * item.weightG) / 100;
+    total += (calculation.energyKcalPer100g * getItemEffectiveWeightG(item)) / 100;
   }
 
   return {
     total,
     missing: !hasPositiveWeightItem || missing,
     ...(missingAsZero ? { missingAsZero: true } : {}),
+  };
+}
+
+/**
+ * 计算单条原料的差值法净碳水（NFE）贡献量（g），与 `dog-atwater-energy.ts` 同源：
+ * - 食材（非补剂）且具备完整 Atwater 五项宏量时：按 `max(100 - 水分 - 蛋白 - 脂肪 - 灰分 - 纤维, 0) × 有效克重 / 100`；
+ * - 补剂或尚未填齐五项宏量的草稿食材：回落读取 `max(macros.carbohydrate - macros.fiber, 0)`，缺值按 0 标记。
+ */
+function readItemDogAtwaterNfeAmount(
+  item: DesignRecipeAssessmentItemInput,
+): { amount: number | null; missing: boolean; missingAsZero?: boolean } {
+  if (item.weightG === 0) {
+    return { amount: 0, missing: false };
+  }
+
+  if (!isSupplementIngredient(item)) {
+    const calculation = calculateDogAtwaterEnergyPer100g(item.nutritionProfile);
+    if (
+      calculation.energyKcalPer100g !== null &&
+      calculation.nfeGPer100g !== null
+    ) {
+      const normalizedNfeGPer100g = Math.max(calculation.nfeGPer100g, 0);
+      return {
+        amount: (normalizedNfeGPer100g * getItemEffectiveWeightG(item)) / 100,
+        missing: false,
+      };
+    }
+  }
+
+  const carbRead = readProfileFieldAmount(
+    item.nutritionProfile,
+    MACRO_METRIC_FIELD_PATHS.carbohydrate,
+    item.weightG,
+    { missingValueAsZero: true },
+  );
+  if (carbRead.missing || carbRead.amount === null) {
+    return { amount: null, missing: true };
+  }
+  const fiberRead = readProfileFieldAmount(
+    item.nutritionProfile,
+    MACRO_METRIC_FIELD_PATHS.fiber,
+    item.weightG,
+    { missingValueAsZero: true },
+  );
+  const fiberAmount =
+    !fiberRead.missing && fiberRead.amount !== null ? fiberRead.amount : 0;
+  return {
+    amount: Math.max(carbRead.amount - fiberAmount, 0),
+    missing: false,
+    ...(carbRead.missingAsZero ? { missingAsZero: true } : {}),
+  };
+}
+
+function getDogAtwaterNfeTotal(
+  items: DesignRecipeAssessmentItemInput[],
+): FieldTotal {
+  let total = 0;
+  let hasPositiveWeightItem = false;
+  let missing = false;
+  let missingAsZero = false;
+
+  for (const item of items) {
+    if (item.weightG === 0) {
+      continue;
+    }
+
+    hasPositiveWeightItem = true;
+    const read = readItemDogAtwaterNfeAmount(item);
+    if (read.missing || read.amount === null) {
+      missing = true;
+      continue;
+    }
+
+    total += read.amount;
+    missingAsZero = missingAsZero || Boolean(read.missingAsZero);
+  }
+
+  return {
+    total,
+    missing,
+    ...(missingAsZero || !hasPositiveWeightItem ? { missingAsZero: true } : {}),
   };
 }
 
@@ -1866,7 +1950,10 @@ function getCombinedFieldTotal(
 
   const combined = runtimeFieldPaths.reduce<FieldTotal>(
     (sum, fieldPath) => {
-      const fieldTotal = getFieldTotal(items, fieldPath, options);
+      const fieldTotal =
+        fieldPath === MACRO_METRIC_FIELD_PATHS.carbohydrate
+          ? getDogAtwaterNfeTotal(items)
+          : getFieldTotal(items, fieldPath, options);
       return {
         total: sum.total + fieldTotal.total,
         missing: sum.missing || fieldTotal.missing,

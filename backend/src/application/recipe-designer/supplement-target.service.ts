@@ -327,7 +327,7 @@ export class SupplementTargetService {
 
     const meta = (normalized.meta ?? {}) as Record<string, any>;
     const normalizedDirectUnitLabel = String(
-      meta.servingUnitLabel || meta.amountUnitLabel || meta.usageUnit || '',
+      meta.amountUnitLabel || meta.usageUnit || meta.servingUnitLabel || '',
     )
       .trim()
       .toLowerCase();

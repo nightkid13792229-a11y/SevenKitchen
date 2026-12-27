@@ -68,7 +68,7 @@ describe('营养报告抽屉', () => {
   it('渲染原料 / 宏量 / 能量密度 / 营养素分区四块', () => {
     expect(drawer).toContain('v-for="row in ingredientRows"')
     expect(drawer).toContain('row.ingredientName')
-    expect(drawer).toContain('row.amountLabel')
+    expect(drawer).toContain('row.concentrationLabel ?? row.amountLabel')
     expect(drawer).toContain('row.weightPercentLabel')
 
     expect(drawer).toContain('v-for="row in macroRows"')

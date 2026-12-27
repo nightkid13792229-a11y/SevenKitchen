@@ -314,8 +314,10 @@ export interface DraftLaunchReadinessSummary {
  */
 export interface DraftNutritionReportIngredientRow {
   ingredientName: string
-  /** 用量：食材为克数，补剂为粒 / 片等实际计量单位 */
-  amountLabel: string
+  /** 浓度文案（新版：食材为 '-'，补剂为 '每kg食材添加…'） */
+  concentrationLabel?: string
+  /** 兼容历史快照的旧用量文案（食材为克数，补剂为粒 / 片等实际计量单位） */
+  amountLabel?: string
   weightPercentLabel: string
 }
 

@@ -232,3 +232,167 @@ describe('WechatService content security APIs', () => {
     );
   });
 });
+
+describe('WechatService stable access_token and auto-retry', () => {
+  const originalEnv = process.env;
+
+  beforeEach(() => {
+    process.env = {
+      ...originalEnv,
+      WECHAT_APP_ID: 'wx-live-appid',
+      WECHAT_APP_SECRET: 'live-secret',
+      WECHAT_FORCE_MOCK: '',
+    };
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    process.env = originalEnv;
+  });
+
+  it('uses stable_token with force_refresh=false and caches the token', async () => {
+    const postSpy = jest.spyOn(axios, 'post').mockResolvedValueOnce({
+      data: {
+        access_token: 'stable_tok_1',
+        expires_in: 7200,
+      },
+    } as any);
+
+    const service = new WechatService();
+    const t1 = await service.getAccessToken();
+    const t2 = await service.getAccessToken();
+
+    expect(t1).toBe('stable_tok_1');
+    expect(t2).toBe('stable_tok_1');
+    expect(postSpy).toHaveBeenCalledTimes(1);
+    expect(postSpy).toHaveBeenCalledWith(
+      'https://api.weixin.qq.com/cgi-bin/stable_token',
+      {
+        grant_type: 'client_credential',
+        appid: 'wx-live-appid',
+        secret: 'live-secret',
+        force_refresh: false,
+      },
+    );
+  });
+
+  it('refreshes access_token and retries once when uploadShippingInfo hits 40001', async () => {
+    const postSpy = jest
+      .spyOn(axios, 'post')
+      .mockResolvedValueOnce({
+        data: { access_token: 'stale_tok', expires_in: 7200 },
+      } as any)
+      .mockResolvedValueOnce({
+        data: { errcode: 40001, errmsg: 'invalid credential' },
+      } as any)
+      .mockResolvedValueOnce({
+        data: { access_token: 'fresh_tok', expires_in: 7200 },
+      } as any)
+      .mockResolvedValueOnce({
+        data: { errcode: 0, errmsg: 'ok' },
+      } as any);
+
+    const service = new WechatService();
+    const res = await service.uploadShippingInfo({
+      order_key: {
+        order_number_type: 2,
+        mchid: '1745769455',
+        transaction_id: '4500000414202612159001704672',
+      },
+      logistics_type: 1,
+      delivery_mode: 1,
+      is_all_delivered: true,
+      shipping_list: [
+        {
+          tracking_no: 'SF0203292984892',
+          express_company: 'SF',
+          item_desc: '鲜食订单',
+        },
+      ],
+      upload_time: '2026-12-28T02:00:00+08:00',
+      payer: { openid: 'openid_1' },
+    });
+
+    expect(res).toEqual({ errcode: 0, errmsg: 'ok' });
+    expect(postSpy).toHaveBeenCalledTimes(4);
+    expect(postSpy.mock.calls[1][0]).toContain(
+      'upload_shipping_info?access_token=stale_tok',
+    );
+    expect(postSpy.mock.calls[2][1]).toEqual(
+      expect.objectContaining({ force_refresh: false }),
+    );
+    expect(postSpy.mock.calls[3][0]).toContain(
+      'upload_shipping_info?access_token=fresh_tok',
+    );
+  });
+
+  it('escalates to force_refresh=true if non-forced refresh returns the same invalid token', async () => {
+    const postSpy = jest
+      .spyOn(axios, 'post')
+      .mockResolvedValueOnce({
+        data: { access_token: 'same_bad_tok', expires_in: 7200 },
+      } as any)
+      .mockResolvedValueOnce({
+        data: { errcode: 42001, errmsg: 'access_token expired' },
+      } as any)
+      .mockResolvedValueOnce({
+        data: { access_token: 'same_bad_tok', expires_in: 60 },
+      } as any)
+      .mockResolvedValueOnce({
+        data: { access_token: 'forced_tok', expires_in: 7200 },
+      } as any)
+      .mockResolvedValueOnce({
+        data: { errcode: 0, errmsg: 'ok' },
+      } as any);
+
+    const service = new WechatService();
+    const res = await service.uploadShippingInfo({
+      order_key: {
+        order_number_type: 2,
+        mchid: '1745769455',
+        transaction_id: 'tx-2',
+      },
+      logistics_type: 1,
+      delivery_mode: 1,
+      is_all_delivered: true,
+      shipping_list: [
+        {
+          tracking_no: 'SF123456',
+          express_company: 'SF',
+          item_desc: '鲜食订单',
+        },
+      ],
+      upload_time: '2026-12-28T02:00:00+08:00',
+      payer: { openid: 'openid_2' },
+    });
+
+    expect(res).toEqual({ errcode: 0, errmsg: 'ok' });
+    expect(postSpy).toHaveBeenCalledTimes(5);
+    expect(postSpy.mock.calls[3][1]).toEqual(
+      expect.objectContaining({ force_refresh: true }),
+    );
+    expect(postSpy.mock.calls[4][0]).toContain(
+      'upload_shipping_info?access_token=forced_tok',
+    );
+  });
+
+  it('does not retry on non-token business errors', async () => {
+    const postSpy = jest
+      .spyOn(axios, 'post')
+      .mockResolvedValueOnce({
+        data: { access_token: 'good_tok', expires_in: 7200 },
+      } as any)
+      .mockResolvedValueOnce({
+        data: { errcode: 10060004, errmsg: 'order not found' },
+      } as any);
+
+    const service = new WechatService();
+    await expect(
+      service.getShippingOrder({
+        transactionId: 'tx-missing',
+        merchantId: '1745769455',
+      }),
+    ).rejects.toThrow('WeChat shipping order query failed: 10060004');
+    expect(postSpy).toHaveBeenCalledTimes(2);
+  });
+});

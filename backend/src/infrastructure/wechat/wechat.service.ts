@@ -81,6 +81,7 @@ interface WechatShippingInfoResponse {
 }
 
 const WECHAT_SHIPPING_INFO_NOT_UPDATED = 10060023;
+const WECHAT_INVALID_TOKEN_ERRCODES = new Set([40001, 40014, 42001]);
 
 export type WechatShippingOrderQuery =
   | {
@@ -337,36 +338,59 @@ export class WechatService {
   }
 
   /**
-   * 获取微信access_token（用于调用微信API）
+   * 清除指定 AppID 的本地 access_token 缓存（遇到 40001/40014/42001 时触发）
    */
-  async getAccessToken(appId?: string): Promise<string> {
+  invalidateAccessToken(appId?: string): void {
     const config = this.getAppConfig(appId);
-    const cached = this.accessTokenCache.get(config.appId);
-    if (cached && Date.now() < cached.expiresAt) {
-      return cached.token;
+    this.accessTokenCache.delete(config.appId);
+    if (!appId || config.appId === this.appId) {
+      this.accessToken = null;
+      this.accessTokenExpiresAt = null;
+    }
+  }
+
+  /**
+   * 获取微信 access_token（使用微信官方稳定版接口 getStableAccessToken）。
+   *
+   * 相比旧版 cgi-bin/token：
+   *   · 默认 force_refresh=false 不会把其他环境/进程正在使用的有效 token 顶失效；
+   *   · 遇到 40001/40014/42001 时先清本地缓存再以 force_refresh=false 拉取最新 token，
+   *     仅当换回的 token 与失败那次相同时才升级 force_refresh=true（避免耗尽每日 20 次强刷配额）。
+   */
+  async getAccessToken(
+    appId?: string,
+    options?: { forceRefresh?: boolean },
+  ): Promise<string> {
+    const config = this.getAppConfig(appId);
+    const forceRefresh = Boolean(options?.forceRefresh);
+
+    if (!forceRefresh) {
+      const cached = this.accessTokenCache.get(config.appId);
+      if (cached && Date.now() < cached.expiresAt) {
+        return cached.token;
+      }
+
+      // 检查缓存是否有效
+      if (
+        !appId &&
+        this.accessToken &&
+        this.accessTokenExpiresAt &&
+        Date.now() < this.accessTokenExpiresAt
+      ) {
+        return this.accessToken;
+      }
     }
 
-    // 检查缓存是否有效
-    if (
-      !appId &&
-      this.accessToken &&
-      this.accessTokenExpiresAt &&
-      Date.now() < this.accessTokenExpiresAt
-    ) {
-      return this.accessToken;
-    }
-
-    const url = 'https://api.weixin.qq.com/cgi-bin/token';
-    const params = {
+    const url = 'https://api.weixin.qq.com/cgi-bin/stable_token';
+    const body = {
       grant_type: 'client_credential',
       appid: config.appId,
       secret: config.appSecret,
+      force_refresh: forceRefresh,
     };
 
     try {
-      const response = await axios.get<WechatAccessTokenResponse>(url, {
-        params,
-      });
+      const response = await axios.post<WechatAccessTokenResponse>(url, body);
       const data = response.data;
 
       if (data.errcode) {
@@ -375,13 +399,16 @@ export class WechatService {
         );
       }
 
-      // 缓存access_token（提前5分钟过期）
-      const expiresAt = Date.now() + (data.expires_in - 300) * 1000;
+      // 缓存 access_token（稳定版在临近过期时可能返回较小的 expires_in，做下限保护）
+      const expiresIn = Number(data.expires_in || 7200);
+      const ttlSeconds =
+        expiresIn > 360 ? expiresIn - 300 : Math.max(expiresIn - 30, 5);
+      const expiresAt = Date.now() + ttlSeconds * 1000;
       this.accessTokenCache.set(config.appId, {
         token: data.access_token,
         expiresAt,
       });
-      if (!appId || appId === this.appId) {
+      if (!appId || config.appId === this.appId) {
         this.accessToken = data.access_token;
         this.accessTokenExpiresAt = expiresAt;
       }
@@ -393,6 +420,37 @@ export class WechatService {
     }
   }
 
+  /**
+   * 带 access_token 失效自动刷新重试的微信接口执行包装器。
+   */
+  private async executeWithAccessTokenRetry<T extends { errcode?: number }>(
+    appId: string | undefined,
+    actionLabel: string,
+    requestFn: (accessToken: string) => Promise<T>,
+  ): Promise<T> {
+    const firstToken = await this.getAccessToken(appId);
+    const firstResult = await requestFn(firstToken);
+
+    if (
+      firstResult?.errcode === undefined ||
+      !WECHAT_INVALID_TOKEN_ERRCODES.has(firstResult.errcode)
+    ) {
+      return firstResult;
+    }
+
+    this.logger.warn(
+      `[WechatService] ${actionLabel} hit invalid access_token (${firstResult.errcode}), refreshing token and retrying once`,
+    );
+    this.invalidateAccessToken(appId);
+
+    let retryToken = await this.getAccessToken(appId, { forceRefresh: false });
+    if (retryToken === firstToken) {
+      retryToken = await this.getAccessToken(appId, { forceRefresh: true });
+    }
+
+    return requestFn(retryToken);
+  }
+
   async checkTextContent(
     content: string,
     openid: string,
@@ -401,26 +459,32 @@ export class WechatService {
       return { safe: true };
     }
 
-    const accessToken = await this.getAccessToken();
-    const response = await axios.post<WechatContentSecurityResponse>(
-      `https://api.weixin.qq.com/wxa/msg_sec_check?access_token=${accessToken}`,
-      {
-        content,
-        version: 2,
-        scene: 2,
-        openid,
+    const data = await this.executeWithAccessTokenRetry(
+      undefined,
+      'checkTextContent',
+      async (accessToken) => {
+        const response = await axios.post<WechatContentSecurityResponse>(
+          `https://api.weixin.qq.com/wxa/msg_sec_check?access_token=${accessToken}`,
+          {
+            content,
+            version: 2,
+            scene: 2,
+            openid,
+          },
+        );
+        return response.data;
       },
     );
 
-    if (response.data.errcode === 0) {
+    if (data.errcode === 0) {
       return { safe: true };
     }
-    if (response.data.errcode === 87014) {
+    if (data.errcode === 87014) {
       return { safe: false };
     }
 
     throw new Error(
-      `WeChat content security check failed: ${response.data.errcode} - ${response.data.errmsg}`,
+      `WeChat content security check failed: ${data.errcode} - ${data.errmsg}`,
     );
   }
 
@@ -441,14 +505,19 @@ export class WechatService {
     }
 
     const config = this.getAppConfig(appId);
-    const accessToken = await this.getAccessToken(config.appId);
-    const url = `https://api.weixin.qq.com/wxa/business/getuserphonenumber?access_token=${accessToken}`;
 
     try {
-      const response = await axios.post<WechatPhoneNumberResponse>(url, {
-        code,
-      });
-      const data = response.data;
+      const data = await this.executeWithAccessTokenRetry(
+        config.appId,
+        'getPhoneNumber',
+        async (accessToken) => {
+          const url = `https://api.weixin.qq.com/wxa/business/getuserphonenumber?access_token=${accessToken}`;
+          const response = await axios.post<WechatPhoneNumberResponse>(url, {
+            code,
+          });
+          return response.data;
+        },
+      );
 
       if (data.errcode !== 0) {
         throw new Error(
@@ -495,14 +564,18 @@ export class WechatService {
 
     // Production mode with real WeChat API
     try {
-      const accessToken = await this.getAccessToken();
-      const url = `https://api.weixin.qq.com/cgi-bin/message/subscribe/send?access_token=${accessToken}`;
-
-      const response = await axios.post<SendSubscriptionMessageResponse>(
-        url,
-        params,
+      const data = await this.executeWithAccessTokenRetry(
+        undefined,
+        'sendSubscriptionMessage',
+        async (accessToken) => {
+          const url = `https://api.weixin.qq.com/cgi-bin/message/subscribe/send?access_token=${accessToken}`;
+          const response = await axios.post<SendSubscriptionMessageResponse>(
+            url,
+            params,
+          );
+          return response.data;
+        },
       );
-      const data = response.data;
 
       if (data.errcode === 0) {
         const normalizedMsgId =
@@ -546,10 +619,18 @@ export class WechatService {
       return { errcode: 0, errmsg: 'ok' };
     }
 
-    const accessToken = await this.getAccessToken(appId);
-    const url = `https://api.weixin.qq.com/wxa/sec/order/upload_shipping_info?access_token=${accessToken}`;
-    const response = await axios.post<WechatShippingInfoResponse>(url, payload);
-    const data = response.data;
+    const data = await this.executeWithAccessTokenRetry(
+      appId,
+      'uploadShippingInfo',
+      async (accessToken) => {
+        const url = `https://api.weixin.qq.com/wxa/sec/order/upload_shipping_info?access_token=${accessToken}`;
+        const response = await axios.post<WechatShippingInfoResponse>(
+          url,
+          payload,
+        );
+        return response.data;
+      },
+    );
 
     if (
       data.errcode !== 0 &&
@@ -592,8 +673,6 @@ export class WechatService {
       };
     }
 
-    const accessToken = await this.getAccessToken(appId);
-    const url = `https://api.weixin.qq.com/wxa/sec/order/get_order?access_token=${accessToken}`;
     const payload = {
       ...(query.transactionId ? { transaction_id: query.transactionId } : {}),
       ...(query.merchantId ? { merchant_id: query.merchantId } : {}),
@@ -604,11 +683,18 @@ export class WechatService {
         ? { merchant_trade_no: query.merchantTradeNo }
         : {}),
     };
-    const response = await axios.post<WechatShippingOrderResponse>(
-      url,
-      payload,
+    const data = await this.executeWithAccessTokenRetry(
+      appId,
+      'getShippingOrder',
+      async (accessToken) => {
+        const url = `https://api.weixin.qq.com/wxa/sec/order/get_order?access_token=${accessToken}`;
+        const response = await axios.post<WechatShippingOrderResponse>(
+          url,
+          payload,
+        );
+        return response.data;
+      },
     );
-    const data = response.data;
 
     if (data.errcode !== 0) {
       throw new Error(
@@ -628,12 +714,17 @@ export class WechatService {
     }
 
     const config = this.getAppConfig(appId);
-    const accessToken = await this.getAccessToken(config.appId);
-    const url = `https://api.weixin.qq.com/wxa/sec/order/is_trade_managed?access_token=${accessToken}`;
-    const response = await axios.post<WechatTradeManagedResponse>(url, {
-      appid: config.appId,
-    });
-    const data = response.data;
+    const data = await this.executeWithAccessTokenRetry(
+      config.appId,
+      'isTradeManaged',
+      async (accessToken) => {
+        const url = `https://api.weixin.qq.com/wxa/sec/order/is_trade_managed?access_token=${accessToken}`;
+        const response = await axios.post<WechatTradeManagedResponse>(url, {
+          appid: config.appId,
+        });
+        return response.data;
+      },
+    );
 
     if (data.errcode !== 0) {
       throw new Error(
@@ -655,13 +746,18 @@ export class WechatService {
     }
 
     const config = this.getAppConfig(appId);
-    const accessToken = await this.getAccessToken(config.appId);
-    const url = `https://api.weixin.qq.com/wxa/sec/order/is_trade_management_confirmation_completed?access_token=${accessToken}`;
-    const response =
-      await axios.post<WechatTradeManagementConfirmationResponse>(url, {
-        appid: config.appId,
-      });
-    const data = response.data;
+    const data = await this.executeWithAccessTokenRetry(
+      config.appId,
+      'isTradeManagementConfirmationCompleted',
+      async (accessToken) => {
+        const url = `https://api.weixin.qq.com/wxa/sec/order/is_trade_management_confirmation_completed?access_token=${accessToken}`;
+        const response =
+          await axios.post<WechatTradeManagementConfirmationResponse>(url, {
+            appid: config.appId,
+          });
+        return response.data;
+      },
+    );
 
     if (data.errcode !== 0) {
       throw new Error(
@@ -686,13 +782,18 @@ export class WechatService {
       return { errcode: 0, errmsg: 'ok' };
     }
 
-    const accessToken = await this.getAccessToken(appId);
-    const url = `https://api.weixin.qq.com/wxa/sec/order/opspecialorder?access_token=${accessToken}`;
-    const response = await axios.post<WechatSpecialShippingOrderResponse>(
-      url,
-      payload,
+    const data = await this.executeWithAccessTokenRetry(
+      appId,
+      'reportSpecialShippingOrder',
+      async (accessToken) => {
+        const url = `https://api.weixin.qq.com/wxa/sec/order/opspecialorder?access_token=${accessToken}`;
+        const response = await axios.post<WechatSpecialShippingOrderResponse>(
+          url,
+          payload,
+        );
+        return response.data;
+      },
     );
-    const data = response.data;
 
     if (data.errcode !== 0) {
       throw new Error(

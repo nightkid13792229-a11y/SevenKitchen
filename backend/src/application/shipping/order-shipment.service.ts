@@ -432,7 +432,7 @@ export class OrderShipmentService {
     // 失败的单会落进现有的「微信发货信息待重传」列表，员工能一键补传。
     for (const orderId of orderIds) {
       void this.sendNotificationSafely(orderId);
-      void this.uploadWechatSafely(orderId);
+      void this.uploadWechatSafely(orderId, actorId);
     }
 
     return this.getShipment(shipmentId);
@@ -826,14 +826,54 @@ export class OrderShipmentService {
     }
   }
 
-  private async uploadWechatSafely(orderId: string): Promise<void> {
+  private async uploadWechatSafely(
+    orderId: string,
+    actorId?: string | null,
+  ): Promise<void> {
     if (!this.wechatShippingUploadService) return;
+    let result: { success: boolean; skipped?: boolean; message: string };
     try {
-      await this.wechatShippingUploadService.uploadForOrder(orderId);
+      result = await this.wechatShippingUploadService.uploadForOrder(orderId);
     } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      result = {
+        success: false,
+        skipped: false,
+        message,
+      };
       this.logger.error(
-        `[Shipment] 微信发货信息上传失败 order=${orderId}: ${
-          error instanceof Error ? error.message : String(error)
+        `[Shipment] 微信发货信息上传失败 order=${orderId}: ${message}`,
+      );
+    }
+
+    try {
+      const currentOrder = await this.prisma.order?.findUnique?.({
+        where: { id: orderId },
+        select: { status: true },
+      });
+      const currentStatus = currentOrder?.status ?? OrderStatus.SHIPPED;
+      await this.prisma.orderStatusHistory?.create?.({
+        data: {
+          id: randomUUID(),
+          orderId,
+          fromStatus: currentStatus,
+          toStatus: currentStatus,
+          actor: 'admin',
+          actorId: actorId ?? null,
+          metadata: {
+            event: 'WECHAT_SHIPPING_UPLOAD',
+            success: result.success,
+            skipped: Boolean(result.skipped),
+            message: result.message,
+          },
+        },
+      });
+    } catch (historyError) {
+      this.logger.warn(
+        `[Shipment] 记录微信发货上传历史失败 order=${orderId}: ${
+          historyError instanceof Error
+            ? historyError.message
+            : String(historyError)
         }`,
       );
     }

@@ -451,14 +451,20 @@ describe('CustomerServiceService (WeCom KF Phase 1 Sync)', () => {
       expect.objectContaining({
         code: 'wcode_new_1',
         msgtype: 'msgmenu',
-        msgmenu: expect.objectContaining({
+        msgmenu: {
+          head_content:
+            '哈喽，你好呀！我是 Seven 和 Star 的爸爸 🐾 有任何关于鲜食、补剂或定制食谱的问题，直接问我就好～',
           list: [
-            expect.objectContaining({
+            {
               type: 'click',
-              click: expect.objectContaining({ id: 'ADD_WECOM_FRIEND' }),
-            }),
+              click: {
+                id: 'ADD_WECOM_FRIEND',
+                content:
+                  '👉 加我企业微信，方便随时聊（这里超过 48 小时会自动关闭对话）',
+              },
+            },
           ],
-        }),
+        },
       }),
     );
     expect(wecomKfClient.sendMsgOnEvent).toHaveBeenNthCalledWith(

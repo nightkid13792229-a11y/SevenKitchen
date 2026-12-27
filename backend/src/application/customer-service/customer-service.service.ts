@@ -92,11 +92,9 @@ const PROVIDER_WECOM_KF = 'WECHAT_CUSTOMER_SERVICE';
 const MAX_SYNC_PAGES_PER_RUN = 20;
 const MENU_ID_ADD_WECOM_FRIEND = 'ADD_WECOM_FRIEND';
 const DEFAULT_WELCOME_MENU_HEAD =
-  '哈喽，你好呀！我是Seven和Star的爸爸 🐾 想要问我点什么呢？';
+  '哈喽，你好呀！我是 Seven 和 Star 的爸爸 🐾 有任何关于鲜食、补剂或定制食谱的问题，直接问我就好～';
 const DEFAULT_WELCOME_MENU_BUTTON =
-  '添加专属顾问企业微信（随时联系不受 48 小时限制）';
-const DEFAULT_WELCOME_MENU_TAIL =
-  '您也可以直接打字咨询，人工顾问马上为您回复～';
+  '👉 加我企业微信，方便随时聊（这里超过 48 小时会自动关闭对话）';
 const WELCOME_CODE_MAX_AGE_MS = 18 * 1000;
 const MAX_FRIEND_QR_BYTES = 2 * 1024 * 1024;
 
@@ -1061,8 +1059,7 @@ export class CustomerServiceService {
       this.normalize(config.welcomeMenuHead) || DEFAULT_WELCOME_MENU_HEAD;
     const buttonText =
       this.normalize(config.welcomeMenuButtonText) || DEFAULT_WELCOME_MENU_BUTTON;
-    const tailContent =
-      this.normalize(config.welcomeMenuTail) || DEFAULT_WELCOME_MENU_TAIL;
+    const tailContent = this.normalize(config.welcomeMenuTail);
 
     for (const evt of events) {
       // welcome_code 仅 20 秒内有效；历史补拉或超时事件跳过避免无效调用
@@ -1107,7 +1104,7 @@ export class CustomerServiceService {
                   },
                 },
               ],
-              tail_content: tailContent,
+              ...(tailContent ? { tail_content: tailContent } : {}),
             },
           });
           await this.createMessageIdempotent({

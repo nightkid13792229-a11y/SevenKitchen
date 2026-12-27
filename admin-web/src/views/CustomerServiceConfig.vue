@@ -200,7 +200,7 @@
             class="field-control"
             type="textarea"
             :rows="2"
-            placeholder="留空使用默认：哈喽，你好呀！我是Seven和Star的爸爸 🐾 想要问我点什么呢？"
+            placeholder="留空使用默认：哈喽，你好呀！我是 Seven 和 Star 的爸爸 🐾 有任何关于鲜食、补剂或定制食谱的问题，直接问我就好～"
           />
         </el-form-item>
 
@@ -210,7 +210,7 @@
             class="field-control"
             maxlength="60"
             show-word-limit
-            placeholder="留空使用默认：添加专属顾问企业微信（随时联系不受 48 小时限制）"
+            placeholder="留空使用默认：👉 加我企业微信，方便随时聊（这里超过 48 小时会自动关闭对话）"
           />
           <div class="field-help">显示在微信对话框里的蓝色可点选项，顾客点击后自动弹出企微二维码名片。</div>
         </el-form-item>
@@ -220,7 +220,7 @@
             v-model="form.welcomeMenuTail"
             class="field-control"
             maxlength="120"
-            placeholder="留空使用默认：您也可以直接打字咨询，人工顾问马上为您回复～"
+            placeholder="选填，留空则不显示结尾提示文字"
           />
         </el-form-item>
 

@@ -1764,8 +1764,7 @@ model WeightAchievementShare {
   revokedAt  DateTime? @map("revoked_at")
   dog        Dog       @relation(fields: [dogId], references: [id], onDelete: Cascade)
 
-  @@index([token])
-  @@index([dogId])
+  @@index([dogId, momentType, revokedAt, createdAt])
   @@index([revokedAt])
   @@map("weight_achievement_share")
 }

@@ -1717,7 +1717,18 @@ function handleCustomerServiceEntry(options: Record<string, unknown> = {}) {
 }
 
 onLoad((options = {}) => {
-  handleCustomerServiceEntry(options as Record<string, unknown>)
+  const opts = options as Record<string, unknown>
+  const rawScene = opts.scene ? decodeURIComponent(String(opts.scene)).trim() : ''
+  if (rawScene.startsWith('ws_') && rawScene.length > 3) {
+    const shareToken = rawScene.slice(3)
+    setTimeout(() => {
+      uni.navigateTo({
+        url: `/pages/weight-goal-plan/share-landing?token=${encodeURIComponent(shareToken)}`,
+      })
+    }, 80)
+    return
+  }
+  handleCustomerServiceEntry(opts)
 })
 
 onMounted(() => {

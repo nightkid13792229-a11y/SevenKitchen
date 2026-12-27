@@ -140,6 +140,12 @@
 
     <!-- 无计划态：单张极简体重卡 -->
     <view v-else class="wm-surface wm-hero-card">
+      <view v-if="hasValidWeight" class="wm-hero-head">
+        <text class="wm-hero-title">体重概览</text>
+        <view class="wm-manage-btn" @tap="openWeightShare('DAILY_CHECKIN')">
+          <text class="wm-manage-btn__text">晒打卡</text>
+        </view>
+      </view>
       <view class="wm-weight-row">
         <view class="wm-weight-col">
           <text class="wm-caption">当前体重</text>
@@ -180,28 +186,27 @@
           <SynergyIcon name="chevron" color="#9BA298" :size="22" />
         </view>
       </view>
-
-      <view v-if="hasValidWeight" class="wm-divider-row" @tap="openWeightShare('DAILY_CHECKIN')">
-        <text class="wm-divider-row__label">晒今日体重打卡</text>
-        <view class="wm-divider-row__right">
-          <text class="wm-divider-row__val">生成极简海报</text>
-          <SynergyIcon name="chevron" color="#9BA298" :size="22" />
-        </view>
-      </view>
     </view>
 
     <!-- ==================== 卡片 2：纯净体重趋势卡 ==================== -->
     <view v-if="records.length > 0" class="wm-surface wm-chart-card">
       <view class="wm-section-head">
-        <text class="wm-section-title">趋势</text>
-        <view class="wm-seg">
-          <text
-            v-for="opt in chartRangeOptions"
-            :key="opt.key"
-            class="wm-seg__item"
-            :class="{ active: chartRange === opt.key }"
-            @tap="switchChartRange(opt.key)"
-          >{{ opt.label }}</text>
+        <view class="wm-pace-pill__left">
+          <text class="wm-section-title">趋势</text>
+        </view>
+        <view class="wm-hero-head__actions">
+          <view class="wm-seg">
+            <text
+              v-for="opt in chartRangeOptions"
+              :key="opt.key"
+              class="wm-seg__item"
+              :class="{ active: chartRange === opt.key }"
+              @tap="switchChartRange(opt.key)"
+            >{{ opt.label }}</text>
+          </view>
+          <view class="wm-manage-btn" @tap="openWeightShare()">
+            <text class="wm-manage-btn__text">分享</text>
+          </view>
         </view>
       </view>
 

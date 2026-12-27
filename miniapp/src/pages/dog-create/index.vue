@@ -921,6 +921,17 @@ const hasCreatedProfile = ref(false)
 const createStartedAt = ref(0)
 const pendingGuestAssessmentPrefill = ref<{ weightKg: number | null; bcsScore: number | null } | null>(null)
 
+function hasIncomingGuestAssessmentPrefill(): boolean {
+  if (pendingGuestAssessmentPrefill.value) return true
+  if (entrySource.value !== 'weight_share') return false
+  try {
+    const stored = uni.getStorageSync(GUEST_WEIGHT_PREFILL_STORAGE_KEY)
+    return Boolean(stored && typeof stored === 'object' && (stored.weightKg || stored.bcsScore))
+  } catch {
+    return false
+  }
+}
+
 function applyGuestWeightAssessmentPrefill() {
   let prefill = pendingGuestAssessmentPrefill.value
   if (!prefill && entrySource.value === 'weight_share') {
@@ -939,6 +950,7 @@ function applyGuestWeightAssessmentPrefill() {
   if (!prefill) return
   if (prefill.weightKg && Number.isFinite(prefill.weightKg) && prefill.weightKg > 0) {
     formData.value.currentWeightKg = String(prefill.weightKg)
+    syncWeightInputFromForm()
   }
   if (
     prefill.bcsScore &&
@@ -946,8 +958,11 @@ function applyGuestWeightAssessmentPrefill() {
     prefill.bcsScore >= 1 &&
     prefill.bcsScore <= 9
   ) {
-    formData.value.bcsScore = Math.round(prefill.bcsScore)
-    formData.value.bcsScoreConfirmed = true
+    const rawScore = Math.round(prefill.bcsScore)
+    // 映射到建档第 3 步肋骨触诊问卷选项（2 / 3 / 5 / 7 / 9），联动点亮有效体况与每日能量建议卡
+    const mappedRibOption =
+      rawScore <= 2 ? 2 : rawScore === 3 ? 3 : rawScore <= 5 ? 5 : rawScore <= 7 ? 7 : 9
+    selectBcsAnswer('ribs', mappedRibOption)
   }
   pendingGuestAssessmentPrefill.value = null
   try {
@@ -1487,7 +1502,8 @@ onMounted(async () => {
   createStartedAt.value = Date.now()
   await Promise.all([loadBreeds(), loadHotBreeds()])
   console.log('[DogCreate] onMounted: create mode')
-  const restoredDraft = restoreCreateDraft()
+  // 从体重分享「30 秒测体态 · 算饭量」带入预填时启用全新干净表单，严防与上次未建完的旧草稿半新半旧串台
+  const restoredDraft = hasIncomingGuestAssessmentPrefill() ? false : restoreCreateDraft()
   applyGuestWeightAssessmentPrefill()
 
   if (currentCreateStep.value === 'recommendation' && createPreviewReady.value) {
@@ -2831,6 +2847,14 @@ async function submit() {
                 url: `/pages/recipe-order/index?recipeId=${encodeURIComponent(returnToOrderRecipeId.value)}&dogId=${encodeURIComponent(resultDogId)}`,
               })
             },
+          })
+          return
+        }
+
+        // 从体重分享试算页「保存结果 · 开启体重追踪」建档完成：直达新狗狗的体重追踪主页，不退回访客试算沙盒
+        if (entrySource.value === 'weight_share' && resultDogId) {
+          uni.redirectTo({
+            url: `/pages/dog-profile-health/index?dogId=${encodeURIComponent(resultDogId)}&tab=weight`,
           })
           return
         }

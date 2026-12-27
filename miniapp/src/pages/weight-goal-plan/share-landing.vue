@@ -61,7 +61,7 @@
             class="sl-weight-input"
             type="digit"
             :value="weightInputText"
-            placeholder="8.5"
+            placeholder="请输入体重"
             @input="onWeightInput"
           />
           <text class="sl-weight-unit">{{ weightUnit === 'KG' ? 'kg' : '斤' }}</text>
@@ -85,11 +85,18 @@
         </view>
       </view>
 
-      <!-- 步骤 3：摸胸侧肋骨手感 -->
+      <!-- 步骤 3：摸胸侧肋骨手感（当页折叠提示，100% 兼容朋友圈单页模式） -->
       <view class="sl-field">
         <view class="sl-field__row">
           <text class="sl-field__label">摸胸侧肋骨手感</text>
-          <text class="sl-field__help" @tap="openBcsGuide">怎么摸 ›</text>
+          <text class="sl-field__help" @tap="showRibTip = !showRibTip">
+            {{ showRibTip ? '收起' : '怎么摸 ›' }}
+          </text>
+        </view>
+        <view v-if="showRibTip" class="sl-rib-tip">
+          <text class="sl-rib-tip__text">
+            双手轻放狗狗胸侧：不用按就见肋骨偏瘦；轻抚能清晰摸到（像摸手背）最理想；需用力按才摸到（像按掌心）偏圆润。
+          </text>
         </view>
         <view class="sl-grid-3">
           <view
@@ -105,8 +112,13 @@
         </view>
       </view>
 
+      <!-- 输入为空或超出合理范围时的温和占位态 -->
+      <view v-if="weightValidationMessage" class="sl-result sl-result--empty">
+        <text class="sl-result__empty-text">{{ weightValidationMessage }}</text>
+      </view>
+
       <!-- 即时测算结果面板 -->
-      <view class="sl-result">
+      <view v-else class="sl-result">
         <view class="sl-result__head">
           <text class="sl-result__tag">{{ assessment.conditionTag }}</text>
           <text class="sl-result__kcal">{{ assessment.dailyKcal }} kcal/天</text>
@@ -149,11 +161,13 @@
             @tap="treatCategory = cat.key"
           >{{ cat.shortName }}</text>
         </view>
+
+        <text class="sl-result__scope">{{ assessment.portionScopeNote }}</text>
       </view>
 
       <!-- 转化主按钮：保存结果并一键建档开启体重追踪 -->
       <button class="sl-cta-btn" @tap="handleSaveAndTrack">
-        保存结果 · 开启体重追踪
+        {{ isSinglePageMode ? '前往小程序 · 保存结果并追踪体重' : '保存结果 · 开启体重追踪' }}
       </button>
     </view>
 
@@ -204,6 +218,8 @@ const shareToken = ref('')
 const shareLoading = ref(false)
 const shareView = ref<WeightAchievementShareView | null>(null)
 const shareNotice = ref('')
+const isSinglePageMode = ref(false)
+const showRibTip = ref(false)
 
 const weightUnit = ref<'KG' | 'JIN'>('KG')
 const weightInputText = ref('8.5')
@@ -221,13 +237,38 @@ const friendInitial = computed(() => {
   return name ? name.slice(0, 1) : '犬'
 })
 
+const rawParsedInput = computed(() => {
+  const trimmed = weightInputText.value.trim()
+  if (!trimmed) return null
+  const num = Number(trimmed)
+  if (!Number.isFinite(num)) return NaN
+  return weightUnit.value === 'KG' ? num : num / 2
+})
+
+const weightValidationMessage = computed(() => {
+  const kg = rawParsedInput.value
+  if (kg === null) return '输入狗狗当前体重后，即刻算出每日科学饭量'
+  if (Number.isNaN(kg) || kg < 0.5) {
+    return weightUnit.value === 'KG'
+      ? '请输入有效的体重数字（至少 0.5 kg）'
+      : '请输入有效的体重数字（至少 1 斤）'
+  }
+  if (kg > 130) {
+    return weightUnit.value === 'KG'
+      ? '体重超出常规上限（130 kg），请检查是否误把“斤”填成“公斤”'
+      : '体重超出常规上限（260 斤），请核对输入数字'
+  }
+  return ''
+})
+
 const parsedWeightKg = computed(() => {
-  const raw = Number(weightInputText.value)
-  if (!Number.isFinite(raw) || raw <= 0) return 8.5
-  return weightUnit.value === 'KG' ? raw : raw / 2
+  const kg = rawParsedInput.value
+  if (kg === null || Number.isNaN(kg) || kg < 0.5 || kg > 130) return 8.5
+  return kg
 })
 
 const weightEchoText = computed(() => {
+  if (weightValidationMessage.value) return ''
   const raw = Number(weightInputText.value)
   if (!Number.isFinite(raw) || raw <= 0) return ''
   if (weightUnit.value === 'KG') {
@@ -245,9 +286,28 @@ const assessment = computed(() =>
   }),
 )
 
+function detectWechatSinglePageMode(): boolean {
+  try {
+    const enterScene = (uni as any).getEnterOptionsSync?.()?.scene
+    if (Number(enterScene) === 1154) return true
+    const launchScene = (uni as any).getLaunchOptionsSync?.()?.scene
+    if (Number(launchScene) === 1154) return true
+  } catch {
+    // ignore runtime detection errors
+  }
+  return false
+}
+
 onLoad((options: any) => {
-  const rawToken = String(options?.token || '').trim()
-  const rawScene = options?.scene ? decodeURIComponent(String(options.scene)).trim() : ''
+  isSinglePageMode.value = detectWechatSinglePageMode()
+  const rawToken = String(options?.token || '')
+    .trim()
+    .replace(/^ws_/, '')
+  const rawScene = options?.scene
+    ? decodeURIComponent(String(options.scene))
+        .trim()
+        .replace(/^ws_/, '')
+    : ''
   const resolved = rawToken || rawScene
   if (resolved) {
     shareToken.value = resolved
@@ -302,11 +362,21 @@ function onWeightInput(e: any) {
   weightInputText.value = String(e?.detail?.value ?? '')
 }
 
-function openBcsGuide() {
-  uni.navigateTo({ url: '/pages/weight-goal-plan/guide?section=bcs' })
+function showSinglePageGuideModal() {
+  uni.showModal({
+    title: '前往完整小程序保存',
+    content: '当前处于朋友圈快捷预览模式，请点击屏幕右下角「前往小程序」，即可一键登录并自动带入刚才测好的体重与体态。',
+    showCancel: false,
+    confirmText: '知道了',
+  })
 }
 
 function handleSaveAndTrack() {
+  if (weightValidationMessage.value) {
+    uni.showToast({ title: '请先输入有效的狗狗体重', icon: 'none' })
+    return
+  }
+
   const result = assessment.value
   const prefill = {
     weightKg: result.weightKg,
@@ -317,20 +387,29 @@ function handleSaveAndTrack() {
   try {
     uni.setStorageSync(GUEST_WEIGHT_PREFILL_STORAGE_KEY, prefill)
   } catch {
-    // 朋友圈单页模式或受限环境可能禁止写存储，仍可通过路由参数透传
+    // 朋友圈单页模式禁止写存储时静默降级
+  }
+
+  if (isSinglePageMode.value) {
+    showSinglePageGuideModal()
+    return
   }
 
   const baseRoute = buildDogCreateRoute({ source: 'weight_share' })
   const targetUrl = `${baseRoute}&prefillWeightKg=${encodeURIComponent(String(result.weightKg))}&prefillBcsScore=${encodeURIComponent(String(result.bcsScore))}`
 
   if (getToken()) {
-    uni.navigateTo({ url: targetUrl })
+    uni.navigateTo({
+      url: targetUrl,
+      fail: () => showSinglePageGuideModal(),
+    })
     return
   }
 
   setPendingLoginRedirect(targetUrl)
   uni.navigateTo({
     url: `/pages/login/index?redirect=${encodeURIComponent(targetUrl)}`,
+    fail: () => showSinglePageGuideModal(),
   })
 }
 </script>
@@ -491,6 +570,18 @@ function handleSaveAndTrack() {
   color: #8c948a;
 }
 
+.sl-rib-tip {
+  padding: 18rpx 22rpx;
+  border-radius: 18rpx;
+  background: #f7f8f6;
+}
+
+.sl-rib-tip__text {
+  font-size: 22rpx;
+  line-height: 1.55;
+  color: #5c645b;
+}
+
 .sl-unit-seg {
   display: inline-flex;
   padding: 4rpx;
@@ -521,7 +612,7 @@ function handleSaveAndTrack() {
 }
 
 .sl-weight-input {
-  width: 160rpx;
+  width: 200rpx;
   font-size: 38rpx;
   font-weight: 700;
   color: #18201b;
@@ -583,6 +674,18 @@ function handleSaveAndTrack() {
   display: flex;
   flex-direction: column;
   gap: 16rpx;
+}
+
+.sl-result--empty {
+  padding: 36rpx 26rpx;
+  align-items: center;
+  justify-content: center;
+}
+
+.sl-result__empty-text {
+  font-size: 24rpx;
+  color: #6e766c;
+  text-align: center;
 }
 
 .sl-result__head {
@@ -671,6 +774,12 @@ function handleSaveAndTrack() {
 .sl-treat-chip.active {
   background: #1e3a2f;
   color: #ffffff;
+}
+
+.sl-result__scope {
+  font-size: 20rpx;
+  line-height: 1.45;
+  color: #8c948a;
 }
 
 .sl-cta-btn {

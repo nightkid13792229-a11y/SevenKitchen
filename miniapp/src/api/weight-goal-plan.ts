@@ -302,6 +302,12 @@ export const weightGoalPlanApi = {
       url: `/dogs/${dogId}/weight-goal-plan/share/${encodeURIComponent(token)}`,
       method: 'DELETE',
     }),
+
+  revokeAllShares: (dogId: string) =>
+    request<{ revokedCount: number }>({
+      url: `/dogs/${dogId}/weight-goal-plan/share`,
+      method: 'DELETE',
+    }),
 }
 
 export type WeightShareMomentType = 'DAILY_CHECKIN' | 'MILESTONE' | 'GOAL_REACHED'
@@ -329,6 +335,7 @@ export interface WeightAchievementSnapshot {
 export interface WeightAchievementShareView {
   token: string
   momentType: WeightShareMomentType
+  availableMoments?: WeightShareMomentType[]
   snapshot: WeightAchievementSnapshot
   qrCodeUrl: string | null
   sharePath: string

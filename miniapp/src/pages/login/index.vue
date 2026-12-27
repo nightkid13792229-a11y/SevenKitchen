@@ -67,8 +67,9 @@ onLoad((options: any) => {
 });
 
 function goToRedirect() {
-  // 优先用显式传入的 redirect；没有则续上之前"暂不登录"时记下的购买意图
-  const target = redirectUrl.value || consumePendingLoginRedirect();
+  // 优先用显式传入的 redirect，同时消费清除本地临时回跳记录（避免短路导致 24 小时残留）
+  const pendingRedirect = consumePendingLoginRedirect();
+  const target = redirectUrl.value || pendingRedirect;
   if (target) {
     const normalizedTarget = target.startsWith("/") ? target : `/${target}`;
     const tabPages = [

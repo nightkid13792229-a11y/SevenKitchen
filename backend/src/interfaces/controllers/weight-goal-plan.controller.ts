@@ -337,6 +337,17 @@ export class WeightGoalPlanController {
     return ApiResponseDto.success(share);
   }
 
+  @Delete('share')
+  @ApiOperation({ summary: '一键停止该狗狗所有已发出的体重成果公开分享链接' })
+  @ApiParam({ name: 'dogId', description: 'Dog ID' })
+  async revokeAllAchievementShares(
+    @Param('dogId') dogId: string,
+    @CurrentUser() user: RequestUser,
+  ) {
+    const result = await this.shareService.revokeAllSharesForDog(user.customerId, dogId);
+    return ApiResponseDto.success(result);
+  }
+
   @Delete('share/:token')
   @ApiOperation({ summary: '停止指定的体重成果公开分享链接' })
   @ApiParam({ name: 'dogId', description: 'Dog ID' })

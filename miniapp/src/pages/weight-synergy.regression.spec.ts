@@ -209,14 +209,19 @@ describe('体重管理与饮食协同（全 9 条定稿规则 + 阶段二优化�
     expect(section).toContain("openWeightGuide('weigh')")
   })
 
-  it('V3.0 阶段三：脱敏体重成果海报页、好友与朋友圈双通道、免登录 30 秒测体态算饭量落地页与建档自动回填', () => {
+  it('V3.0 阶段三及质检收口：脱敏成果海报页、5:4 好友封面、朋友圈预览模式兜底、首页扫码直达与建档四点闭环回填', () => {
     const sharePage = readSrc('pages/weight-goal-plan/share.vue')
     expect(sharePage).not.toMatch(EMOJI_PATTERN)
     expect(sharePage).toContain('open-type="share"')
     expect(sharePage).toContain('onShareAppMessage')
-    expect(sharePage).toContain('onShareTimeline')
+    // 主人私有制卡页严禁挂载 onShareTimeline，防止朋友圈点开落入私有接口报错
+    expect(sharePage).not.toContain('onShareTimeline(')
     expect(sharePage).toContain('saveImageToPhotosAlbum')
     expect(sharePage).toContain('canvasToTempFilePath')
+    expect(sharePage).toContain('prepareFriendShareCover')
+    expect(sharePage).toContain('wrapCanvasText')
+    expect(sharePage).toContain('fitTextToWidth')
+    expect(sharePage).toContain('handleRevokeShares')
     expect(sharePage).toContain('Setar赛文的食堂')
     expect(sharePage).toContain('DAILY_CHECKIN')
     expect(sharePage).toContain('MILESTONE')
@@ -226,11 +231,20 @@ describe('体重管理与饮食协同（全 9 条定稿规则 + 阶段二优化�
     expect(landingPage).not.toMatch(EMOJI_PATTERN)
     expect(landingPage).toContain('fetchPublicWeightShare')
     expect(landingPage).toContain('calculateGuestWeightAssessment')
+    expect(landingPage).toContain('detectWechatSinglePageMode')
+    expect(landingPage).toContain('1154')
     expect(landingPage).toContain('onShareAppMessage')
     expect(landingPage).toContain('onShareTimeline')
     expect(landingPage).toContain('保存结果 · 开启体重追踪')
     expect(landingPage).toContain('Setar鲜食')
     expect(landingPage).toContain('Setar赛文的食堂')
+
+    const homePage = readSrc('pages/home/index.vue')
+    expect(homePage).toContain("rawScene.startsWith('ws_')")
+    expect(homePage).toContain('/pages/weight-goal-plan/share-landing?token=')
+
+    const loginPage = readSrc('pages/login/index.vue')
+    expect(loginPage).toContain('const pendingRedirect = consumePendingLoginRedirect()')
 
     const pagesJson = readSrc('pages.json')
     expect(pagesJson).toContain('"path": "share"')
@@ -242,7 +256,10 @@ describe('体重管理与饮食协同（全 9 条定稿规则 + 阶段二优化�
 
     const dogCreate = readSrc('pages/dog-create/index.vue')
     expect(dogCreate).toContain('applyGuestWeightAssessmentPrefill')
-    expect(dogCreate).toContain('prefillWeightKg')
-    expect(dogCreate).toContain('prefillBcsScore')
+    expect(dogCreate).toContain('hasIncomingGuestAssessmentPrefill')
+    expect(dogCreate).toContain('syncWeightInputFromForm()')
+    expect(dogCreate).toContain("selectBcsAnswer('ribs'")
+    expect(dogCreate).toContain("entrySource.value === 'weight_share'")
+    expect(dogCreate).toContain('/pages/dog-profile-health/index?dogId=')
   })
 })

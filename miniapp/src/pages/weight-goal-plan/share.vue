@@ -1,13 +1,16 @@
 <template>
   <view class="ws-page">
-    <!-- 顶部三时刻切换器 -->
-    <view class="ws-seg-wrap">
+    <!-- 顶部时刻切换器：仅当解锁了阶段/目标达成（或有多个可切换时刻）时展示，未解锁项温和置灰防虚假海报 -->
+    <view v-if="unlockedMoments.length > 1" class="ws-seg-wrap">
       <view class="ws-seg">
         <text
           v-for="item in MOMENT_OPTIONS"
           :key="item.key"
           class="ws-seg__item"
-          :class="{ active: activeMoment === item.key }"
+          :class="{
+            active: activeMoment === item.key,
+            locked: !isMomentUnlocked(item.key),
+          }"
           @tap="switchMoment(item.key)"
         >{{ item.label }}</text>
       </view>
@@ -52,17 +55,13 @@
           <text class="ws-poster__desc">{{ currentShare.snapshot.subheadline }}</text>
         </view>
 
-        <!-- 极简曲线视觉预览 -->
+        <!-- 极简曲线视觉预览（iOS 安全 SVG Data URI 平滑连线 + 圆点，所见即所得） -->
         <view class="ws-curve-box">
-          <view class="ws-curve-track">
-            <view
-              v-for="(pt, idx) in previewCurveDots"
-              :key="idx"
-              class="ws-curve-dot"
-              :class="{ 'ws-curve-dot--last': idx === previewCurveDots.length - 1 }"
-              :style="{ left: `${pt.leftPct}%`, top: `${pt.topPct}%` }"
-            />
-          </view>
+          <image
+            class="ws-curve-svg"
+            :src="previewCurveSvgDataUri"
+            mode="scaleToFill"
+          />
           <view v-if="curveFooterText" class="ws-curve-foot">
             <text class="ws-curve-foot__text">{{ curveFooterText }}</text>
             <text v-if="currentShare.snapshot.recordedAt" class="ws-curve-foot__date">
@@ -84,7 +83,7 @@
               mode="aspectFit"
             />
             <view v-else class="ws-poster__qr-fallback">
-              <text class="ws-poster__qr-fallback-text">Setar</text>
+              <text class="ws-poster__qr-fallback-text">二维码加载中</text>
             </view>
           </view>
         </view>
@@ -92,37 +91,51 @@
 
       <!-- 双分享通道：转发微信好友 / 保存高清海报发朋友圈 -->
       <view class="ws-actions">
-        <button class="ws-btn ws-btn--ghost" open-type="share">
+        <button
+          class="ws-btn ws-btn--ghost"
+          :class="{ 'ws-btn--disabled': loading }"
+          :disabled="loading"
+          open-type="share"
+        >
           发给微信好友
         </button>
         <button
           class="ws-btn ws-btn--pine"
-          :disabled="savingPoster"
+          :class="{ 'ws-btn--disabled': savingPoster || loading }"
+          :disabled="savingPoster || loading"
           @tap="handleSavePosterToAlbum"
         >
           {{ savingPoster ? '生成海报中...' : '保存海报发朋友圈' }}
         </button>
       </view>
 
-      <view class="ws-preview-link" @tap="openGuestLandingPreview">
-        <text class="ws-preview-link__text">预览好友点开后的页面 ›</text>
+      <!-- 底部安静辅助链接：预览好友落地页 & 一键停止历史分享 -->
+      <view class="ws-aux-links">
+        <text class="ws-aux-link" @tap="openGuestLandingPreview">预览好友点开后的页面 ›</text>
+        <text class="ws-aux-dot">·</text>
+        <text class="ws-aux-link ws-aux-link--muted" @tap="handleRevokeShares">停止已发出的分享</text>
       </view>
     </template>
 
-    <!-- 隐藏的 2D 高清海报绘制画布（750×1120 px，仅在点击保存朋友圈海报时渲染） -->
+    <!-- 离屏 2D 画布（不混用 canvas-id，不加 opacity:0，防真机合成器跳过渲染导出白图） -->
     <canvas
       id="weightPosterCanvas"
-      canvas-id="weightPosterCanvas"
       type="2d"
-      class="ws-hidden-canvas"
-      :style="{ width: '750px', height: '1120px' }"
+      class="ws-offscreen-canvas"
+      style="width: 375px; height: 560px;"
+    />
+    <canvas
+      id="weightShareCardCanvas"
+      type="2d"
+      class="ws-offscreen-canvas"
+      style="width: 375px; height: 300px;"
     />
   </view>
 </template>
 
 <script setup lang="ts">
-import { computed, getCurrentInstance, ref } from 'vue'
-import { onLoad, onShareAppMessage, onShareTimeline } from '@dcloudio/uni-app'
+import { computed, getCurrentInstance, nextTick, ref } from 'vue'
+import { onLoad, onShareAppMessage } from '@dcloudio/uni-app'
 import {
   weightGoalPlanApi,
   type WeightAchievementShareView,
@@ -139,11 +152,14 @@ const MOMENT_OPTIONS: Array<{ key: WeightShareMomentType; label: string }> = [
 const instance = getCurrentInstance()
 const dogId = ref('')
 const activeMoment = ref<WeightShareMomentType>('DAILY_CHECKIN')
+const unlockedMoments = ref<WeightShareMomentType[]>(['DAILY_CHECKIN'])
 const shareCache = ref<Record<string, WeightAchievementShareView>>({})
+const lastValidShare = ref<WeightAchievementShareView | null>(null)
 const loading = ref(false)
 const loadError = ref('')
 const savingPoster = ref(false)
 const cachedPosterPath = ref('')
+const cachedFriendCardPath = ref('')
 
 const currentShare = computed<WeightAchievementShareView | null>(
   () => shareCache.value[activeMoment.value] || null,
@@ -164,31 +180,70 @@ const dogInitial = computed(() => {
   return name ? name.slice(0, 1) : '犬'
 })
 
-const previewCurveDots = computed(() => {
-  const raw = currentShare.value?.snapshot?.curvePoints || []
-  const points = raw.length >= 2 ? raw : raw.length === 1 ? [raw[0], raw[0]] : [10, 9.6, 9.2]
-  const minVal = Math.min(...points)
-  const maxVal = Math.max(...points)
-  const span = Math.max(0.4, maxVal - minVal)
-  const pad = span * 0.25
-  const low = minVal - pad
-  const high = maxVal + pad
+function isMomentUnlocked(moment: WeightShareMomentType): boolean {
+  return unlockedMoments.value.includes(moment)
+}
 
-  return points.map((val, idx) => {
-    const leftPct = points.length === 1 ? 50 : Math.round((idx / (points.length - 1)) * 90 + 5)
-    const ratio = (val - low) / (high - low)
-    const topPct = Math.round((1 - ratio) * 70 + 15)
-    return { leftPct, topPct }
-  })
+/** 真实曲线坐标归一化（仅 1 个点时绘制平稳水平基准线 + 单点，绝不伪造假下降折线） */
+function buildNormalizedCurveCoords(
+  rawPoints: number[],
+  boxW: number,
+  boxH: number,
+  padX: number,
+  padTop: number,
+  padBottom: number,
+): Array<{ x: number; y: number }> {
+  const valid = rawPoints.filter((n) => Number.isFinite(n) && n > 0)
+  const usableW = Math.max(10, boxW - padX * 2)
+  const usableH = Math.max(10, boxH - padTop - padBottom)
+  if (valid.length <= 1) {
+    const midY = Math.round(padTop + usableH * 0.5)
+    return [{ x: Math.round(padX + usableW * 0.5), y: midY }]
+  }
+  const minVal = Math.min(...valid)
+  const maxVal = Math.max(...valid)
+  const span = Math.max(0.3, maxVal - minVal)
+  const low = minVal - span * 0.25
+  const high = maxVal + span * 0.25
+  return valid.map((val, idx) => ({
+    x: Math.round(padX + (idx / (valid.length - 1)) * usableW),
+    y: Math.round(padTop + (1 - (val - low) / (high - low)) * usableH),
+  }))
+}
+
+const previewCurveSvgDataUri = computed(() => {
+  const pts = currentShare.value?.snapshot?.curvePoints || []
+  const W = 520
+  const H = 120
+  const coords = buildNormalizedCurveCoords(pts, W, H, 28, 22, 22)
+  let bodySvg = `<line x1="24" y1="${H - 18}" x2="${W - 24}" y2="${H - 18}" stroke="#DCE2DA" stroke-width="1.5" stroke-dasharray="5 5" />`
+
+  if (coords.length === 1) {
+    const y = coords[0].y
+    bodySvg += `<line x1="36" y1="${y}" x2="${W - 36}" y2="${y}" stroke="#C8D4CC" stroke-width="3" stroke-linecap="round" />`
+    bodySvg += `<circle cx="${coords[0].x}" cy="${y}" r="8" fill="#2A7B53" />`
+  } else {
+    const poly = coords.map((p) => `${p.x},${p.y}`).join(' ')
+    bodySvg += `<polyline fill="none" stroke="#1E3A2F" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" points="${poly}" />`
+    coords.forEach((p, idx) => {
+      const isLast = idx === coords.length - 1
+      bodySvg += isLast
+        ? `<circle cx="${p.x}" cy="${p.y}" r="7.5" fill="#2A7B53" />`
+        : `<circle cx="${p.x}" cy="${p.y}" r="4" fill="#1E3A2F" />`
+    })
+  }
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${bodySvg}</svg>`
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
 })
 
 const curveFooterText = computed(() => {
   const snap = currentShare.value?.snapshot
   if (!snap) return ''
   if (snap.planMode === 'PUPPY_BODY_CONDITION') {
-    return '幼犬温和控体态 · 零医疗隐私'
+    return '正餐足量生长 · 零零食温和控体态'
   }
-  if (snap.startWeightKg && snap.currentWeightKg) {
+  if (snap.startWeightKg && snap.currentWeightKg && Math.abs(snap.startWeightKg - snap.currentWeightKg) >= 0.05) {
     return `${snap.startWeightKg.toFixed(1)} kg → ${snap.currentWeightKg.toFixed(1)} kg`
   }
   return snap.breedName || '科学喂养体态记录'
@@ -205,28 +260,18 @@ onLoad((options: any) => {
   }
 })
 
+// 注意：主人制卡页不注册 onShareTimeline（微信原生朋友圈只能打开当前页本身，好友无主人权限会报错）；
+// 主人发朋友圈统一走「保存高清海报发朋友圈」，公开页 share-landing.vue 承载原生 onShareTimeline。
 onShareAppMessage(() => {
-  const share = currentShare.value
+  const share = currentShare.value || lastValidShare.value
   const snap = share?.snapshot
   const title = snap
-    ? `${snap.dogName}${snap.badgeLabel}：${snap.headlineValue}，测测你家狗狗每天该喂多少克`
-    : '测测你家狗狗的体态与每日科学饭量'
+    ? `${snap.dogName}${snap.badgeLabel}：${snap.headlineValue}，30 秒测测你家狗狗每天喂多少克`
+    : '30 秒测测你家狗狗的体态与每日科学饭量'
   return {
     title,
     path: share?.sharePath || '/pages/weight-goal-plan/share-landing',
-    imageUrl: cachedPosterPath.value || undefined,
-  }
-})
-
-onShareTimeline(() => {
-  const share = currentShare.value
-  const snap = share?.snapshot
-  const title = snap
-    ? `${snap.dogName}${snap.badgeLabel} · ${snap.headlineValue} | Setar赛文的食堂`
-    : 'Setar赛文的食堂 · 30 秒测狗狗体态与每日饭量'
-  return {
-    title,
-    query: share?.token ? `token=${encodeURIComponent(share.token)}` : '',
+    imageUrl: cachedFriendCardPath.value || undefined,
   }
 })
 
@@ -238,6 +283,8 @@ async function loadShare(moment?: WeightShareMomentType) {
   if (moment && shareCache.value[moment]) {
     activeMoment.value = moment
     cachedPosterPath.value = ''
+    cachedFriendCardPath.value = ''
+    void prepareFriendShareCover()
     return
   }
 
@@ -247,12 +294,20 @@ async function loadShare(moment?: WeightShareMomentType) {
     const res = await weightGoalPlanApi.createShare(dogId.value, moment)
     if (res.code === 0 && res.data) {
       const resolvedMoment = res.data.momentType
+      if (Array.isArray(res.data.availableMoments) && res.data.availableMoments.length > 0) {
+        unlockedMoments.value = res.data.availableMoments
+      }
       activeMoment.value = resolvedMoment
       shareCache.value = {
         ...shareCache.value,
         [resolvedMoment]: res.data,
       }
+      lastValidShare.value = res.data
       cachedPosterPath.value = ''
+      cachedFriendCardPath.value = ''
+      void nextTick(() => {
+        void prepareFriendShareCover()
+      })
     } else {
       loadError.value = res.message || '生成分享卡片失败'
     }
@@ -264,15 +319,61 @@ async function loadShare(moment?: WeightShareMomentType) {
 }
 
 function switchMoment(moment: WeightShareMomentType) {
+  if (!isMomentUnlocked(moment)) {
+    const tip =
+      moment === 'GOAL_REACHED'
+        ? '达成目标体态后自动点亮这张纪念卡'
+        : '控重进度满 25% 后自动点亮阶段纪念卡'
+    uni.showToast({ title: tip, icon: 'none' })
+    return
+  }
   if (activeMoment.value === moment && shareCache.value[moment]) return
   activeMoment.value = moment
   void loadShare(moment)
 }
 
 function openGuestLandingPreview() {
-  const share = currentShare.value
+  const share = currentShare.value || lastValidShare.value
   const url = share?.sharePath || '/pages/weight-goal-plan/share-landing'
   uni.navigateTo({ url })
+}
+
+function handleRevokeShares() {
+  if (!dogId.value) return
+  uni.showModal({
+    title: '停止已发出的分享',
+    content: '停止后，此前转发给好友或朋友圈的体重纪念卡链接将立即失效；你随时可以重新生成新的卡片。',
+    confirmText: '确认停止',
+    confirmColor: '#B94F3A',
+    success: async (res) => {
+      if (!res.confirm) return
+      try {
+        await weightGoalPlanApi.revokeAllShares(dogId.value)
+        shareCache.value = {}
+        lastValidShare.value = null
+        cachedPosterPath.value = ''
+        cachedFriendCardPath.value = ''
+        uni.showToast({ title: '已停止此前发出的分享', icon: 'none' })
+        void loadShare(activeMoment.value)
+      } catch (err: any) {
+        uni.showToast({ title: err?.message || '操作失败，请稍后重试', icon: 'none' })
+      }
+    },
+  })
+}
+
+function queryCanvasNode(selector: string): Promise<any> {
+  return new Promise((resolve, reject) => {
+    const query = uni.createSelectorQuery().in(instance?.proxy as any)
+    query
+      .select(selector)
+      .fields({ node: true, size: true }, () => {})
+      .exec((res: any) => {
+        const node = res?.[0]?.node
+        if (node) resolve(node)
+        else reject(new Error('画布初始化失败'))
+      })
+  })
 }
 
 function loadCanvasImage(canvas: any, src: string): Promise<any | null> {
@@ -291,14 +392,7 @@ function loadCanvasImage(canvas: any, src: string): Promise<any | null> {
   })
 }
 
-function drawRoundedRect(
-  ctx: any,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number,
-) {
+function drawRoundedRect(ctx: any, x: number, y: number, w: number, h: number, r: number) {
   const radius = Math.min(r, w / 2, h / 2)
   ctx.beginPath()
   ctx.moveTo(x + radius, y)
@@ -309,27 +403,150 @@ function drawRoundedRect(
   ctx.closePath()
 }
 
+function fitTextToWidth(ctx: any, text: string, maxWidth: number): string {
+  const clean = String(text || '')
+  if (!clean || maxWidth <= 0) return ''
+  if (ctx.measureText(clean).width <= maxWidth) return clean
+  let out = clean
+  while (out.length > 1 && ctx.measureText(`${out}…`).width > maxWidth) {
+    out = out.slice(0, -1)
+  }
+  return `${out}…`
+}
+
+function wrapCanvasText(ctx: any, text: string, maxWidth: number, maxLines: number): string[] {
+  const chars = Array.from(String(text || ''))
+  const lines: string[] = []
+  let current = ''
+  for (let i = 0; i < chars.length; i++) {
+    const next = current + chars[i]
+    if (ctx.measureText(next).width > maxWidth && current.length > 0) {
+      if (lines.length + 1 >= maxLines) {
+        lines.push(fitTextToWidth(ctx, current + chars.slice(i).join(''), maxWidth))
+        return lines
+      }
+      lines.push(current)
+      current = chars[i]
+    } else {
+      current = next
+    }
+  }
+  if (current) lines.push(current)
+  return lines
+}
+
+function waitNextFrame(ms = 60): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+/** 静默渲染 5:4 微信好友转发封面（750×600，不含顶部切换器与按钮） */
+async function prepareFriendShareCover(): Promise<void> {
+  const share = currentShare.value
+  if (!share) return
+  try {
+    const canvasNode = await queryCanvasNode('#weightShareCardCanvas')
+    const logicalW = 750
+    const logicalH = 600
+    const dpr = 2
+    canvasNode.width = logicalW * dpr
+    canvasNode.height = logicalH * dpr
+    const ctx = canvasNode.getContext('2d')
+    ctx.scale(dpr, dpr)
+
+    ctx.fillStyle = '#F4F5F2'
+    ctx.fillRect(0, 0, logicalW, logicalH)
+
+    const cardX = 32
+    const cardY = 28
+    const cardW = logicalW - 64
+    const cardH = logicalH - 56
+    ctx.fillStyle = '#FFFFFF'
+    drawRoundedRect(ctx, cardX, cardY, cardW, cardH, 36)
+    ctx.fill()
+
+    const snap = share.snapshot
+    ctx.font = 'bold 24px sans-serif'
+    const tagText = snap.badgeLabel
+    const tagW = Math.min(220, Math.max(132, ctx.measureText(tagText).width + 40))
+    const tagH = 48
+    const tagX = cardX + cardW - 44 - tagW
+    const tagY = cardY + 46
+    ctx.fillStyle = '#EBF2EE'
+    drawRoundedRect(ctx, tagX, tagY, tagW, tagH, 24)
+    ctx.fill()
+    ctx.fillStyle = '#1E3A2F'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(fitTextToWidth(ctx, tagText, tagW - 24), tagX + tagW / 2, tagY + tagH / 2)
+
+    const textStartX = cardX + 44
+    const maxHeadW = Math.max(120, tagX - textStartX - 20)
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'top'
+    ctx.fillStyle = '#18201B'
+    ctx.font = 'bold 34px sans-serif'
+    ctx.fillText(fitTextToWidth(ctx, snap.dogName, maxHeadW), textStartX, cardY + 48)
+
+    ctx.fillStyle = '#1E3A2F'
+    ctx.font = 'bold 92px sans-serif'
+    ctx.fillText(fitTextToWidth(ctx, snap.headlineValue, cardW - 88), textStartX, cardY + 150)
+
+    ctx.fillStyle = '#5C645B'
+    ctx.font = '26px sans-serif'
+    const lines = wrapCanvasText(ctx, snap.subheadline, cardW - 88, 2)
+    lines.forEach((line, idx) => {
+      ctx.fillText(line, textStartX, cardY + 272 + idx * 36)
+    })
+
+    // 底部行动提示条
+    const stripY = cardY + cardH - 110
+    ctx.fillStyle = '#F4F7F5'
+    drawRoundedRect(ctx, textStartX, stripY, cardW - 88, 68, 20)
+    ctx.fill()
+    ctx.fillStyle = '#1E3A2F'
+    ctx.font = 'bold 24px sans-serif'
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'middle'
+    ctx.fillText('点开 30 秒测测你家狗狗体态与每日饭量 ›', textStartX + 24, stripY + 34)
+
+    await waitNextFrame(60)
+    const tempPath = await new Promise<string>((resolve, reject) => {
+      uni.canvasToTempFilePath({
+        canvas: canvasNode,
+        width: logicalW * dpr,
+        height: logicalH * dpr,
+        destWidth: logicalW,
+        destHeight: logicalH,
+        fileType: 'png',
+        success: (r: any) => (r?.tempFilePath ? resolve(r.tempFilePath) : reject(new Error('empty'))),
+        fail: (e: any) => reject(e),
+      })
+    })
+    if (currentShare.value?.token === share.token) {
+      cachedFriendCardPath.value = tempPath
+    }
+  } catch {
+    // 静默降级为微信默认截图，不阻断好友转发
+  }
+}
+
 async function renderPosterTempFile(): Promise<string> {
   const share = currentShare.value
   if (!share) throw new Error('分享内容尚未准备好')
 
-  const canvasNode: any = await new Promise((resolve, reject) => {
-    const query = uni.createSelectorQuery().in(instance?.proxy as any)
-    query
-      .select('#weightPosterCanvas')
-      .fields({ node: true, size: true }, () => {})
-      .exec((res: any) => {
-        const node = res?.[0]?.node
-        if (node) resolve(node)
-        else reject(new Error('画布初始化失败'))
-      })
-  })
+  const canvasNode = await queryCanvasNode('#weightPosterCanvas')
+  const qrImg = await loadCanvasImage(canvasNode, qrDisplayUrl.value)
+  if (!qrImg) {
+    throw new Error('QR_CODE_UNAVAILABLE')
+  }
 
   const W = 750
   const H = 1120
-  canvasNode.width = W
-  canvasNode.height = H
+  const dpr = 2
+  canvasNode.width = W * dpr
+  canvasNode.height = H * dpr
   const ctx = canvasNode.getContext('2d')
+  ctx.scale(dpr, dpr)
 
   // 1. 温润浅灰白底板
   ctx.fillStyle = '#F4F5F2'
@@ -340,6 +557,8 @@ async function renderPosterTempFile(): Promise<string> {
   const cardY = 56
   const cardW = W - 96
   const cardH = H - 112
+  const innerX = cardX + 52
+  const innerW = cardW - 104
   ctx.fillStyle = '#FFFFFF'
   drawRoundedRect(ctx, cardX, cardY, cardW, cardH, 44)
   ctx.fill()
@@ -347,13 +566,28 @@ async function renderPosterTempFile(): Promise<string> {
   ctx.lineWidth = 2
   ctx.stroke()
 
-  // 3. 顶部身份区：头像 + 狗狗昵称 + 徽章胶囊
+  // 3. 先算右侧徽章胶囊宽度，确保左侧昵称与品牌小字严格限宽、绝不撞字
   const snap = share.snapshot
-  const avatarX = cardX + 52
+  const avatarX = innerX
   const avatarY = cardY + 56
-  const avatarSize = 92
-  const avatarImg = await loadCanvasImage(canvasNode, avatarDisplayUrl.value)
+  const avatarSize = 88
 
+  ctx.font = 'bold 23px sans-serif'
+  const tagText = snap.badgeLabel
+  const tagW = Math.min(216, Math.max(136, ctx.measureText(tagText).width + 40))
+  const tagH = 50
+  const tagX = cardX + cardW - 52 - tagW
+  const tagY = avatarY + 18
+  ctx.fillStyle = '#EBF2EE'
+  drawRoundedRect(ctx, tagX, tagY, tagW, tagH, 25)
+  ctx.fill()
+  ctx.fillStyle = '#1E3A2F'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillText(fitTextToWidth(ctx, tagText, tagW - 24), tagX + tagW / 2, tagY + tagH / 2)
+
+  // 头像绘制
+  const avatarImg = await loadCanvasImage(canvasNode, avatarDisplayUrl.value)
   ctx.save()
   ctx.beginPath()
   ctx.arc(avatarX + avatarSize / 2, avatarY + avatarSize / 2, avatarSize / 2, 0, Math.PI * 2)
@@ -365,143 +599,132 @@ async function renderPosterTempFile(): Promise<string> {
     ctx.fillStyle = '#EBF2EE'
     ctx.fillRect(avatarX, avatarY, avatarSize, avatarSize)
     ctx.fillStyle = '#1E3A2F'
-    ctx.font = 'bold 40px sans-serif'
+    ctx.font = 'bold 38px sans-serif'
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
     ctx.fillText(dogInitial.value, avatarX + avatarSize / 2, avatarY + avatarSize / 2)
   }
   ctx.restore()
 
+  const metaX = avatarX + avatarSize + 20
+  const maxMetaW = Math.max(100, tagX - metaX - 16)
   ctx.textAlign = 'left'
   ctx.textBaseline = 'top'
   ctx.fillStyle = '#18201B'
-  ctx.font = 'bold 34px sans-serif'
-  ctx.fillText(snap.dogName.slice(0, 10), avatarX + avatarSize + 24, avatarY + 12)
+  ctx.font = 'bold 32px sans-serif'
+  ctx.fillText(fitTextToWidth(ctx, snap.dogName, maxMetaW), metaX, avatarY + 10)
 
   ctx.fillStyle = '#8C948A'
-  ctx.font = '24px sans-serif'
-  ctx.fillText('Setar赛文的食堂 · 体态记录', avatarX + avatarSize + 24, avatarY + 56)
+  ctx.font = '22px sans-serif'
+  ctx.fillText(fitTextToWidth(ctx, 'Setar赛文的食堂', maxMetaW), metaX, avatarY + 52)
 
-  // 徽章胶囊
-  ctx.font = 'bold 24px sans-serif'
-  const tagText = snap.badgeLabel
-  const tagW = Math.max(140, ctx.measureText(tagText).width + 44)
-  const tagH = 52
-  const tagX = cardX + cardW - 52 - tagW
-  const tagY = avatarY + 20
-  ctx.fillStyle = '#EBF2EE'
-  drawRoundedRect(ctx, tagX, tagY, tagW, tagH, 26)
-  ctx.fill()
-  ctx.fillStyle = '#1E3A2F'
-  ctx.textAlign = 'center'
-  ctx.textBaseline = 'middle'
-  ctx.fillText(tagText, tagX + tagW / 2, tagY + tagH / 2)
-
-  // 4. 视觉中心大数字 + 正向副标题
+  // 4. 视觉中心大数字 + 自动折行副标题（绝不溢出白卡右边界或劈出半截残句）
   ctx.textAlign = 'left'
   ctx.textBaseline = 'top'
   ctx.fillStyle = '#1E3A2F'
-  ctx.font = 'bold 96px sans-serif'
-  ctx.fillText(snap.headlineValue, cardX + 52, cardY + 236)
+  ctx.font = 'bold 92px sans-serif'
+  ctx.fillText(fitTextToWidth(ctx, snap.headlineValue, innerW), innerX, cardY + 224)
 
   ctx.fillStyle = '#5C645B'
-  ctx.font = '28px sans-serif'
-  ctx.fillText(snap.subheadline.slice(0, 26), cardX + 52, cardY + 356)
+  ctx.font = '27px sans-serif'
+  const subLines = wrapCanvasText(ctx, snap.subheadline, innerW, 2)
+  subLines.forEach((line, idx) => {
+    ctx.fillText(line, innerX, cardY + 344 + idx * 38)
+  })
 
-  // 5. 极简留白趋势曲线
-  const chartX = cardX + 52
-  const chartY = cardY + 460
-  const chartW = cardW - 104
+  // 5. 极简留白真实趋势曲线（仅 1 条记录时绘水平基准线 + 单点，绝不伪造下降假数据）
+  const chartX = innerX
+  const chartY = cardY + 456
+  const chartW = innerW
   const chartH = 220
 
   ctx.fillStyle = '#F7F8F6'
   drawRoundedRect(ctx, chartX, chartY, chartW, chartH, 28)
   ctx.fill()
 
-  const rawPts = snap.curvePoints.length >= 2 ? snap.curvePoints : [10, 9.8, 9.5]
-  const minVal = Math.min(...rawPts)
-  const maxVal = Math.max(...rawPts)
-  const span = Math.max(0.4, maxVal - minVal)
-  const low = minVal - span * 0.28
-  const high = maxVal + span * 0.28
-  const coords = rawPts.map((val, idx) => ({
-    x: chartX + 44 + (idx / Math.max(1, rawPts.length - 1)) * (chartW - 88),
-    y: chartY + 40 + (1 - (val - low) / (high - low)) * (chartH - 96),
-  }))
+  const coords = buildNormalizedCurveCoords(snap.curvePoints, chartW, chartH, 44, 40, 56).map(
+    (pt) => ({ x: chartX + pt.x, y: chartY + pt.y }),
+  )
 
-  ctx.beginPath()
-  ctx.strokeStyle = '#1E3A2F'
-  ctx.lineWidth = 6
-  ctx.lineCap = 'round'
-  ctx.lineJoin = 'round'
-  coords.forEach((pt, idx) => {
-    if (idx === 0) ctx.moveTo(pt.x, pt.y)
-    else ctx.lineTo(pt.x, pt.y)
-  })
-  ctx.stroke()
-
-  coords.forEach((pt, idx) => {
-    const isLast = idx === coords.length - 1
+  if (coords.length === 1) {
     ctx.beginPath()
-    ctx.arc(pt.x, pt.y, isLast ? 10 : 5, 0, Math.PI * 2)
-    ctx.fillStyle = isLast ? '#2A7B53' : '#1E3A2F'
-    ctx.fill()
-  })
+    ctx.strokeStyle = '#C8D4CC'
+    ctx.lineWidth = 4
+    ctx.lineCap = 'round'
+    ctx.moveTo(chartX + 44, coords[0].y)
+    ctx.lineTo(chartX + chartW - 44, coords[0].y)
+    ctx.stroke()
 
-  ctx.fillStyle = '#8C948A'
-  ctx.font = '22px sans-serif'
-  ctx.textAlign = 'left'
-  ctx.textBaseline = 'bottom'
-  ctx.fillText(curveFooterText.value, chartX + 32, chartY + chartH - 22)
-  if (snap.recordedAt) {
-    ctx.textAlign = 'right'
-    ctx.fillText(snap.recordedAt, chartX + chartW - 32, chartY + chartH - 22)
+    ctx.beginPath()
+    ctx.arc(coords[0].x, coords[0].y, 10, 0, Math.PI * 2)
+    ctx.fillStyle = '#2A7B53'
+    ctx.fill()
+  } else {
+    ctx.beginPath()
+    ctx.strokeStyle = '#1E3A2F'
+    ctx.lineWidth = 6
+    ctx.lineCap = 'round'
+    ctx.lineJoin = 'round'
+    coords.forEach((pt, idx) => {
+      if (idx === 0) ctx.moveTo(pt.x, pt.y)
+      else ctx.lineTo(pt.x, pt.y)
+    })
+    ctx.stroke()
+
+    coords.forEach((pt, idx) => {
+      const isLast = idx === coords.length - 1
+      ctx.beginPath()
+      ctx.arc(pt.x, pt.y, isLast ? 10 : 5, 0, Math.PI * 2)
+      ctx.fillStyle = isLast ? '#2A7B53' : '#1E3A2F'
+      ctx.fill()
+    })
   }
 
-  // 6. 分隔线 + 底部品牌与小程序码
-  const footY = cardY + cardH - 228
+  ctx.fillStyle = '#8C948A'
+  ctx.font = '21px sans-serif'
+  ctx.textAlign = 'left'
+  ctx.textBaseline = 'bottom'
+  ctx.fillText(fitTextToWidth(ctx, curveFooterText.value, chartW - 220), chartX + 32, chartY + chartH - 20)
+  if (snap.recordedAt) {
+    ctx.textAlign = 'right'
+    ctx.fillText(snap.recordedAt, chartX + chartW - 32, chartY + chartH - 20)
+  }
+
+  // 6. 分隔线 + 底部品牌与真实小程序码
+  const footY = cardY + cardH - 224
   ctx.beginPath()
   ctx.strokeStyle = '#EEF0EC'
   ctx.lineWidth = 2
-  ctx.moveTo(cardX + 52, footY)
+  ctx.moveTo(innerX, footY)
   ctx.lineTo(cardX + cardW - 52, footY)
   ctx.stroke()
+
+  const qrSize = 144
+  const qrX = cardX + cardW - 52 - qrSize
+  const qrY = footY + 34
+  const footTextMaxW = Math.max(200, qrX - innerX - 24)
 
   ctx.textAlign = 'left'
   ctx.textBaseline = 'top'
   ctx.fillStyle = '#18201B'
-  ctx.font = 'bold 30px sans-serif'
-  ctx.fillText('Setar赛文的食堂', cardX + 52, footY + 44)
+  ctx.font = 'bold 29px sans-serif'
+  ctx.fillText('Setar赛文的食堂', innerX, footY + 42)
 
   ctx.fillStyle = '#8C948A'
-  ctx.font = '23px sans-serif'
-  ctx.fillText('长按识别小程序码', cardX + 52, footY + 94)
-  ctx.fillText('30 秒测测自家狗狗体态与每日饭量', cardX + 52, footY + 130)
+  ctx.font = '22px sans-serif'
+  ctx.fillText(fitTextToWidth(ctx, '长按识别小程序码', footTextMaxW), innerX, footY + 90)
+  ctx.fillText(fitTextToWidth(ctx, '30 秒测自家狗狗体态与每日饭量', footTextMaxW), innerX, footY + 124)
 
-  const qrSize = 148
-  const qrX = cardX + cardW - 52 - qrSize
-  const qrY = footY + 34
-  const qrImg = await loadCanvasImage(canvasNode, qrDisplayUrl.value)
-  if (qrImg) {
-    ctx.drawImage(qrImg, qrX, qrY, qrSize, qrSize)
-  } else {
-    ctx.fillStyle = '#F4F5F2'
-    drawRoundedRect(ctx, qrX, qrY, qrSize, qrSize, 20)
-    ctx.fill()
-    ctx.fillStyle = '#1E3A2F'
-    ctx.font = 'bold 26px sans-serif'
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    ctx.fillText('Setar', qrX + qrSize / 2, qrY + qrSize / 2)
-  }
+  ctx.drawImage(qrImg, qrX, qrY, qrSize, qrSize)
 
+  await waitNextFrame(60)
   return await new Promise<string>((resolve, reject) => {
     uni.canvasToTempFilePath({
       canvas: canvasNode,
-      width: W,
-      height: H,
-      destWidth: W,
-      destHeight: H,
+      width: W * dpr,
+      height: H * dpr,
+      destWidth: W * dpr,
+      destHeight: H * dpr,
       fileType: 'png',
       success: (res: any) => {
         if (res?.tempFilePath) resolve(res.tempFilePath)
@@ -528,7 +751,9 @@ async function handleSavePosterToAlbum() {
     uni.showToast({ title: '海报已保存，快去发朋友圈吧', icon: 'none' })
   } catch (err: any) {
     const msg = String(err?.errMsg || err?.message || '')
-    if (msg.includes('auth') || msg.includes('deny') || msg.includes('authorize')) {
+    if (msg === 'QR_CODE_UNAVAILABLE') {
+      uni.showToast({ title: '小程序码加载中，请检查网络后重试', icon: 'none' })
+    } else if (msg.includes('auth') || msg.includes('deny') || msg.includes('authorize')) {
       uni.showModal({
         title: '需要相册权限',
         content: '允许保存到相册后，即可一键生成高清海报发朋友圈。',
@@ -586,6 +811,10 @@ async function handleSavePosterToAlbum() {
   box-shadow: 0 2rpx 10rpx rgba(0, 0, 0, 0.06);
 }
 
+.ws-seg__item.locked {
+  color: #aeb5ac;
+}
+
 .ws-state-card {
   background: #ffffff;
   border-radius: 36rpx;
@@ -635,6 +864,7 @@ async function handleSavePosterToAlbum() {
   align-items: center;
   gap: 20rpx;
   min-width: 0;
+  flex: 1;
 }
 
 .ws-poster__avatar,
@@ -663,17 +893,24 @@ async function handleSavePosterToAlbum() {
   flex-direction: column;
   gap: 4rpx;
   min-width: 0;
+  flex: 1;
 }
 
 .ws-poster__name {
   font-size: 30rpx;
   font-weight: 700;
   color: #18201b;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ws-poster__sub {
   font-size: 22rpx;
   color: #9ba298;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ws-poster__tag {
@@ -687,6 +924,7 @@ async function handleSavePosterToAlbum() {
   font-size: 22rpx;
   font-weight: 600;
   color: #1e3a2f;
+  white-space: nowrap;
 }
 
 .ws-poster__hero {
@@ -713,36 +951,21 @@ async function handleSavePosterToAlbum() {
 .ws-curve-box {
   background: #f7f8f6;
   border-radius: 26rpx;
-  padding: 24rpx 28rpx 20rpx;
+  padding: 20rpx 24rpx 18rpx;
 }
 
-.ws-curve-track {
-  position: relative;
-  height: 120rpx;
-  border-bottom: 1rpx dashed rgba(30, 58, 47, 0.12);
-}
-
-.ws-curve-dot {
-  position: absolute;
-  width: 12rpx;
-  height: 12rpx;
-  border-radius: 999rpx;
-  background: #1e3a2f;
-  transform: translate(-50%, -50%);
-}
-
-.ws-curve-dot--last {
-  width: 18rpx;
-  height: 18rpx;
-  background: #2a7b53;
-  box-shadow: 0 0 0 8rpx rgba(42, 123, 83, 0.16);
+.ws-curve-svg {
+  width: 100%;
+  height: 128rpx;
+  display: block;
 }
 
 .ws-curve-foot {
-  margin-top: 16rpx;
+  margin-top: 10rpx;
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12rpx;
 }
 
 .ws-curve-foot__text,
@@ -797,15 +1020,13 @@ async function handleSavePosterToAlbum() {
 }
 
 .ws-poster__qr-fallback {
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  padding: 8rpx;
+  text-align: center;
 }
 
 .ws-poster__qr-fallback-text {
-  font-size: 22rpx;
-  font-weight: 700;
-  color: #1e3a2f;
+  font-size: 19rpx;
+  color: #8c948a;
 }
 
 .ws-actions {
@@ -839,21 +1060,36 @@ async function handleSavePosterToAlbum() {
   color: #ffffff;
 }
 
-.ws-preview-link {
-  text-align: center;
+.ws-btn--disabled {
+  opacity: 0.55;
+}
+
+.ws-aux-links {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16rpx;
   padding: 8rpx 0;
 }
 
-.ws-preview-link__text {
+.ws-aux-link {
   font-size: 23rpx;
-  color: #8c948a;
+  color: #6e766c;
 }
 
-.ws-hidden-canvas {
+.ws-aux-link--muted {
+  color: #9ba298;
+}
+
+.ws-aux-dot {
+  font-size: 22rpx;
+  color: #c5cbc2;
+}
+
+.ws-offscreen-canvas {
   position: fixed;
   left: -9999px;
-  top: -9999px;
-  opacity: 0;
+  top: 0;
   pointer-events: none;
 }
 </style>

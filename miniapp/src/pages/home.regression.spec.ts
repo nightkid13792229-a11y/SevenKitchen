@@ -89,8 +89,10 @@ describe('home runtime regressions', () => {
       'utf-8',
     )
 
-    expect(source).toContain('src="/static/ui-icons/view.png"')
-    expect(source).toContain('src="/static/ui-icons/favorite.png"')
+    expect(source).toContain('src="/static/ui-icons/view-light.png"')
+    expect(source).toContain('/static/ui-icons/favorite-outline.png')
+    expect(source).toContain('/static/ui-icons/favorite-filled.png')
+    expect(source).not.toContain('src="/static/ui-icons/favorite.png"')
     expect(source).not.toContain('src="/static/ui-icons/cook.png"')
     expect(source).not.toContain('👁 {{ formatStatNum(recipe.viewCount) }}')
     expect(source).not.toContain('⭐ {{ formatStatNum(recipe.favoriteCount) }}')

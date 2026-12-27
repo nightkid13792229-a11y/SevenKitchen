@@ -219,60 +219,17 @@
           >
             <text class="recipe-cover-title-badge">{{ resolveCoverBadgeText(recipe) }}</text>
           </view>
+          <view class="recipe-cover-view-badge" aria-hidden="true">
+            <image class="recipe-cover-view-icon" src="/static/ui-icons/view-light.png" mode="aspectFit" />
+            <text class="recipe-cover-view-text">{{ formatStatNum(recipe.viewCount) }}</text>
+          </view>
         </view>
 
-        <!-- 食谱信息 - 使用强制渲染 -->
+        <!-- 食谱信息：标题通栏 -> 主要原料 -> 分隔线 + 价格与收藏/加购操作区 -->
         <view class="recipe-info" :id="'info-' + recipe.id">
           <view class="recipe-name-row">
             <view class="recipe-name-wrap">
               <text class="recipe-name">{{ recipe.name || '未命名食谱' }}</text>
-            </view>
-            <view class="recipe-stats">
-              <view class="stat-item">
-                <image class="stat-icon" src="/static/ui-icons/view.png" mode="aspectFit" />
-                <text>{{ formatStatNum(recipe.viewCount) }}</text>
-              </view>
-              <view class="stat-item">
-                <image class="stat-icon" src="/static/ui-icons/favorite.png" mode="aspectFit" />
-                <text>{{ formatStatNum(recipe.favoriteCount) }}</text>
-              </view>
-            </view>
-          </view>
-
-          <!-- 成品参考价与纯图标收藏/加购操作行（不随参考价异步加载闪烁隐藏） -->
-          <view class="recipe-order-row">
-            <view class="recipe-price-block">
-              <template v-if="referencePriceMap[recipe.id]">
-                <text class="recipe-price-label">成品参考价</text>
-                <text class="recipe-price-text">约¥{{ formatReferencePrice(referencePriceMap[recipe.id].priceByRecipeId[recipe.id] ?? referencePriceMap[recipe.id].minPricePer100g) }}/100g</text>
-              </template>
-              <text v-else class="recipe-price-label">成品鲜食现做</text>
-            </view>
-            <view class="recipe-card-icon-actions" @tap.stop>
-              <view
-                class="card-icon-btn"
-                :class="{ 'card-icon-btn--active': isRecipeFavorited(recipe.id) }"
-                hover-class="tap-hover"
-                @tap.stop="toggleHomeRecipeFavorite(recipe)"
-              >
-                <image
-                  class="card-icon-img"
-                  :src="isRecipeFavorited(recipe.id) ? '/static/ui-icons/favorite-filled.png' : '/static/ui-icons/favorite-outline.png'"
-                  mode="aspectFit"
-                />
-              </view>
-              <view
-                class="card-icon-btn card-icon-btn--cart"
-                :class="{ 'card-icon-btn--cart-added': isRecipeInFreshCart(recipe.id, (recipe as any).seriesId) }"
-                hover-class="tap-hover"
-                @tap.stop="handleHomeCardCartTap(recipe)"
-              >
-                <image
-                  class="card-icon-img"
-                  :src="isRecipeInFreshCart(recipe.id, (recipe as any).seriesId) ? '/static/ui-icons/cart-checked.png' : '/static/ui-icons/cart-add.png'"
-                  mode="aspectFit"
-                />
-              </view>
             </view>
           </view>
 
@@ -282,6 +239,44 @@
             <text class="ingredients-list">
               {{ recipe.items.map((item: RecipeItem) => item.name).join('、') }}
             </text>
+          </view>
+
+          <!-- 成品参考价与收藏合一胶囊/加购操作行（不随参考价异步加载闪烁隐藏） -->
+          <view class="recipe-order-row">
+            <view class="recipe-price-block">
+              <template v-if="referencePriceMap[recipe.id]">
+                <text class="recipe-price-label">参考价</text>
+                <text class="recipe-price-text">约¥{{ formatReferencePrice(referencePriceMap[recipe.id].priceByRecipeId[recipe.id] ?? referencePriceMap[recipe.id].minPricePer100g) }}/100g</text>
+              </template>
+              <text v-else class="recipe-price-label">成品鲜食现做</text>
+            </view>
+            <view class="recipe-card-icon-actions" @tap.stop>
+              <view
+                class="card-fav-pill"
+                :class="{ 'card-fav-pill--active': isRecipeFavorited(recipe.id) }"
+                hover-class="tap-hover"
+                @tap.stop="toggleHomeRecipeFavorite(recipe)"
+              >
+                <image
+                  class="card-fav-icon"
+                  :src="isRecipeFavorited(recipe.id) ? '/static/ui-icons/favorite-filled.png' : '/static/ui-icons/favorite-outline.png'"
+                  mode="aspectFit"
+                />
+                <text class="card-fav-count">{{ formatStatNum(recipe.favoriteCount) }}</text>
+              </view>
+              <view
+                class="card-icon-btn card-icon-btn--cart"
+                :class="{ 'card-icon-btn--cart-added': isRecipeInFreshCart(recipe.id, (recipe as any).seriesId) }"
+                hover-class="tap-hover"
+                @tap.stop="handleHomeCardCartTap(recipe)"
+              >
+                <image
+                  class="card-icon-img"
+                  :src="isRecipeInFreshCart(recipe.id, (recipe as any).seriesId) ? '/static/ui-icons/cart-checked-light.png' : '/static/ui-icons/cart-add.png'"
+                  mode="aspectFit"
+                />
+              </view>
+            </view>
           </view>
         </view>
       </view>
@@ -3569,8 +3564,37 @@ defineOptions({
   text-overflow: ellipsis;
 }
 
+.recipe-cover-view-badge {
+  position: absolute;
+  top: 20rpx;
+  right: 20rpx;
+  display: inline-flex;
+  align-items: center;
+  gap: 8rpx;
+  padding: 8rpx 18rpx;
+  border-radius: 999rpx;
+  background: rgba(22, 34, 27, 0.58);
+  border: 1rpx solid rgba(255, 255, 255, 0.2);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  pointer-events: none;
+}
+
+.recipe-cover-view-icon {
+  width: 26rpx;
+  height: 26rpx;
+  flex-shrink: 0;
+}
+
+.recipe-cover-view-text {
+  font-size: 22rpx;
+  font-weight: 500;
+  color: #f6efe0;
+  line-height: 1;
+}
+
 .recipe-info {
-  padding: 26rpx 28rpx 30rpx;
+  padding: 26rpx 28rpx 28rpx;
   position: relative;
   z-index: 1;
   background-color: #fbfcf7;
@@ -3581,9 +3605,7 @@ defineOptions({
 .recipe-name-row {
   display: flex;
   align-items: flex-start;
-  justify-content: space-between;
-  margin-bottom: 14rpx;
-  gap: 16rpx;
+  margin-bottom: 12rpx;
 }
 
 .recipe-name-wrap {
@@ -3606,25 +3628,19 @@ defineOptions({
   letter-spacing: 1rpx;
 }
 
-.recipe-order-row {
-  display: flex;
-  align-items: baseline;
-  gap: 12rpx;
-  margin-bottom: 16rpx;
-}
-
 .recipe-price-label {
   font-size: 22rpx;
   color: #968f6d;
-  letter-spacing: 2rpx;
+  letter-spacing: 1rpx;
   flex-shrink: 0;
 }
 
 .recipe-price-text {
-  font-size: 28rpx;
+  font-size: 30rpx;
   font-weight: bold;
   color: #a9843e;
   font-family: Georgia, 'Times New Roman', serif;
+  white-space: nowrap;
 }
 
 .recipe-name {
@@ -3638,32 +3654,10 @@ defineOptions({
   min-width: 0;
 }
 
-.recipe-stats {
-  display: flex;
-  gap: 14rpx;
-  flex-shrink: 0;
-  padding-top: 6rpx;
-}
-
-.stat-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 6rpx;
-  font-size: 20rpx;
-  color: #968f6d;
-  white-space: nowrap;
-}
-
-.stat-icon {
-  width: 30rpx;
-  height: 30rpx;
-  flex-shrink: 0;
-}
-
 .ingredients {
-  font-size: 26rpx;
+  font-size: 25rpx;
   color: #6b6653;
-  line-height: 1.7;
+  line-height: 1.65;
   display: flex;
   flex-wrap: wrap;
 }
@@ -4396,12 +4390,15 @@ defineOptions({
   box-shadow: 0 10rpx 24rpx rgba(30, 58, 47, 0.24);
 }
 
-/* 首页卡片价格行 + 纯图标收藏/加购按钮 */
+/* 首页卡片底部价格行 + 收藏合一胶囊 / 加购按钮 */
 .recipe-order-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12rpx;
+  gap: 16rpx;
+  margin-top: 24rpx;
+  padding-top: 20rpx;
+  border-top: 1rpx solid #ecefd9;
 }
 
 .recipe-price-block {
@@ -4415,13 +4412,49 @@ defineOptions({
 .recipe-card-icon-actions {
   display: flex;
   align-items: center;
-  gap: 12rpx;
+  gap: 14rpx;
   flex-shrink: 0;
 }
 
+.card-fav-pill {
+  height: 68rpx;
+  padding: 0 22rpx;
+  border-radius: 999rpx;
+  background: #f5f6ef;
+  border: 2rpx solid #e1e5d3;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10rpx;
+  box-sizing: border-box;
+  flex-shrink: 0;
+}
+
+.card-fav-pill--active {
+  background: #f8f0dc;
+  border-color: #dec28a;
+}
+
+.card-fav-icon {
+  width: 30rpx;
+  height: 30rpx;
+  flex-shrink: 0;
+}
+
+.card-fav-count {
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #5c5848;
+  line-height: 1;
+}
+
+.card-fav-pill--active .card-fav-count {
+  color: #8f6722;
+}
+
 .card-icon-btn {
-  width: 64rpx;
-  height: 64rpx;
+  width: 68rpx;
+  height: 68rpx;
   border-radius: 50%;
   background: #f5f7f1;
   border: 2rpx solid #e4e9dc;
@@ -4429,21 +4462,18 @@ defineOptions({
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
-}
-
-.card-icon-btn--active {
-  background: #fef2f2;
-  border-color: #fecaca;
+  flex-shrink: 0;
 }
 
 .card-icon-btn--cart {
-  background: #eef6f1;
-  border-color: #cde3d6;
+  background: #eaf3ed;
+  border-color: #c6ded0;
 }
 
 .card-icon-btn--cart-added {
-  background: #d8efe2;
-  border-color: #2d6a4f;
+  background: linear-gradient(135deg, #24493a 0%, #1e3a2f 100%);
+  border-color: #1e3a2f;
+  box-shadow: 0 8rpx 20rpx rgba(30, 58, 47, 0.22);
 }
 
 .card-icon-img {

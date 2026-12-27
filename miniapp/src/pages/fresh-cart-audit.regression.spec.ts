@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import {
   addFreshCartItem,
@@ -127,5 +127,37 @@ describe('MiniApp 鲜食购物车与局部售后全面审核修复回归', () =>
     expect(aftersaleApplyVue).toContain('isAftersaleItemDisabled')
     expect(aftersaleApplyVue).toContain('remakeOrders')
     expect(staffDetailVue).toContain("isAdminUser || order.aftersaleType !== 'REFUND'")
+  })
+
+  it('首页食谱卡片方案二（标题通栏版）：封面右上角轻浏览量、取消重复心形、主要原料位于价格操作区之上、收藏按钮与收藏数二合一、已加购为品牌深绿态', () => {
+    const homeVue = readMiniappFile('src/pages/home/index.vue')
+
+    // 1. 配套精简 PNG 图标存在
+    expect(existsSync(resolve(process.cwd(), 'src/static/ui-icons/view-light.png'))).toBe(true)
+    expect(existsSync(resolve(process.cwd(), 'src/static/ui-icons/cart-checked-light.png'))).toBe(true)
+
+    // 2. 封面右上角轻毛玻璃浏览量，标题行不再渲染旧 .recipe-stats 与重复静态 favorite.png
+    expect(homeVue).toContain('class="recipe-cover-view-badge"')
+    expect(homeVue).toContain('src="/static/ui-icons/view-light.png"')
+    expect(homeVue).not.toContain('class="recipe-stats"')
+    expect(homeVue).not.toContain('src="/static/ui-icons/favorite.png"')
+
+    // 3. 阅读顺序：食谱标题 -> 主要原料 -> 底部价格与操作区
+    const nameRowIdx = homeVue.indexOf('class="recipe-name-row"')
+    const ingredientsIdx = homeVue.indexOf('class="ingredients"')
+    const orderRowIdx = homeVue.indexOf('class="recipe-order-row"')
+    expect(nameRowIdx).toBeGreaterThan(-1)
+    expect(ingredientsIdx).toBeGreaterThan(nameRowIdx)
+    expect(orderRowIdx).toBeGreaterThan(ingredientsIdx)
+
+    // 4. 收藏按钮与收藏数二合一胶囊，且暖米金激活态取代淡粉红
+    expect(homeVue).toContain('class="card-fav-pill"')
+    expect(homeVue).toContain('card-fav-pill--active')
+    expect(homeVue).toContain('class="card-fav-count"')
+    expect(homeVue).toContain('formatStatNum(recipe.favoriteCount)')
+    expect(homeVue).not.toContain('#fef2f2')
+
+    // 5. 加购按钮已加购态采用深绿实底 + 浅米金对勾图标
+    expect(homeVue).toContain('/static/ui-icons/cart-checked-light.png')
   })
 })

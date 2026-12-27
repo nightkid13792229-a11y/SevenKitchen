@@ -226,12 +226,19 @@ export class ShippingNotificationService {
       };
     }
 
+    const normalizedMsgId =
+      response.msgid !== undefined &&
+      response.msgid !== null &&
+      String(response.msgid).trim() !== ''
+        ? String(response.msgid)
+        : null;
+
     await (this.prisma as any).orderShippingNotification.update({
       where: { orderId },
       data: {
         sendStatus: 'SENT',
         sentAt: new Date(),
-        msgid: response.msgid || null,
+        msgid: normalizedMsgId,
         errorMessage: null,
       },
     });

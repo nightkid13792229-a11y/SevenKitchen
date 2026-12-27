@@ -47,7 +47,7 @@ interface SendSubscriptionMessageParams {
 interface SendSubscriptionMessageResponse {
   errcode: number;
   errmsg: string;
-  msgid: string;
+  msgid?: string | number;
 }
 
 export interface WechatShippingInfoPayload {
@@ -505,12 +505,18 @@ export class WechatService {
       const data = response.data;
 
       if (data.errcode === 0) {
+        const normalizedMsgId =
+          data.msgid !== undefined &&
+          data.msgid !== null &&
+          String(data.msgid).trim() !== ''
+            ? String(data.msgid)
+            : undefined;
         this.logger.log(
-          `Subscription message sent successfully to ${params.touser}, msgid: ${data.msgid}`,
+          `Subscription message sent successfully to ${params.touser}, msgid: ${normalizedMsgId ?? data.msgid}`,
         );
         return {
           success: true,
-          msgid: data.msgid,
+          msgid: normalizedMsgId,
         };
       } else {
         this.logger.error(

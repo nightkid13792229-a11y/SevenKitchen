@@ -1264,9 +1264,9 @@ export class IngredientProposalService {
                 id: { not: targetId },
               },
             });
-            if (otherCount >= 2) {
+            if (otherCount >= 4) {
               throw new BadRequestException(
-                '同一等价组最多允许 2 个补剂同时启用生产/采购',
+                '同一等价组最多允许 4 个补剂同时启用生产/采购',
               );
             }
           }

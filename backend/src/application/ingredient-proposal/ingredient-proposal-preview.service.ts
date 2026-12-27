@@ -1263,12 +1263,12 @@ export class IngredientProposalPreviewService {
               : {}),
           },
         });
-        if (siblingCount >= 2) {
+        if (siblingCount >= 4) {
           blockers.push({
             level: 'BLOCKER',
             code: 'EQUIVALENCE_PROCUREMENT_LIMIT',
             field: 'procurementEnabled',
-            message: '同一等价组最多允许 2 个补剂同时启用生产/采购',
+            message: '同一等价组最多允许 4 个补剂同时启用生产/采购',
           });
         }
       }

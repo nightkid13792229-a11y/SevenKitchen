@@ -107,16 +107,30 @@
 
         <!-- 模式 A：今日生产余料一键勾选报废 -->
         <template v-if="quickUseMode === 'today-waste'">
+          <view v-if="todayProducedFoods.length > 0" class="drawer-search-box">
+            <input
+              v-model="todayWasteKeyword"
+              class="drawer-search-input"
+              placeholder="搜今日用到的食材（如：菠菜、花菜、蘑菇）"
+              confirm-type="search"
+            />
+            <text
+              v-if="todayWasteKeyword"
+              class="drawer-search-clear"
+              @tap="todayWasteKeyword = ''"
+            >×</text>
+          </view>
+
           <view class="waste-toolbar">
             <text class="waste-toolbar-tip">
-              仅列今日生产用到、且还有余量的生鲜食材
+              今日刚买菜的生鲜已置顶 · 请逐项勾选扔掉的菜
             </text>
             <text
-              v-if="todayProducedFoods.length > 0"
+              v-if="selectedTodayWasteCount > 0"
               class="waste-select-all"
-              @tap="toggleSelectAllTodayWaste"
+              @tap="clearTodayWasteSelection"
             >
-              {{ isAllTodayWasteSelected ? '清空勾选' : '全选' }}
+              清空已选（{{ selectedTodayWasteCount }}）
             </text>
           </view>
 
@@ -125,9 +139,12 @@
             <view v-else-if="todayProducedFoods.length === 0" class="drawer-empty">
               今日生产用到的食材已全部清零，或暂无待清余料
             </view>
+            <view v-else-if="filteredTodayProducedFoods.length === 0" class="drawer-empty">
+              没有找到匹配的今日食材
+            </view>
             <view
               v-else
-              v-for="item in todayProducedFoods"
+              v-for="item in filteredTodayProducedFoods"
               :key="'waste-' + item.ingredientId"
               class="waste-check-row"
               :class="{ checked: isTodayWasteChecked(item.ingredientId) }"
@@ -140,7 +157,10 @@
                 <text v-if="isTodayWasteChecked(item.ingredientId)" class="waste-checkbox-mark">✓</text>
               </view>
               <view class="waste-row-info">
-                <text class="waste-row-name">{{ item.name }}</text>
+                <view class="waste-row-title-line">
+                  <text class="waste-row-name">{{ item.name }}</text>
+                  <text v-if="item.purchasedToday" class="waste-purchased-tag">今日买菜</text>
+                </view>
                 <text class="waste-row-meta">
                   今日用 {{ formatStockQty(item.todayUsedQuantityG) }}{{ item.stockUnitLabel }} · 当前剩 {{ formatStockQty(item.onHandQuantityG) }}{{ item.stockUnitLabel }}
                 </text>
@@ -439,12 +459,14 @@ const todoCounts = ref<Partial<WorkbenchBadges>>({})
 // 领用登记状态
 const quickUseDrawerOpen = ref(false)
 const quickUseMode = ref<'today-waste' | 'single'>('single')
+const quickUseModeTouchedByUser = ref(false)
 const quickUseStep = ref<'select' | 'fill'>('select')
 const quickUseLoading = ref(false)
 const quickUseSubmitting = ref(false)
 const quickUseCatalog = ref<QuickUseCatalogItem[]>([])
 const todayProducedFoods = ref<TodayProducedFoodLeftover[]>([])
 const todayInternalUseRecords = ref<InternalUseRecordItem[]>([])
+const todayWasteKeyword = ref('')
 const todayWasteSelectedMap = ref<Record<string, boolean>>({})
 const todayWasteAmountMap = ref<Record<string, string>>({})
 const todayWasteNote = ref('')
@@ -580,16 +602,20 @@ const formatRecordTime = (iso: string) => {
   return `${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
+const filteredTodayProducedFoods = computed(() =>
+  todayProducedFoods.value.filter((item) =>
+    matchesIngredientSearchKeyword(todayWasteKeyword.value, [
+      item.name,
+      item.brand,
+      item.productModel,
+    ]),
+  ),
+)
+
 const selectedTodayWasteCount = computed(() =>
   todayProducedFoods.value.filter(
     (item) => Boolean(todayWasteSelectedMap.value[item.ingredientId]),
   ).length,
-)
-
-const isAllTodayWasteSelected = computed(
-  () =>
-    todayProducedFoods.value.length > 0 &&
-    selectedTodayWasteCount.value === todayProducedFoods.value.length,
 )
 
 const todayWasteBatchPreview = computed(() =>
@@ -609,12 +635,18 @@ const isTodayWasteChecked = (ingredientId: string) =>
   Boolean(todayWasteSelectedMap.value[ingredientId])
 
 const resetTodayWasteSelection = () => {
+  todayWasteKeyword.value = ''
   todayWasteSelectedMap.value = {}
   todayWasteAmountMap.value = {}
   todayWasteNote.value = ''
 }
 
+const clearTodayWasteSelection = () => {
+  todayWasteSelectedMap.value = {}
+}
+
 const switchQuickUseMode = (mode: 'today-waste' | 'single') => {
+  quickUseModeTouchedByUser.value = true
   quickUseMode.value = mode
   if (mode === 'single') {
     quickUseStep.value = 'select'
@@ -635,23 +667,6 @@ const toggleTodayWasteItem = (item: TodayProducedFoodLeftover) => {
   }
 }
 
-const toggleSelectAllTodayWaste = () => {
-  if (isAllTodayWasteSelected.value) {
-    todayWasteSelectedMap.value = {}
-    return
-  }
-  const nextSelected: Record<string, boolean> = {}
-  const nextAmounts: Record<string, string> = { ...todayWasteAmountMap.value }
-  for (const item of todayProducedFoods.value) {
-    nextSelected[item.ingredientId] = true
-    if (!nextAmounts[item.ingredientId]) {
-      nextAmounts[item.ingredientId] = formatLeftoverInputQty(item.onHandQuantityG)
-    }
-  }
-  todayWasteSelectedMap.value = nextSelected
-  todayWasteAmountMap.value = nextAmounts
-}
-
 const onTodayWasteAmountInput = (ingredientId: string, event: any) => {
   const val = String(event?.detail?.value ?? '')
   todayWasteAmountMap.value = {
@@ -660,16 +675,9 @@ const onTodayWasteAmountInput = (ingredientId: string, event: any) => {
   }
 }
 
-const submitTodayWasteBatch = async () => {
-  const { items, invalidIds } = todayWasteBatchPreview.value
-  if (invalidIds.length > 0) {
-    uni.showToast({ title: '请检查已勾选食材的报废数量', icon: 'none' })
-    return
-  }
-  if (items.length === 0) {
-    uni.showToast({ title: '请先勾选要报废的食材', icon: 'none' })
-    return
-  }
+const executeTodayWasteBatch = async (
+  items: ReturnType<typeof buildTodayWasteBatchItems>['items'],
+) => {
   if (!quickUseRequestId.value) {
     quickUseRequestId.value = generateInternalUseRequestId('wb-waste')
   }
@@ -688,10 +696,8 @@ const submitTodayWasteBatch = async () => {
     quickUseSessionCount.value += items.length
     quickUseRequestId.value = generateInternalUseRequestId('wb-waste')
     resetTodayWasteSelection()
+    quickUseDrawerOpen.value = false
     await loadQuickUseCatalog()
-    if (todayProducedFoods.value.length === 0) {
-      quickUseDrawerOpen.value = false
-    }
   } catch (error: any) {
     uni.showToast({
       title: error?.message || '报废登记失败，请重试',
@@ -700,6 +706,42 @@ const submitTodayWasteBatch = async () => {
   } finally {
     quickUseSubmitting.value = false
   }
+}
+
+const submitTodayWasteBatch = () => {
+  if (quickUseSubmitting.value) return
+  const { items, invalidIds } = todayWasteBatchPreview.value
+  if (invalidIds.length > 0) {
+    uni.showToast({ title: '请检查已勾选食材的报废数量', icon: 'none' })
+    return
+  }
+  if (items.length === 0) {
+    uni.showToast({ title: '请先勾选要报废的食材', icon: 'none' })
+    return
+  }
+  const foodMap = new Map(
+    todayProducedFoods.value.map((f) => [f.ingredientId, f]),
+  )
+  const summaryLines = items.slice(0, 6).map((entry) => {
+    const food = foodMap.get(entry.ingredientId)
+    const unit = food?.stockUnitLabel || 'g'
+    return `${food?.name || '食材'} -${formatLeftoverInputQty(entry.quantity)}${unit}`
+  })
+  if (items.length > 6) {
+    summaryLines.push(`等共 ${items.length} 项`)
+  }
+  uni.showModal({
+    title: `确认按废料清零 ${items.length} 项食材？`,
+    content: `${summaryLines.join('、')}\n\n提交后直接扣减库存（免审批），当天可在工作台「今日领用」一键撤销。`,
+    confirmText: '确认清零',
+    confirmColor: '#8e5a1d',
+    cancelText: '再核对下',
+    success: (res) => {
+      if (res.confirm) {
+        void executeTodayWasteBatch(items)
+      }
+    },
+  })
 }
 
 const loadQuickUseCatalog = async () => {
@@ -730,12 +772,21 @@ const resetQuickUseForm = () => {
 const openQuickUseDrawer = async () => {
   resetQuickUseForm()
   resetTodayWasteSelection()
+  quickUseModeTouchedByUser.value = false
   quickUseSessionCount.value = 0
   quickUseRequestId.value = generateInternalUseRequestId('wb')
-  quickUseDrawerOpen.value = true
-  await loadQuickUseCatalog()
   quickUseMode.value =
     todayProducedFoods.value.length > 0 ? 'today-waste' : 'single'
+  quickUseDrawerOpen.value = true
+  await loadQuickUseCatalog()
+  if (
+    !quickUseModeTouchedByUser.value &&
+    !quickUseKeyword.value.trim() &&
+    quickUseStep.value === 'select'
+  ) {
+    quickUseMode.value =
+      todayProducedFoods.value.length > 0 ? 'today-waste' : 'single'
+  }
 }
 
 const closeQuickUseDrawer = () => {
@@ -1501,8 +1552,24 @@ const workbenchModules = computed<WorkbenchModule[]>(() => [
   flex: 1;
 }
 
+.waste-row-title-line {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  min-width: 0;
+}
+
+.waste-purchased-tag {
+  flex-shrink: 0;
+  padding: 2rpx 10rpx;
+  font-size: 19rpx;
+  font-weight: 500;
+  color: #1f6b3a;
+  background: #e4f0e6;
+  border-radius: 6rpx;
+}
+
 .waste-row-name {
-  display: block;
   font-size: 28rpx;
   font-weight: 500;
   color: #1e3a2f;

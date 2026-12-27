@@ -167,10 +167,14 @@ describe('staff workbench compact icon grid', () => {
     expect(source).toContain('/pages/recipe-designer/list')
   })
 
-  it('工作台领用抽屉支持今日生产余料一键勾选按废料清零', () => {
+  it('工作台领用抽屉支持今日生产余料一键勾选按废料清零（带搜索、今日买菜标签与二次确认，无危险全选）', () => {
     expect(source).toContain('今日余料报废')
     expect(source).toContain('todayProducedFoods')
+    expect(source).toContain('filteredTodayProducedFoods')
+    expect(source).toContain('今日买菜')
+    expect(source).toContain('确认按废料清零')
     expect(source).toContain('submitTodayWasteBatch')
     expect(source).toContain("category: 'DAMAGED'")
+    expect(source).not.toContain('toggleSelectAllTodayWaste')
   })
 })

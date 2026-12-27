@@ -142,6 +142,8 @@ export interface TodayProducedFoodLeftoverDto {
   todayUsedQuantityG: number;
   /** 当前账面剩余库存（仅返回 > 0 的项） */
   onHandQuantityG: number;
+  /** 今日是否有商超/采购入库（用于前端把当日买菜鲜菜置顶并标「今日买菜」） */
+  purchasedToday: boolean;
   unitCostPerBase?: number | null;
 }
 
@@ -1546,6 +1548,7 @@ export class InventoryService {
       untrackedRows,
       balanceGroups,
       todayKitchenUsageGroups,
+      todayPurchaseGroups,
       recentUseRows,
       todayRows,
     ] = await Promise.all([
@@ -1559,6 +1562,7 @@ export class InventoryService {
           unitDisplayLabel: true,
           brand: true,
           productModel: true,
+          safetyStock: true,
           procurementEnabled: true,
           supplementRetailEnabled: true,
           purchaseToBaseRatio: true,
@@ -1578,6 +1582,15 @@ export class InventoryService {
         by: ['ingredientId'],
         where: {
           sourceType: InventorySourceType.KITCHEN_TASK,
+          createdAt: { gte: todayStartUtc },
+        },
+        _sum: { deltaG: true },
+      }),
+      this.prisma.inventoryLedgerEntry.groupBy({
+        by: ['ingredientId'],
+        where: {
+          sourceType: InventorySourceType.PURCHASE_RECORD,
+          deltaG: { gt: 0 },
           createdAt: { gte: todayStartUtc },
         },
         _sum: { deltaG: true },
@@ -1718,6 +1731,15 @@ export class InventoryService {
         );
       }
     }
+    const purchasedTodaySet = new Set<string>();
+    for (const row of todayPurchaseGroups || []) {
+      if (Number(row._sum?.deltaG ?? 0) > 0.0001) {
+        purchasedTodaySet.add(row.ingredientId);
+      }
+    }
+    const safetyStockMap = new Map<string, number>(
+      ingredients.map((ing: any) => [ing.id, Number(ing.safetyStock ?? 0)]),
+    );
 
     const todayProducedFoods: TodayProducedFoodLeftoverDto[] = ingredients
       .filter((ing: any) => {
@@ -1738,11 +1760,24 @@ export class InventoryService {
           productModel: ing.productModel ?? null,
           todayUsedQuantityG: todayUsedMap.get(ing.id) ?? 0,
           onHandQuantityG: balanceMap.get(ing.id) ?? 0,
+          purchasedToday: purchasedTodaySet.has(ing.id),
           unitCostPerBase:
             ratio > 0 && price > 0 ? this.roundNumber(price / ratio, 4) : null,
         };
       })
-      .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+      .sort((a, b) => {
+        // 1. 当天刚采购入库的生鲜排最前（最可能需要当天用完即弃）
+        if (a.purchasedToday !== b.purchasedToday) {
+          return a.purchasedToday ? -1 : 1;
+        }
+        // 2. 非常备料（安全库存 = 0 的日采生鲜）排在常备肉/油/粮前面
+        const aDailyFresh = (safetyStockMap.get(a.ingredientId) ?? 0) <= 0 ? 1 : 0;
+        const bDailyFresh = (safetyStockMap.get(b.ingredientId) ?? 0) <= 0 ? 1 : 0;
+        if (aDailyFresh !== bDailyFresh) {
+          return bDailyFresh - aDailyFresh;
+        }
+        return a.name.localeCompare(b.name, 'zh-CN');
+      });
 
     return {
       items,
@@ -1936,6 +1971,15 @@ export class InventoryService {
         results.push(this.mapAdjustmentRow(created, operatorNameMap));
       }
     });
+
+    if (this.autoDisableTraceSupplement && createdCount > 0) {
+      await this.autoDisableTraceSupplement.checkAndDisableTraceSupplements({
+        ingredientIds: results.map((r) => r.ingredientId),
+        triggerReason: '工作台领用登记扣减',
+        getReplenishmentInTransit: (ids) =>
+          this.getReplenishmentInTransitByIngredientIds(ids),
+      });
+    }
 
     return { items: results, createdCount, duplicateCount };
   }

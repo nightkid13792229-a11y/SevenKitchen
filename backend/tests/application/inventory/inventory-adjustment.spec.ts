@@ -171,10 +171,24 @@ describe('InventoryService scrap / internal use (C7)', () => {
     ).rejects.toThrow('驳回必须填写原因');
   });
 
-  it('getQuickUseCatalog 返回 todayProducedFoods：仅含今日生产扣料且账面仍有余量的 FOOD 食材', async () => {
+  it('getQuickUseCatalog 返回 todayProducedFoods：仅含今日生产扣料且账面仍有余量的 FOOD 食材，今日买菜优先置顶', async () => {
     prisma.ingredient.findMany = jest
       .fn()
       .mockResolvedValueOnce([
+        {
+          id: 'food-pantry',
+          name: '糙米',
+          type: 'FOOD',
+          baseUnit: 'G',
+          unitDisplayLabel: 'g',
+          brand: null,
+          productModel: null,
+          safetyStock: 500,
+          procurementEnabled: true,
+          supplementRetailEnabled: false,
+          purchaseToBaseRatio: 1000,
+          currentPricePerPurchaseUnit: 12,
+        },
         {
           id: 'food-leftover',
           name: '白蘑菇',
@@ -183,6 +197,7 @@ describe('InventoryService scrap / internal use (C7)', () => {
           unitDisplayLabel: '份',
           brand: null,
           productModel: null,
+          safetyStock: 0,
           procurementEnabled: true,
           supplementRetailEnabled: false,
           purchaseToBaseRatio: 230,
@@ -196,6 +211,7 @@ describe('InventoryService scrap / internal use (C7)', () => {
           unitDisplayLabel: '袋',
           brand: null,
           productModel: null,
+          safetyStock: 0,
           procurementEnabled: true,
           supplementRetailEnabled: false,
           purchaseToBaseRatio: 300,
@@ -209,6 +225,7 @@ describe('InventoryService scrap / internal use (C7)', () => {
           unitDisplayLabel: '根',
           brand: null,
           productModel: null,
+          safetyStock: 0,
           procurementEnabled: true,
           supplementRetailEnabled: false,
           purchaseToBaseRatio: 500,
@@ -222,6 +239,7 @@ describe('InventoryService scrap / internal use (C7)', () => {
           unitDisplayLabel: '粒',
           brand: 'NOW',
           productModel: '200粒',
+          safetyStock: 30,
           procurementEnabled: true,
           supplementRetailEnabled: true,
           purchaseToBaseRatio: 200,
@@ -232,16 +250,21 @@ describe('InventoryService scrap / internal use (C7)', () => {
     prisma.inventoryLedgerEntry.groupBy = jest
       .fn()
       .mockResolvedValueOnce([
+        { ingredientId: 'food-pantry', _sum: { deltaG: 1000 } },
         { ingredientId: 'food-leftover', _sum: { deltaG: 197.668 } },
         { ingredientId: 'food-zero', _sum: { deltaG: 0 } },
         { ingredientId: 'food-reverted', _sum: { deltaG: 200 } },
         { ingredientId: 'supp-used', _sum: { deltaG: 150 } },
       ])
       .mockResolvedValueOnce([
+        { ingredientId: 'food-pantry', _sum: { deltaG: -144.14 } },
         { ingredientId: 'food-leftover', _sum: { deltaG: -32.332 } },
         { ingredientId: 'food-zero', _sum: { deltaG: -65.054 } },
         { ingredientId: 'food-reverted', _sum: { deltaG: 0 } },
         { ingredientId: 'supp-used', _sum: { deltaG: -3 } },
+      ])
+      .mockResolvedValueOnce([
+        { ingredientId: 'food-leftover', _sum: { deltaG: 230 } },
       ]);
     prisma.inventoryAdjustment.findMany = jest
       .fn()
@@ -250,13 +273,21 @@ describe('InventoryService scrap / internal use (C7)', () => {
 
     const catalog = await service.getQuickUseCatalog();
 
-    expect(catalog.todayProducedFoods).toHaveLength(1);
+    expect(catalog.todayProducedFoods).toHaveLength(2);
     expect(catalog.todayProducedFoods[0]).toEqual(
       expect.objectContaining({
         ingredientId: 'food-leftover',
         name: '白蘑菇',
         todayUsedQuantityG: 32.332,
         onHandQuantityG: 197.668,
+        purchasedToday: true,
+      }),
+    );
+    expect(catalog.todayProducedFoods[1]).toEqual(
+      expect.objectContaining({
+        ingredientId: 'food-pantry',
+        name: '糙米',
+        purchasedToday: false,
       }),
     );
   });

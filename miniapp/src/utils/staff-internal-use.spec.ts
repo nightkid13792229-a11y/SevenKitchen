@@ -60,22 +60,23 @@ describe('today leftover waste batch helpers', () => {
     },
   ];
 
-  it('formatLeftoverInputQty strips trailing zeros cleanly', () => {
-    expect(formatLeftoverInputQty(197.668)).toBe('197.67');
+  it('formatLeftoverInputQty preserves 3-decimal stock precision and strips trailing zeros', () => {
+    expect(formatLeftoverInputQty(197.668)).toBe('197.668');
+    expect(formatLeftoverInputQty(85.134)).toBe('85.134');
     expect(formatLeftoverInputQty(200)).toBe('200');
     expect(formatLeftoverInputQty(0)).toBe('');
   });
 
-  it('buildTodayWasteBatchItems picks checked items, supports partial override, and flags invalid inputs', () => {
+  it('buildTodayWasteBatchItems keeps exact 3-decimal zeroing, supports partial override, and flags invalid inputs', () => {
     const res = buildTodayWasteBatchItems(
       candidates,
       { f1: true, f2: true },
-      { f1: '197.67', f2: '100' },
+      { f1: '197.668', f2: '100' },
       '晚班余菜丢弃',
     );
     expect(res.invalidIds).toEqual([]);
     expect(res.items).toEqual([
-      { ingredientId: 'f1', quantity: 197.67, note: '晚班余菜丢弃' },
+      { ingredientId: 'f1', quantity: 197.668, note: '晚班余菜丢弃' },
       { ingredientId: 'f2', quantity: 100, note: '晚班余菜丢弃' },
     ]);
 

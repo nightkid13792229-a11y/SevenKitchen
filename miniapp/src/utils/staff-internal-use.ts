@@ -70,6 +70,7 @@ export interface TodayProducedFoodLeftover {
   productModel: string | null;
   todayUsedQuantityG: number;
   onHandQuantityG: number;
+  purchasedToday?: boolean;
   unitCostPerBase?: number | null;
 }
 
@@ -111,16 +112,17 @@ export async function getQuickUseCatalog(): Promise<QuickUseCatalogResponse> {
 }
 
 /**
- * 格式化余料报废输入框默认克数（最多保留两位小数，去掉尾零）
+ * 格式化余料报废输入框默认克数（保留最多 3 位小数与后端库存精度对齐，去掉尾零）
  */
 export function formatLeftoverInputQty(value: number): string {
   const num = Number(value || 0);
   if (!Number.isFinite(num) || num <= 0) return '';
-  return String(Number(num.toFixed(2)));
+  return String(Number(num.toFixed(3)));
 }
 
 /**
- * 组装「今日余料报废」批量提交条目：仅取已勾选且数量 > 0 的食材
+ * 组装「今日余料报废」批量提交条目：仅取已勾选且数量 > 0 的食材；
+ * 未手动改动的条目直接沿用系统精确 3 位余额，避免舍入造成微负或残留零头。
  */
 export function buildTodayWasteBatchItems(
   candidates: TodayProducedFoodLeftover[],
@@ -137,10 +139,12 @@ export function buildTodayWasteBatchItems(
   for (const candidate of candidates) {
     if (!selectedMap[candidate.ingredientId]) continue;
     const raw = customAmountMap[candidate.ingredientId];
+    const trimmedRaw = raw !== undefined ? String(raw).trim() : '';
+    const defaultFormatted = formatLeftoverInputQty(candidate.onHandQuantityG);
     const qty =
-      raw !== undefined && String(raw).trim() !== ''
-        ? Number(raw)
-        : Number(candidate.onHandQuantityG);
+      trimmedRaw === '' || trimmedRaw === defaultFormatted
+        ? Number(candidate.onHandQuantityG)
+        : Number(trimmedRaw);
     if (!Number.isFinite(qty) || qty <= 0) {
       invalidIds.push(candidate.ingredientId);
       continue;

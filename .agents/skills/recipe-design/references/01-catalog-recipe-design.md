@@ -61,7 +61,7 @@
 3. **关键必做：先逐个阶段发布成待上架版本**：对每个已达标审核通过的生命阶段草稿调用 `draft-publish <draftId>`（可传 `{"reviewNote": "..."}`）。**只有发布成 `READY` 的阶段，后面的整系列上架才会把它们推到小程序橱窗。**
 4. 拉取健康标签 ID：`recipe_cli.py health-tags --pretty`（系列上架必填至少 1 个 `targetHealthTags`，可选最多 2 个 `badgeHealthTagIds` 封面角标）。
 5. 由外部 Agent 生成/制作 **16:9 横图（750×422）**封面，调用 `recipe_cli.py cover-upload <local-image-path>` 获取 URL。
-6. 保存系列级待发布信息（标题 ≤12 字、封面 URL、封面副标题、卖点、健康标签、封面角标、分类挂载）：
+6. 保存系列级待发布信息（纯食材精简标题：主蛋白统一后置、仅 2–3 个主角食材、不带竖线 `|`、≤12 字；以及封面 URL、封面副标题、卖点、健康标签、封面角标、分类挂载）：
    - 推荐统一使用 `series-release-draft <seriesId>`（带最新 `expectedUpdatedAt` 防覆盖）
    - 若仅补充分类挂载也可单独用 `taxonomy-links-set <seriesId>`；老流程呈现设置可用 `series-release-settings <seriesId>`
 7. 调用 `series-release-readiness <seriesId>` 做上架前总检（重点确认无 `NAME_REQUIRED`、`COVER_IMAGE_REQUIRED`、`SELLING_POINT_REQUIRED`、`HEALTH_TAG_REQUIRED`、`TAXONOMY_REQUIRED` 等阻断项）。

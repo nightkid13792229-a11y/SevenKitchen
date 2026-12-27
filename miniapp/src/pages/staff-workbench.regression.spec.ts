@@ -166,4 +166,11 @@ describe('staff workbench compact icon grid', () => {
     expect(source).toContain('/pages/staff-customer-service/customers')
     expect(source).toContain('/pages/recipe-designer/list')
   })
+
+  it('工作台领用抽屉支持今日生产余料一键勾选按废料清零', () => {
+    expect(source).toContain('今日余料报废')
+    expect(source).toContain('todayProducedFoods')
+    expect(source).toContain('submitTodayWasteBatch')
+    expect(source).toContain("category: 'DAMAGED'")
+  })
 })

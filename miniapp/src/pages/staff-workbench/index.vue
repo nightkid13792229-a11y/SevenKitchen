@@ -84,8 +84,117 @@
           <text class="drawer-close" @tap="closeQuickUseDrawer">关闭</text>
         </view>
 
-        <!-- 第一步：选原料（打开时不默认选中，给列表最大空间） -->
-        <template v-if="quickUseStep === 'select'">
+        <!-- 模式切换：今日生产余料一键报废 vs 单笔领用 -->
+        <view class="drawer-mode-switch">
+          <view
+            class="drawer-mode-tab"
+            :class="{ active: quickUseMode === 'today-waste' }"
+            @tap="switchQuickUseMode('today-waste')"
+          >
+            <text>今日余料报废</text>
+            <text v-if="todayProducedFoods.length > 0" class="drawer-mode-count">
+              {{ todayProducedFoods.length }}
+            </text>
+          </view>
+          <view
+            class="drawer-mode-tab"
+            :class="{ active: quickUseMode === 'single' }"
+            @tap="switchQuickUseMode('single')"
+          >
+            <text>单笔领用</text>
+          </view>
+        </view>
+
+        <!-- 模式 A：今日生产余料一键勾选报废 -->
+        <template v-if="quickUseMode === 'today-waste'">
+          <view class="waste-toolbar">
+            <text class="waste-toolbar-tip">
+              仅列今日生产用到、且还有余量的生鲜食材
+            </text>
+            <text
+              v-if="todayProducedFoods.length > 0"
+              class="waste-select-all"
+              @tap="toggleSelectAllTodayWaste"
+            >
+              {{ isAllTodayWasteSelected ? '清空勾选' : '全选' }}
+            </text>
+          </view>
+
+          <scroll-view scroll-y class="drawer-catalog-list waste-list">
+            <view v-if="quickUseLoading" class="drawer-empty">正在加载今日生产食材…</view>
+            <view v-else-if="todayProducedFoods.length === 0" class="drawer-empty">
+              今日生产用到的食材已全部清零，或暂无待清余料
+            </view>
+            <view
+              v-else
+              v-for="item in todayProducedFoods"
+              :key="'waste-' + item.ingredientId"
+              class="waste-check-row"
+              :class="{ checked: isTodayWasteChecked(item.ingredientId) }"
+              @tap="toggleTodayWasteItem(item)"
+            >
+              <view
+                class="waste-checkbox"
+                :class="{ checked: isTodayWasteChecked(item.ingredientId) }"
+              >
+                <text v-if="isTodayWasteChecked(item.ingredientId)" class="waste-checkbox-mark">✓</text>
+              </view>
+              <view class="waste-row-info">
+                <text class="waste-row-name">{{ item.name }}</text>
+                <text class="waste-row-meta">
+                  今日用 {{ formatStockQty(item.todayUsedQuantityG) }}{{ item.stockUnitLabel }} · 当前剩 {{ formatStockQty(item.onHandQuantityG) }}{{ item.stockUnitLabel }}
+                </text>
+              </view>
+              <view
+                v-if="isTodayWasteChecked(item.ingredientId)"
+                class="waste-row-qty-box"
+                @tap.stop
+              >
+                <input
+                  :value="todayWasteAmountMap[item.ingredientId] || ''"
+                  class="waste-row-qty-input"
+                  type="digit"
+                  placeholder="数量"
+                  @input="onTodayWasteAmountInput(item.ingredientId, $event)"
+                />
+                <text class="waste-row-qty-unit">{{ item.stockUnitLabel }}</text>
+              </view>
+              <text v-else class="waste-row-remain">
+                剩 {{ formatStockQty(item.onHandQuantityG) }}{{ item.stockUnitLabel }}
+              </text>
+            </view>
+          </scroll-view>
+
+          <view v-if="todayProducedFoods.length > 0" class="waste-note-wrap">
+            <input
+              v-model="todayWasteNote"
+              class="drawer-note-input"
+              maxlength="40"
+              placeholder="备注（选填），如：当天鲜菜用完丢弃"
+            />
+          </view>
+
+          <view class="drawer-actions-row">
+            <button
+              class="drawer-submit-btn waste-submit-btn"
+              :disabled="quickUseSubmitting || selectedTodayWasteCount === 0 || hasInvalidTodayWasteAmount"
+              @tap="submitTodayWasteBatch"
+            >
+              {{
+                quickUseSubmitting
+                  ? '清零登记中...'
+                  : hasInvalidTodayWasteAmount
+                    ? '请检查已勾选食材的报废数量'
+                    : selectedTodayWasteCount > 0
+                      ? `按废料一键清零（已选 ${selectedTodayWasteCount} 项）`
+                      : '请勾选要按废料丢弃的食材'
+              }}
+            </button>
+          </view>
+        </template>
+
+        <!-- 模式 B：第一步选原料（打开时不默认选中，给列表最大空间） -->
+        <template v-else-if="quickUseStep === 'select'">
           <view class="drawer-search-box">
             <input
               v-model="quickUseKeyword"
@@ -285,7 +394,9 @@ import { getStoredUser } from '../../utils/account'
 import { refreshCurrentTabBar } from '../../utils/tabbar'
 import { setCurrentTabBarHidden } from '../../utils/tabbar'
 import {
+  buildTodayWasteBatchItems,
   createInternalUseBatch,
+  formatLeftoverInputQty,
   formatQuickUseTypeLabel,
   formatUsePurposeLabel,
   generateInternalUseRequestId,
@@ -297,6 +408,7 @@ import {
   type InternalUseRecordItem,
   type InventoryUseCategory,
   type QuickUseCatalogItem,
+  type TodayProducedFoodLeftover,
 } from '../../utils/staff-internal-use'
 
 const isStaff = ref(false)
@@ -326,11 +438,16 @@ const todoCounts = ref<Partial<WorkbenchBadges>>({})
 
 // 领用登记状态
 const quickUseDrawerOpen = ref(false)
+const quickUseMode = ref<'today-waste' | 'single'>('single')
 const quickUseStep = ref<'select' | 'fill'>('select')
 const quickUseLoading = ref(false)
 const quickUseSubmitting = ref(false)
 const quickUseCatalog = ref<QuickUseCatalogItem[]>([])
+const todayProducedFoods = ref<TodayProducedFoodLeftover[]>([])
 const todayInternalUseRecords = ref<InternalUseRecordItem[]>([])
+const todayWasteSelectedMap = ref<Record<string, boolean>>({})
+const todayWasteAmountMap = ref<Record<string, string>>({})
+const todayWasteNote = ref('')
 const quickUseKeyword = ref('')
 const quickUseTypeFilter = ref<'ALL' | 'FOOD' | 'SUPPLEMENT' | 'PACKAGING'>('ALL')
 const selectedQuickUseId = ref('')
@@ -463,12 +580,135 @@ const formatRecordTime = (iso: string) => {
   return `${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
+const selectedTodayWasteCount = computed(() =>
+  todayProducedFoods.value.filter(
+    (item) => Boolean(todayWasteSelectedMap.value[item.ingredientId]),
+  ).length,
+)
+
+const isAllTodayWasteSelected = computed(
+  () =>
+    todayProducedFoods.value.length > 0 &&
+    selectedTodayWasteCount.value === todayProducedFoods.value.length,
+)
+
+const todayWasteBatchPreview = computed(() =>
+  buildTodayWasteBatchItems(
+    todayProducedFoods.value,
+    todayWasteSelectedMap.value,
+    todayWasteAmountMap.value,
+    todayWasteNote.value,
+  ),
+)
+
+const hasInvalidTodayWasteAmount = computed(
+  () => todayWasteBatchPreview.value.invalidIds.length > 0,
+)
+
+const isTodayWasteChecked = (ingredientId: string) =>
+  Boolean(todayWasteSelectedMap.value[ingredientId])
+
+const resetTodayWasteSelection = () => {
+  todayWasteSelectedMap.value = {}
+  todayWasteAmountMap.value = {}
+  todayWasteNote.value = ''
+}
+
+const switchQuickUseMode = (mode: 'today-waste' | 'single') => {
+  quickUseMode.value = mode
+  if (mode === 'single') {
+    quickUseStep.value = 'select'
+  }
+}
+
+const toggleTodayWasteItem = (item: TodayProducedFoodLeftover) => {
+  const nextChecked = !todayWasteSelectedMap.value[item.ingredientId]
+  todayWasteSelectedMap.value = {
+    ...todayWasteSelectedMap.value,
+    [item.ingredientId]: nextChecked,
+  }
+  if (nextChecked && !todayWasteAmountMap.value[item.ingredientId]) {
+    todayWasteAmountMap.value = {
+      ...todayWasteAmountMap.value,
+      [item.ingredientId]: formatLeftoverInputQty(item.onHandQuantityG),
+    }
+  }
+}
+
+const toggleSelectAllTodayWaste = () => {
+  if (isAllTodayWasteSelected.value) {
+    todayWasteSelectedMap.value = {}
+    return
+  }
+  const nextSelected: Record<string, boolean> = {}
+  const nextAmounts: Record<string, string> = { ...todayWasteAmountMap.value }
+  for (const item of todayProducedFoods.value) {
+    nextSelected[item.ingredientId] = true
+    if (!nextAmounts[item.ingredientId]) {
+      nextAmounts[item.ingredientId] = formatLeftoverInputQty(item.onHandQuantityG)
+    }
+  }
+  todayWasteSelectedMap.value = nextSelected
+  todayWasteAmountMap.value = nextAmounts
+}
+
+const onTodayWasteAmountInput = (ingredientId: string, event: any) => {
+  const val = String(event?.detail?.value ?? '')
+  todayWasteAmountMap.value = {
+    ...todayWasteAmountMap.value,
+    [ingredientId]: val,
+  }
+}
+
+const submitTodayWasteBatch = async () => {
+  const { items, invalidIds } = todayWasteBatchPreview.value
+  if (invalidIds.length > 0) {
+    uni.showToast({ title: '请检查已勾选食材的报废数量', icon: 'none' })
+    return
+  }
+  if (items.length === 0) {
+    uni.showToast({ title: '请先勾选要报废的食材', icon: 'none' })
+    return
+  }
+  if (!quickUseRequestId.value) {
+    quickUseRequestId.value = generateInternalUseRequestId('wb-waste')
+  }
+  quickUseSubmitting.value = true
+  try {
+    await createInternalUseBatch({
+      clientRequestId: quickUseRequestId.value,
+      category: 'DAMAGED',
+      reason: '废料',
+      items,
+    })
+    uni.showToast({
+      title: `已按废料清零 ${items.length} 项食材`,
+      icon: 'success',
+    })
+    quickUseSessionCount.value += items.length
+    quickUseRequestId.value = generateInternalUseRequestId('wb-waste')
+    resetTodayWasteSelection()
+    await loadQuickUseCatalog()
+    if (todayProducedFoods.value.length === 0) {
+      quickUseDrawerOpen.value = false
+    }
+  } catch (error: any) {
+    uni.showToast({
+      title: error?.message || '报废登记失败，请重试',
+      icon: 'none',
+    })
+  } finally {
+    quickUseSubmitting.value = false
+  }
+}
+
 const loadQuickUseCatalog = async () => {
   quickUseLoading.value = true
   try {
     const data = await getQuickUseCatalog()
     quickUseCatalog.value = data.items || []
     todayInternalUseRecords.value = data.todayRecords || []
+    todayProducedFoods.value = data.todayProducedFoods || []
   } catch (error) {
     console.error('[StaffWorkbench] Failed to load quick use catalog:', error)
   } finally {
@@ -489,10 +729,13 @@ const resetQuickUseForm = () => {
 
 const openQuickUseDrawer = async () => {
   resetQuickUseForm()
+  resetTodayWasteSelection()
   quickUseSessionCount.value = 0
   quickUseRequestId.value = generateInternalUseRequestId('wb')
   quickUseDrawerOpen.value = true
   await loadQuickUseCatalog()
+  quickUseMode.value =
+    todayProducedFoods.value.length > 0 ? 'today-waste' : 'single'
 }
 
 const closeQuickUseDrawer = () => {
@@ -1142,6 +1385,177 @@ const workbenchModules = computed<WorkbenchModule[]>(() => [
   padding: 6rpx 12rpx;
   font-size: 24rpx;
   color: #7a8a80;
+}
+
+.drawer-mode-switch {
+  display: flex;
+  gap: 8rpx;
+  padding: 6rpx;
+  margin-bottom: 16rpx;
+  background: #eef2ec;
+  border-radius: 999rpx;
+}
+
+.drawer-mode-tab {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8rpx;
+  height: 62rpx;
+  font-size: 25rpx;
+  font-weight: 500;
+  color: #536358;
+  border-radius: 999rpx;
+
+  &.active {
+    color: #1e3a2f;
+    font-weight: 600;
+    background: #fff;
+    box-shadow: 0 2rpx 8rpx rgba(30, 58, 47, 0.08);
+  }
+}
+
+.drawer-mode-count {
+  min-width: 32rpx;
+  height: 32rpx;
+  padding: 0 10rpx;
+  font-size: 20rpx;
+  font-weight: 600;
+  line-height: 32rpx;
+  color: #8e5a1d;
+  text-align: center;
+  background: #fdf0dc;
+  border-radius: 999rpx;
+}
+
+.waste-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+  margin-bottom: 12rpx;
+}
+
+.waste-toolbar-tip {
+  font-size: 22rpx;
+  color: #6c7c71;
+}
+
+.waste-select-all {
+  flex-shrink: 0;
+  padding: 6rpx 18rpx;
+  font-size: 22rpx;
+  font-weight: 500;
+  color: #1e3a2f;
+  background: #eaf1e8;
+  border-radius: 999rpx;
+}
+
+.waste-list {
+  min-height: 320rpx;
+  max-height: 44vh;
+}
+
+.waste-check-row {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  padding: 20rpx 4rpx;
+  border-bottom: 1rpx solid #eef2ec;
+
+  &:last-child {
+    border-bottom: none;
+  }
+
+  &.checked {
+    background: #fdfaf3;
+  }
+}
+
+.waste-checkbox {
+  width: 40rpx;
+  height: 40rpx;
+  border-radius: 12rpx;
+  border: 2rpx solid #c4cfc6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: #fff;
+
+  &.checked {
+    background: #8e5a1d;
+    border-color: #8e5a1d;
+  }
+}
+
+.waste-checkbox-mark {
+  font-size: 24rpx;
+  font-weight: 700;
+  color: #fff;
+}
+
+.waste-row-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.waste-row-name {
+  display: block;
+  font-size: 28rpx;
+  font-weight: 500;
+  color: #1e3a2f;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.waste-row-meta {
+  display: block;
+  margin-top: 4rpx;
+  font-size: 22rpx;
+  color: #7a8a80;
+}
+
+.waste-row-remain {
+  flex-shrink: 0;
+  font-size: 24rpx;
+  font-weight: 500;
+  color: #6c7c71;
+}
+
+.waste-row-qty-box {
+  display: flex;
+  align-items: center;
+  gap: 6rpx;
+  padding: 6rpx 14rpx;
+  background: #fff;
+  border: 1rpx solid #d9b88c;
+  border-radius: 12rpx;
+  flex-shrink: 0;
+}
+
+.waste-row-qty-input {
+  width: 112rpx;
+  height: 44rpx;
+  font-size: 26rpx;
+  font-weight: 600;
+  color: #8e5a1d;
+  text-align: right;
+}
+
+.waste-row-qty-unit {
+  font-size: 22rpx;
+  color: #8e5a1d;
+}
+
+.waste-note-wrap {
+  margin-top: 14rpx;
+}
+
+.waste-submit-btn {
+  background: #8e5a1d;
 }
 
 .drawer-search-box {

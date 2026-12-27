@@ -170,4 +170,94 @@ describe('InventoryService scrap / internal use (C7)', () => {
       service.reviewAdjustment('a1', { approve: false }, 'admin-1'),
     ).rejects.toThrow('驳回必须填写原因');
   });
+
+  it('getQuickUseCatalog 返回 todayProducedFoods：仅含今日生产扣料且账面仍有余量的 FOOD 食材', async () => {
+    prisma.ingredient.findMany = jest
+      .fn()
+      .mockResolvedValueOnce([
+        {
+          id: 'food-leftover',
+          name: '白蘑菇',
+          type: 'FOOD',
+          baseUnit: 'G',
+          unitDisplayLabel: '份',
+          brand: null,
+          productModel: null,
+          procurementEnabled: true,
+          supplementRetailEnabled: false,
+          purchaseToBaseRatio: 230,
+          currentPricePerPurchaseUnit: 15.9,
+        },
+        {
+          id: 'food-zero',
+          name: '菠菜',
+          type: 'FOOD',
+          baseUnit: 'G',
+          unitDisplayLabel: '袋',
+          brand: null,
+          productModel: null,
+          procurementEnabled: true,
+          supplementRetailEnabled: false,
+          purchaseToBaseRatio: 300,
+          currentPricePerPurchaseUnit: 3.5,
+        },
+        {
+          id: 'food-reverted',
+          name: '胡萝卜',
+          type: 'FOOD',
+          baseUnit: 'G',
+          unitDisplayLabel: '根',
+          brand: null,
+          productModel: null,
+          procurementEnabled: true,
+          supplementRetailEnabled: false,
+          purchaseToBaseRatio: 500,
+          currentPricePerPurchaseUnit: 4,
+        },
+        {
+          id: 'supp-used',
+          name: '鱼油',
+          type: 'SUPPLEMENT',
+          baseUnit: 'PCS',
+          unitDisplayLabel: '粒',
+          brand: 'NOW',
+          productModel: '200粒',
+          procurementEnabled: true,
+          supplementRetailEnabled: true,
+          purchaseToBaseRatio: 200,
+          currentPricePerPurchaseUnit: 80,
+        },
+      ])
+      .mockResolvedValueOnce([]);
+    prisma.inventoryLedgerEntry.groupBy = jest
+      .fn()
+      .mockResolvedValueOnce([
+        { ingredientId: 'food-leftover', _sum: { deltaG: 197.668 } },
+        { ingredientId: 'food-zero', _sum: { deltaG: 0 } },
+        { ingredientId: 'food-reverted', _sum: { deltaG: 200 } },
+        { ingredientId: 'supp-used', _sum: { deltaG: 150 } },
+      ])
+      .mockResolvedValueOnce([
+        { ingredientId: 'food-leftover', _sum: { deltaG: -32.332 } },
+        { ingredientId: 'food-zero', _sum: { deltaG: -65.054 } },
+        { ingredientId: 'food-reverted', _sum: { deltaG: 0 } },
+        { ingredientId: 'supp-used', _sum: { deltaG: -3 } },
+      ]);
+    prisma.inventoryAdjustment.findMany = jest
+      .fn()
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([]);
+
+    const catalog = await service.getQuickUseCatalog();
+
+    expect(catalog.todayProducedFoods).toHaveLength(1);
+    expect(catalog.todayProducedFoods[0]).toEqual(
+      expect.objectContaining({
+        ingredientId: 'food-leftover',
+        name: '白蘑菇',
+        todayUsedQuantityG: 32.332,
+        onHandQuantityG: 197.668,
+      }),
+    );
+  });
 });

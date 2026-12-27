@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { matchesIngredientSearchKeyword } from './staff-internal-use';
+import {
+  buildTodayWasteBatchItems,
+  formatLeftoverInputQty,
+  matchesIngredientSearchKeyword,
+  type TodayProducedFoodLeftover,
+} from './staff-internal-use';
 
 describe('matchesIngredientSearchKeyword', () => {
   it('matches exact and case/space-insensitive ingredient names and specs', () => {
@@ -28,5 +33,58 @@ describe('matchesIngredientSearchKeyword', () => {
     expect(matchesIngredientSearchKeyword('维生素', ['橄榄油', 'Olive Oil'])).toBe(false);
     expect(matchesIngredientSearchKeyword('维生素', ['维生素E'])).toBe(true);
     expect(matchesIngredientSearchKeyword('西蓝花', ['蓝莓'])).toBe(false);
+  });
+});
+
+describe('today leftover waste batch helpers', () => {
+  const candidates: TodayProducedFoodLeftover[] = [
+    {
+      ingredientId: 'f1',
+      name: '白蘑菇',
+      baseUnit: 'G',
+      stockUnitLabel: 'g',
+      brand: null,
+      productModel: null,
+      todayUsedQuantityG: 32.332,
+      onHandQuantityG: 197.668,
+    },
+    {
+      ingredientId: 'f2',
+      name: '菠菜',
+      baseUnit: 'G',
+      stockUnitLabel: 'g',
+      brand: null,
+      productModel: null,
+      todayUsedQuantityG: 65.054,
+      onHandQuantityG: 216.646,
+    },
+  ];
+
+  it('formatLeftoverInputQty strips trailing zeros cleanly', () => {
+    expect(formatLeftoverInputQty(197.668)).toBe('197.67');
+    expect(formatLeftoverInputQty(200)).toBe('200');
+    expect(formatLeftoverInputQty(0)).toBe('');
+  });
+
+  it('buildTodayWasteBatchItems picks checked items, supports partial override, and flags invalid inputs', () => {
+    const res = buildTodayWasteBatchItems(
+      candidates,
+      { f1: true, f2: true },
+      { f1: '197.67', f2: '100' },
+      '晚班余菜丢弃',
+    );
+    expect(res.invalidIds).toEqual([]);
+    expect(res.items).toEqual([
+      { ingredientId: 'f1', quantity: 197.67, note: '晚班余菜丢弃' },
+      { ingredientId: 'f2', quantity: 100, note: '晚班余菜丢弃' },
+    ]);
+
+    const bad = buildTodayWasteBatchItems(
+      candidates,
+      { f1: true, f2: false },
+      { f1: '0' },
+    );
+    expect(bad.invalidIds).toEqual(['f1']);
+    expect(bad.items).toEqual([]);
   });
 });

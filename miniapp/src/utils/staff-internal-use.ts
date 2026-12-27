@@ -61,10 +61,23 @@ export function formatUsePurposeLabel(
   return '自用';
 }
 
+export interface TodayProducedFoodLeftover {
+  ingredientId: string;
+  name: string;
+  baseUnit: string;
+  stockUnitLabel: string;
+  brand: string | null;
+  productModel: string | null;
+  todayUsedQuantityG: number;
+  onHandQuantityG: number;
+  unitCostPerBase?: number | null;
+}
+
 export interface QuickUseCatalogResponse {
   items: QuickUseCatalogItem[];
   todayRecords: InternalUseRecordItem[];
   untrackedIngredientIds?: string[];
+  todayProducedFoods?: TodayProducedFoodLeftover[];
 }
 
 export interface InternalUseBatchItemPayload {
@@ -87,7 +100,58 @@ export async function getQuickUseCatalog(): Promise<QuickUseCatalogResponse> {
     method: 'GET',
     quiet: true,
   });
-  return res.data || { items: [], todayRecords: [], untrackedIngredientIds: [] };
+  return (
+    res.data || {
+      items: [],
+      todayRecords: [],
+      untrackedIngredientIds: [],
+      todayProducedFoods: [],
+    }
+  );
+}
+
+/**
+ * 格式化余料报废输入框默认克数（最多保留两位小数，去掉尾零）
+ */
+export function formatLeftoverInputQty(value: number): string {
+  const num = Number(value || 0);
+  if (!Number.isFinite(num) || num <= 0) return '';
+  return String(Number(num.toFixed(2)));
+}
+
+/**
+ * 组装「今日余料报废」批量提交条目：仅取已勾选且数量 > 0 的食材
+ */
+export function buildTodayWasteBatchItems(
+  candidates: TodayProducedFoodLeftover[],
+  selectedMap: Record<string, boolean>,
+  customAmountMap: Record<string, string>,
+  note?: string,
+): {
+  items: InternalUseBatchItemPayload[];
+  invalidIds: string[];
+} {
+  const items: InternalUseBatchItemPayload[] = [];
+  const invalidIds: string[] = [];
+  const trimmedNote = String(note || '').trim();
+  for (const candidate of candidates) {
+    if (!selectedMap[candidate.ingredientId]) continue;
+    const raw = customAmountMap[candidate.ingredientId];
+    const qty =
+      raw !== undefined && String(raw).trim() !== ''
+        ? Number(raw)
+        : Number(candidate.onHandQuantityG);
+    if (!Number.isFinite(qty) || qty <= 0) {
+      invalidIds.push(candidate.ingredientId);
+      continue;
+    }
+    items.push({
+      ingredientId: candidate.ingredientId,
+      quantity: Number(qty.toFixed(3)),
+      note: trimmedNote || '当日生产余料丢弃报废',
+    });
+  }
+  return { items, invalidIds };
 }
 
 export async function createInternalUseBatch(

@@ -131,11 +131,27 @@ export interface QuickUseCatalogItemDto {
   recentInternalUseCount: number;
 }
 
+export interface TodayProducedFoodLeftoverDto {
+  ingredientId: string;
+  name: string;
+  baseUnit: string;
+  stockUnitLabel: string;
+  brand: string | null;
+  productModel: string | null;
+  /** 今日生产领用累计消耗量（正数） */
+  todayUsedQuantityG: number;
+  /** 当前账面剩余库存（仅返回 > 0 的项） */
+  onHandQuantityG: number;
+  unitCostPerBase?: number | null;
+}
+
 export interface QuickUseCatalogDto {
   items: QuickUseCatalogItemDto[];
   todayRecords: InventoryAdjustmentDto[];
   /** 标记为无需入库（inventoryTracked = false）的原料 ID，供完工页过滤饮用水等不跟踪库存的食材 */
   untrackedIngredientIds: string[];
+  /** 今日生产实际用到的、且当前账面仍有余量的食材（供工作台一键勾选按废料清零） */
+  todayProducedFoods: TodayProducedFoodLeftoverDto[];
 }
 
 export interface InventoryAdjustmentDto {
@@ -1529,6 +1545,7 @@ export class InventoryService {
       ingredients,
       untrackedRows,
       balanceGroups,
+      todayKitchenUsageGroups,
       recentUseRows,
       todayRows,
     ] = await Promise.all([
@@ -1555,6 +1572,14 @@ export class InventoryService {
       }),
       this.prisma.inventoryLedgerEntry.groupBy({
         by: ['ingredientId'],
+        _sum: { deltaG: true },
+      }),
+      this.prisma.inventoryLedgerEntry.groupBy({
+        by: ['ingredientId'],
+        where: {
+          sourceType: InventorySourceType.KITCHEN_TASK,
+          createdAt: { gte: todayStartUtc },
+        },
         _sum: { deltaG: true },
       }),
       this.prisma.inventoryAdjustment.findMany({
@@ -1683,12 +1708,49 @@ export class InventoryService {
         return a.name.localeCompare(b.name, 'zh-CN');
       });
 
+    const todayUsedMap = new Map<string, number>();
+    for (const row of todayKitchenUsageGroups || []) {
+      const netDelta = Number(row._sum?.deltaG ?? 0);
+      if (netDelta < -0.0001) {
+        todayUsedMap.set(
+          row.ingredientId,
+          this.roundNumber(Math.abs(netDelta), 3),
+        );
+      }
+    }
+
+    const todayProducedFoods: TodayProducedFoodLeftoverDto[] = ingredients
+      .filter((ing: any) => {
+        if (ing.type !== 'FOOD') return false;
+        const todayUsed = todayUsedMap.get(ing.id) ?? 0;
+        const onHand = balanceMap.get(ing.id) ?? 0;
+        return todayUsed > 0.0001 && onHand > 0.0001;
+      })
+      .map((ing: any) => {
+        const ratio = Number(ing.purchaseToBaseRatio ?? 0);
+        const price = Number(ing.currentPricePerPurchaseUnit ?? 0);
+        return {
+          ingredientId: ing.id,
+          name: ing.name,
+          baseUnit: ing.baseUnit,
+          stockUnitLabel: this.resolveStockUnitLabel(ing),
+          brand: ing.brand ?? null,
+          productModel: ing.productModel ?? null,
+          todayUsedQuantityG: todayUsedMap.get(ing.id) ?? 0,
+          onHandQuantityG: balanceMap.get(ing.id) ?? 0,
+          unitCostPerBase:
+            ratio > 0 && price > 0 ? this.roundNumber(price / ratio, 4) : null,
+        };
+      })
+      .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+
     return {
       items,
       todayRecords: activeTodayRows.map((row: any) =>
         this.mapAdjustmentRow(row, operatorNameMap),
       ),
       untrackedIngredientIds: untrackedRows.map((row: any) => row.id),
+      todayProducedFoods,
     };
   }
 

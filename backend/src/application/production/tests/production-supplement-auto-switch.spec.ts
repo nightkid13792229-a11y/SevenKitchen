@@ -1,3 +1,5 @@
+jest.mock('uuid', () => ({ v4: () => 'test-uuid' }));
+
 import { BadRequestException } from '@nestjs/common';
 import { ProductionSupplementResolverService } from '../production-supplement-resolver.service';
 import { SupplementDosageService } from '../../supplement-shop/supplement-dosage.service';
@@ -8,6 +10,8 @@ import {
 } from '../supplement-concentration.util';
 import { formatProductionSheetRow } from '../production-sheet-format.util';
 import { PdfGeneratorService } from '../../../infrastructure/services/pdf-generator.service';
+import { StaffProductionService } from '../kitchen.service';
+import { PackagingUnit, PackagingUnitStatus, ProductionBatch, ProductionBatchStatus } from '../../../domain/production';
 
 describe('Production supplement auto-switch & trace auto-disable', () => {
   const dosageService = new SupplementDosageService();
@@ -611,5 +615,215 @@ describe('Production supplement auto-switch & trace auto-disable', () => {
       ],
     });
     expect(buf.subarray(0, 4).toString()).toBe('%PDF');
+  });
+
+  it('prefers explicit physicalForm=TABLET over unit=粒 across production sheet formatting', () => {
+    const row = formatProductionSheetRow({
+      name: '葡萄糖酸锌',
+      procurementSkuBrand: 'SWANSON',
+      physicalForm: 'TABLET',
+      unitConcentration: '30mg/粒',
+      amount: '0.5',
+      unit: '粒',
+      typeLabel: '补剂',
+      typeClass: 'type-supplement',
+    });
+    expect(row.formLabel).toBe('片剂');
+    expect(row.methodText).toBe('研粉拌匀');
+  });
+
+  it('catches seafood/egg aliases via implied allergen stems even when allergenTags are empty', async () => {
+    const omegaGroup = {
+      id: 'grp-omega3',
+      code: 'OMEGA3_FISH_OIL',
+      name: 'Omega-3 · 鱼油/藻油',
+      status: 'APPROVED',
+      isActive: true,
+      nutrientKey: 'derived.epaDha',
+      nutrientLabel: 'EPA+DHA',
+      nutrientUnit: 'mg',
+    };
+    const oldFish = makeSupplementRow({
+      id: 'oil-old',
+      name: '鱼油',
+      procurementEnabled: false,
+      equivalenceGroupId: omegaGroup.id,
+      equivalencePriority: 2,
+      equivalenceGroup: omegaGroup,
+      allergenTags: [],
+      nutritionProfile: { meta: { rawBasisType: 'PER_SERVING' }, fattyAcids: { epa: 500, dha: 250 } },
+    });
+    const activeFish = makeSupplementRow({
+      id: 'oil-fish',
+      name: '鱼油',
+      procurementEnabled: true,
+      equivalenceGroupId: omegaGroup.id,
+      equivalencePriority: 0,
+      equivalenceGroup: omegaGroup,
+      allergenTags: [],
+      nutritionProfile: { meta: { rawBasisType: 'PER_SERVING' }, fattyAcids: { epa: 180, dha: 120 } },
+    });
+    const activeAlgae = makeSupplementRow({
+      id: 'oil-algae',
+      name: '藻油',
+      procurementEnabled: true,
+      equivalenceGroupId: omegaGroup.id,
+      equivalencePriority: 1,
+      equivalenceGroup: omegaGroup,
+      allergenTags: [],
+      nutritionProfile: { meta: { rawBasisType: 'PER_SERVING' }, fattyAcids: { epa: 200, dha: 400 } },
+    });
+
+    const resolver = buildResolver({
+      ingredients: [oldFish, activeFish, activeAlgae],
+      stockById: { 'oil-old': 0, 'oil-fish': 100, 'oil-algae': 100 },
+      dogs: [{ id: 'dog-seafood', allergyFoods: '海鲜', allergyRecords: [] }],
+    });
+
+    const { groups } = await resolver.resolveForProductionItems({
+      items: [
+        {
+          orderItemId: 'oi-1',
+          dogId: 'dog-seafood',
+          recipeSnapshotId: 'r-1',
+          productionGroupKey: 'r-1::sig',
+          recipeSnapshot: {
+            id: 'r-1',
+            name: '鲜食',
+            version: 1,
+            production_loss_rate: 1.0,
+            items: [{ ingredient_id: 'oil-old', ingredient_type: 'SUPPLEMENT', name: '鱼油', ratio: 0.1 }],
+          },
+          dailyIntakeG: 200,
+          quantityG: 1000,
+        },
+      ],
+    });
+
+    expect(groups[0].recipeSnapshot.items[0].ingredient_id).toBe('oil-algae');
+  });
+
+  it('switchUnitSupplements does NOT touch inventory if switch fails, and syncs all unfinished sibling pots when it succeeds', async () => {
+    const snap = {
+      id: 'recipe-big',
+      name: '大单鲜食',
+      version: 2,
+      production_loss_rate: 1.0,
+      items: [
+        {
+          ingredient_id: 'zinc-old',
+          ingredient_type: 'SUPPLEMENT',
+          name: '蛋氨酸锌',
+          properties: { label_category: 'FEED_ADDITIVE', label_names: ['蛋氨酸锌'] },
+          supplement_targets: [{ fieldPath: 'minerals.zinc', label: '锌', unit: 'mg', targetValuePerKg: 30 }],
+          nutrition_profile_snapshot: { meta: { rawBasisType: 'PER_SERVING' }, minerals: { zinc: 30 } },
+        },
+      ],
+    };
+
+    const pot1 = new PackagingUnit('unit-1', 'batch-1', snap as any, 3000, ['oi-1'], new Date(), PackagingUnitStatus.PENDING);
+    const pot2 = new PackagingUnit('unit-2', 'batch-1', snap as any, 3000, ['oi-1'], new Date(), PackagingUnitStatus.PENDING);
+    const batch = new ProductionBatch('batch-1', new Date(), ProductionBatchStatus.PLANNED, [pot1, pot2], new Date());
+
+    const updatedUnits: PackagingUnit[] = [];
+    const prodRepo: any = {
+      findPackagingUnitById: jest.fn().mockResolvedValue(pot1),
+      findById: jest.fn().mockResolvedValue(batch),
+      findOrderItemsByIds: jest.fn().mockResolvedValue([]),
+      updatePackagingUnit: jest.fn().mockImplementation(async (u: PackagingUnit) => {
+        updatedUnits.push(u);
+        return u;
+      }),
+    };
+    const invService: any = {
+      getBalanceByIngredient: jest.fn().mockResolvedValue(1.5),
+      createManualAdjustment: jest.fn().mockResolvedValue({ id: 'adj-1' }),
+    };
+
+    // Case A: Switch fails because replacement lacks stock for combined 6kg (needs 6, only 2 available) -> must NOT wipe old stock!
+    const failingResolver = buildResolver({
+      ingredients: [
+        makeSupplementRow({ id: 'zinc-old', name: '蛋氨酸锌', procurementEnabled: true, equivalencePriority: 0 }),
+        makeSupplementRow({
+          id: 'zinc-new',
+          name: '葡萄糖酸锌',
+          procurementEnabled: true,
+          equivalencePriority: 1,
+          properties: { label_category: 'FEED_ADDITIVE', label_names: ['葡萄糖酸锌'] },
+        }),
+      ],
+      stockById: { 'zinc-old': 1.5, 'zinc-new': 2 },
+    });
+
+    const staffFail = new StaffProductionService(
+      {} as any,
+      {} as any,
+      prodRepo,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      invService,
+      {} as any,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      failingResolver,
+    );
+
+    await expect(
+      staffFail.switchUnitSupplements('unit-1', { excludeIngredientIds: ['zinc-old'], markDepleted: true }, 'staff-1'),
+    ).rejects.toThrow(BadRequestException);
+    expect(invService.createManualAdjustment).not.toHaveBeenCalled();
+    expect(updatedUnits).toHaveLength(0);
+
+    // Case B: Replacement has enough stock for combined 6kg -> updates BOTH sibling pots with new compliance label_names, then zeroes old stock!
+    const okResolver = buildResolver({
+      ingredients: [
+        makeSupplementRow({ id: 'zinc-old', name: '蛋氨酸锌', procurementEnabled: true, equivalencePriority: 0 }),
+        makeSupplementRow({
+          id: 'zinc-new',
+          name: '葡萄糖酸锌',
+          procurementEnabled: true,
+          equivalencePriority: 1,
+          properties: { label_category: 'FEED_ADDITIVE', label_names: ['葡萄糖酸锌'] },
+        }),
+      ],
+      stockById: { 'zinc-old': 1.5, 'zinc-new': 50 },
+    });
+
+    const staffOk = new StaffProductionService(
+      {} as any,
+      {} as any,
+      prodRepo,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      invService,
+      {} as any,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      okResolver,
+    );
+
+    const res = await staffOk.switchUnitSupplements(
+      'unit-1',
+      { excludeIngredientIds: ['zinc-old'], markDepleted: true },
+      'staff-1',
+    );
+    expect(res.updatedUnitIds).toEqual(['unit-1', 'unit-2']);
+    expect(updatedUnits).toHaveLength(2);
+    expect((updatedUnits[0].recipeSnapshot as any).items[0].ingredient_id).toBe('zinc-new');
+    expect((updatedUnits[0].recipeSnapshot as any).items[0].properties.label_names).toEqual(['葡萄糖酸锌']);
+    expect((updatedUnits[1].recipeSnapshot as any).items[0].ingredient_id).toBe('zinc-new');
+    expect(invService.createManualAdjustment).toHaveBeenCalledTimes(1);
+    expect(invService.createManualAdjustment).toHaveBeenCalledWith(
+      expect.objectContaining({ ingredientId: 'zinc-old', quantity: -1.5 }),
+      'staff-1',
+    );
   });
 });

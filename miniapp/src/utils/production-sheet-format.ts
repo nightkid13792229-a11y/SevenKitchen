@@ -127,11 +127,20 @@ export function resolveSheetPhysicalFormLabel(
   const unit = String(item.unit || '').trim();
   const rawForm = String(item.physicalForm || '').trim().toUpperCase();
 
-  if (rawForm === 'CAPSULE' || unit === '粒') return '胶囊';
-  if (rawForm === 'TABLET' || unit === '片') return '片剂';
+  // 显式产品形态（physicalForm）优先于单位猜测，确保详情页、打印预览与 PDF 口径一致
+  if (rawForm && PHYSICAL_FORM_LABEL_MAP[rawForm]) {
+    if (
+      rawForm === 'LIQUID' &&
+      (cfctClass.includes('油脂') || OIL_NAME_PATTERN.test(baseName))
+    ) {
+      return '油脂';
+    }
+    return PHYSICAL_FORM_LABEL_MAP[rawForm];
+  }
+  if (unit === '粒') return '胶囊';
+  if (unit === '片') return '片剂';
   if (cfctClass.includes('油脂') || OIL_NAME_PATTERN.test(baseName)) return '油脂';
-  if (rawForm && PHYSICAL_FORM_LABEL_MAP[rawForm]) return PHYSICAL_FORM_LABEL_MAP[rawForm];
-  if (unit.toLowerCase() === 'ml') return '液体';
+  if (unit === '滴' || unit.toLowerCase() === 'ml') return '液体';
   if (unit.toLowerCase() === 'g' || baseName.includes('粉') || SALT_SEASONING_NAME_PATTERN.test(baseName)) {
     return '粉末';
   }

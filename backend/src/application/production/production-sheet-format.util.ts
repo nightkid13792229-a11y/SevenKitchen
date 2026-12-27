@@ -148,11 +148,20 @@ export function resolveSheetPhysicalFormLabel(
   const unit = String(item.unit || '').trim();
   const rawForm = String(item.physicalForm || '').trim().toUpperCase();
 
-  // 胶囊优先（如鱼油软胶囊、维E胶囊仍是胶囊形态）
-  if (rawForm === 'CAPSULE' || unit === '粒') {
+  // 显式产品形态（physicalForm）永远优先于单位猜测（如 Swanson 葡萄糖酸锌为片剂 TABLET）
+  if (rawForm && PHYSICAL_FORM_LABEL_MAP[rawForm]) {
+    if (
+      rawForm === 'LIQUID' &&
+      (cfctClass.includes('油脂') || OIL_NAME_PATTERN.test(baseName))
+    ) {
+      return '油脂';
+    }
+    return PHYSICAL_FORM_LABEL_MAP[rawForm];
+  }
+  if (unit === '粒') {
     return '胶囊';
   }
-  if (rawForm === 'TABLET' || unit === '片') {
+  if (unit === '片') {
     return '片剂';
   }
   if (
@@ -161,10 +170,7 @@ export function resolveSheetPhysicalFormLabel(
   ) {
     return '油脂';
   }
-  if (rawForm && PHYSICAL_FORM_LABEL_MAP[rawForm]) {
-    return PHYSICAL_FORM_LABEL_MAP[rawForm];
-  }
-  if (unit.toLowerCase() === 'ml') {
+  if (unit === '滴' || unit.toLowerCase() === 'ml') {
     return '液体';
   }
   if (

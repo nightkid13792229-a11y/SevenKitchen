@@ -400,30 +400,7 @@ export class ProductionSupplementResolverService {
     switchedDetails: SupplementSwitchRecord[];
     warnings: string[];
   }> {
-    const syntheticItems: ProductionOrderItemForResolution[] =
-      params.dogIds && params.dogIds.length > 0
-        ? params.dogIds.map((dogId, idx) => ({
-            orderItemId: `unit-dog-${idx}`,
-            dogId,
-            recipeSnapshotId: String(params.recipeSnapshot?.id || 'unit'),
-            productionGroupKey: 'single-unit',
-            recipeSnapshot: params.recipeSnapshot,
-            dailyIntakeG: params.totalNetWeightG / params.dogIds!.length,
-            quantityG: params.totalNetWeightG / params.dogIds!.length,
-          }))
-        : [
-            {
-              orderItemId: 'single-unit',
-              dogId: null,
-              recipeSnapshotId: String(params.recipeSnapshot?.id || 'unit'),
-              productionGroupKey: 'single-unit',
-              recipeSnapshot: params.recipeSnapshot,
-              dailyIntakeG: params.totalNetWeightG,
-              quantityG: params.totalNetWeightG,
-            },
-          ];
-
-    // 单个已存在的 PackagingUnit 不拆锅，合并所有狗过敏原一起判定
+    // 单个/兄弟锅整体切换不拆锅，合并所有狗过敏原一起判定
     const { supplementById, groupById, availableStockById } =
       await this.loadCatalogAndStockFromSnapshot(params.recipeSnapshot);
 
@@ -854,8 +831,23 @@ export class ProductionSupplementResolverService {
     const labelNames = Array.isArray(candidate.properties?.label_names)
       ? candidate.properties!.label_names.map((v: any) => String(v || '').trim())
       : [];
+    const baseText = [candidate.name, ...labelNames].join(' ');
+    const impliedStems: string[] = [];
+    if (/鱼油|鱼肝油|深海鱼|沙丁鱼|三文鱼|凤尾鱼/.test(baseText)) {
+      impliedStems.push('鱼', '鱼类', '海鲜', '水产');
+    }
+    if (/蛋壳|鸡蛋|蛋黄|蛋清/.test(baseText)) {
+      impliedStems.push('蛋', '鸡蛋', '蛋类');
+    }
     const candidateNames = Array.from(
-      new Set([candidate.name, ...candidate.allergenTerms, ...labelNames].filter(Boolean)),
+      new Set(
+        [
+          candidate.name,
+          ...candidate.allergenTerms,
+          ...labelNames,
+          ...impliedStems,
+        ].filter(Boolean),
+      ),
     );
 
     if (this.allergenVocabulary) {
@@ -866,15 +858,12 @@ export class ProductionSupplementResolverService {
       if (hits.length > 0) return true;
     }
 
-    // 兜底直接比对（覆盖鱼油 vs 鱼、鸡蛋壳粉 vs 鸡蛋等常见过敏词）
+    // 兜底直接比对（覆盖鱼油 vs 鱼/海鲜、鸡蛋壳粉 vs 鸡蛋/蛋类等常见过敏词）
     for (const rawAllergen of dogAllergens) {
       const allergen = rawAllergen.toLowerCase();
       for (const name of candidateNames) {
         const lowerName = name.toLowerCase();
-        if (
-          lowerName.includes(allergen) ||
-          allergen.includes(lowerName)
-        ) {
+        if (lowerName.includes(allergen) || allergen.includes(lowerName)) {
           return true;
         }
       }
@@ -903,14 +892,17 @@ export class ProductionSupplementResolverService {
       return { shouldSplit: false, subgroups: [] };
     }
 
-    // 检查每条订单项对应的狗是否对「需要切换的补剂的首选候选款」存在分歧
+    // 检查合锅内是否至少有一只狗有过敏记录
     const dogKeysWithAllergies = params.items.filter(
-      (it) => it.dogId && (params.dogAllergensByDogId.get(it.dogId)?.length ?? 0) > 0,
+      (it) =>
+        it.dogId && (params.dogAllergensByDogId.get(it.dogId)?.length ?? 0) > 0,
     );
     if (dogKeysWithAllergies.length === 0) {
       return { shouldSplit: false, subgroups: [] };
     }
 
+    // 按每条订单项对「全部待切换补剂的所有候选款」的安全位掩码分桶，支持多候选、多狗不同过敏原精准拆锅
+    const candidateSetsToEvaluate: LoadedSupplement[][] = [];
     for (const row of params.snapItems) {
       const type = String(
         row?.ingredient_type || row?.ingredientType || '',
@@ -930,7 +922,6 @@ export class ProductionSupplementResolverService {
         fallbackRequired: 0,
       });
 
-      // 原款足够时无需切换，无需拆锅
       if (
         !origExcluded &&
         origSupp.procurementEnabled &&
@@ -950,42 +941,45 @@ export class ProductionSupplementResolverService {
           m.procurementEnabled &&
           !params.excludeIngredientIds?.has(m.id),
       );
-      if (activeCandidates.length === 0) continue;
+      if (activeCandidates.length > 0) {
+        candidateSetsToEvaluate.push(activeCandidates);
+      }
+    }
 
-      const firstCandidate = activeCandidates[0];
-      const safeItems: ProductionOrderItemForResolution[] = [];
-      const conflictItems: ProductionOrderItemForResolution[] = [];
+    if (candidateSetsToEvaluate.length === 0) {
+      return { shouldSplit: false, subgroups: [] };
+    }
 
-      for (const item of params.items) {
-        const allergens = item.dogId
-          ? params.dogAllergensByDogId.get(item.dogId) ?? []
-          : [];
-        const conflict = await this.hasAllergenConflict(
-          firstCandidate,
-          allergens,
-        );
-        if (conflict) {
-          conflictItems.push(item);
-        } else {
-          safeItems.push(item);
+    const buckets = new Map<string, ProductionOrderItemForResolution[]>();
+    for (const item of params.items) {
+      const allergens = item.dogId
+        ? params.dogAllergensByDogId.get(item.dogId) ?? []
+        : [];
+      const sigParts: string[] = [];
+      for (const candidates of candidateSetsToEvaluate) {
+        let mask = '';
+        for (const cand of candidates) {
+          const conflict = await this.hasAllergenConflict(cand, allergens);
+          mask += conflict ? '0' : '1';
         }
+        sigParts.push(mask);
       }
+      const sig = sigParts.join('|');
+      const list = buckets.get(sig) ?? [];
+      list.push(item);
+      buckets.set(sig, list);
+    }
 
-      if (safeItems.length > 0 && conflictItems.length > 0) {
+    if (buckets.size > 1) {
+      let idx = 0;
+      const subgroups = Array.from(buckets.entries()).map(([sig, items]) => {
+        idx += 1;
         return {
-          shouldSplit: true,
-          subgroups: [
-            {
-              groupKey: `${params.groupKey}::safe`,
-              items: safeItems,
-            },
-            {
-              groupKey: `${params.groupKey}::allergy-safe`,
-              items: conflictItems,
-            },
-          ],
+          groupKey: `${params.groupKey}::allergy-${idx}-${sig}`,
+          items,
         };
-      }
+      });
+      return { shouldSplit: true, subgroups };
     }
 
     return { shouldSplit: false, subgroups: [] };

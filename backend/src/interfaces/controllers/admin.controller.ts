@@ -3042,12 +3042,42 @@ export class AdminController {
       return null;
     }
 
+    // 若本单已进入排产且锅次发生了补剂自动切换，以实际排产锅次的投料清单为准（与顾客端保持一致）
+    const switchedUnitSnapshotByOrderItemId = new Map<string, any>();
+    const allocatedBatchIds: string[] = Array.from(
+      new Set(
+        ((order.items ?? []) as any[])
+          .map((item: any) => item?.productionBatchId)
+          .filter(
+            (id: unknown): id is string =>
+              typeof id === 'string' && id.length > 0,
+          ),
+      ),
+    );
+    if (
+      allocatedBatchIds.length > 0 &&
+      typeof this.prisma?.packagingUnit?.findMany === 'function'
+    ) {
+      const units = await this.prisma.packagingUnit.findMany({
+        where: { productionBatchId: { in: allocatedBatchIds } },
+        select: { sourceOrderItemIds: true, recipeSnapshot: true },
+      });
+      for (const unit of units) {
+        if (!unit.recipeSnapshot) continue;
+        for (const oid of unit.sourceOrderItemIds || []) {
+          switchedUnitSnapshotByOrderItemId.set(oid, unit.recipeSnapshot);
+        }
+      }
+    }
+
     const ingredientMap = new Map<
       string,
       { id: string; name: string; type?: string | null; skuId?: string | null }
     >();
     for (const item of order.items ?? []) {
-      const snapshotItems = (item.recipeSnapshot as any)?.items ?? [];
+      const effectiveSnapshot =
+        switchedUnitSnapshotByOrderItemId.get(item.id) ?? item.recipeSnapshot;
+      const snapshotItems = (effectiveSnapshot as any)?.items ?? [];
       for (const row of snapshotItems) {
         const id = row?.ingredient_id || row?.ingredientId;
         if (!id || ingredientMap.has(id)) {

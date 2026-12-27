@@ -1716,9 +1716,10 @@ export class StaffProductionService {
 
   /**
    * 车间现场一键切换补剂（待制作 / 制作中锅次适用）：
-   * - 不传 excludeIngredientIds：按最新库存/开关重新扫描并切换本锅所有停采或余额不足的补剂；
-   * - 传 excludeIngredientIds：现场发现老款空瓶时，强制跳过指定老款切到同组下一顺位新款；
-   * - markDepleted = true：同步将指定老款账面正余额盘亏清零，并触发微量自动退出排单检查。
+   * - 自动查找同批次、同食谱下所有未完工兄弟锅次，按合计总重原子校验并同步切换（避免拆锅后混用新老款）；
+   * - 严格顺序：先完成换算与库存校验 → 持久化切换后的锅次快照 → 最后才执行老款清零与微量关停检查
+   *   （切换失败时绝不误清老款库存）；
+   * - 若同食谱已有部分兄弟锅提前完工，在返回提示中明确告知员工。
    */
   async switchUnitSupplements(
     unitId: string,
@@ -1744,7 +1745,89 @@ export class StaffProductionService {
       new Set((options?.excludeIngredientIds || []).filter(Boolean)),
     );
 
-    // 若现场确认老款已空瓶，先把账面剩余正库存清零（并触发微量自动关停）
+    // 1. 查找同批次、同食谱的所有兄弟锅次（拆锅大单按未完工兄弟锅整体同步切换）
+    const targetRecipeId = (unit.recipeSnapshot as any)?.id ?? null;
+    const targetRecipeVersion = (unit.recipeSnapshot as any)?.version ?? null;
+    let unfinishedTargets: PackagingUnit[] = [unit];
+    let completedSiblingCount = 0;
+
+    if (unit.productionBatchId && targetRecipeId) {
+      const batch = await this.productionRepository.findById(
+        unit.productionBatchId,
+      );
+      if (batch?.packagingUnits?.length) {
+        const sameRecipeUnits = batch.packagingUnits.filter((candidate) => {
+          const cid = (candidate.recipeSnapshot as any)?.id ?? null;
+          const cver = (candidate.recipeSnapshot as any)?.version ?? null;
+          return cid === targetRecipeId && cver === targetRecipeVersion;
+        });
+        if (sameRecipeUnits.length > 0) {
+          unfinishedTargets = sameRecipeUnits.filter(
+            (candidate) => candidate.status !== PackagingUnitStatus.COMPLETED,
+          );
+          completedSiblingCount =
+            sameRecipeUnits.length - unfinishedTargets.length;
+          if (!unfinishedTargets.some((item) => item.id === unit.id)) {
+            unfinishedTargets.unshift(unit);
+          }
+        }
+      }
+    }
+
+    // 2. 收集全部待切换兄弟锅次涉及的狗狗 ID 与合计净重
+    const combinedNetWeightG = unfinishedTargets.reduce(
+      (sum, item) => sum + Number(item.totalProductionG || 0),
+      0,
+    );
+    const allOrderItemIds = Array.from(
+      new Set(
+        unfinishedTargets.flatMap((item) => item.sourceOrderItemIds || []),
+      ),
+    );
+    const dogIds: string[] = [];
+    if (allOrderItemIds.length > 0) {
+      const orderItems =
+        await this.productionRepository.findOrderItemsByIds(allOrderItemIds);
+      for (const oi of orderItems) {
+        if ((oi as any).dogId) {
+          dogIds.push((oi as any).dogId);
+        } else if (oi.orderId) {
+          const ord = await this.orderRepository.findById(oi.orderId);
+          if (ord?.dogId) dogIds.push(ord.dogId);
+        }
+      }
+    }
+
+    // 3. 先执行换算与库存校验（若新款库存不足或过敏原冲突，此处直接抛错，绝不碰老款库存！）
+    const resolved = await this.supplementResolver.resolveForSingleSnapshot({
+      recipeSnapshot: unit.recipeSnapshot,
+      totalNetWeightG: combinedNetWeightG,
+      dogIds,
+      excludeIngredientIds:
+        excludeList.length > 0 ? new Set(excludeList) : undefined,
+    });
+
+    if (!resolved.hasSupplementSwitch) {
+      return {
+        unitId: unit.id,
+        updatedUnitIds: [],
+        completedSiblingCount,
+        switchedCount: 0,
+        switched: [],
+        message: '本锅所有补剂当前均可用，无需切换',
+      };
+    }
+
+    // 4. 持久化全部未完工兄弟锅次的新快照（保持同食谱所有未完工锅次一致）
+    const updatedUnitIds: string[] = [];
+    for (const targetUnit of unfinishedTargets) {
+      (targetUnit as any).recipeSnapshot = resolved.recipeSnapshot;
+      targetUnit.recipeSnapshotRefOrderItemId = null;
+      await this.productionRepository.updatePackagingUnit(targetUnit);
+      updatedUnitIds.push(targetUnit.id);
+    }
+
+    // 5. 切换成功后，再按需将现场确认空瓶的老款剩余账面正余额清零（自动触发微量退出排单）
     if (options?.markDepleted && excludeList.length > 0) {
       for (const ingId of excludeList) {
         try {
@@ -1765,54 +1848,28 @@ export class StaffProductionService {
           }
         } catch (err) {
           this.logger.warn(
-            `[switchUnitSupplements] 清零老款 ${ingId} 尾差失败（继续换款）: ${(err as Error).message}`,
+            `[switchUnitSupplements] 清零老款 ${ingId} 尾差失败（切换已保存）: ${(err as Error).message}`,
           );
         }
       }
     }
 
-    // 收集本锅涉及订单对应的狗狗 ID，用于过敏原保护
-    const dogIds: string[] = [];
-    if (unit.sourceOrderItemIds?.length > 0) {
-      const orderItems = await this.productionRepository.findOrderItemsByIds(
-        unit.sourceOrderItemIds,
-      );
-      for (const oi of orderItems) {
-        if ((oi as any).dogId) {
-          dogIds.push((oi as any).dogId);
-        } else if (oi.orderId) {
-          const ord = await this.orderRepository.findById(oi.orderId);
-          if (ord?.dogId) dogIds.push(ord.dogId);
-        }
-      }
-    }
-
-    const resolved = await this.supplementResolver.resolveForSingleSnapshot({
-      recipeSnapshot: unit.recipeSnapshot,
-      totalNetWeightG: unit.totalProductionG,
-      dogIds,
-      excludeIngredientIds:
-        excludeList.length > 0 ? new Set(excludeList) : undefined,
-    });
-
-    if (!resolved.hasSupplementSwitch) {
-      return {
-        unitId: unit.id,
-        switchedCount: 0,
-        switched: [],
-        message: '本锅所有补剂当前均可用，无需切换',
-      };
-    }
-
-    (unit as any).recipeSnapshot = resolved.recipeSnapshot;
-    unit.recipeSnapshotRefOrderItemId = null;
-    await this.productionRepository.updatePackagingUnit(unit);
+    const potNote =
+      updatedUnitIds.length > 1
+        ? `（已同步更新同食谱全部 ${updatedUnitIds.length} 口未完工锅次）`
+        : '';
+    const completedWarn =
+      completedSiblingCount > 0
+        ? `；注意：另有 ${completedSiblingCount} 口同食谱锅次已提前完工未改动`
+        : '';
 
     return {
       unitId: unit.id,
+      updatedUnitIds,
+      completedSiblingCount,
       switchedCount: resolved.switchedDetails.length,
       switched: resolved.switchedDetails,
-      message: `已为本锅切换 ${resolved.switchedDetails.length} 种补剂`,
+      message: `已切换 ${resolved.switchedDetails.length} 种补剂${potNote}${completedWarn}`,
     };
   }
 

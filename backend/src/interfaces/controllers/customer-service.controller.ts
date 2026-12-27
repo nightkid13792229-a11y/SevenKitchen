@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   Param,
@@ -14,6 +15,7 @@ import {
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import { CustomerServiceService } from '../../application/customer-service/customer-service.service';
+import { CustomerServiceAiService } from '../../application/customer-service/customer-service-ai.service';
 import { ApiResponseDto } from '../dto/common/response.dto';
 import { AuthGuard } from '../auth/auth.guard';
 import { CurrentUser } from '../auth/current-user.decorator';
@@ -84,7 +86,10 @@ export class CustomerServiceController {
 @Controller('api/v1/admin/customer-service')
 @UseGuards(AuthGuard, AdminGuard)
 export class AdminCustomerServiceController {
-  constructor(private readonly customerServiceService: CustomerServiceService) {}
+  constructor(
+    private readonly customerServiceService: CustomerServiceService,
+    private readonly customerServiceAiService: CustomerServiceAiService,
+  ) {}
 
   @Get('conversations')
   @ApiOperation({ summary: 'List customer service conversations' })
@@ -207,5 +212,77 @@ export class AdminCustomerServiceController {
       `attachment; filename="${filename}"`,
     );
     return response.status(200).send(csv);
+  }
+
+  @Get('ai-knowledge')
+  @ApiOperation({ summary: 'List AI customer service learned knowledge & tone library' })
+  async listAiKnowledge(@Query('category') category?: string) {
+    const data = await this.customerServiceAiService.listKnowledge(category);
+    return ApiResponseDto.success(data);
+  }
+
+  @Post('ai-knowledge/learn')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Trigger AI batch learning from real synced customer service chats' })
+  async learnAiKnowledge(@Body() body?: { limitConversations?: number }) {
+    try {
+      const data = await this.customerServiceAiService.learnFromRealChats({
+        limitConversations: body?.limitConversations,
+      });
+      return ApiResponseDto.success(data);
+    } catch (error: any) {
+      return ApiResponseDto.error(400, error?.message || 'AI 学习真实聊天记录失败');
+    }
+  }
+
+  @Post('ai-knowledge')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Create a manual AI customer service knowledge entry' })
+  async createAiKnowledge(
+    @Body()
+    body: {
+      category: string;
+      title: string;
+      content: string;
+      enabled?: boolean;
+    },
+  ) {
+    try {
+      const data = await this.customerServiceAiService.createKnowledge(body);
+      return ApiResponseDto.success(data);
+    } catch (error: any) {
+      return ApiResponseDto.error(400, error?.message || '新增知识条目失败');
+    }
+  }
+
+  @Patch('ai-knowledge/:id')
+  @ApiOperation({ summary: 'Update or toggle an AI customer service knowledge entry' })
+  async updateAiKnowledge(
+    @Param('id') id: string,
+    @Body()
+    body: {
+      category?: string;
+      title?: string;
+      content?: string;
+      enabled?: boolean;
+    },
+  ) {
+    try {
+      const data = await this.customerServiceAiService.updateKnowledge(id, body);
+      return ApiResponseDto.success(data);
+    } catch (error: any) {
+      return ApiResponseDto.error(400, error?.message || '更新知识条目失败');
+    }
+  }
+
+  @Delete('ai-knowledge/:id')
+  @ApiOperation({ summary: 'Delete an AI customer service knowledge entry' })
+  async deleteAiKnowledge(@Param('id') id: string) {
+    try {
+      const data = await this.customerServiceAiService.deleteKnowledge(id);
+      return ApiResponseDto.success(data);
+    } catch (error: any) {
+      return ApiResponseDto.error(400, error?.message || '删除知识条目失败');
+    }
   }
 }

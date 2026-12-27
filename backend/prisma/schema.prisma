@@ -2706,6 +2706,27 @@ model CustomerServiceMessage {
   @@map("customer_service_message")
 }
 
+/// 客服 AI 知识与风格学习库（第三阶段：从真实聊天记录自动提炼 FAQ / 老板语气风格 / 服务红线）
+model CustomerServiceAiKnowledge {
+  id            String   @id @default(uuid()) @map("id")
+  /// 分类：TONE_STYLE（语气风格）/ FAQ（高频问答）/ POLICY_RULE（业务承诺与红线）
+  category      String   @map("category") @db.VarChar(40)
+  title         String   @map("title") @db.VarChar(200)
+  content       String   @map("content")
+  /// 来源：AI_LEARNED（AI从真实聊天学习）/ MANUAL（人工维护）
+  sourceType    String   @default("AI_LEARNED") @map("source_type") @db.VarChar(30)
+  sourceSummary String?  @map("source_summary") @db.VarChar(300)
+  /// 出现频次或权重
+  hitCount      Int      @default(1) @map("hit_count")
+  enabled       Boolean  @default(true) @map("enabled")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  @@index([category, enabled])
+  @@index([updatedAt])
+  @@map("customer_service_ai_knowledge")
+}
+
 model DIYSheet {
   id              String   @id @default(uuid()) @map("id")
   userId          String   @map("user_id")

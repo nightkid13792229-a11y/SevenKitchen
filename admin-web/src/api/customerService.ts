@@ -104,6 +104,45 @@ export interface CustomerSearchOption {
   }>
 }
 
+export type AiKnowledgeCategory = 'TONE_STYLE' | 'FAQ' | 'POLICY_RULE'
+
+export interface AiKnowledgeItem {
+  id: string
+  category: AiKnowledgeCategory
+  title: string
+  content: string
+  sourceType: 'AI_LEARNED' | 'MANUAL'
+  sourceSummary: string | null
+  hitCount: number
+  enabled: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export interface AiKnowledgeListResponse {
+  items: AiKnowledgeItem[]
+  summary: {
+    total: number
+    enabledCount: number
+    byCategory: {
+      TONE_STYLE: number
+      FAQ: number
+      POLICY_RULE: number
+    }
+    totalRealConversations: number
+    totalRealMessages: number
+  }
+}
+
+export interface AiLearnResult {
+  analyzedConversations: number
+  analyzedMessages: number
+  createdCount: number
+  updatedCount: number
+  items: AiKnowledgeItem[]
+  tip: string
+}
+
 export const customerServiceApi = {
   listConversations: (
     params?: CustomerServiceConversationQuery
@@ -183,7 +222,39 @@ export const customerServiceApi = {
     link.click()
     link.remove()
     URL.revokeObjectURL(downloadUrl)
-  }
+  },
+
+  listAiKnowledge: (category?: string): Promise<AiKnowledgeListResponse> =>
+    api.get('/admin/customer-service/ai-knowledge', {
+      params: category ? { category } : undefined
+    }),
+
+  learnAiKnowledge: (params?: {
+    limitConversations?: number
+  }): Promise<AiLearnResult> =>
+    api.post('/admin/customer-service/ai-knowledge/learn', params || {}),
+
+  createAiKnowledge: (data: {
+    category: AiKnowledgeCategory
+    title: string
+    content: string
+    enabled?: boolean
+  }): Promise<AiKnowledgeItem> =>
+    api.post('/admin/customer-service/ai-knowledge', data),
+
+  updateAiKnowledge: (
+    id: string,
+    data: {
+      category?: AiKnowledgeCategory
+      title?: string
+      content?: string
+      enabled?: boolean
+    }
+  ): Promise<AiKnowledgeItem> =>
+    api.patch(`/admin/customer-service/ai-knowledge/${id}`, data),
+
+  deleteAiKnowledge: (id: string): Promise<{ deleted: boolean }> =>
+    api.delete(`/admin/customer-service/ai-knowledge/${id}`)
 }
 
 export default customerServiceApi

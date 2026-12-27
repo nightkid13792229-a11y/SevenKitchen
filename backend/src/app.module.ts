@@ -377,6 +377,7 @@ import { WecomSidebarController } from './interfaces/controllers/wecom-sidebar.c
 import { CustomerServiceService } from './application/customer-service/customer-service.service';
 import { WecomKfClient } from './application/customer-service/wecom-kf.client';
 import { WecomSidebarService } from './application/customer-service/wecom-sidebar.service';
+import { CustomerServiceAiService } from './application/customer-service/customer-service-ai.service';
 import {
   AdminWechatRefundController,
   WechatPayController,
@@ -1111,6 +1112,7 @@ validatePrismaConfig();
     WecomKfClient,
     CustomerServiceService,
     WecomSidebarService,
+    CustomerServiceAiService,
     WechatPaymentService,
   ],
 })

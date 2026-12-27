@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { WecomSidebarService } from '../../application/customer-service/wecom-sidebar.service';
+import { CustomerServiceAiService } from '../../application/customer-service/customer-service-ai.service';
 import { ApiResponseDto } from '../dto/common/response.dto';
 import { AuthGuard } from '../auth/auth.guard';
 import { StaffGuard } from '../guards/role.guard';
@@ -16,7 +17,10 @@ import { StaffGuard } from '../guards/role.guard';
 @ApiTags('wecom-sidebar')
 @Controller('api/v1/wecom-sidebar')
 export class WecomSidebarController {
-  constructor(private readonly wecomSidebarService: WecomSidebarService) {}
+  constructor(
+    private readonly wecomSidebarService: WecomSidebarService,
+    private readonly customerServiceAiService: CustomerServiceAiService,
+  ) {}
 
   @Get('bootstrap')
   @ApiOperation({ summary: 'Get public WeCom sidebar bootstrap config (corpId & agentId)' })
@@ -101,6 +105,66 @@ export class WecomSidebarController {
       return ApiResponseDto.success(data);
     } catch (error: any) {
       return ApiResponseDto.error(400, error?.message || '关联顾客失败');
+    }
+  }
+
+  @Post('recall-message')
+  @UseGuards(AuthGuard, StaffGuard)
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Send a miniapp in-app recall message to overcome 48h WeCom KF limit',
+  })
+  async sendRecallMessage(
+    @Body()
+    body: {
+      customerId: string;
+      title: string;
+      body: string;
+      linkType?: 'ORDER' | 'DELIVERY' | 'SHIPPING' | null;
+      linkId?: string | null;
+    },
+  ) {
+    try {
+      const data = await this.wecomSidebarService.sendRecallMessage({
+        customerId: body?.customerId || '',
+        title: body?.title || '',
+        body: body?.body || '',
+        linkType: body?.linkType ?? null,
+        linkId: body?.linkId ?? null,
+      });
+      return ApiResponseDto.success(data);
+    } catch (error: any) {
+      return ApiResponseDto.error(400, error?.message || '发送站内信失败');
+    }
+  }
+
+  @Post('ai-drafts')
+  @UseGuards(AuthGuard, StaffGuard)
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Generate AI reply draft suggestions based on customer 360, chat log, and learned style',
+  })
+  async generateAiDrafts(
+    @Body()
+    body: {
+      externalUserId?: string;
+      customerId?: string;
+      entry?: string;
+      staffIntent?: string;
+      customerQuestion?: string;
+    },
+  ) {
+    try {
+      const data = await this.customerServiceAiService.generateReplyDrafts({
+        externalUserId: body?.externalUserId,
+        customerId: body?.customerId,
+        entry: body?.entry,
+        staffIntent: body?.staffIntent,
+        customerQuestion: body?.customerQuestion,
+      });
+      return ApiResponseDto.success(data);
+    } catch (error: any) {
+      return ApiResponseDto.error(400, error?.message || '生成 AI 回复草稿失败');
     }
   }
 }

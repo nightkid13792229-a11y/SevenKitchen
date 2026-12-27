@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../../infrastructure/prisma.service';
 import { JwtAuthService } from '../../interfaces/auth/jwt.service';
+import { CustomerMessageService } from '../message/customer-message.service';
 import { WecomKfClient, type WecomKfAuth } from './wecom-kf.client';
 
 export interface WecomSidebarBootstrap {
@@ -54,6 +55,20 @@ export interface SidebarBrowsingEventView {
   createdAt: string;
 }
 
+export interface SidebarKfWindowView {
+  isWecomKf: boolean;
+  lastInboundAt: string | null;
+  expiresAt: string | null;
+  remainingMinutes: number | null;
+  expired: boolean;
+  repliedCountSinceLastInbound: number;
+  remainingReplies: number;
+  inviteFriendText: string;
+}
+
+const DEFAULT_INVITE_FRIEND_TEXT =
+  '您好呀～因为微信客服对话超过 48 小时会自动关闭，为了方便以后随时跟进宝贝的喂食情况、换粮过渡和物流进度，您可以加一下我的企业微信好友，有任何问题都能随时找到我～';
+
 const PROVIDER_WECOM_KF = 'WECHAT_CUSTOMER_SERVICE';
 const PAID_ORDER_STATUSES = new Set([
   'PAID',
@@ -89,6 +104,7 @@ export class WecomSidebarService {
     private readonly prisma: PrismaService,
     private readonly wecomKfClient: WecomKfClient,
     private readonly jwtAuthService: JwtAuthService,
+    private readonly customerMessageService: CustomerMessageService,
   ) {}
 
   async getBootstrapConfig(): Promise<WecomSidebarBootstrap> {
@@ -195,6 +211,16 @@ export class WecomSidebarService {
       content: string | null;
       createdAt: string;
     }> = [];
+    let kfWindow: SidebarKfWindowView = {
+      isWecomKf: entry === 'single_kf_tools',
+      lastInboundAt: null,
+      expiresAt: null,
+      remainingMinutes: null,
+      expired: false,
+      repliedCountSinceLastInbound: 0,
+      remainingReplies: 5,
+      inviteFriendText: DEFAULT_INVITE_FRIEND_TEXT,
+    };
 
     if (externalUserId) {
       const conversations = await this.prisma.customerServiceConversation.findMany({
@@ -204,7 +230,7 @@ export class WecomSidebarService {
         include: {
           messages: {
             orderBy: { createdAt: 'desc' },
-            take: 10,
+            take: 25,
           },
         },
       });
@@ -231,12 +257,14 @@ export class WecomSidebarService {
         matchedBy = 'BOUND';
       }
 
-      // 合并最近 10 条真实聊天消息
-      recentMessages = conversations
+      // 合并最近真实聊天消息（用于 AI 上下文 & 48 小时回复窗口计算）
+      const realMessagesDesc = conversations
         .flatMap((c) => c.messages || [])
         .filter((m) => m.direction === 'INBOUND' || m.direction === 'OUTBOUND')
-        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
-        .slice(0, 10)
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+
+      recentMessages = realMessagesDesc
+        .slice(0, 12)
         .reverse()
         .map((m) => ({
           id: m.id,
@@ -245,6 +273,8 @@ export class WecomSidebarService {
           content: m.content ?? null,
           createdAt: m.createdAt.toISOString(),
         }));
+
+      kfWindow = this.computeKfWindow(entry, realMessagesDesc);
 
       // 如果还没拿到昵称/unionid 或还没匹配到顾客，向企微实时拉取访客资料
       if (!resolvedCustomerId || !wechatProfile.nickname || !wechatProfile.unionid) {
@@ -280,6 +310,7 @@ export class WecomSidebarService {
         matched: false,
         matchedBy: null,
         wechatProfile,
+        kfWindow,
         customer: null,
         stats: null,
         dogs: [],
@@ -295,6 +326,7 @@ export class WecomSidebarService {
         matched: false,
         matchedBy: null,
         wechatProfile,
+        kfWindow,
         customer: null,
         stats: null,
         dogs: [],
@@ -308,8 +340,93 @@ export class WecomSidebarService {
       matched: true,
       matchedBy,
       wechatProfile,
+      kfWindow,
       ...fullProfile,
       recentMessages,
+    };
+  }
+
+  async sendRecallMessage(input: {
+    customerId: string;
+    title: string;
+    body: string;
+    linkType?: 'ORDER' | 'DELIVERY' | 'SHIPPING' | null;
+    linkId?: string | null;
+  }) {
+    const customerId = this.normalize(input.customerId);
+    const title = this.normalize(input.title);
+    const body = this.normalize(input.body);
+    if (!customerId) {
+      throw new Error('请先关联小程序顾客后再发送站内信');
+    }
+    if (!title || !body) {
+      throw new Error('请填写站内信标题和内容');
+    }
+
+    const customer = await this.prisma.user.findUnique({
+      where: { id: customerId },
+      select: { id: true, status: true },
+    });
+    if (!customer || customer.status !== 'ACTIVE') {
+      throw new Error('目标顾客不存在或已停用');
+    }
+
+    const sent = await this.customerMessageService.send({
+      customerId: customer.id,
+      category: 'SYSTEM',
+      title,
+      body,
+      linkType: input.linkType ?? null,
+      linkId: input.linkId ?? null,
+    });
+    if (!sent) {
+      throw new Error('发送站内信失败，请稍后重试');
+    }
+
+    return {
+      sent: true,
+      sentAt: new Date().toISOString(),
+    };
+  }
+
+  private computeKfWindow(
+    entry: string,
+    realMessagesDesc: Array<{ direction: string; createdAt: Date }>,
+  ): SidebarKfWindowView {
+    const isWecomKf =
+      entry === 'single_kf_tools' ||
+      (entry !== 'single_chat_tools' && realMessagesDesc.length > 0);
+    const lastInbound = realMessagesDesc.find((m) => m.direction === 'INBOUND');
+    if (!lastInbound) {
+      return {
+        isWecomKf,
+        lastInboundAt: null,
+        expiresAt: null,
+        remainingMinutes: null,
+        expired: false,
+        repliedCountSinceLastInbound: 0,
+        remainingReplies: 5,
+        inviteFriendText: DEFAULT_INVITE_FRIEND_TEXT,
+      };
+    }
+
+    const lastInboundMs = lastInbound.createdAt.getTime();
+    const expiresAtMs = lastInboundMs + 48 * 60 * 60 * 1000;
+    const remainingMinutes = Math.floor((expiresAtMs - Date.now()) / 60000);
+    const expired = remainingMinutes <= 0;
+    const repliedCountSinceLastInbound = realMessagesDesc.filter(
+      (m) => m.direction === 'OUTBOUND' && m.createdAt.getTime() >= lastInboundMs,
+    ).length;
+
+    return {
+      isWecomKf,
+      lastInboundAt: lastInbound.createdAt.toISOString(),
+      expiresAt: new Date(expiresAtMs).toISOString(),
+      remainingMinutes: Math.max(0, remainingMinutes),
+      expired,
+      repliedCountSinceLastInbound,
+      remainingReplies: Math.max(0, 5 - repliedCountSinceLastInbound),
+      inviteFriendText: DEFAULT_INVITE_FRIEND_TEXT,
     };
   }
 

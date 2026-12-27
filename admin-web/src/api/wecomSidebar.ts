@@ -164,6 +164,30 @@ export interface SidebarBrowsingEvent {
   createdAt: string;
 }
 
+export interface SidebarKfWindowView {
+  isWecomKf: boolean;
+  lastInboundAt: string | null;
+  expiresAt: string | null;
+  remainingMinutes: number | null;
+  expired: boolean;
+  repliedCountSinceLastInbound: number;
+  remainingReplies: number;
+  inviteFriendText: string;
+}
+
+export interface AiReplyDraftOption {
+  styleLabel: string;
+  content: string;
+  reason: string;
+}
+
+export interface GenerateReplyDraftsResponse {
+  drafts: AiReplyDraftOption[];
+  usedKnowledgeCount: number;
+  contextHighlights: string[];
+  modelUsed: string;
+}
+
 export interface SidebarCustomerProfileResponse {
   matched: boolean;
   matchedBy: 'MANUAL' | 'BOUND' | 'UNIONID' | null;
@@ -174,6 +198,7 @@ export interface SidebarCustomerProfileResponse {
     unionid: string | null;
     entry: string;
   };
+  kfWindow?: SidebarKfWindowView;
   customer: {
     id: string;
     nickname: string;
@@ -251,4 +276,22 @@ export const wecomSidebarApi = {
     wechatAvatar?: string | null;
   }): Promise<SidebarCustomerProfileResponse> =>
     sidebarHttp.post('/wecom-sidebar/bind-customer', data),
+
+  sendRecallMessage: (data: {
+    customerId: string;
+    title: string;
+    body: string;
+    linkType?: 'ORDER' | 'DELIVERY' | 'SHIPPING' | null;
+    linkId?: string | null;
+  }): Promise<{ sent: boolean; sentAt: string }> =>
+    sidebarHttp.post('/wecom-sidebar/recall-message', data),
+
+  generateAiDrafts: (data: {
+    externalUserId?: string;
+    customerId?: string;
+    entry?: string;
+    staffIntent?: string;
+    customerQuestion?: string;
+  }): Promise<GenerateReplyDraftsResponse> =>
+    sidebarHttp.post('/wecom-sidebar/ai-drafts', data),
 };

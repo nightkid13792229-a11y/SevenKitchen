@@ -6,6 +6,7 @@
         <p>永久保存微信客服真实聊天记录，自动关联顾客、狗狗档案与订单线索，支持随时检索和导出。</p>
       </div>
       <div class="header-actions">
+        <el-button type="warning" plain @click="openAiLibrary">AI 客服学习库</el-button>
         <el-button :loading="exporting" @click="handleExportAll">导出聊天记录</el-button>
         <el-button type="success" plain :loading="syncing" @click="handleSyncNow">立即同步</el-button>
         <el-button @click="resetFilters">重置</el-button>
@@ -364,14 +365,144 @@
         </template>
       </div>
     </el-drawer>
+
+    <!-- AI 客服学习库抽屉（从真实聊天记录自动提炼语气/FAQ/服务红线） -->
+    <el-drawer
+      v-model="aiDrawerVisible"
+      title="AI 客服学习库"
+      size="780px"
+      :destroy-on-close="false"
+    >
+      <div v-loading="aiLoading" class="ai-drawer-body">
+        <el-alert
+          type="info"
+          :closable="false"
+          show-icon
+          class="ai-alert"
+          title="AI 会直接阅读真实同步的微信客服聊天记录，自动总结您的语气风格、高频问答与服务红线，无需您手工口述整理。侧边栏生成回复草稿时会自动遵守这里已启用的规则。"
+        />
+
+        <div class="ai-summary-bar">
+          <div class="ai-summary-metrics">
+            <span>真实对话：<b>{{ aiSummary.totalRealConversations }}</b> 段</span>
+            <span>有效消息：<b>{{ aiSummary.totalRealMessages }}</b> 条</span>
+            <span>已启用规则：<b>{{ aiSummary.enabledCount }}</b> / {{ aiSummary.total }} 条</span>
+          </div>
+          <div class="ai-summary-actions">
+            <el-button
+              type="primary"
+              :loading="aiLearning"
+              @click="handleLearnFromChats"
+            >
+              一键从真实聊天学习
+            </el-button>
+            <el-button @click="openKnowledgeEditor()">手工新增一条</el-button>
+          </div>
+        </div>
+
+        <div class="ai-filter-row">
+          <el-radio-group v-model="aiCategoryFilter" size="small" @change="loadAiKnowledge">
+            <el-radio-button label="">全部 ({{ aiSummary.total }})</el-radio-button>
+            <el-radio-button label="TONE_STYLE">
+              老板语气风格 ({{ aiSummary.byCategory.TONE_STYLE }})
+            </el-radio-button>
+            <el-radio-button label="FAQ">
+              高频问答 ({{ aiSummary.byCategory.FAQ }})
+            </el-radio-button>
+            <el-radio-button label="POLICY_RULE">
+              服务红线 ({{ aiSummary.byCategory.POLICY_RULE }})
+            </el-radio-button>
+          </el-radio-group>
+        </div>
+
+        <el-empty
+          v-if="aiItems.length === 0"
+          description="还没有学习条目，点击上方「一键从真实聊天学习」即可自动提炼"
+        />
+
+        <div v-else class="ai-knowledge-list">
+          <el-card
+            v-for="item in aiItems"
+            :key="item.id"
+            shadow="never"
+            class="ai-knowledge-card"
+            :class="{ disabled: !item.enabled }"
+          >
+            <div class="ai-k-header">
+              <div class="ai-k-title-wrap">
+                <el-tag size="small" :type="getKnowledgeCategoryTag(item.category)">
+                  {{ getKnowledgeCategoryLabel(item.category) }}
+                </el-tag>
+                <span class="ai-k-title">{{ item.title }}</span>
+                <el-tag size="small" type="info" effect="plain">
+                  {{ item.sourceType === 'AI_LEARNED' ? 'AI自动学到' : '人工维护' }}
+                </el-tag>
+              </div>
+              <div class="ai-k-ops">
+                <el-switch
+                  :model-value="item.enabled"
+                  size="small"
+                  @change="(val: any) => toggleKnowledgeEnabled(item, Boolean(val))"
+                />
+                <el-button link type="primary" size="small" @click="openKnowledgeEditor(item)">
+                  编辑
+                </el-button>
+                <el-button link type="danger" size="small" @click="handleDeleteKnowledge(item)">
+                  删除
+                </el-button>
+              </div>
+            </div>
+            <div class="ai-k-content">{{ item.content }}</div>
+            <div v-if="item.sourceSummary" class="ai-k-meta">
+              {{ item.sourceSummary }} · 更新于 {{ formatTime(item.updatedAt) }}
+            </div>
+          </el-card>
+        </div>
+      </div>
+    </el-drawer>
+
+    <el-dialog
+      v-model="aiEditorVisible"
+      :title="aiEditorForm.id ? '编辑学习条目' : '手工新增学习条目'"
+      width="520px"
+    >
+      <el-form label-width="90px">
+        <el-form-item label="分类">
+          <el-select v-model="aiEditorForm.category" style="width: 100%">
+            <el-option label="老板语气风格" value="TONE_STYLE" />
+            <el-option label="高频问答（FAQ）" value="FAQ" />
+            <el-option label="服务承诺与红线" value="POLICY_RULE" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="标题">
+          <el-input v-model="aiEditorForm.title" placeholder="例如：鲜食解冻加热方法 / 语气称呼习惯" />
+        </el-form-item>
+        <el-form-item label="内容">
+          <el-input
+            v-model="aiEditorForm.content"
+            type="textarea"
+            :rows="5"
+            placeholder="填写 AI 回复时需要参考的口径、语气要求或绝对不能突破的红线"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="aiEditorVisible = false">取消</el-button>
+        <el-button type="primary" :loading="aiSaving" @click="handleSaveKnowledge">
+          保存
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   customerServiceApi,
+  type AiKnowledgeCategory,
+  type AiKnowledgeItem,
   type CustomerSearchOption,
   type CustomerServiceConversation,
   type CustomerServiceDogSummary,
@@ -393,6 +524,37 @@ const searchingCustomers = ref(false)
 const bindingCustomer = ref(false)
 const selectedCustomerId = ref('')
 const customerOptions = ref<CustomerSearchOption[]>([])
+
+// Phase 3: AI 客服学习库
+const aiDrawerVisible = ref(false)
+const aiLoading = ref(false)
+const aiLearning = ref(false)
+const aiSaving = ref(false)
+const aiCategoryFilter = ref('')
+const aiItems = ref<AiKnowledgeItem[]>([])
+const aiSummary = reactive({
+  total: 0,
+  enabledCount: 0,
+  byCategory: {
+    TONE_STYLE: 0,
+    FAQ: 0,
+    POLICY_RULE: 0
+  },
+  totalRealConversations: 0,
+  totalRealMessages: 0
+})
+const aiEditorVisible = ref(false)
+const aiEditorForm = reactive<{
+  id: string
+  category: AiKnowledgeCategory
+  title: string
+  content: string
+}>({
+  id: '',
+  category: 'FAQ',
+  title: '',
+  content: ''
+})
 
 const filters = reactive({
   keyword: '',
@@ -644,6 +806,119 @@ function formatTime(timeStr?: string | null): string {
 function formatRawPayload(payload?: Record<string, unknown> | null): string {
   if (!payload) return '{}'
   return JSON.stringify(payload, null, 2)
+}
+
+function openAiLibrary() {
+  aiDrawerVisible.value = true
+  void loadAiKnowledge()
+}
+
+async function loadAiKnowledge() {
+  aiLoading.value = true
+  try {
+    const res = await customerServiceApi.listAiKnowledge(
+      aiCategoryFilter.value || undefined
+    )
+    aiItems.value = res.items || []
+    Object.assign(aiSummary, res.summary)
+  } catch (error: any) {
+    ElMessage.error(error?.message || '加载 AI 学习库失败')
+  } finally {
+    aiLoading.value = false
+  }
+}
+
+async function handleLearnFromChats() {
+  aiLearning.value = true
+  try {
+    const res = await customerServiceApi.learnAiKnowledge()
+    ElMessage.success(res.tip || `学习完成：新增 ${res.createdCount} 条，更新 ${res.updatedCount} 条`)
+    await loadAiKnowledge()
+  } catch (error: any) {
+    ElMessage.error(error?.message || 'AI 学习失败，请确认已同步真实聊天并已启用 AI 模型配置')
+  } finally {
+    aiLearning.value = false
+  }
+}
+
+function openKnowledgeEditor(item?: AiKnowledgeItem) {
+  aiEditorForm.id = item?.id || ''
+  aiEditorForm.category = item?.category || 'FAQ'
+  aiEditorForm.title = item?.title || ''
+  aiEditorForm.content = item?.content || ''
+  aiEditorVisible.value = true
+}
+
+async function handleSaveKnowledge() {
+  if (!aiEditorForm.title.trim() || !aiEditorForm.content.trim()) {
+    ElMessage.warning('请填写标题和内容')
+    return
+  }
+  aiSaving.value = true
+  try {
+    if (aiEditorForm.id) {
+      await customerServiceApi.updateAiKnowledge(aiEditorForm.id, {
+        category: aiEditorForm.category,
+        title: aiEditorForm.title.trim(),
+        content: aiEditorForm.content.trim()
+      })
+      ElMessage.success('学习条目已更新')
+    } else {
+      await customerServiceApi.createAiKnowledge({
+        category: aiEditorForm.category,
+        title: aiEditorForm.title.trim(),
+        content: aiEditorForm.content.trim()
+      })
+      ElMessage.success('学习条目已新增')
+    }
+    aiEditorVisible.value = false
+    await loadAiKnowledge()
+  } catch (error: any) {
+    ElMessage.error(error?.message || '保存失败')
+  } finally {
+    aiSaving.value = false
+  }
+}
+
+async function toggleKnowledgeEnabled(item: AiKnowledgeItem, enabled: boolean) {
+  try {
+    await customerServiceApi.updateAiKnowledge(item.id, { enabled })
+    item.enabled = enabled
+    aiSummary.enabledCount = aiItems.value.filter((i) => i.enabled).length
+  } catch (error: any) {
+    ElMessage.error(error?.message || '切换状态失败')
+  }
+}
+
+async function handleDeleteKnowledge(item: AiKnowledgeItem) {
+  try {
+    await ElMessageBox.confirm(`确定删除「${item.title}」吗？`, '删除学习条目', {
+      type: 'warning'
+    })
+  } catch {
+    return
+  }
+  try {
+    await customerServiceApi.deleteAiKnowledge(item.id)
+    ElMessage.success('已删除')
+    await loadAiKnowledge()
+  } catch (error: any) {
+    ElMessage.error(error?.message || '删除失败')
+  }
+}
+
+function getKnowledgeCategoryLabel(category: AiKnowledgeCategory): string {
+  if (category === 'TONE_STYLE') return '语气风格'
+  if (category === 'POLICY_RULE') return '服务红线'
+  return '高频问答'
+}
+
+function getKnowledgeCategoryTag(
+  category: AiKnowledgeCategory
+): 'warning' | 'danger' | 'success' {
+  if (category === 'TONE_STYLE') return 'warning'
+  if (category === 'POLICY_RULE') return 'danger'
+  return 'success'
 }
 </script>
 
@@ -906,5 +1181,95 @@ function formatRawPayload(payload?: Record<string, unknown> | null): string {
     font-size: 11px;
     line-height: 1.45;
   }
+}
+.ai-alert {
+  margin-bottom: 14px;
+}
+
+.ai-summary-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 14px;
+  background: #f9fafb;
+  border-radius: 8px;
+  margin-bottom: 14px;
+}
+
+.ai-summary-metrics {
+  display: flex;
+  gap: 16px;
+  font-size: 13px;
+  color: #4b5563;
+
+  b {
+    color: #111827;
+  }
+}
+
+.ai-summary-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.ai-filter-row {
+  margin-bottom: 14px;
+}
+
+.ai-knowledge-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ai-knowledge-card {
+  border-radius: 8px;
+
+  &.disabled {
+    opacity: 0.58;
+  }
+}
+
+.ai-k-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.ai-k-title-wrap {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ai-k-title {
+  font-weight: 600;
+  color: #111827;
+  font-size: 14px;
+}
+
+.ai-k-ops {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.ai-k-content {
+  font-size: 13px;
+  color: #374151;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+.ai-k-meta {
+  margin-top: 8px;
+  font-size: 12px;
+  color: #9ca3af;
 }
 </style>

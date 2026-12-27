@@ -107,6 +107,35 @@
         </div>
       </section>
 
+      <!-- 微信客服 48 小时窗口提示条 -->
+      <section
+        v-if="profile?.kfWindow?.isWecomKf && profile.kfWindow.lastInboundAt"
+        :class="['kf-window-bar', kfWindowTone]"
+      >
+        <div class="kf-window-main">
+          <div class="kf-window-title">{{ kfWindowTitle }}</div>
+          <div class="kf-window-sub">{{ kfWindowSub }}</div>
+        </div>
+        <div class="kf-window-actions">
+          <button
+            v-if="!profile.kfWindow.expired"
+            type="button"
+            class="mini-action-btn"
+            @click="sendInviteFriendText"
+          >
+            邀加好友
+          </button>
+          <button
+            v-if="profile?.customer"
+            type="button"
+            class="mini-action-btn primary"
+            @click="openRecallInAiTab"
+          >
+            站内信召回
+          </button>
+        </div>
+      </section>
+
       <!-- 未关联顾客提示卡 -->
       <section v-else-if="currentExternalUserId" class="unmatched-card">
         <div class="unmatched-head">
@@ -140,6 +169,154 @@
           <span v-if="tab.count !== null" class="tab-count">{{ tab.count }}</span>
         </button>
       </nav>
+
+      <!-- Tab 0：AI 回复草稿 + 48 小时破冰工具 -->
+      <section v-if="activeTab === 'ai'" class="tab-panel">
+        <div class="card-stack">
+          <div class="ai-box-card">
+            <div class="ai-head">
+              <div>
+                <div class="ai-title">AI 回复草稿助手</div>
+                <div class="ai-sub">
+                  自动结合当前聊天、狗狗过敏/订单档案与您历史说话风格生成 3 条候选回复，您看一眼直接发出。
+                </div>
+              </div>
+            </div>
+
+            <textarea
+              v-model="staffIntent"
+              rows="2"
+              class="intent-textarea"
+              placeholder="可选：输入您想表达的要点（如“告诉她明天顺丰发”“问问便便照片”），留空则直接根据最近聊天生成"
+            />
+
+            <div class="quick-intent-row">
+              <button
+                v-for="preset in quickIntentPresets"
+                :key="preset.label"
+                type="button"
+                class="intent-chip"
+                :disabled="generatingDrafts"
+                @click="applyQuickIntent(preset.intent)"
+              >
+                {{ preset.label }}
+              </button>
+            </div>
+
+            <button
+              type="button"
+              class="generate-btn"
+              :disabled="generatingDrafts"
+              @click="handleGenerateDrafts"
+            >
+              {{ generatingDrafts ? 'AI 正在结合档案起草中...' : '生成 3 条回复草稿' }}
+            </button>
+
+            <div v-if="draftHighlights.length > 0" class="highlight-tags">
+              <span
+                v-for="(hl, idx) in draftHighlights"
+                :key="idx"
+                class="highlight-tag"
+              >
+                {{ hl }}
+              </span>
+            </div>
+          </div>
+
+          <div v-if="aiDrafts.length > 0" class="card-stack">
+            <article
+              v-for="(draft, idx) in aiDrafts"
+              :key="idx"
+              class="draft-card"
+            >
+              <div class="draft-head">
+                <span class="draft-style-tag">{{ draft.styleLabel }}</span>
+                <span v-if="draft.reason" class="draft-reason">{{ draft.reason }}</span>
+              </div>
+              <div class="draft-content">{{ draft.content }}</div>
+              <div class="draft-actions">
+                <button
+                  type="button"
+                  class="send-chat-btn"
+                  @click="sendTextToCurrentChat(draft.content)"
+                >
+                  {{ canSendToChat ? '一键发到聊天' : '复制回复' }}
+                </button>
+                <button
+                  type="button"
+                  class="copy-outline-btn"
+                  @click="copyText(draft.content, '回复草稿')"
+                >
+                  仅复制
+                </button>
+              </div>
+            </article>
+          </div>
+
+          <!-- 48 小时破冰工具箱 -->
+          <div class="toolkit-card">
+            <div class="toolkit-title">48 小时防失联工具</div>
+
+            <div class="toolkit-block">
+              <div class="toolkit-label">1. 邀请加企业微信好友（告别 48 小时断联）</div>
+              <div class="toolkit-preview">
+                {{ inviteFriendDraft }}
+              </div>
+              <div class="toolkit-btn-row">
+                <button
+                  type="button"
+                  class="copy-outline-btn"
+                  @click="sendInviteFriendText"
+                >
+                  {{ canSendToChat ? '一键发邀请话术' : '复制邀请话术' }}
+                </button>
+              </div>
+            </div>
+
+            <div class="toolkit-block">
+              <div class="toolkit-label">
+                2. 发小程序站内信召回（超过 48 小时也能 100% 送达）
+              </div>
+              <div v-if="!profile?.customer" class="toolkit-muted">
+                请先在「关联」页绑定小程序顾客，再发送站内信。
+              </div>
+              <template v-else>
+                <div class="quick-intent-row">
+                  <button
+                    v-for="tpl in recallTemplates"
+                    :key="tpl.label"
+                    type="button"
+                    class="intent-chip"
+                    @click="applyRecallTemplate(tpl)"
+                  >
+                    {{ tpl.label }}
+                  </button>
+                </div>
+                <input
+                  v-model="recallTitle"
+                  type="text"
+                  class="recall-input"
+                  placeholder="站内信标题（如：Setar 客服留言提醒）"
+                />
+                <textarea
+                  v-model="recallBody"
+                  rows="2"
+                  class="intent-textarea"
+                  placeholder="站内信内容（顾客打开小程序在“消息”里可直接看到）"
+                />
+                <button
+                  type="button"
+                  class="recall-send-btn"
+                  :disabled="sendingRecall"
+                  @click="handleSendRecall"
+                >
+                  {{ sendingRecall ? '发送中...' : '发送小程序站内信' }}
+                </button>
+              </template>
+            </div>
+          </div>
+        </div>
+      </section>
 
       <!-- Tab 1：狗狗档案 -->
       <section v-if="activeTab === 'dogs'" class="tab-panel">
@@ -440,6 +617,7 @@ import {
   getSidebarAuthToken,
   setSidebarAuthToken,
   wecomSidebarApi,
+  type AiReplyDraftOption,
   type SidebarCustomerProfileResponse,
   type SidebarCustomerSearchItem,
   type SidebarDogView,
@@ -447,7 +625,7 @@ import {
   type WecomSidebarJsSdkConfig,
 } from '@/api/wecomSidebar';
 
-type TabKey = 'dogs' | 'orders' | 'browsing' | 'bind';
+type TabKey = 'dogs' | 'ai' | 'orders' | 'browsing' | 'bind';
 
 const OAUTH_ATTEMPT_KEY = 'wecom_sidebar_oauth_attempted_at';
 
@@ -466,6 +644,42 @@ const hasSearched = ref(false);
 const searchResults = ref<SidebarCustomerSearchItem[]>([]);
 const bindingCustomerId = ref<string | null>(null);
 
+// Phase 3: AI 草稿助手 & 48h 站内信召回
+const staffIntent = ref('');
+const generatingDrafts = ref(false);
+const aiDrafts = ref<AiReplyDraftOption[]>([]);
+const draftHighlights = ref<string[]>([]);
+const recallTitle = ref('Setar 赛文的食堂客服提醒');
+const recallBody = ref(
+  '您好呀～因为微信客服对话超过 48 小时暂时无法主动给您发消息，方便时可以点进小程序联系客服，我们随时跟进宝贝的饮食情况哦～',
+);
+const sendingRecall = ref(false);
+
+const quickIntentPresets = [
+  { label: '温柔跟进需求', intent: '温柔问候并根据顾客最近浏览或聊天确认需求' },
+  { label: '提醒换粮过渡', intent: '提醒 7 天循序渐进换粮并观察便便状态' },
+  { label: '说明发货进度', intent: '结合顾客最近订单状态和单号说明进度' },
+  { label: '礼貌邀加好友', intent: '解答问题并温和邀请添加企业微信好友避免48小时断联' },
+];
+
+const recallTemplates = [
+  {
+    label: '48h 断联召回',
+    title: 'Setar 客服留言提醒',
+    body: '您好呀～因为微信客服对话超过 48 小时暂时无法主动联系您，方便时可以点进小程序发一句消息，我们随时跟进宝贝的喂食情况哦～',
+  },
+  {
+    label: '食谱/订单进展',
+    title: '您的订单有新进展',
+    body: '您好呀～您的鲜食/食谱订单有最新进展想和您确认一下，方便时请打开小程序查看或点击客服联系我们～',
+  },
+  {
+    label: '吃得怎么样回访',
+    title: '宝贝最近吃得怎么样呀',
+    body: '您好呀～想回访一下宝贝最近吃鲜食的适口性和便便情况，有任何需要微调的地方随时在小程序联系客服告诉我哦～',
+  },
+];
+
 const statusBanner = ref<{
   type: 'info' | 'warning' | 'error';
   title: string;
@@ -475,6 +689,50 @@ const statusBanner = ref<{
 } | null>(null);
 
 const isWeComBrowser = /wxwork/i.test(navigator.userAgent);
+
+const canSendToChat = computed(
+  () =>
+    isWeComBrowser &&
+    (currentEntry.value === 'single_kf_tools' ||
+      currentEntry.value === 'single_chat_tools'),
+);
+
+const inviteFriendDraft = computed(
+  () =>
+    profile.value?.kfWindow?.inviteFriendText ||
+    '您好呀～因为微信客服对话超过 48 小时会自动关闭，为了方便以后随时跟进宝贝的喂食情况和物流进度，您可以加一下我的企业微信好友，随时都能找到我～',
+);
+
+const kfWindowTone = computed(() => {
+  const w = profile.value?.kfWindow;
+  if (!w) return 'ok';
+  if (w.expired || w.remainingReplies <= 0) return 'danger';
+  if ((w.remainingMinutes ?? 9999) < 360 || w.remainingReplies <= 1) return 'warn';
+  return 'ok';
+});
+
+const kfWindowTitle = computed(() => {
+  const w = profile.value?.kfWindow;
+  if (!w) return '';
+  if (w.expired) return '已超过微信客服 48 小时回复窗口';
+  const mins = w.remainingMinutes ?? 0;
+  const hrs = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  const timeText = hrs > 0 ? `${hrs} 小时 ${remMins} 分钟` : `${remMins} 分钟`;
+  return `48h 回复窗口剩余 ${timeText}`;
+});
+
+const kfWindowSub = computed(() => {
+  const w = profile.value?.kfWindow;
+  if (!w) return '';
+  if (w.expired) {
+    return '当前无法在微信客服主动发消息，可点右侧发送「小程序站内信」召回顾客。';
+  }
+  if (w.remainingReplies <= 0) {
+    return '本轮已连发 5 条，需等顾客回复后恢复，或发小程序站内信提醒。';
+  }
+  return `本轮还可连续回复 ${w.remainingReplies} 条（建议趁窗口内邀请加企微好友）`;
+});
 
 const entryLabel = computed(() => {
   if (currentEntry.value === 'single_kf_tools') return '微信客服';
@@ -501,17 +759,22 @@ const matchBadge = computed(() => {
 const tabs = computed(() => [
   {
     key: 'dogs' as TabKey,
-    label: '狗狗档案',
+    label: '狗狗',
     count: profile.value?.dogs ? profile.value.dogs.length : null,
   },
   {
+    key: 'ai' as TabKey,
+    label: 'AI助手',
+    count: aiDrafts.value.length > 0 ? aiDrafts.value.length : null,
+  },
+  {
     key: 'orders' as TabKey,
-    label: '订单物流',
+    label: '订单',
     count: profile.value?.orders ? profile.value.orders.length : null,
   },
   {
     key: 'browsing' as TabKey,
-    label: '近期浏览',
+    label: '浏览',
     count: profile.value?.browsingHistory
       ? profile.value.browsingHistory.length
       : null,
@@ -646,7 +909,7 @@ async function resolveWecomExternalContact(): Promise<{
     ww.register({
       corpId: cfg.corpId,
       agentId: Number(cfg.agentId),
-      jsApiList: ['getContext', 'getCurExternalContact'],
+      jsApiList: ['getContext', 'getCurExternalContact', 'sendChatMessage'],
       getConfigSignature: async (targetUrl: string) => {
         const res = await fetchSignature(targetUrl);
         return res.corpSignature;
@@ -865,6 +1128,90 @@ async function copyText(text: string, label: string) {
     ElMessage.success(`${label}已复制`);
   } catch {
     ElMessage.warning(`请长按手动复制${label}`);
+  }
+}
+
+async function sendTextToCurrentChat(content: string) {
+  const text = content.trim();
+  if (!text) return;
+
+  if (canSendToChat.value) {
+    try {
+      await ww.sendChatMessage({
+        msgtype: 'text' as any,
+        enterChat: true,
+        text: { content: text },
+      });
+      ElMessage.success('已发送到当前聊天输入框');
+      return;
+    } catch {
+      await copyText(text, '回复内容');
+      return;
+    }
+  }
+  await copyText(text, '回复内容');
+}
+
+async function sendInviteFriendText() {
+  await sendTextToCurrentChat(inviteFriendDraft.value);
+}
+
+function openRecallInAiTab() {
+  activeTab.value = 'ai';
+}
+
+function applyQuickIntent(intent: string) {
+  staffIntent.value = intent;
+  void handleGenerateDrafts();
+}
+
+function applyRecallTemplate(tpl: { title: string; body: string }) {
+  recallTitle.value = tpl.title;
+  recallBody.value = tpl.body;
+}
+
+async function handleGenerateDrafts() {
+  generatingDrafts.value = true;
+  try {
+    const res = await wecomSidebarApi.generateAiDrafts({
+      externalUserId: currentExternalUserId.value || undefined,
+      customerId:
+        profile.value?.customer?.id || manualCustomerId.value || undefined,
+      entry: currentEntry.value,
+      staffIntent: staffIntent.value.trim() || undefined,
+    });
+    aiDrafts.value = res.drafts || [];
+    draftHighlights.value = res.contextHighlights || [];
+    ElMessage.success(`已生成 ${aiDrafts.value.length} 条回复草稿`);
+  } catch (error: any) {
+    ElMessage.error(error?.message || '生成回复草稿失败，请稍后重试');
+  } finally {
+    generatingDrafts.value = false;
+  }
+}
+
+async function handleSendRecall() {
+  const customerId = profile.value?.customer?.id;
+  if (!customerId) {
+    ElMessage.warning('请先关联小程序顾客');
+    return;
+  }
+  if (!recallTitle.value.trim() || !recallBody.value.trim()) {
+    ElMessage.warning('请填写站内信标题和内容');
+    return;
+  }
+  sendingRecall.value = true;
+  try {
+    await wecomSidebarApi.sendRecallMessage({
+      customerId,
+      title: recallTitle.value.trim(),
+      body: recallBody.value.trim(),
+    });
+    ElMessage.success('已发送小程序站内信，顾客打开小程序就能看到');
+  } catch (error: any) {
+    ElMessage.error(error?.message || '发送站内信失败');
+  } finally {
+    sendingRecall.value = false;
   }
 }
 
@@ -1177,8 +1524,8 @@ onMounted(initialize);
 
 .tab-bar {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 4px;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 3px;
   background: #e5e7eb;
   padding: 3px;
   border-radius: 10px;
@@ -1583,5 +1930,270 @@ onMounted(initialize);
 
 .bind-btn:disabled {
   opacity: 0.6;
+}
+
+.kf-window-bar {
+  border-radius: 10px;
+  padding: 9px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.kf-window-bar.ok {
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  color: #065f46;
+}
+
+.kf-window-bar.warn {
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #92400e;
+}
+
+.kf-window-bar.danger {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #991b1b;
+}
+
+.kf-window-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.kf-window-title {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.kf-window-sub {
+  margin-top: 2px;
+  font-size: 11px;
+  opacity: 0.9;
+  line-height: 1.4;
+}
+
+.kf-window-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.mini-action-btn {
+  border: 1px solid currentColor;
+  background: rgba(255, 255, 255, 0.75);
+  color: inherit;
+  border-radius: 6px;
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.mini-action-btn.primary {
+  border-color: #111827;
+  background: #111827;
+  color: #ffffff;
+}
+
+.ai-box-card,
+.draft-card,
+.toolkit-card {
+  background: #ffffff;
+  border-radius: 12px;
+  padding: 12px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+}
+
+.ai-title,
+.toolkit-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: #111827;
+}
+
+.ai-sub {
+  margin-top: 3px;
+  font-size: 11px;
+  color: #6b7280;
+  line-height: 1.45;
+}
+
+.intent-textarea,
+.recall-input {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 8px;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 12px;
+  font-family: inherit;
+  outline: none;
+  resize: vertical;
+}
+
+.intent-textarea:focus,
+.recall-input:focus {
+  border-color: #c96a2b;
+}
+
+.quick-intent-row {
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.intent-chip {
+  border: 1px solid #e5e7eb;
+  background: #f9fafb;
+  color: #374151;
+  border-radius: 999px;
+  padding: 4px 9px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.generate-btn {
+  margin-top: 10px;
+  width: 100%;
+  border: none;
+  background: linear-gradient(135deg, #c96a2b, #a85118);
+  color: #ffffff;
+  border-radius: 9px;
+  padding: 9px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.generate-btn:disabled {
+  opacity: 0.65;
+}
+
+.highlight-tags {
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.highlight-tag {
+  font-size: 10px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #f3f4f6;
+  color: #4b5563;
+}
+
+.draft-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.draft-style-tag {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #fff7ed;
+  color: #c2410c;
+}
+
+.draft-reason {
+  font-size: 11px;
+  color: #6b7280;
+}
+
+.draft-content {
+  margin-top: 8px;
+  font-size: 13px;
+  color: #111827;
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+
+.draft-actions {
+  margin-top: 10px;
+  display: flex;
+  gap: 8px;
+}
+
+.send-chat-btn {
+  flex: 1;
+  border: none;
+  background: #111827;
+  color: #ffffff;
+  border-radius: 8px;
+  padding: 7px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.copy-outline-btn {
+  border: 1px solid #d1d5db;
+  background: #ffffff;
+  color: #374151;
+  border-radius: 8px;
+  padding: 7px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.toolkit-block {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid #f3f4f6;
+}
+
+.toolkit-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #374151;
+}
+
+.toolkit-preview {
+  margin-top: 6px;
+  padding: 8px;
+  border-radius: 8px;
+  background: #f9fafb;
+  font-size: 12px;
+  color: #4b5563;
+  line-height: 1.5;
+}
+
+.toolkit-btn-row {
+  margin-top: 8px;
+}
+
+.toolkit-muted {
+  margin-top: 6px;
+  font-size: 12px;
+  color: #9ca3af;
+}
+
+.recall-send-btn {
+  margin-top: 8px;
+  width: 100%;
+  border: none;
+  background: #1e3a2f;
+  color: #ffffff;
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.recall-send-btn:disabled {
+  opacity: 0.65;
 }
 </style>

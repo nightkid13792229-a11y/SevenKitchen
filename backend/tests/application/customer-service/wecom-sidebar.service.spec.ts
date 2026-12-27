@@ -70,13 +70,18 @@ describe('WecomSidebarService', () => {
       generateTokenForUser: jest.fn().mockReturnValue('signed-staff-jwt'),
     } as any;
 
+    const customerMessageService = {
+      send: jest.fn().mockResolvedValue(true),
+    } as any;
+
     const service = new WecomSidebarService(
       prisma,
       wecomKfClient,
       jwtAuthService,
+      customerMessageService,
     );
 
-    return { prisma, wecomKfClient, jwtAuthService, service };
+    return { prisma, wecomKfClient, jwtAuthService, customerMessageService, service };
   };
 
   it('exchanges WeCom OAuth code for a STAFF token and rejects non-member users', async () => {
@@ -349,5 +354,47 @@ describe('WecomSidebarService', () => {
     expect(items[0].phone).toBe('15910686679');
     expect(items[0].totalOrders).toBe(4);
     expect(items[0].formerNicknames).toEqual(['小豆包']);
+  });
+
+  it('computes 48h WeCom KF window and sends miniapp recall message', async () => {
+    const { prisma, customerMessageService, service } = buildMocks();
+    const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    const oneHourAgo = new Date(Date.now() - 1 * 60 * 60 * 1000);
+    prisma.customerServiceConversation.findMany.mockResolvedValue([
+      {
+        id: 'conv-kf',
+        customerId: null,
+        customerUnionid: null,
+        metadata: {},
+        messages: [
+          { id: 'm2', direction: 'OUTBOUND', messageType: 'text', content: '收到', createdAt: oneHourAgo },
+          { id: 'm1', direction: 'INBOUND', messageType: 'text', content: '你好', createdAt: twoHoursAgo },
+        ],
+      },
+    ]);
+
+    const prof = await service.getCustomerProfile({
+      externalUserId: 'wm-kf-1',
+      entry: 'single_kf_tools',
+    });
+    expect(prof.kfWindow.isWecomKf).toBe(true);
+    expect(prof.kfWindow.expired).toBe(false);
+    expect(prof.kfWindow.repliedCountSinceLastInbound).toBe(1);
+    expect(prof.kfWindow.remainingReplies).toBe(4);
+
+    prisma.user.findUnique.mockResolvedValue({ id: 'cust-1', status: 'ACTIVE' });
+    const recall = await service.sendRecallMessage({
+      customerId: 'cust-1',
+      title: '订单进展提醒',
+      body: '您的定制食谱已更新，方便时可以点进小程序查看哦',
+    });
+    expect(recall.sent).toBe(true);
+    expect(customerMessageService.send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        customerId: 'cust-1',
+        category: 'SYSTEM',
+        title: '订单进展提醒',
+      }),
+    );
   });
 });

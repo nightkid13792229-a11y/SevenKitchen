@@ -273,6 +273,12 @@ export class AuthController {
         console.log('[WeChat Login] Updated user avatarUrl:', user.avatarUrl);
       }
 
+      // Check user status BEFORE mutating identities or backfilling CS conversations
+      if (user.status !== 'ACTIVE') {
+        console.log('[WeChat Login] User status is not ACTIVE:', user.status);
+        return ApiResponseDto.error(403, 'User account is not active');
+      }
+
       user = await this.attachWechatIdentity(user, {
         appId,
         openid: wechatUser.openid,
@@ -295,12 +301,6 @@ export class AuthController {
         '[WeChat Login] Verification - User exists in DB:',
         !!verifyUser,
       );
-
-      // Check user status
-      if (user.status !== 'ACTIVE') {
-        console.log('[WeChat Login] User status is not ACTIVE:', user.status);
-        return ApiResponseDto.error(403, 'User account is not active');
-      }
 
       // Generate JWT token
       const token = this.jwtAuthService.generateTokenForUser(
@@ -1271,39 +1271,51 @@ export class AuthController {
       sessionKey?: string;
     },
   ): Promise<User> {
-    await this.prisma.userWechatIdentity.upsert({
-      where: {
-        appId_openid: {
+    return this.prisma.$transaction(async (tx) => {
+      await tx.userWechatIdentity.upsert({
+        where: {
+          appId_openid: {
+            appId: input.appId,
+            openid: input.openid,
+          },
+        },
+        create: {
+          userId: user.id,
           appId: input.appId,
           openid: input.openid,
+          unionid: input.unionid,
+          sessionKey: input.sessionKey,
+          lastLoginAt: new Date(),
         },
-      },
-      create: {
-        userId: user.id,
-        appId: input.appId,
-        openid: input.openid,
-        unionid: input.unionid,
-        sessionKey: input.sessionKey,
-        lastLoginAt: new Date(),
-      },
-      update: {
-        userId: user.id,
-        unionid: input.unionid,
-        sessionKey: input.sessionKey,
-        lastLoginAt: new Date(),
-      },
-    });
+        update: {
+          userId: user.id,
+          unionid: input.unionid,
+          sessionKey: input.sessionKey,
+          lastLoginAt: new Date(),
+        },
+      });
 
-    const shouldRefreshLegacyOpenid =
-      this.isPrimaryApp(input.appId) || !user.wechatOpenid;
-    return this.prisma.user.update({
-      where: { id: user.id },
-      data: {
-        ...(shouldRefreshLegacyOpenid && { wechatOpenid: input.openid }),
-        ...(!user.wechatUnionid &&
-          input.unionid && { wechatUnionid: input.unionid }),
-        lastLoginAt: new Date(),
-      },
+      let shouldRefreshLegacyOpenid =
+        this.isPrimaryApp(input.appId) || !user.wechatOpenid;
+      if (shouldRefreshLegacyOpenid && input.openid !== user.wechatOpenid) {
+        const openidOwner = await tx.user.findUnique({
+          where: { wechatOpenid: input.openid },
+          select: { id: true },
+        });
+        if (openidOwner && openidOwner.id !== user.id) {
+          shouldRefreshLegacyOpenid = false;
+        }
+      }
+
+      return tx.user.update({
+        where: { id: user.id },
+        data: {
+          ...(shouldRefreshLegacyOpenid && { wechatOpenid: input.openid }),
+          ...(!user.wechatUnionid &&
+            input.unionid && { wechatUnionid: input.unionid }),
+          lastLoginAt: new Date(),
+        },
+      });
     });
   }
 
@@ -1595,6 +1607,10 @@ export class AuthController {
         tx.userWechatIdentity.updateMany({
           where: { userId: sourceUserId },
           data: { userId: targetUserId },
+        }),
+        tx.customerServiceConversation.updateMany({
+          where: { customerId: sourceUserId },
+          data: { customerId: targetUserId },
         }),
       ]);
 

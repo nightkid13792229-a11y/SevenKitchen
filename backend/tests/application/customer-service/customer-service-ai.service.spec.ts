@@ -111,8 +111,8 @@ describe('CustomerServiceAiService', () => {
         id: 'conv-1',
         sourceType: 'ORDER',
         messages: [
-          { direction: 'INBOUND', content: '我手机号13812345678，鲜食怎么解冻？' },
           { direction: 'OUTBOUND', content: '您好呀～建议提前一晚放冷藏解冻，隔水温热到微温就可以给宝贝吃啦' },
+          { direction: 'INBOUND', content: '我手机号138-1234-5678，身份证510104199001011234，鲜食怎么解冻？' },
         ],
       },
     ]);
@@ -124,7 +124,7 @@ describe('CustomerServiceAiService', () => {
           title: '温和亲切称呼',
           content: '常用“您好呀～”“宝贝”等温柔口吻，简洁自然。',
           sourceSummary: '从 1 段对话提炼',
-          hitCount: 1,
+          hitCount: 'not-a-number',
         },
         {
           category: 'FAQ',
@@ -140,13 +140,25 @@ describe('CustomerServiceAiService', () => {
     expect(result.analyzedConversations).toBe(1);
     expect(result.createdCount).toBe(2);
     expect(prisma.customerServiceAiKnowledge.create).toHaveBeenCalledTimes(2);
-    // 确认手机号被脱敏后才传给大模型
+    // 新学条目默认待审核（enabled: false）且非数字 hitCount 安全降级为 1
+    expect(prisma.customerServiceAiKnowledge.create).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        data: expect.objectContaining({
+          enabled: false,
+          hitCount: 1,
+        }),
+      }),
+    );
+    // 确认带横杠的手机号与 18 位身份证均已脱敏
     const callArg = spy.mock.calls[0][0];
-    expect(JSON.stringify(callArg.userPayload)).toContain('138****5678');
-    expect(JSON.stringify(callArg.userPayload)).not.toContain('13812345678');
+    const serialized = JSON.stringify(callArg.userPayload);
+    expect(serialized).toContain('138****5678');
+    expect(serialized).not.toContain('138-1234-5678');
+    expect(serialized).not.toContain('510104199001011234');
   });
 
-  it('generates 3 reply drafts combining customer 360, recent chat, and learned knowledge', async () => {
+  it('generates reply drafts without leaking internalDesignNote and preserves full category counts on filter', async () => {
     const { prisma, service } = buildMocks();
     prisma.customerServiceAiKnowledge.findMany.mockResolvedValue([
       {
@@ -156,9 +168,16 @@ describe('CustomerServiceAiService', () => {
         content: '称呼狗狗为宝贝，句子简短。',
         enabled: true,
       },
+      {
+        id: 'k-2',
+        category: 'FAQ',
+        title: '解冻方法',
+        content: '冷藏解冻',
+        enabled: true,
+      },
     ]);
 
-    jest.spyOn(deepseekChat, 'callDeepSeekJson').mockResolvedValue({
+    const spy = jest.spyOn(deepseekChat, 'callDeepSeekJson').mockResolvedValue({
       drafts: [
         {
           styleLabel: '稳妥直接版',
@@ -180,7 +199,34 @@ describe('CustomerServiceAiService', () => {
     });
 
     expect(res.drafts).toHaveLength(2);
-    expect(res.usedKnowledgeCount).toBe(1);
+    expect(res.usedKnowledgeCount).toBe(2);
     expect(res.contextHighlights.some((h) => h.includes('鸡肉'))).toBe(true);
+    // 确认员工内部备忘 internalDesignNote 绝对未发给大模型
+    expect(JSON.stringify(spy.mock.calls[0][0].userPayload)).not.toContain('偏爱鸭肉');
+
+    // 验证按分类筛选时，其他分类的汇总数不会被归零
+    const listed = await service.listKnowledge('FAQ');
+    expect(listed.items).toHaveLength(1);
+    expect(listed.summary.total).toBe(2);
+    expect(listed.summary.byCategory.TONE_STYLE).toBe(1);
+    expect(listed.summary.byCategory.FAQ).toBe(1);
+
+    // 验证人工编辑 AI 条目内容后升级为 MANUAL，防下次批量学习覆盖
+    prisma.customerServiceAiKnowledge.findUnique.mockResolvedValue({
+      id: 'k-2',
+      category: 'FAQ',
+      title: '解冻方法',
+      content: '冷藏解冻',
+      sourceType: 'AI_LEARNED',
+      enabled: true,
+    });
+    await service.updateKnowledge('k-2', { content: '建议冷藏解冻 8 小时' });
+    expect(prisma.customerServiceAiKnowledge.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          sourceType: 'MANUAL',
+        }),
+      }),
+    );
   });
 });

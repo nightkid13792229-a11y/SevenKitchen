@@ -232,7 +232,9 @@ export const customerServiceApi = {
   learnAiKnowledge: (params?: {
     limitConversations?: number
   }): Promise<AiLearnResult> =>
-    api.post('/admin/customer-service/ai-knowledge/learn', params || {}),
+    api.post('/admin/customer-service/ai-knowledge/learn', params || {}, {
+      timeout: 120000
+    }),
 
   createAiKnowledge: (data: {
     category: AiKnowledgeCategory

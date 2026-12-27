@@ -140,14 +140,15 @@ export class WecomSidebarService {
       throw new Error('仅限本企业微信成员使用侧边栏工作台');
     }
 
-    const token = this.jwtAuthService.generateTokenForUser(
+    const token = this.jwtAuthService.generateScopedToken(
       `wecom:${info.userId}`,
-      'STAFF',
+      'WECOM_SIDEBAR',
+      '12h',
     );
     return {
       token,
       wecomUserId: info.userId,
-      role: 'STAFF',
+      role: 'WECOM_SIDEBAR',
     };
   }
 
@@ -155,6 +156,26 @@ export class WecomSidebarService {
     const url = rawUrl?.trim();
     if (!url || !/^https?:\/\//i.test(url)) {
       throw new Error('缺少有效的当前页面地址');
+    }
+
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(url);
+    } catch {
+      throw new Error('页面地址格式不正确');
+    }
+    const allowedHosts = new Set([
+      'sevenkitchen.cloud',
+      'www.sevenkitchen.cloud',
+      'localhost',
+      '127.0.0.1',
+      ...(process.env.WECOM_TRUSTED_HOSTS || '')
+        .split(',')
+        .map((h) => h.trim().toLowerCase())
+        .filter(Boolean),
+    ]);
+    if (!allowedHosts.has(parsedUrl.hostname.toLowerCase())) {
+      throw new Error('当前域名不在可信白名单内，拒绝生成企微签名');
     }
 
     const config = await this.getWecomConfig();
@@ -225,10 +246,14 @@ export class WecomSidebarService {
     if (externalUserId) {
       const conversations = await this.prisma.customerServiceConversation.findMany({
         where: { externalUserId },
-        orderBy: [{ lastMessageAt: 'desc' }, { updatedAt: 'desc' }],
+        orderBy: [
+          { lastMessageAt: { sort: 'desc', nulls: 'last' } },
+          { updatedAt: 'desc' },
+        ],
         take: 5,
         include: {
           messages: {
+            where: { direction: { in: ['INBOUND', 'OUTBOUND'] } },
             orderBy: { createdAt: 'desc' },
             take: 25,
           },
@@ -257,7 +282,7 @@ export class WecomSidebarService {
         matchedBy = 'BOUND';
       }
 
-      // 合并最近真实聊天消息（用于 AI 上下文 & 48 小时回复窗口计算）
+      // 合并最近真实聊天消息（用于 AI 上下文）；48h 窗口仅按最新有客户消息的会话计算，避免跨 open_kfid 串额度
       const realMessagesDesc = conversations
         .flatMap((c) => c.messages || [])
         .filter((m) => m.direction === 'INBOUND' || m.direction === 'OUTBOUND')
@@ -274,7 +299,15 @@ export class WecomSidebarService {
           createdAt: m.createdAt.toISOString(),
         }));
 
-      kfWindow = this.computeKfWindow(entry, realMessagesDesc);
+      const latestInboundConv = conversations.find((c) =>
+        (c.messages || []).some((m) => m.direction === 'INBOUND'),
+      );
+      kfWindow = this.computeKfWindow(
+        entry,
+        (latestInboundConv?.messages || realMessagesDesc).filter(
+          (m) => m.direction === 'INBOUND' || m.direction === 'OUTBOUND',
+        ),
+      );
 
       // 如果还没拿到昵称/unionid 或还没匹配到顾客，向企微实时拉取访客资料
       if (!resolvedCustomerId || !wechatProfile.nickname || !wechatProfile.unionid) {
@@ -318,6 +351,20 @@ export class WecomSidebarService {
         browsingHistory: [],
         recentMessages,
       };
+    }
+
+    // 若已绑定的账号后来被合并停用，自动追到合并后的现用活跃主账号并回填
+    const activeCustomerId = await this.resolveActiveCustomerIdIfMerged(
+      resolvedCustomerId,
+    );
+    if (activeCustomerId !== resolvedCustomerId) {
+      if (externalUserId) {
+        await this.prisma.customerServiceConversation.updateMany({
+          where: { externalUserId, customerId: resolvedCustomerId },
+          data: { customerId: activeCustomerId },
+        });
+      }
+      resolvedCustomerId = activeCustomerId;
     }
 
     const fullProfile = await this.loadCustomerFullProfile(resolvedCustomerId);
@@ -412,8 +459,9 @@ export class WecomSidebarService {
 
     const lastInboundMs = lastInbound.createdAt.getTime();
     const expiresAtMs = lastInboundMs + 48 * 60 * 60 * 1000;
-    const remainingMinutes = Math.floor((expiresAtMs - Date.now()) / 60000);
-    const expired = remainingMinutes <= 0;
+    const remainingMs = expiresAtMs - Date.now();
+    const expired = remainingMs <= 0;
+    const remainingMinutes = expired ? 0 : Math.ceil(remainingMs / 60000);
     const repliedCountSinceLastInbound = realMessagesDesc.filter(
       (m) => m.direction === 'OUTBOUND' && m.createdAt.getTime() >= lastInboundMs,
     ).length;
@@ -422,7 +470,7 @@ export class WecomSidebarService {
       isWecomKf,
       lastInboundAt: lastInbound.createdAt.toISOString(),
       expiresAt: new Date(expiresAtMs).toISOString(),
-      remainingMinutes: Math.max(0, remainingMinutes),
+      remainingMinutes,
       expired,
       repliedCountSinceLastInbound,
       remainingReplies: Math.max(0, 5 - repliedCountSinceLastInbound),
@@ -532,7 +580,10 @@ export class WecomSidebarService {
         status: 'ACTIVE',
         OR: orConditions,
       },
-      orderBy: [{ lastLoginAt: 'desc' }, { createdAt: 'desc' }],
+      orderBy: [
+        { lastLoginAt: { sort: 'desc', nulls: 'last' } },
+        { createdAt: 'desc' },
+      ],
       take: 20,
       select: {
         id: true,
@@ -639,16 +690,24 @@ export class WecomSidebarService {
 
     const customer = await this.prisma.user.findUnique({
       where: { id: customerId },
-      select: { id: true, status: true },
+      select: { id: true, role: true, status: true },
     });
-    if (!customer) {
+    if (!customer || customer.role !== 'CUSTOMER') {
       throw new Error('目标顾客不存在');
     }
     if (customer.status !== 'ACTIVE') {
       const migratedTargetId = await this.resolveActiveTargetUserId(customer.id);
-      if (migratedTargetId !== customer.id) {
-        customerId = migratedTargetId;
+      if (migratedTargetId === customer.id) {
+        throw new Error('该顾客账号已停用且没有合并后的主账号，无法关联');
       }
+      const target = await this.prisma.user.findUnique({
+        where: { id: migratedTargetId },
+        select: { id: true, role: true, status: true },
+      });
+      if (!target || target.role !== 'CUSTOMER' || target.status !== 'ACTIVE') {
+        throw new Error('合并后的目标顾客账号不可用');
+      }
+      customerId = target.id;
     }
 
     const updated = await this.prisma.customerServiceConversation.updateMany({
@@ -1065,6 +1124,61 @@ export class WecomSidebarService {
       (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
     );
 
+    // 精准全量统计（不受最近 20/10/10 条列表截断影响，防止老客消费被低估）
+    let fullTotalOrderCount = unifiedOrders.length;
+    let fullPaidOrderCount = paidOrderCount;
+    let fullTotalSpentYuan = totalSpentYuan;
+    if (
+      typeof this.prisma.order.count === 'function' &&
+      typeof this.prisma.order.aggregate === 'function'
+    ) {
+      const [
+        freshTotal,
+        freshPaid,
+        customTotal,
+        customPaid,
+        suppTotal,
+        suppPaid,
+      ] = await Promise.all([
+        this.prisma.order.count({ where: { customerId } }),
+        this.prisma.order.aggregate({
+          where: {
+            customerId,
+            status: { in: Array.from(PAID_ORDER_STATUSES) as any },
+          },
+          _count: { _all: true },
+          _sum: { amountTotal: true },
+        }),
+        this.prisma.customRecipeOrder.count({ where: { customerId } }),
+        this.prisma.customRecipeOrder.aggregate({
+          where: {
+            customerId,
+            status: { in: Array.from(PAID_CUSTOM_STATUSES) as any },
+          },
+          _count: { _all: true },
+          _sum: { amount: true },
+        }),
+        this.prisma.supplementOrder.count({ where: { userId: customerId } }),
+        this.prisma.supplementOrder.aggregate({
+          where: {
+            userId: customerId,
+            status: { in: Array.from(PAID_SUPPLEMENT_STATUSES) as any },
+          },
+          _count: { _all: true },
+          _sum: { amountTotal: true },
+        }),
+      ]);
+      fullTotalOrderCount = freshTotal + customTotal + suppTotal;
+      fullPaidOrderCount =
+        (freshPaid._count?._all || 0) +
+        (customPaid._count?._all || 0) +
+        (suppPaid._count?._all || 0);
+      fullTotalSpentYuan =
+        Number(freshPaid._sum?.amountTotal || 0) +
+        Number(customPaid._sum?.amount || 0) +
+        Number(suppPaid._sum?.amountTotal || 0);
+    }
+
     // 组装近期浏览行为时间轴
     const browsingHistory: SidebarBrowsingEventView[] = [
       ...funnelEvents.map((e) => {
@@ -1115,9 +1229,9 @@ export class WecomSidebarService {
         lastLoginAt: user.lastLoginAt ? user.lastLoginAt.toISOString() : null,
       },
       stats: {
-        totalOrderCount: unifiedOrders.length,
-        paidOrderCount,
-        totalSpentYuan: Math.round(totalSpentYuan * 100) / 100,
+        totalOrderCount: fullTotalOrderCount,
+        paidOrderCount: fullPaidOrderCount,
+        totalSpentYuan: Math.round(fullTotalSpentYuan * 100) / 100,
         dogCount: dogs.length,
         recentOrderAt: unifiedOrders[0]?.createdAt || null,
       },
@@ -1238,15 +1352,35 @@ export class WecomSidebarService {
     }
   }
 
+  private async resolveActiveCustomerIdIfMerged(
+    customerId: string,
+  ): Promise<string> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: customerId },
+      select: { id: true, status: true },
+    });
+    if (!user || user.status === 'ACTIVE') return customerId;
+    const migratedTargetId = await this.resolveActiveTargetUserId(customerId);
+    if (migratedTargetId === customerId) return customerId;
+    const target = await this.prisma.user.findUnique({
+      where: { id: migratedTargetId },
+      select: { id: true, status: true },
+    });
+    return target?.status === 'ACTIVE' ? target.id : customerId;
+  }
+
   private async findCustomerIdByUnionid(unionid: string): Promise<string | null> {
     const user = await this.prisma.user.findFirst({
-      where: { wechatUnionid: unionid },
+      where: { wechatUnionid: unionid, status: 'ACTIVE' },
       select: { id: true },
     });
     if (user?.id) return user.id;
 
     const identity = await this.prisma.userWechatIdentity.findFirst({
-      where: { unionid },
+      where: {
+        unionid,
+        user: { status: 'ACTIVE' },
+      },
       select: { userId: true },
     });
     return identity?.userId || null;

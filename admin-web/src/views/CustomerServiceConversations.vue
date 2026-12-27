@@ -379,7 +379,7 @@
           :closable="false"
           show-icon
           class="ai-alert"
-          title="AI 会直接阅读真实同步的微信客服聊天记录，自动总结您的语气风格、高频问答与服务红线，无需您手工口述整理。侧边栏生成回复草稿时会自动遵守这里已启用的规则。"
+          title="AI 会直接阅读真实同步的微信客服聊天记录，自动总结您的语气风格、高频问答与服务红线。新学出的条目默认待您核对，确认无误后打开右侧开关即刻生效。"
         />
 
         <div class="ai-summary-bar">
@@ -727,7 +727,7 @@ async function updateStatus(
 
 function resolveOrderLink(orderId: string): string {
   if (orderId.startsWith('CR')) {
-    return `/custom-recipes/orders/${orderId}`
+    return `/order-center?type=CUSTOM_RECIPE&keyword=${encodeURIComponent(orderId)}`
   }
   return `/orders/${orderId}`
 }

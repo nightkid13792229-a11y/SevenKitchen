@@ -120,6 +120,7 @@ export class StaffCustomerServiceController {
     const customers = await this.prisma.user.findMany({
       where: {
         role: 'CUSTOMER',
+        status: 'ACTIVE',
         OR: [
           { phone: { contains: keyword } },
           { nickname: { contains: keyword, mode: 'insensitive' } },

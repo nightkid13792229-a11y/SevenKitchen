@@ -203,8 +203,11 @@ export class AdminCustomerServiceController {
       endDate,
       onlyRealChat: onlyRealChat === 'false' || onlyRealChat === '0' ? false : true,
     });
-    const filename = conversationId
-      ? `customer-service-${conversationId.slice(0, 8)}.csv`
+    const safeConversationId = conversationId
+      ? conversationId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 12)
+      : '';
+    const filename = safeConversationId
+      ? `customer-service-${safeConversationId}.csv`
       : `customer-service-chats-${new Date().toISOString().slice(0, 10)}.csv`;
     response.setHeader('Content-Type', 'text/csv; charset=utf-8');
     response.setHeader(

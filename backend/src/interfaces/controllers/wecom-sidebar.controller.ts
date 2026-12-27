@@ -12,7 +12,9 @@ import { WecomSidebarService } from '../../application/customer-service/wecom-si
 import { CustomerServiceAiService } from '../../application/customer-service/customer-service-ai.service';
 import { ApiResponseDto } from '../dto/common/response.dto';
 import { AuthGuard } from '../auth/auth.guard';
-import { StaffGuard } from '../guards/role.guard';
+import { Roles, StaffGuard } from '../guards/role.guard';
+
+const SIDEBAR_ALLOWED_ROLES = ['ADMIN', 'STAFF', 'WECOM_SIDEBAR'] as const;
 
 @ApiTags('wecom-sidebar')
 @Controller('api/v1/wecom-sidebar')
@@ -43,6 +45,7 @@ export class WecomSidebarController {
 
   @Get('js-sdk-config')
   @UseGuards(AuthGuard, StaffGuard)
+  @Roles(...SIDEBAR_ALLOWED_ROLES)
   @ApiOperation({ summary: 'Generate WeCom JS-SDK corp & agent signatures for sidebar' })
   async getJsSdkConfig(@Query('url') url: string) {
     try {
@@ -55,6 +58,7 @@ export class WecomSidebarController {
 
   @Get('customer-profile')
   @UseGuards(AuthGuard, StaffGuard)
+  @Roles(...SIDEBAR_ALLOWED_ROLES)
   @ApiOperation({ summary: 'Get 360-degree customer profile for WeCom sidebar' })
   async getCustomerProfile(
     @Query('externalUserId') externalUserId?: string,
@@ -75,6 +79,7 @@ export class WecomSidebarController {
 
   @Get('customers/search')
   @UseGuards(AuthGuard, StaffGuard)
+  @Roles(...SIDEBAR_ALLOWED_ROLES)
   @ApiOperation({ summary: 'Search customers for manual binding in WeCom sidebar' })
   async searchCustomers(@Query('keyword') keyword?: string) {
     const items = await this.wecomSidebarService.searchCustomers(keyword || '');
@@ -82,6 +87,8 @@ export class WecomSidebarController {
   }
 
   @Post('bind-customer')
+  @UseGuards(AuthGuard, StaffGuard)
+  @Roles(...SIDEBAR_ALLOWED_ROLES)
   @HttpCode(200)
   @ApiOperation({ summary: 'Bind WeCom externalUserId to a SevenKitchen customer' })
   async bindCustomer(
@@ -110,6 +117,7 @@ export class WecomSidebarController {
 
   @Post('recall-message')
   @UseGuards(AuthGuard, StaffGuard)
+  @Roles(...SIDEBAR_ALLOWED_ROLES)
   @HttpCode(200)
   @ApiOperation({
     summary: 'Send a miniapp in-app recall message to overcome 48h WeCom KF limit',
@@ -140,6 +148,7 @@ export class WecomSidebarController {
 
   @Post('ai-drafts')
   @UseGuards(AuthGuard, StaffGuard)
+  @Roles(...SIDEBAR_ALLOWED_ROLES)
   @HttpCode(200)
   @ApiOperation({
     summary: 'Generate AI reply draft suggestions based on customer 360, chat log, and learned style',

@@ -24,8 +24,11 @@ export function setSidebarAuthToken(token: string) {
   localStorage.setItem(WECOM_SIDEBAR_TOKEN_KEY, token);
 }
 
-export function clearSidebarAuthToken() {
+export function clearSidebarAuthToken(clearAdminFallback = false) {
   localStorage.removeItem(WECOM_SIDEBAR_TOKEN_KEY);
+  if (clearAdminFallback) {
+    localStorage.removeItem('admin_token');
+  }
 }
 
 sidebarHttp.interceptors.request.use((config) => {
@@ -293,5 +296,5 @@ export const wecomSidebarApi = {
     staffIntent?: string;
     customerQuestion?: string;
   }): Promise<GenerateReplyDraftsResponse> =>
-    sidebarHttp.post('/wecom-sidebar/ai-drafts', data),
+    sidebarHttp.post('/wecom-sidebar/ai-drafts', data, { timeout: 75000 }),
 };

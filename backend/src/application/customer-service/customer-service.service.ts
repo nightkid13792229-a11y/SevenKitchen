@@ -136,7 +136,11 @@ export class CustomerServiceService {
     };
   }
 
-  async ingestWechatCallback(query: CallbackQuery, body: unknown) {
+  async ingestWechatCallback(
+    query: CallbackQuery,
+    body: unknown,
+    options?: { awaitSync?: boolean },
+  ) {
     const resolved = await this.resolveCallbackPayload(query, body);
     if (!resolved.ok) {
       return resolved;
@@ -144,16 +148,29 @@ export class CustomerServiceService {
 
     const payload = this.parsePayload(resolved.payload);
 
-    // 微信客服标准回调事件：仅作为“有新消息/事件”的触发通知，必须通过 kf/sync_msg 拉取真实消息体
+    // 微信客服标准回调事件：先立即响应 200（满足企业微信 5 秒超时要求），异步串行拉取真实消息
     if (payload.eventType === 'kf_msg_or_event') {
-      const syncResult = await this.syncWechatKfMessages({
+      const syncPromise = this.syncWechatKfMessages({
         openKfid: payload.openKfid,
         token: payload.callbackToken,
+      });
+      if (options?.awaitSync) {
+        const syncResult = await syncPromise;
+        return {
+          ok: true,
+          eventType: 'kf_msg_or_event',
+          syncResult,
+        };
+      }
+      void syncPromise.catch((error: any) => {
+        this.logger.error(
+          `[CustomerService] Async callback sync failed: ${error?.message || error}`,
+        );
       });
       return {
         ok: true,
         eventType: 'kf_msg_or_event',
-        syncResult,
+        queued: true,
       };
     }
 
@@ -443,15 +460,15 @@ export class CustomerServiceService {
       }),
       this.prisma.user.findUnique({
         where: { id: normalizedCustomerId },
-        select: { id: true, role: true },
+        select: { id: true, role: true, status: true },
       }),
     ]);
 
     if (!conversation) {
       throw new Error('客服会话不存在');
     }
-    if (!customer) {
-      throw new Error('顾客不存在');
+    if (!customer || customer.role !== 'CUSTOMER' || customer.status !== 'ACTIVE') {
+      throw new Error('顾客不存在或账号已停用/已合并');
     }
 
     await this.prisma.customerServiceConversation.update({
@@ -503,7 +520,7 @@ export class CustomerServiceService {
     const orderId = this.normalize(input.orderId);
     const productId = this.normalize(input.productId);
     const [orderSnapshot, productSnapshot] = await Promise.all([
-      orderId ? this.buildOrderSnapshot(orderId) : Promise.resolve(null),
+      orderId ? this.buildOrderSnapshot(orderId, customerId) : Promise.resolve(null),
       productId ? this.buildProductSnapshot(productId) : Promise.resolve(null),
     ]);
     const sourceTitle =
@@ -633,7 +650,10 @@ export class CustomerServiceService {
     const [items, total] = await Promise.all([
       this.prisma.customerServiceConversation.findMany({
         where,
-        orderBy: [{ lastMessageAt: 'desc' }, { createdAt: 'desc' }],
+        orderBy: [
+          { lastMessageAt: { sort: 'desc', nulls: 'last' } },
+          { createdAt: 'desc' },
+        ],
         skip: (page - 1) * pageSize,
         take: pageSize,
         include: {
@@ -704,7 +724,10 @@ export class CustomerServiceService {
 
     const conversations = await this.prisma.customerServiceConversation.findMany({
       where: andConditions.length > 0 ? { AND: andConditions } : {},
-      orderBy: [{ lastMessageAt: 'desc' }, { createdAt: 'desc' }],
+      orderBy: [
+        { lastMessageAt: { sort: 'desc', nulls: 'last' } },
+        { createdAt: 'desc' },
+      ],
       take: 500,
       include: {
         messages: {
@@ -1022,13 +1045,16 @@ export class CustomerServiceService {
   }): Promise<string | null> {
     if (params.unionid) {
       const userByUnionid = await this.prisma.user.findFirst({
-        where: { wechatUnionid: params.unionid },
+        where: { wechatUnionid: params.unionid, status: 'ACTIVE' },
         select: { id: true },
       });
       if (userByUnionid?.id) return userByUnionid.id;
 
       const identityByUnionid = await this.prisma.userWechatIdentity.findFirst({
-        where: { unionid: params.unionid },
+        where: {
+          unionid: params.unionid,
+          user: { status: 'ACTIVE' },
+        },
         select: { userId: true },
       });
       if (identityByUnionid?.userId) return identityByUnionid.userId;
@@ -1239,15 +1265,26 @@ export class CustomerServiceService {
       ),
     );
     if (unmatchedUnionids.length > 0) {
-      const matchedUsers = await this.prisma.user.findMany({
-        where: { wechatUnionid: { in: unmatchedUnionids } },
-        select: { id: true, wechatUnionid: true },
-      });
-      const unionidToCustomer = new Map(
-        matchedUsers
-          .filter((u) => Boolean(u.wechatUnionid))
-          .map((u) => [String(u.wechatUnionid), u.id]),
-      );
+      const [matchedUsers, matchedIdentities] = await Promise.all([
+        this.prisma.user.findMany({
+          where: { wechatUnionid: { in: unmatchedUnionids }, status: 'ACTIVE' },
+          select: { id: true, wechatUnionid: true },
+        }),
+        this.prisma.userWechatIdentity.findMany({
+          where: {
+            unionid: { in: unmatchedUnionids },
+            user: { status: 'ACTIVE' },
+          },
+          select: { userId: true, unionid: true },
+        }),
+      ]);
+      const unionidToCustomer = new Map<string, string>();
+      for (const ident of matchedIdentities) {
+        if (ident.unionid) unionidToCustomer.set(String(ident.unionid), ident.userId);
+      }
+      for (const u of matchedUsers) {
+        if (u.wechatUnionid) unionidToCustomer.set(String(u.wechatUnionid), u.id);
+      }
       for (const item of items) {
         if (!item.customerId && item.customerUnionid) {
           const foundId = unionidToCustomer.get(String(item.customerUnionid));
@@ -1336,9 +1373,11 @@ export class CustomerServiceService {
                 : null,
             }
           : null;
-      const isRealChat = !String(item.externalConversationId || '').startsWith(
-        'miniapp-context:',
-      );
+      const extConvId = String(item.externalConversationId || '');
+      const isRealChat =
+        !extConvId.startsWith('miniapp-context:') &&
+        !extConvId.startsWith('sidebar-bind:') &&
+        item.externalUserId !== 'sys';
       const messageCount =
         typeof item._count?.messages === 'number'
           ? item._count.messages
@@ -1403,13 +1442,9 @@ export class CustomerServiceService {
     const entries = Object.entries(map).filter(([, v]) => Boolean(v && v.trim()));
     if (entries.length === 0) return null;
     if (entries.length === 1 && entries[0][0] === '__default__') {
-      return entries[0][1].slice(0, 255);
+      return entries[0][1];
     }
-    const json = JSON.stringify(Object.fromEntries(entries));
-    if (json.length <= 255) return json;
-    // 超过 255 字符时仅保留最新一个 cursor
-    const last = entries[entries.length - 1];
-    return JSON.stringify({ [last[0]]: last[1] }).slice(0, 255);
+    return JSON.stringify(Object.fromEntries(entries));
   }
 
   private async getRawConfig(): Promise<RawCustomerServiceConfig> {
@@ -1488,9 +1523,9 @@ export class CustomerServiceService {
     return recipe;
   }
 
-  private async buildOrderSnapshot(orderId: string) {
-    const order = await this.prisma.order.findUnique({
-      where: { id: orderId },
+  private async buildOrderSnapshot(orderId: string, customerId: string) {
+    const order = await this.prisma.order.findFirst({
+      where: { id: orderId, customerId },
       select: {
         id: true,
         status: true,
@@ -1538,16 +1573,28 @@ export class CustomerServiceService {
   }> {
     const config = await this.getRawConfig();
     const token = this.normalize(config.token);
+    const encodingAesKey = this.normalize(config.encodingAesKey);
     const rawPayload = this.toRawPayload(body);
     const encryptedPayload = this.extractEncryptedPayload(rawPayload);
 
-    if (encryptedPayload) {
-      if (!token || !config.encodingAesKey) {
+    // Fail-Closed：未配置回调安全参数时一律拒绝，防止外网任意伪造请求
+    if (!token && !encodingAesKey) {
+      return {
+        ok: false,
+        payload: rawPayload,
+        encrypted: false,
+        reason: 'Customer service callback security credentials are not configured',
+      };
+    }
+
+    // 配置了加密密钥时，强制要求加密报文与有效 msg_signature
+    if (encodingAesKey) {
+      if (!token || !encryptedPayload) {
         return {
           ok: false,
           payload: rawPayload,
           encrypted: true,
-          reason: 'Customer service callback encryption is not configured',
+          reason: 'Customer service encrypted callback payload is required',
         };
       }
 
@@ -1558,7 +1605,7 @@ export class CustomerServiceService {
         this.normalize(query.nonce),
         encryptedPayload,
       ]);
-      if (signature !== expectedSignature) {
+      if (!signature || signature !== expectedSignature) {
         return {
           ok: false,
           payload: rawPayload,
@@ -1567,32 +1614,45 @@ export class CustomerServiceService {
         };
       }
 
-      const decryptedText = this.decryptWechatCiphertext(
-        encryptedPayload,
-        config.encodingAesKey,
-        config.corpId,
-      );
-      return {
-        ok: true,
-        payload: decryptedText,
-        encrypted: true,
-        receiveId: config.corpId,
-      };
-    }
-
-    const signature = this.normalize(query.msg_signature || query.signature);
-    if (token && signature) {
-      const timestamp = this.normalize(query.timestamp);
-      const nonce = this.normalize(query.nonce);
-      const plainSignature = this.sha1Sorted([token, timestamp, nonce]);
-      if (signature !== plainSignature) {
+      try {
+        const decryptedText = this.decryptWechatCiphertext(
+          encryptedPayload,
+          encodingAesKey,
+          config.corpId,
+        );
+        return {
+          ok: true,
+          payload: decryptedText,
+          encrypted: true,
+          receiveId: config.corpId,
+        };
+      } catch (error) {
+        this.logger.warn(
+          `[CustomerService] Failed to decrypt callback payload: ${
+            (error as Error)?.message || error
+          }`,
+        );
         return {
           ok: false,
           payload: rawPayload,
-          encrypted: false,
-          reason: 'Customer service plain callback signature mismatch',
+          encrypted: true,
+          reason: 'Customer service callback decryption failed',
         };
       }
+    }
+
+    // 仅配置了明文 token 时，强制要求非空有效 signature
+    const signature = this.normalize(query.msg_signature || query.signature);
+    const timestamp = this.normalize(query.timestamp);
+    const nonce = this.normalize(query.nonce);
+    const plainSignature = this.sha1Sorted([token, timestamp, nonce]);
+    if (!signature || signature !== plainSignature) {
+      return {
+        ok: false,
+        payload: rawPayload,
+        encrypted: false,
+        reason: 'Customer service plain callback signature mismatch',
+      };
     }
 
     return { ok: true, payload: rawPayload, encrypted: false };
@@ -1756,10 +1816,13 @@ export class CustomerServiceService {
     const messageLength = plain.readUInt32BE(16);
     const messageStart = 20;
     const messageEnd = messageStart + messageLength;
+    if (messageEnd > plain.length) {
+      throw new Error('Invalid customer service encrypted callback message length');
+    }
     const message = plain.subarray(messageStart, messageEnd).toString('utf8');
     const actualReceiveId = plain.subarray(messageEnd).toString('utf8');
 
-    if (receiveId && actualReceiveId && receiveId !== actualReceiveId) {
+    if (receiveId && receiveId !== actualReceiveId) {
       throw new Error('Customer service callback receiveId mismatch');
     }
 
@@ -1882,7 +1945,7 @@ export class CustomerServiceService {
 
   private escapeCsvCell(value: string): string {
     const raw = String(value ?? '');
-    const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+    const safe = /^\s*[=+\-@|\t\r]/.test(raw) ? `'${raw}` : raw;
     if (/[",\r\n]/.test(safe)) {
       return `"${safe.replace(/"/g, '""')}"`;
     }

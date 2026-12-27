@@ -2671,7 +2671,7 @@ model CustomerServiceConfig {
   sameCustomerPriority     Boolean   @default(true) @map("same_customer_priority")
   serviceTimeoutMinutes    Int       @default(10) @map("service_timeout_minutes")
   defaultServicerUserId    String?   @map("default_servicer_user_id") @db.VarChar(120)
-  syncCursor               String?   @map("sync_cursor") @db.VarChar(255)
+  syncCursor               String?   @map("sync_cursor") @db.Text
   lastSyncedAt             DateTime? @map("last_synced_at")
   lastSyncError            String?   @map("last_sync_error") @db.VarChar(500)
   createdAt                DateTime  @default(now()) @map("created_at")

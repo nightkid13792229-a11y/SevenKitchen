@@ -68,6 +68,7 @@ describe('WecomSidebarService', () => {
 
     const jwtAuthService = {
       generateTokenForUser: jest.fn().mockReturnValue('signed-staff-jwt'),
+      generateScopedToken: jest.fn().mockReturnValue('signed-sidebar-jwt'),
     } as any;
 
     const customerMessageService = {
@@ -93,13 +94,14 @@ describe('WecomSidebarService', () => {
 
     const result = await service.exchangeOAuthCode('oauth-code-1');
     expect(result).toEqual({
-      token: 'signed-staff-jwt',
+      token: 'signed-sidebar-jwt',
       wecomUserId: 'ZhaoChen',
-      role: 'STAFF',
+      role: 'WECOM_SIDEBAR',
     });
-    expect(jwtAuthService.generateTokenForUser).toHaveBeenCalledWith(
+    expect(jwtAuthService.generateScopedToken).toHaveBeenCalledWith(
       'wecom:ZhaoChen',
-      'STAFF',
+      'WECOM_SIDEBAR',
+      '12h',
     );
 
     (wecomKfClient.getOAuthUserInfo as jest.Mock).mockResolvedValueOnce({
@@ -274,6 +276,8 @@ describe('WecomSidebarService', () => {
     const { prisma, service } = buildMocks();
     prisma.user.findUnique.mockResolvedValue({
       id: 'cust-2',
+      role: 'CUSTOMER',
+      status: 'ACTIVE',
       nickname: '老顾客',
       phone: '13900002222',
       avatarUrl: null,
@@ -396,5 +400,36 @@ describe('WecomSidebarService', () => {
         title: '订单进展提醒',
       }),
     );
+  });
+
+  it('rejects untrusted hosts for JS-SDK signatures and rejects binding non-CUSTOMER or orphaned INACTIVE accounts', async () => {
+    const { prisma, service } = buildMocks();
+    await expect(
+      service.getJsSdkConfig('https://evil.example.com/phish'),
+    ).rejects.toThrow('不在可信白名单');
+
+    prisma.user.findUnique.mockResolvedValueOnce({
+      id: 'admin-1',
+      role: 'ADMIN',
+      status: 'ACTIVE',
+    });
+    await expect(
+      service.bindExternalUserToCustomer({
+        externalUserId: 'wm-x',
+        customerId: 'admin-1',
+      }),
+    ).rejects.toThrow('目标顾客不存在');
+
+    prisma.user.findUnique.mockResolvedValueOnce({
+      id: 'dead-1',
+      role: 'CUSTOMER',
+      status: 'INACTIVE',
+    });
+    await expect(
+      service.bindExternalUserToCustomer({
+        externalUserId: 'wm-x',
+        customerId: 'dead-1',
+      }),
+    ).rejects.toThrow('已停用且没有合并后的主账号');
   });
 });

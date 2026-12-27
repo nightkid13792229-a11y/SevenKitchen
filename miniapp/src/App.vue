@@ -143,8 +143,8 @@ onLaunch(() => {
       quiet: true,
       suppressErrorToast: true,
     })
-      .then((me) => {
-        if (me && me.hasWechatUnionid === false) {
+      .then((res) => {
+        if (res?.code === 0 && res?.data?.hasWechatUnionid === false) {
           silentlySyncWechatUnionid();
         }
       })
@@ -154,16 +154,17 @@ onLaunch(() => {
   markTokenReady();
 });
 
-let unionidSyncTriggered = false;
+let unionidSyncInFlight = false;
+let unionidSyncCompleted = false;
 
 /**
  * 老顾客打开小程序时静默补全微信统一标识（UnionID）：
- * 仅在后端返回 hasWechatUnionid === false 时触发一次，不弹窗、不阻塞任何页面流程，
- * 补齐后即可在企业微信客服侧边栏自动识别该顾客。
+ * 仅在后端返回 data.hasWechatUnionid === false 时触发，不弹窗、不阻塞任何页面流程，
+ * 成功后才锁定，网络瞬断时允许后续重试。
  */
 function silentlySyncWechatUnionid() {
-  if (unionidSyncTriggered) return;
-  unionidSyncTriggered = true;
+  if (unionidSyncCompleted || unionidSyncInFlight) return;
+  unionidSyncInFlight = true;
   // #ifdef MP-WEIXIN
   try {
     let appId = "";
@@ -176,8 +177,11 @@ function silentlySyncWechatUnionid() {
     uni.login({
       provider: "weixin",
       success: (loginRes) => {
-        if (!loginRes?.code) return;
-        void request({
+        if (!loginRes?.code) {
+          unionidSyncInFlight = false;
+          return;
+        }
+        void request<{ synced?: boolean }>({
           url: "/auth/wechat/sync-unionid",
           method: "POST",
           data: {
@@ -186,12 +190,23 @@ function silentlySyncWechatUnionid() {
           },
           quiet: true,
           suppressErrorToast: true,
-        }).catch(() => undefined);
+        })
+          .then((syncRes) => {
+            if (syncRes?.code === 0 && syncRes?.data?.synced === true) {
+              unionidSyncCompleted = true;
+            }
+          })
+          .catch(() => undefined)
+          .finally(() => {
+            unionidSyncInFlight = false;
+          });
       },
-      fail: () => undefined,
+      fail: () => {
+        unionidSyncInFlight = false;
+      },
     });
   } catch {
-    // 静默兜底，不影响正常使用
+    unionidSyncInFlight = false;
   }
   // #endif
 }

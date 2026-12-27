@@ -137,7 +137,7 @@
       </section>
 
       <!-- 未关联顾客提示卡 -->
-      <section v-else-if="currentExternalUserId" class="unmatched-card">
+      <section v-if="!profile?.customer && currentExternalUserId" class="unmatched-card">
         <div class="unmatched-head">
           <img
             v-if="profile?.wechatProfile?.avatar"
@@ -958,12 +958,43 @@ async function resolveWecomExternalContact(): Promise<{
   }
 }
 
+function resetTransientComposerState() {
+  aiDrafts.value = [];
+  draftHighlights.value = [];
+  staffIntent.value = '';
+  recallTitle.value = 'Setar 赛文的食堂客服提醒';
+  recallBody.value =
+    '您好呀～因为微信客服对话超过 48 小时暂时无法主动给您发消息，方便时可以点进小程序联系客服，我们随时跟进宝贝的饮食情况哦～';
+}
+
+function handleAuthExpiredIfNeeded(error: any): boolean {
+  if (error?.status !== 401) return false;
+  clearSidebarAuthToken(true);
+  if (isWeComBrowser && redirectToWecomOAuth(false)) {
+    return true;
+  }
+  statusBanner.value = {
+    type: 'warning',
+    title: '登录态已过期，请重新验证身份',
+    desc: isWeComBrowser
+      ? '请点击下方按钮重新进行企业微信免登。'
+      : '请重新登录内部后台后刷新本页。',
+    actionLabel: isWeComBrowser ? '重新免登' : '重试',
+    action: isWeComBrowser ? 'reauth' : 'retry',
+  };
+  return true;
+}
+
 async function loadProfile() {
   if (!currentExternalUserId.value && !manualCustomerId.value) {
     profile.value = null;
+    resetTransientComposerState();
     activeTab.value = 'bind';
     return;
   }
+
+  const prevCustomerId = profile.value?.customer?.id || null;
+  const prevExtId = profile.value?.wechatProfile?.externalUserId || null;
 
   loadingText.value = '正在加载狗狗档案、订单与浏览记录...';
   try {
@@ -972,6 +1003,14 @@ async function loadProfile() {
       entry: currentEntry.value,
       customerId: manualCustomerId.value || undefined,
     });
+    const nextCustomerId = data.customer?.id || null;
+    const nextExtId = data.wechatProfile?.externalUserId || null;
+    if (
+      (prevCustomerId && prevCustomerId !== nextCustomerId) ||
+      (prevExtId && prevExtId !== nextExtId)
+    ) {
+      resetTransientComposerState();
+    }
     profile.value = data;
     if (!data.matched) {
       activeTab.value = 'bind';
@@ -982,10 +1021,7 @@ async function loadProfile() {
       activeTab.value = 'dogs';
     }
   } catch (error: any) {
-    if (error?.status === 401 && isWeComBrowser) {
-      clearSidebarAuthToken();
-      if (redirectToWecomOAuth(false)) return;
-    }
+    if (handleAuthExpiredIfNeeded(error)) return;
     statusBanner.value = {
       type: 'error',
       title: '读取顾客档案失败',
@@ -1023,22 +1059,34 @@ async function initialize() {
 }
 
 async function refreshCurrent() {
-  if (currentExternalUserId.value || manualCustomerId.value) {
-    loading.value = true;
-    statusBanner.value = null;
-    try {
-      await loadProfile();
-    } finally {
-      loading.value = false;
+  loading.value = true;
+  statusBanner.value = null;
+  try {
+    if (isWeComBrowser) {
+      const resolved = await resolveWecomExternalContact();
+      if (
+        resolved.externalUserId &&
+        resolved.externalUserId !== currentExternalUserId.value
+      ) {
+        resetTransientComposerState();
+        manualCustomerId.value = null;
+      }
+      currentExternalUserId.value = resolved.externalUserId;
+      currentEntry.value = resolved.entry;
     }
-  } else {
-    await initialize();
+    if (currentExternalUserId.value || manualCustomerId.value) {
+      await loadProfile();
+    } else {
+      await initialize();
+    }
+  } finally {
+    loading.value = false;
   }
 }
 
 function handleBannerAction() {
   if (statusBanner.value?.action === 'reauth') {
-    clearSidebarAuthToken();
+    clearSidebarAuthToken(true);
     redirectToWecomOAuth(true);
     return;
   }
@@ -1057,6 +1105,7 @@ async function handleSearch() {
     const res = await wecomSidebarApi.searchCustomers(q);
     searchResults.value = res.items || [];
   } catch (error: any) {
+    if (handleAuthExpiredIfNeeded(error)) return;
     ElMessage.error(error?.message || '查找顾客失败');
   } finally {
     searching.value = false;
@@ -1066,6 +1115,7 @@ async function handleSearch() {
 async function handleSelectCustomer(item: SidebarCustomerSearchItem) {
   bindingCustomerId.value = item.id;
   try {
+    resetTransientComposerState();
     if (currentExternalUserId.value) {
       profile.value = await wecomSidebarApi.bindCustomer({
         externalUserId: currentExternalUserId.value,
@@ -1081,6 +1131,7 @@ async function handleSelectCustomer(item: SidebarCustomerSearchItem) {
     }
     activeTab.value = 'dogs';
   } catch (error: any) {
+    if (handleAuthExpiredIfNeeded(error)) return;
     ElMessage.error(error?.message || '操作失败');
   } finally {
     bindingCustomerId.value = null;
@@ -1184,6 +1235,7 @@ async function handleGenerateDrafts() {
     draftHighlights.value = res.contextHighlights || [];
     ElMessage.success(`已生成 ${aiDrafts.value.length} 条回复草稿`);
   } catch (error: any) {
+    if (handleAuthExpiredIfNeeded(error)) return;
     ElMessage.error(error?.message || '生成回复草稿失败，请稍后重试');
   } finally {
     generatingDrafts.value = false;
@@ -1209,6 +1261,7 @@ async function handleSendRecall() {
     });
     ElMessage.success('已发送小程序站内信，顾客打开小程序就能看到');
   } catch (error: any) {
+    if (handleAuthExpiredIfNeeded(error)) return;
     ElMessage.error(error?.message || '发送站内信失败');
   } finally {
     sendingRecall.value = false;

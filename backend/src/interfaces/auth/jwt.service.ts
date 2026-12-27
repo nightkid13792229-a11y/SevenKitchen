@@ -61,6 +61,27 @@ export class JwtAuthService {
   }
 
   /**
+   * Generate a short-lived scoped JWT token (e.g. WECOM_SIDEBAR)
+   */
+  generateScopedToken(
+    userId: string,
+    role: string,
+    expiresIn: string = '12h',
+  ): string {
+    const payload: JwtPayload = {
+      userId,
+      customerId: userId,
+      role,
+    };
+    const secret = this.getSecret();
+
+    return this.jwtService.sign(payload, {
+      secret,
+      expiresIn,
+    } as any);
+  }
+
+  /**
    * Validate and decode JWT token
    * @throws UnauthorizedException if token is invalid or expired
    */

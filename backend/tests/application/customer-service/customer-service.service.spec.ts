@@ -207,6 +207,7 @@ describe('CustomerServiceService (WeCom KF Phase 1 Sync)', () => {
     const result: any = await service.ingestWechatCallback(
       { msg_signature: msgSignature, timestamp, nonce },
       outerXml,
+      { awaitSync: true },
     );
 
     expect(result.ok).toBe(true);
@@ -340,5 +341,33 @@ describe('CustomerServiceService (WeCom KF Phase 1 Sync)', () => {
     expect(csv).toContain('小白(比熊)');
     // 公式前缀被安全转义，引号正确双写
     expect(csv).toContain(`"'=SUM(A1), ""测试"""`);
+  });
+
+  it('rejects unsigned plaintext callbacks and missing Encrypt payloads when encryption is configured (C2)', async () => {
+    // 1. 未带签名、未加密的 JSON 伪造请求必须被拒绝
+    const forgedNoSig: any = await service.ingestWechatCallback(
+      {},
+      { ExternalUserId: 'attacker', Content: 'fake message' },
+    );
+    expect(forgedNoSig.ok).toBe(false);
+
+    // 2. 配置了 encodingAesKey 但仅传明文签名也不允许绕过
+    const timestamp = '1766500999';
+    const nonce = 'n999';
+    const plainSig = sha1Sorted([TEST_TOKEN, timestamp, nonce]);
+    const forgedPlain: any = await service.ingestWechatCallback(
+      { signature: plainSig, timestamp, nonce },
+      { Event: 'kf_msg_or_event', OpenKfId: 'fake' },
+    );
+    expect(forgedPlain.ok).toBe(false);
+
+    // 3. 未配置 token 和 encodingAesKey 时同样 fail-closed 拒绝
+    configRow.token = null;
+    configRow.encodingAesKey = null;
+    const unconfigured: any = await service.ingestWechatCallback(
+      {},
+      { ExternalUserId: 'attacker', Content: 'fake' },
+    );
+    expect(unconfigured.ok).toBe(false);
   });
 });

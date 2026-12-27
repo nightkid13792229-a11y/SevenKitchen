@@ -941,11 +941,8 @@ async function resolveWecomExternalContact(): Promise<{
     return { externalUserId: null, entry };
   } catch (error: any) {
     const errText = error?.errMsg || error?.message || String(error);
-    if (error?.status === 401 && isWeComBrowser) {
-      clearSidebarAuthToken();
-      if (redirectToWecomOAuth(false)) {
-        return { externalUserId: null, entry: 'manual' };
-      }
+    if (handleAuthExpiredIfNeeded(error)) {
+      return { externalUserId: null, entry: 'manual' };
     }
     statusBanner.value = {
       type: 'warning',
@@ -1059,6 +1056,10 @@ async function initialize() {
 }
 
 async function refreshCurrent() {
+  if (!bootstrapConfig.value) {
+    await initialize();
+    return;
+  }
   loading.value = true;
   statusBanner.value = null;
   try {
@@ -1074,11 +1075,7 @@ async function refreshCurrent() {
       currentExternalUserId.value = resolved.externalUserId;
       currentEntry.value = resolved.entry;
     }
-    if (currentExternalUserId.value || manualCustomerId.value) {
-      await loadProfile();
-    } else {
-      await initialize();
-    }
+    await loadProfile();
   } finally {
     loading.value = false;
   }

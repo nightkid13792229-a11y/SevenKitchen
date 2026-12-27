@@ -174,7 +174,7 @@ export class CustomerServiceAiService {
       data: {
         category,
         title: title.slice(0, 200),
-        content,
+        content: content.slice(0, 4000),
         sourceType: 'MANUAL',
         sourceSummary: '人工补充维护',
         hitCount: 1,
@@ -390,17 +390,18 @@ export class CustomerServiceAiService {
       const matched = existingByKey.get(key);
 
       if (matched) {
-        // 不覆盖人工维护/手改过的条目内容，仅递增频次；AI 学到的条目直接刷新
+        // 已人工维护或管理员已审核启用的条目绝不被重学静默覆盖正文，仅递增命中频次
+        const protectApprovedContent =
+          matched.sourceType === 'MANUAL' || matched.enabled === true;
         const updated = await this.prisma.customerServiceAiKnowledge.update({
           where: { id: matched.id },
-          data:
-            matched.sourceType === 'MANUAL'
-              ? { hitCount: Math.max(matched.hitCount, hitCount) }
-              : {
-                  content,
-                  sourceSummary,
-                  hitCount: Math.max(matched.hitCount, hitCount),
-                },
+          data: protectApprovedContent
+            ? { hitCount: Math.max(matched.hitCount, hitCount) }
+            : {
+                content,
+                sourceSummary,
+                hitCount: Math.max(matched.hitCount, hitCount),
+              },
         });
         updatedCount += 1;
         savedItems.push(updated);

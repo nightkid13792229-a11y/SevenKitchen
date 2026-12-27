@@ -883,8 +883,13 @@ async function handleSaveKnowledge() {
 async function toggleKnowledgeEnabled(item: AiKnowledgeItem, enabled: boolean) {
   try {
     await customerServiceApi.updateAiKnowledge(item.id, { enabled })
-    item.enabled = enabled
-    aiSummary.enabledCount = aiItems.value.filter((i) => i.enabled).length
+    if (item.enabled !== enabled) {
+      item.enabled = enabled
+      aiSummary.enabledCount = Math.max(
+        0,
+        aiSummary.enabledCount + (enabled ? 1 : -1)
+      )
+    }
   } catch (error: any) {
     ElMessage.error(error?.message || '切换状态失败')
   }

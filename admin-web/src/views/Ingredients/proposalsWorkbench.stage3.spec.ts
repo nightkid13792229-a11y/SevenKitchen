@@ -280,6 +280,21 @@ describe('阶段三 · 统一原料审核工作台与质量修复回归', () => 
     expect(
       formatDiffFieldLabel({ field: 'properties.main_nutrients_desc', label: '扩展属性.main_nutrients_desc' }),
     ).toBe('核心营养简介')
+    expect(
+      formatDiffFieldLabel({ field: 'properties.purchase_link', label: '扩展属性.purchase_link' }),
+    ).toBe('DIY 购买链接')
+    expect(
+      formatScalarOrPropertyValue('properties.purchase_link', {
+        platform: 'JD',
+        url: '17:/西知堂鸡蛋壳粉500g',
+      }),
+    ).toBe('平台：京东｜口令/链接：17:/西知堂鸡蛋壳粉500g')
+    expect(
+      formatScalarOrPropertyValue('properties.purchase_link', {
+        platform: 'IHERB',
+        url: '',
+      }),
+    ).toBe('平台：iHerb（未填链接）')
     expect(formatScalarOrPropertyValue('properties.edible_yield_rate', 0.9)).toBe('90%')
     expect(formatScalarOrPropertyValue('properties.label_category', 'FEED_MATERIAL')).toBe('饲料原料目录')
 

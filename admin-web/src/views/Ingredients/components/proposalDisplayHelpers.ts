@@ -282,6 +282,18 @@ export const PROPERTY_FIELD_LABELS: Record<string, string> = {
   is_consumable: '是否随单消耗品',
   name_en: '英文名称',
   ingredientCreationDraftId: '关联建档草稿',
+  purchase_link: 'DIY 购买链接',
+  image_url: '补剂产品图片',
+  add_timing: '建议添加时机',
+}
+
+const PURCHASE_PLATFORM_LABELS: Record<string, string> = {
+  JD: '京东',
+  TAOBAO: '淘宝/天猫',
+  PINDUODUO: '拼多多',
+  IHERB: 'iHerb',
+  WEBVIEW: '网页链接',
+  OTHER: '其他链接',
 }
 
 const PROPERTY_ENUM_VALUE_LABELS: Record<string, Record<string, string>> = {
@@ -334,6 +346,19 @@ export function formatDiffFieldLabel(item: Pick<ProposalDiffItem, 'field' | 'lab
 
 export function formatScalarOrPropertyValue(field: string, value: unknown): string {
   if (value === null || value === undefined || value === '') return '（空）'
+  if (field === 'properties.purchase_link') {
+    if (typeof value === 'string') return value.trim() || '（空）'
+    if (typeof value === 'object' && !Array.isArray(value)) {
+      const obj = value as Record<string, unknown>
+      const platformRaw = String(obj.platform || '').trim().toUpperCase()
+      const url = String(obj.url || '').trim()
+      const platformLabel = platformRaw ? (PURCHASE_PLATFORM_LABELS[platformRaw] || platformRaw) : ''
+      if (platformLabel && url) return `平台：${platformLabel}｜口令/链接：${url}`
+      if (platformLabel) return `平台：${platformLabel}（未填链接）`
+      if (url) return `口令/链接：${url}`
+      return '（空）'
+    }
+  }
   if (field === 'properties.edible_yield_rate' && typeof value === 'number' && Number.isFinite(value)) {
     const pct = Math.round(value * 1000) / 10
     return `${pct}%`

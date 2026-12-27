@@ -33,6 +33,7 @@ import {
   PRODUCTION_COST_SETTLEMENT_SERVICE,
   type ProductionCostSettlementRunner,
 } from './production-cost-settlement.tokens';
+import { ProductionSupplementResolverService } from './production-supplement-resolver.service';
 
 /**
  * 分锅重量的比较容差（克）。
@@ -84,6 +85,8 @@ export class ProductionService {
     @Optional()
     @Inject(PRODUCTION_COST_SETTLEMENT_SERVICE)
     private readonly productionCostSettlementService?: ProductionCostSettlementRunner,
+    @Optional()
+    private readonly supplementResolver?: ProductionSupplementResolverService,
   ) {}
 
   private buildRecipeSourceSignature(recipeSnapshot: any): string {
@@ -203,6 +206,8 @@ export class ProductionService {
     // Phase 8.11: Collect only unallocated OrderItems (productionBatchId is null)
     const orderItemsWithDailyIntake: Array<{
       orderItemId: string;
+      orderId: string;
+      dogId: string | null;
       recipeSnapshotId: string; // Use recipeSnapshot.id as unique identifier
       productionGroupKey: string;
       recipeSnapshot: any; // Full RecipeSnapshot for PackagingUnit
@@ -249,6 +254,8 @@ export class ProductionService {
 
         orderItemsWithDailyIntake.push({
           orderItemId: item.id,
+          orderId: order.id,
+          dogId: (item as any).dogId ?? order.dogId ?? null,
           recipeSnapshotId,
           productionGroupKey,
           recipeSnapshot: item.recipeSnapshot,
@@ -287,46 +294,83 @@ export class ProductionService {
     type ProductionGroup = {
       recipeSnapshotId: string;
       recipeSnapshot: any;
+      hasSupplementSwitch: boolean;
       totalRawWeightG: number; // 生肉总重（用于分锅）
       itemQueue: OrderItemWithRawWeight[]; // 待分配的订单队列（FIFO）
     };
 
     const productionGroups = new Map<string, ProductionGroup>();
 
-    for (const item of orderItemsWithDailyIntake) {
-      const recipeSnapshotId = item.recipeSnapshotId;
-      const productionGroupKey = item.productionGroupKey;
-      const recipeSnapshot = item.recipeSnapshot;
+    // Phase 1.5: 补剂自动切换与过敏原拆锅解析（合锅维度原子判定，不混用新老款）
+    const resolvedInputGroups = this.supplementResolver
+      ? (
+          await this.supplementResolver.resolveForProductionItems({
+            items: orderItemsWithDailyIntake,
+            force: dto.force,
+          })
+        ).groups
+      : null;
 
-      // 从recipe snapshot中读取损耗率
-      // 注意：数据库中存储的是乘数（如 1.07），不是百分比（如 0.07）
-      const lossRate = recipeSnapshot.production_loss_rate || 1.07; // 默认7%损耗
-
-      // 计算生肉重量 = 净重 × 损耗率乘数
-      const rawWeightNeededG = item.quantityG * lossRate;
-
-      this.logger.debug(
-        `Item ${item.orderItemId}: dailyIntake=${item.dailyIntakeG}g, lossRate=${lossRate}, rawWeight=${rawWeightNeededG}g`,
-      );
-
-      // 按食谱和采购来源快照分组，避免不同来源方案被合并生产
-      if (!productionGroups.has(productionGroupKey)) {
-        productionGroups.set(productionGroupKey, {
-          recipeSnapshotId,
-          recipeSnapshot,
+    if (resolvedInputGroups) {
+      for (const resolvedGroup of resolvedInputGroups) {
+        const lossRate =
+          resolvedGroup.recipeSnapshot.production_loss_rate || 1.07;
+        const group: ProductionGroup = {
+          recipeSnapshotId: resolvedGroup.recipeSnapshotId,
+          recipeSnapshot: resolvedGroup.recipeSnapshot,
+          hasSupplementSwitch: resolvedGroup.hasSupplementSwitch,
           totalRawWeightG: 0,
           itemQueue: [],
+        };
+        for (const item of resolvedGroup.items) {
+          const rawWeightNeededG = item.quantityG * lossRate;
+          group.totalRawWeightG += rawWeightNeededG;
+          group.itemQueue.push({
+            orderItemId: item.orderItemId,
+            dailyIntakeG: item.dailyIntakeG,
+            quantityG: item.quantityG,
+            rawWeightNeededG,
+          });
+        }
+        productionGroups.set(resolvedGroup.productionGroupKey, group);
+      }
+    } else {
+      for (const item of orderItemsWithDailyIntake) {
+        const recipeSnapshotId = item.recipeSnapshotId;
+        const productionGroupKey = item.productionGroupKey;
+        const recipeSnapshot = item.recipeSnapshot;
+
+        // 从recipe snapshot中读取损耗率
+        // 注意：数据库中存储的是乘数（如 1.07），不是百分比（如 0.07）
+        const lossRate = recipeSnapshot.production_loss_rate || 1.07; // 默认7%损耗
+
+        // 计算生肉重量 = 净重 × 损耗率乘数
+        const rawWeightNeededG = item.quantityG * lossRate;
+
+        this.logger.debug(
+          `Item ${item.orderItemId}: dailyIntake=${item.dailyIntakeG}g, lossRate=${lossRate}, rawWeight=${rawWeightNeededG}g`,
+        );
+
+        // 按食谱和采购来源快照分组，避免不同来源方案被合并生产
+        if (!productionGroups.has(productionGroupKey)) {
+          productionGroups.set(productionGroupKey, {
+            recipeSnapshotId,
+            recipeSnapshot,
+            hasSupplementSwitch: false,
+            totalRawWeightG: 0,
+            itemQueue: [],
+          });
+        }
+
+        const group = productionGroups.get(productionGroupKey)!;
+        group.totalRawWeightG += rawWeightNeededG;
+        group.itemQueue.push({
+          orderItemId: item.orderItemId,
+          dailyIntakeG: item.dailyIntakeG,
+          quantityG: item.quantityG,
+          rawWeightNeededG,
         });
       }
-
-      const group = productionGroups.get(productionGroupKey)!;
-      group.totalRawWeightG += rawWeightNeededG;
-      group.itemQueue.push({
-        orderItemId: item.orderItemId,
-        dailyIntakeG: item.dailyIntakeG,
-        quantityG: item.quantityG,
-        rawWeightNeededG,
-      });
     }
 
     this.logger.log(
@@ -462,12 +506,14 @@ export class ProductionService {
         );
 
         /**
-         * 订单锅不再复制整份配方：只记「配方从哪条订单明细取」。
-         * 这样上游修正订单快照后，锅跟着变，不用删批次重排。
-         * （试吃装备货批次没有订单，仍由备货服务把快照存在锅里。）
+         * 未发生补剂切换的订单锅不复制整份配方：只记「配方从哪条订单明细取」。
+         * 一旦发生了排产补剂自动切换，必须把切换后的实际投料快照直接持久化在锅次上
+         * （不改写原订单/公开食谱，确保制作单、标签打印与完工扣库全部走新款）。
          */
-        if (sourceOrderItemIds.length > 0) {
+        if (sourceOrderItemIds.length > 0 && !group.hasSupplementSwitch) {
           unit.recipeSnapshotRefOrderItemId = sourceOrderItemIds[0];
+        } else {
+          unit.recipeSnapshotRefOrderItemId = null;
         }
 
         // 将生肉重量分配信息附加到 unit 对象上（用于后续分装）
@@ -762,6 +808,16 @@ export class ProductionService {
         );
       }
 
+      // 备货批次（试吃装）同样走排产补剂自动切换
+      const resolvedDishSnapshot = this.supplementResolver
+        ? (
+            await this.supplementResolver.resolveForSingleSnapshot({
+              recipeSnapshot: dish.recipeSnapshot,
+              totalNetWeightG: netWeightG,
+            })
+          ).recipeSnapshot
+        : dish.recipeSnapshot;
+
       const totalRawWeightG = netWeightG * lossRate;
       // 均分到几口锅：与普通鲜食排产保持同一口径，单锅生料容量上限 = 单锅净重上限 × 1.05 × 烹饪损耗率
       const potCapacityRawG = maxCapacityG * 1.05 * lossRate;
@@ -788,7 +844,7 @@ export class ProductionService {
         const unit = new PackagingUnit(
           randomUUID(),
           batchId,
-          dish.recipeSnapshot,
+          resolvedDishSnapshot,
           netPerPot,
           [], // 备货批次没有来源订单明细
           new Date(),

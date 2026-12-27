@@ -24,6 +24,8 @@ export interface ProductionSheetIngredientInput {
   cfctClass?: string | null;
   physicalForm?: string | null;
   sampleState?: string | null;
+  unitConcentration?: string | null;
+  autoSwitchedFromName?: string | null;
 }
 
 export interface FormattedProductionSheetRow {
@@ -31,6 +33,8 @@ export interface FormattedProductionSheetRow {
   displayName: string;
   noteSuffix: string;
   brand: string;
+  unitConcentration: string;
+  autoSwitchedFromName: string;
   formLabel: string;
   displayAmount: string;
   originalAmountHint: string;
@@ -260,11 +264,22 @@ export function groupProductionSheetRows(
       }
     }
 
+    const unitConcentration =
+      group === 'OIL_SEASONING_SUPPLEMENT'
+        ? String(item.unitConcentration || '').trim()
+        : '';
+    const autoSwitchedFromName =
+      group === 'OIL_SEASONING_SUPPLEMENT'
+        ? String(item.autoSwitchedFromName || '').trim()
+        : '';
+
     buckets.get(group)!.push({
       group,
       displayName,
       noteSuffix,
       brand,
+      unitConcentration,
+      autoSwitchedFromName,
       formLabel,
       displayAmount,
       originalAmountHint,

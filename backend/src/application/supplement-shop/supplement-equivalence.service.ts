@@ -492,9 +492,9 @@ export class SupplementEquivalenceService {
         member?.procurementEnabled === true && !existingIds.has(member.id),
     );
     const total = existing.length + extra.length;
-    if (total <= 2) return;
+    if (total <= 4) return;
     throw new BadRequestException(
-      `同一等价组最多允许 2 个产品同时用于生产，请先关闭不用的一个：${[
+      `同一等价组最多允许 4 个产品同时用于生产，请先关闭不用的一个：${[
         ...existing.map((member) => member.name),
         ...extra.map((member) => member.name || member.id),
       ].join('、')}`,

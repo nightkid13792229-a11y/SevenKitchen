@@ -196,7 +196,17 @@
 
       <!-- 原料清单 -->
       <view v-if="taskDetail.recipeSnapshot?.items && taskDetail.recipeSnapshot.items.length > 0" class="section">
-        <view class="section-title">原料清单（{{ totalIngredientCount }}）</view>
+        <view class="section-title-row">
+          <text class="section-title">原料清单（{{ totalIngredientCount }}）</text>
+          <button
+            v-if="canSwitchSupplements"
+            class="refresh-supp-btn"
+            :disabled="switchingSupplements"
+            @tap="handleRefreshSupplements"
+          >
+            {{ switchingSupplements ? '切换中...' : '刷新切换停采补剂' }}
+          </button>
+        </view>
         <view class="ingredients-list">
           <view
             v-for="ingredient in parsedIngredients"
@@ -206,10 +216,19 @@
             <text v-if="ingredient.type" class="ingredient-type" :class="getTypeClass(ingredient.type)">[{{ ingredient.type }}]</text>
             <view class="ingredient-main">
               <text class="ingredient-name">{{ ingredient.name }} {{ ingredient.amount }}{{ ingredient.unit }}</text>
+              <text v-if="ingredient.supplementMetaLine" class="ingredient-supp-meta">{{ ingredient.supplementMetaLine }}</text>
+              <text v-if="ingredient.autoSwitchedFromName" class="ingredient-switched-tag">原配方：{{ ingredient.autoSwitchedFromName }}（已按等价组自动切换）</text>
               <text v-if="ingredient.rawPrepHint" class="ingredient-prep-hint">备料：{{ ingredient.rawPrepHint }}</text>
               <text v-if="ingredient.standardIngredientName" class="ingredient-standard-name">标准：{{ ingredient.standardIngredientName }}</text>
             </view>
             <text v-if="ingredient.method" class="ingredient-method">（{{ ingredient.method }}）</text>
+            <text
+              v-if="canSwitchSupplements && ingredient.isSupplement"
+              class="switch-supp-link"
+              @tap="handleSwitchSingleSupplement(ingredient)"
+            >
+              换新款
+            </text>
           </view>
         </view>
         <view class="ingredients-note">
@@ -576,6 +595,7 @@ import {
   startProductionTask,
   completeProductionTask,
   deleteProductionPhoto,
+  switchUnitSupplements,
   type CompleteProductionTaskPayload,
   type ProductionResultStatus,
 } from './api/production';
@@ -1044,9 +1064,32 @@ const parsedIngredients = computed(() => {
       item.properties?.procurement_sku_name ||
       '';
 
+    const isSupplement = item.ingredient_type === 'SUPPLEMENT';
+    const physicalFormRaw = String(item.physicalForm || item.physical_form || '').trim().toUpperCase();
+    const formMap: Record<string, string> = {
+      CAPSULE: '胶囊',
+      TABLET: '片剂',
+      POWDER: '粉末',
+      LIQUID: '液体',
+    };
+    const physicalFormLabel =
+      formMap[physicalFormRaw] ||
+      (unit === '粒' ? '胶囊' : unit === '片' ? '片剂' : unit === '滴' || unit.toLowerCase() === 'ml' ? '液体' : isSupplement ? '粉末' : '');
+    const unitConcentration = String(item.unitConcentration || item.unit_concentration || '').trim();
+    const brandText = String(item.procurementSkuBrand || item.procurement_sku_brand || item.brand || '').trim();
+    const supplementMetaParts = isSupplement
+      ? [brandText && brandText !== '无' ? brandText : '', unitConcentration, physicalFormLabel].filter(Boolean)
+      : [];
+    const autoSwitchedFromName = String(
+      item.autoSwitchedFromName || item.auto_switched_from?.name || '',
+    ).trim();
+
     return {
       id: item.ingredient_id,
       name: formatIngredientDisplayName(item),
+      isSupplement,
+      supplementMetaLine: supplementMetaParts.join(' · '),
+      autoSwitchedFromName,
       standardIngredientName:
         procurementSkuName && standardIngredientName && procurementSkuName !== standardIngredientName
           ? standardIngredientName
@@ -1778,6 +1821,81 @@ const printTask = () => {
   });
 };
 
+const switchingSupplements = ref(false);
+const canSwitchSupplements = computed(() => {
+  const st = taskDetail.value?.status;
+  return st === 'PENDING' || st === 'IN_PROGRESS';
+});
+
+async function handleRefreshSupplements() {
+  if (!taskDetail.value?.id || switchingSupplements.value) return;
+  switchingSupplements.value = true;
+  try {
+    const res = await switchUnitSupplements(taskDetail.value.id, {});
+    if (res.code === 0) {
+      uni.showToast({
+        title: res.data?.switchedCount ? res.data.message : '补剂均可用，无需切换',
+        icon: 'none',
+      });
+      await loadTaskDetail();
+    } else {
+      uni.showModal({
+        title: '无法切换补剂',
+        content: res.message || '请检查同组替代库存',
+        showCancel: false,
+      });
+    }
+  } catch (err: any) {
+    uni.showModal({
+      title: '切换失败',
+      content: err?.message || '请稍后重试',
+      showCancel: false,
+    });
+  } finally {
+    switchingSupplements.value = false;
+  }
+}
+
+function handleSwitchSingleSupplement(ingredient: { id: string; name: string }) {
+  if (!taskDetail.value?.id || !ingredient?.id || switchingSupplements.value) return;
+  uni.showModal({
+    title: '切换同组新款补剂',
+    content: `确认「${ingredient.name}」现场尾货不足/已空瓶？系统将把本锅自动换算切换为同等价组下一顺位新款，并清零该老款剩余账面尾差。`,
+    confirmText: '确认切换',
+    success: async (modalRes) => {
+      if (!modalRes.confirm || !taskDetail.value?.id) return;
+      switchingSupplements.value = true;
+      try {
+        const res = await switchUnitSupplements(taskDetail.value.id, {
+          excludeIngredientIds: [ingredient.id],
+          markDepleted: true,
+        });
+        if (res.code === 0) {
+          uni.showToast({
+            title: res.data?.message || '已切换新款',
+            icon: 'success',
+          });
+          await loadTaskDetail();
+        } else {
+          uni.showModal({
+            title: '无法切换',
+            content: res.message || '同等价组内没有足够库存的替代新款',
+            showCancel: false,
+          });
+        }
+      } catch (err: any) {
+        uni.showModal({
+          title: '切换失败',
+          content: err?.message || '请稍后重试',
+          showCancel: false,
+        });
+      } finally {
+        switchingSupplements.value = false;
+      }
+    },
+  });
+}
+
 // 打印标签
 function printLabel() {
   if (!taskDetail.value) {
@@ -2109,6 +2227,29 @@ function printLabel() {
   margin-bottom: 12rpx;
 }
 
+.section-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+  margin-bottom: 16rpx;
+
+  .section-title {
+    margin-bottom: 0;
+  }
+}
+
+.refresh-supp-btn {
+  margin: 0;
+  padding: 6rpx 18rpx;
+  line-height: 1.4;
+  font-size: 24rpx;
+  color: #1e3a2f;
+  background-color: #eef4ec;
+  border: 1rpx solid #1e3a2f;
+  border-radius: 10rpx;
+}
+
 .ingredient-item {
   display: flex;
   align-items: center;
@@ -2158,6 +2299,33 @@ function printLabel() {
     font-size: 24rpx;
     color: #6b6653;
     word-break: break-all;
+  }
+
+  .ingredient-supp-meta {
+    margin-top: 4rpx;
+    font-size: 24rpx;
+    color: #1e3a2f;
+    font-weight: 500;
+  }
+
+  .ingredient-switched-tag {
+    margin-top: 4rpx;
+    font-size: 24rpx;
+    color: #8c5a18;
+    background-color: #fdf5e6;
+    padding: 2rpx 10rpx;
+    border-radius: 6rpx;
+    align-self: flex-start;
+  }
+
+  .switch-supp-link {
+    flex-shrink: 0;
+    margin-left: 8rpx;
+    padding: 6rpx 14rpx;
+    font-size: 24rpx;
+    color: #1e3a2f;
+    border: 1rpx solid #1e3a2f;
+    border-radius: 8rpx;
   }
 
   .ingredient-prep-hint {

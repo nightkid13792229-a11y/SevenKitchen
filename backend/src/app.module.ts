@@ -168,6 +168,8 @@ import {
   ProductionService,
   PRODUCTION_BATCH_REPOSITORY,
 } from './application/production/production.service';
+import { ProductionSupplementResolverService } from './application/production/production-supplement-resolver.service';
+import { AutoDisableTraceSupplementService } from './application/inventory/auto-disable-trace-supplement.service';
 import { ProductionCostSettlementService } from './application/production/production-cost-settlement.service';
 import { PRODUCTION_COST_SETTLEMENT_SERVICE } from './application/production/production-cost-settlement.tokens';
 import { PrismaProductionRepository } from './infrastructure/repositories/prisma-production.repository';
@@ -719,6 +721,8 @@ validatePrismaConfig();
     },
     // Phase 8.10: Production Service
     ProductionService,
+    ProductionSupplementResolverService,
+    AutoDisableTraceSupplementService,
     ProductionCostSettlementService,
     {
       provide: PRODUCTION_COST_SETTLEMENT_SERVICE,

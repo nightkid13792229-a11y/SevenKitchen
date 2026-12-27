@@ -748,9 +748,9 @@ export class IngredientService {
                   id: { not: updated.id },
                 },
               });
-              if (otherCount >= 2) {
+              if (otherCount >= 4) {
                 throw new BadRequestException(
-                  `等价组「${current.equivalenceGroup?.name ?? ''}」已有 2 个启用中的生产原料，请先停用其中一个`,
+                  `等价组「${current.equivalenceGroup?.name ?? ''}」已有 4 个启用中的生产原料，请先停用其中一个`,
                 );
               }
             }

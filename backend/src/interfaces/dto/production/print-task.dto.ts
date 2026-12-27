@@ -110,6 +110,14 @@ export class PrintTaskIngredientDto {
   @IsOptional()
   sampleState?: string;
 
+  @IsString()
+  @IsOptional()
+  unitConcentration?: string;
+
+  @IsString()
+  @IsOptional()
+  autoSwitchedFromName?: string;
+
   @IsOptional()
   isTotalWeight?: boolean;
 }

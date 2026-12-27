@@ -369,6 +369,34 @@ export function getRecipeBatchesWithOrders(params: {
   });
 }
 
+export function switchUnitSupplements(
+  unitId: string,
+  payload?: {
+    excludeIngredientIds?: string[];
+    markDepleted?: boolean;
+  },
+) {
+  return request<{
+    unitId: string;
+    switchedCount: number;
+    switched: Array<{
+      fromIngredientId: string;
+      fromName: string;
+      toIngredientId: string;
+      toName: string;
+      toBrand: string | null;
+      toUnitConcentration: string;
+      toPhysicalFormLabel: string;
+      reason: string;
+    }>;
+    message: string;
+  }>({
+    url: `/staff/production/packaging-units/${unitId}/switch-supplements`,
+    method: 'POST',
+    data: payload || {},
+  });
+}
+
 /**
  * 替换原料照片（FREEZING状态下使用）
  * 删除COS中的旧照片并上传新照片

@@ -579,7 +579,7 @@ export class PdfGeneratorService {
     const height = PdfGeneratorService.TABLE_HEADER_HEIGHT;
 
     doc.font('CNB').fontSize(9.5).fillColor(BLACK);
-    doc.text('原料（名称 / 品牌 / 形态）', left + 3, y + 4, {
+    doc.text('原料（名称 / 品牌 / 浓度 / 形态）', left + 3, y + 4, {
       width: PdfGeneratorService.COL_NAME_WIDTH - 6,
       lineBreak: false,
     });
@@ -646,7 +646,12 @@ export class PdfGeneratorService {
       lineGap: 0.5,
     });
 
-    return Math.max(21.5, nameHeight + 5.5, methodHeight + 5.5);
+    const hasMetaSecondLine = Boolean(
+      row.unitConcentration || row.autoSwitchedFromName,
+    );
+    const leftHeight = nameHeight + (hasMetaSecondLine ? 13 : 0);
+
+    return Math.max(21.5, leftHeight + 5.5, methodHeight + 5.5);
   }
 
   private drawRow(
@@ -718,6 +723,23 @@ export class PdfGeneratorService {
       doc.text(row.formLabel, pillX, pillY + 1, {
         width: pillW,
         align: 'center',
+        lineBreak: false,
+      });
+    }
+
+    // 补剂第二行：单位浓度 + 自动切换原配方提示（清晰大字，方便一秒找对瓶子）
+    if (row.unitConcentration || row.autoSwitchedFromName) {
+      const subParts: string[] = [];
+      if (row.unitConcentration) {
+        subParts.push(`浓度 ${row.unitConcentration}`);
+      }
+      if (row.autoSwitchedFromName) {
+        subParts.push(`原：${row.autoSwitchedFromName}→已切`);
+      }
+      const subText = subParts.join(' · ');
+      doc.font('CN').fontSize(8.5).fillColor(DARK_GRAY);
+      doc.text(subText, left + 3, textY + 14.5, {
+        width: PdfGeneratorService.COL_NAME_WIDTH - 10,
         lineBreak: false,
       });
     }

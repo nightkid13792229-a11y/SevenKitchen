@@ -357,6 +357,37 @@ export class StaffProductionController {
     };
   }
 
+  @Post('packaging-units/:id/switch-supplements')
+  @ApiOperation({
+    summary: '待制作/制作中锅次按等价组切换补剂（现场发现空瓶或刷新停采补剂）',
+  })
+  @ApiParam({ name: 'id', description: 'Packaging unit ID' })
+  async switchUnitSupplements(
+    @Param('id') id: string,
+    @Body()
+    body: {
+      excludeIngredientIds?: string[];
+      markDepleted?: boolean;
+    },
+    @UserId() userId: string,
+  ): Promise<ApiResponseDto<any>> {
+    const result = await this.staffProductionService.switchUnitSupplements(
+      id,
+      {
+        excludeIngredientIds: Array.isArray(body?.excludeIngredientIds)
+          ? body.excludeIngredientIds
+          : undefined,
+        markDepleted: Boolean(body?.markDepleted),
+      },
+      userId,
+    );
+    return {
+      code: 0,
+      message: result.message,
+      data: result,
+    };
+  }
+
   @Post('packaging-units/:id/deduct')
   @ApiOperation({ summary: '补扣已完工锅次的原料库存' })
   @ApiParam({ name: 'id', description: 'Packaging unit ID' })

@@ -95,7 +95,7 @@
           <view class="ingredients-section">
             <view class="compact-print-table">
               <view class="compact-table-row compact-table-header">
-                <view class="table-cell col-name">原料（名称 / 品牌 / 形态）</view>
+                <view class="table-cell col-name">原料（名称 / 品牌 / 浓度 / 形态）</view>
                 <view class="table-cell col-amount">投用量</view>
                 <view class="table-cell col-method">处理 / 备料参考</view>
               </view>
@@ -109,10 +109,17 @@
                   class="compact-table-row"
                 >
                   <view class="table-cell col-name">
-                    <text class="source-name">{{ row.displayName }}</text>
-                    <text v-if="row.noteSuffix" class="source-note"> ({{ row.noteSuffix }})</text>
-                    <text v-if="row.brand" class="source-brand"> {{ row.brand }}</text>
-                    <text v-if="row.formLabel" class="form-pill">{{ row.formLabel }}</text>
+                    <view class="name-line-main">
+                      <text class="source-name">{{ row.displayName }}</text>
+                      <text v-if="row.noteSuffix" class="source-note"> ({{ row.noteSuffix }})</text>
+                      <text v-if="row.brand" class="source-brand"> {{ row.brand }}</text>
+                      <text v-if="row.formLabel" class="form-pill">{{ row.formLabel }}</text>
+                    </view>
+                    <view v-if="row.unitConcentration || row.autoSwitchedFromName" class="name-line-sub">
+                      <text v-if="row.unitConcentration" class="source-conc">浓度 {{ row.unitConcentration }}</text>
+                      <text v-if="row.unitConcentration && row.autoSwitchedFromName" class="source-conc"> · </text>
+                      <text v-if="row.autoSwitchedFromName" class="source-switched">原：{{ row.autoSwitchedFromName }}→已切</text>
+                    </view>
                   </view>
                   <view class="table-cell col-amount">
                     <text v-if="row.originalAmountHint" class="orig-hint">({{ row.originalAmountHint }}) </text>
@@ -341,6 +348,14 @@ const parsedIngredients = computed(() => {
         item.sample_state,
         item.nutrition_profile_snapshot?.meta?.sampleState,
       ),
+      unitConcentration: getFirstString(
+        item.unitConcentration,
+        item.unit_concentration,
+      ),
+      autoSwitchedFromName: getFirstString(
+        item.autoSwitchedFromName,
+        item.auto_switched_from?.name,
+      ),
       amount: formatDecimal(amount),
       unit,
       typeLabel: typeInfo?.label || '',
@@ -371,6 +386,8 @@ const parsedIngredients = computed(() => {
       cfctClass: '',
       physicalForm: '',
       sampleState: '',
+      unitConcentration: '',
+      autoSwitchedFromName: '',
       amount: formatDecimal(totalFoodWeight),
       unit: 'g',
       typeLabel: '',
@@ -917,6 +934,17 @@ const handlePrint = async () => {
   font-size: 16rpx;
   font-weight: 700;
   color: #000000;
+}
+
+.name-line-sub {
+  margin-top: 2rpx;
+  line-height: 1.25;
+}
+
+.source-conc,
+.source-switched {
+  font-size: 16rpx;
+  color: #444444;
 }
 
 .orig-hint {

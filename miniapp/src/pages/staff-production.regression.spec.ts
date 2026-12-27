@@ -143,7 +143,8 @@ describe('staff production scheduling guardrails', () => {
     expect(printTaskSource).toContain('procurementSkuBrand');
     expect(printTaskSource).toContain('cfctClass');
     expect(printTaskSource).toContain('physicalForm');
-    expect(printTaskSource).toContain('原料（名称 / 品牌 / 形态）');
+    expect(printTaskSource).toContain('unitConcentration');
+    expect(printTaskSource).toContain('原料（名称 / 品牌 / 浓度 / 形态）');
     expect(printTaskSource).toContain('投用量');
     expect(printTaskSource).toContain('处理 / 备料参考');
   });
@@ -260,13 +261,21 @@ describe('staff production scheduling guardrails', () => {
   });
 
   it('aligns amount column consistently between name and preparation columns', () => {
-    const nameHeaderIndex = printTaskSource.indexOf('<view class="table-cell col-name">原料（名称 / 品牌 / 形态）</view>');
+    const nameHeaderIndex = printTaskSource.indexOf('<view class="table-cell col-name">原料（名称 / 品牌 / 浓度 / 形态）</view>');
     const amountHeaderIndex = printTaskSource.indexOf('<view class="table-cell col-amount">投用量</view>');
     const methodHeaderIndex = printTaskSource.indexOf('<view class="table-cell col-method">处理 / 备料参考</view>');
 
     expect(nameHeaderIndex).toBeGreaterThan(-1);
     expect(amountHeaderIndex).toBeGreaterThan(nameHeaderIndex);
     expect(methodHeaderIndex).toBeGreaterThan(amountHeaderIndex);
+  });
+
+  it('shows supplement unit concentration and on-site switch actions on detail & print sheet', () => {
+    expect(detailSource).toContain('supplementMetaLine');
+    expect(detailSource).toContain('switchUnitSupplements');
+    expect(detailSource).toContain('换新款');
+    expect(printTaskSource).toContain('row.unitConcentration');
+    expect(printTaskSource).toContain('row.autoSwitchedFromName');
   });
 
   it('lets preparation text wrap cleanly without ellipsis', () => {

@@ -20,17 +20,19 @@ describe('SupplementEquivalenceService · production pool guard', () => {
     return { service, prisma };
   }
 
-  it('组内已有 2 个生产开时，再归入一个生产开的产品被拒绝', async () => {
+  it('组内已有 4 个生产开时，再归入一个生产开的产品被拒绝', async () => {
     const { service } = build([
       { id: 'a', name: '海藻粉' },
       { id: 'b', name: '海带片' },
+      { id: 'd', name: '碘化钾' },
+      { id: 'e', name: '海带粉' },
     ]);
 
     await expect(
       (service as any).assertProductionLimit('group-1', [
         { id: 'c', name: '海带粉胶囊', procurementEnabled: true },
       ]),
-    ).rejects.toThrow('最多允许 2 个');
+    ).rejects.toThrow('最多允许 4 个');
   });
 
   it('归入的产品没开生产时放行', async () => {
@@ -56,11 +58,13 @@ describe('SupplementEquivalenceService · production pool guard', () => {
     ).resolves.toBeUndefined();
   });
 
-  it('审批通过时同样校验：3 个生产开不能批准', async () => {
+  it('审批通过时同样校验：5 个生产开不能批准', async () => {
     const members = [
       { id: 'a', name: '海藻粉', procurementEnabled: true, type: 'SUPPLEMENT' },
       { id: 'b', name: '海带片', procurementEnabled: true, type: 'SUPPLEMENT' },
       { id: 'c', name: '海带粉胶囊', procurementEnabled: true, type: 'SUPPLEMENT' },
+      { id: 'd', name: '碘化钾', procurementEnabled: true, type: 'SUPPLEMENT' },
+      { id: 'e', name: '碘片', procurementEnabled: true, type: 'SUPPLEMENT' },
     ];
     const prisma: any = {
       ingredient: { findMany: jest.fn().mockResolvedValue(members) },
@@ -88,6 +92,6 @@ describe('SupplementEquivalenceService · production pool guard', () => {
         id: 'op-1',
         name: '运营',
       } as any),
-    ).rejects.toThrow('最多允许 2 个');
+    ).rejects.toThrow('最多允许 4 个');
   });
 });

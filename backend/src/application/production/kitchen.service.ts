@@ -60,6 +60,7 @@ import {
   attachRawPrepHints,
   calculateProductionUsage,
 } from './production-ingredient-usage';
+import { ProductionSupplementResolverService } from './production-supplement-resolver.service';
 
 export type InventoryDeductionStatus = 'DEDUCTED' | 'SKIPPED_OFF' | 'FAILED';
 export interface InventoryDeductionResult {
@@ -94,6 +95,8 @@ export class StaffProductionService {
     private readonly statusHistoryRepository?: OrderStatusHistoryRepository,
     @Optional()
     private readonly tastingPackConfigService?: TastingPackConfigService,
+    @Optional()
+    private readonly supplementResolver?: ProductionSupplementResolverService,
   ) {}
 
   /**
@@ -424,7 +427,13 @@ export class StaffProductionService {
     const factorByIngredientId = new Map<string, number>();
     const ingredientPrintMetaById = new Map<
       string,
-      { cfctClass?: string | null; physicalForm?: string | null; brand?: string | null }
+      {
+        cfctClass?: string | null;
+        physicalForm?: string | null;
+        brand?: string | null;
+        productModel?: string | null;
+        unitConcentration?: string | null;
+      }
     >();
     if (allIngredientIds.length > 0) {
       if (typeof (this.inventoryService as any)?.getDeductionMetaMap === 'function') {
@@ -438,6 +447,8 @@ export class StaffProductionService {
             cfctClass: meta.cfctClass ?? null,
             physicalForm: meta.physicalForm ?? null,
             brand: meta.brand ?? null,
+            productModel: (meta as any).productModel ?? null,
+            unitConcentration: (meta as any).unitConcentration ?? null,
           });
         }
       } else if (
@@ -691,7 +702,13 @@ export class StaffProductionService {
     purchaseLists: any[];
     ingredientPrintMetaById?: Map<
       string,
-      { cfctClass?: string | null; physicalForm?: string | null; brand?: string | null }
+      {
+        cfctClass?: string | null;
+        physicalForm?: string | null;
+        brand?: string | null;
+        productModel?: string | null;
+        unitConcentration?: string | null;
+      }
     >;
   }): any {
     const items = Array.isArray(params.recipeSnapshot?.items)
@@ -744,6 +761,23 @@ export class StaffProductionService {
           !item.procurement_sku_brand &&
           !item.brand
             ? { brand: printMeta.brand }
+            : {}),
+          ...(printMeta?.productModel &&
+          !item.procurementSkuProductModel &&
+          !item.procurement_sku_product_model &&
+          !item.productModel
+            ? { productModel: printMeta.productModel }
+            : {}),
+          ...(printMeta?.unitConcentration &&
+          !item.unitConcentration &&
+          !item.unit_concentration
+            ? {
+                unitConcentration: printMeta.unitConcentration,
+                unit_concentration: printMeta.unitConcentration,
+              }
+            : {}),
+          ...(item.auto_switched_from?.name && !item.autoSwitchedFromName
+            ? { autoSwitchedFromName: item.auto_switched_from.name }
             : {}),
         };
 
@@ -1678,6 +1712,108 @@ export class StaffProductionService {
     } catch {
       return null;
     }
+  }
+
+  /**
+   * 车间现场一键切换补剂（待制作 / 制作中锅次适用）：
+   * - 不传 excludeIngredientIds：按最新库存/开关重新扫描并切换本锅所有停采或余额不足的补剂；
+   * - 传 excludeIngredientIds：现场发现老款空瓶时，强制跳过指定老款切到同组下一顺位新款；
+   * - markDepleted = true：同步将指定老款账面正余额盘亏清零，并触发微量自动退出排单检查。
+   */
+  async switchUnitSupplements(
+    unitId: string,
+    options?: {
+      excludeIngredientIds?: string[];
+      markDepleted?: boolean;
+    },
+    operatorId?: string,
+  ) {
+    if (!this.supplementResolver) {
+      throw new BadRequestException('补剂自动切换服务未就绪');
+    }
+
+    const unit = await this.productionRepository.findPackagingUnitById(unitId);
+    if (!unit) {
+      throw new NotFoundException(`未找到生产任务：${unitId}`);
+    }
+    if (unit.status === PackagingUnitStatus.COMPLETED) {
+      throw new BadRequestException('已完工的锅次不支持再切换补剂');
+    }
+
+    const excludeList = Array.from(
+      new Set((options?.excludeIngredientIds || []).filter(Boolean)),
+    );
+
+    // 若现场确认老款已空瓶，先把账面剩余正库存清零（并触发微量自动关停）
+    if (options?.markDepleted && excludeList.length > 0) {
+      for (const ingId of excludeList) {
+        try {
+          const currentBalance =
+            await this.inventoryService.getBalanceByIngredient(ingId);
+          if (currentBalance > 1e-4) {
+            await this.inventoryService.createManualAdjustment(
+              {
+                ingredientId: ingId,
+                adjustmentMode: 'DELTA' as any,
+                quantity: -Math.round(currentBalance * 10000) / 10000,
+                reason: '车间现场确认补剂空瓶，自动切换同组新款并清零尾差',
+                category: 'OTHER' as any,
+                packagingUnitId: unit.id,
+              },
+              operatorId,
+            );
+          }
+        } catch (err) {
+          this.logger.warn(
+            `[switchUnitSupplements] 清零老款 ${ingId} 尾差失败（继续换款）: ${(err as Error).message}`,
+          );
+        }
+      }
+    }
+
+    // 收集本锅涉及订单对应的狗狗 ID，用于过敏原保护
+    const dogIds: string[] = [];
+    if (unit.sourceOrderItemIds?.length > 0) {
+      const orderItems = await this.productionRepository.findOrderItemsByIds(
+        unit.sourceOrderItemIds,
+      );
+      for (const oi of orderItems) {
+        if ((oi as any).dogId) {
+          dogIds.push((oi as any).dogId);
+        } else if (oi.orderId) {
+          const ord = await this.orderRepository.findById(oi.orderId);
+          if (ord?.dogId) dogIds.push(ord.dogId);
+        }
+      }
+    }
+
+    const resolved = await this.supplementResolver.resolveForSingleSnapshot({
+      recipeSnapshot: unit.recipeSnapshot,
+      totalNetWeightG: unit.totalProductionG,
+      dogIds,
+      excludeIngredientIds:
+        excludeList.length > 0 ? new Set(excludeList) : undefined,
+    });
+
+    if (!resolved.hasSupplementSwitch) {
+      return {
+        unitId: unit.id,
+        switchedCount: 0,
+        switched: [],
+        message: '本锅所有补剂当前均可用，无需切换',
+      };
+    }
+
+    (unit as any).recipeSnapshot = resolved.recipeSnapshot;
+    unit.recipeSnapshotRefOrderItemId = null;
+    await this.productionRepository.updatePackagingUnit(unit);
+
+    return {
+      unitId: unit.id,
+      switchedCount: resolved.switchedDetails.length,
+      switched: resolved.switchedDetails,
+      message: `已为本锅切换 ${resolved.switchedDetails.length} 种补剂`,
+    };
   }
 
   /**

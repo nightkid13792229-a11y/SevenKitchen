@@ -7,6 +7,7 @@
 import {
   Injectable,
   Inject,
+  Optional,
   BadRequestException,
   ConflictException,
   ForbiddenException,
@@ -30,6 +31,8 @@ import {
 } from '../../domain/inventory';
 import type { ProductionBatchRepository } from '../../domain/production/production.repository';
 import { assertRejectNote, canEdit, isWithinTolerance } from './stocktake-rules';
+import { AutoDisableTraceSupplementService } from './auto-disable-trace-supplement.service';
+import { formatSupplementUnitConcentration } from '../production/supplement-concentration.util';
 import {
   evaluateConsumptionFactorCalibration,
   MAX_CONSUMPTION_FACTOR,
@@ -338,6 +341,8 @@ export class InventoryService {
     @Inject(PRODUCTION_BATCH_REPOSITORY)
     private readonly productionRepository: ProductionBatchRepository,
     private readonly prisma: PrismaService,
+    @Optional()
+    private readonly autoDisableTraceSupplement?: AutoDisableTraceSupplementService,
   ) {}
 
   /**
@@ -424,6 +429,14 @@ export class InventoryService {
       this.logger.log(
         `Successfully deducted inventory for PackagingUnit ${packagingUnitId}: ${ledgerEntries.length} entries`,
       );
+      if (this.autoDisableTraceSupplement && ledgerEntries.length > 0) {
+        await this.autoDisableTraceSupplement.checkAndDisableTraceSupplements({
+          ingredientIds: ledgerEntries.map((entry) => entry.ingredientId),
+          triggerReason: '生产完工自动扣库',
+          getReplenishmentInTransit: (ids) =>
+            this.getReplenishmentInTransitByIngredientIds(ids),
+        });
+      }
     } catch (error: any) {
       if (
         error.code === 'P2002' ||
@@ -1458,6 +1471,15 @@ export class InventoryService {
         },
       });
     });
+
+    if (this.autoDisableTraceSupplement && adjustment.deltaG < 0) {
+      await this.autoDisableTraceSupplement.checkAndDisableTraceSupplements({
+        ingredientIds: [adjustment.ingredientId],
+        triggerReason: '库存人工扣减/报损',
+        getReplenishmentInTransit: (ids) =>
+          this.getReplenishmentInTransitByIngredientIds(ids),
+      });
+    }
 
     return {
       id: adjustment.id,
@@ -3182,6 +3204,20 @@ export class InventoryService {
       }
     });
 
+    if (this.autoDisableTraceSupplement) {
+      const decreasedIds = evaluated
+        .filter((item) => (isOpening || item.within) && item.delta < -0.0001)
+        .map((item) => item.line.ingredientId);
+      if (decreasedIds.length > 0) {
+        await this.autoDisableTraceSupplement.checkAndDisableTraceSupplements({
+          ingredientIds: decreasedIds,
+          triggerReason: '周期盘点提交',
+          getReplenishmentInTransit: (targetIds) =>
+            this.getReplenishmentInTransitByIngredientIds(targetIds),
+        });
+      }
+    }
+
     return this.getStocktakeById(id);
   }
 
@@ -3318,6 +3354,22 @@ export class InventoryService {
         });
       }
     });
+
+    if (this.autoDisableTraceSupplement && input.approve) {
+      const approvedDecreasedIds = await this.prisma.inventoryStocktakeLine.findMany({
+        where: { stocktakeId: id, deltaG: { lt: -0.0001 } },
+        select: { ingredientId: true },
+      });
+      const ids = approvedDecreasedIds.map((l) => l.ingredientId);
+      if (ids.length > 0) {
+        await this.autoDisableTraceSupplement.checkAndDisableTraceSupplements({
+          ingredientIds: ids,
+          triggerReason: '盘点复核通过',
+          getReplenishmentInTransit: (targetIds) =>
+            this.getReplenishmentInTransitByIngredientIds(targetIds),
+        });
+      }
+    }
 
     return this.getStocktakeById(id);
   }
@@ -3755,6 +3807,8 @@ export class InventoryService {
         cfctClass?: string | null;
         physicalForm?: string | null;
         brand?: string | null;
+        productModel?: string | null;
+        unitConcentration?: string | null;
       }
     >
   > {
@@ -3769,14 +3823,25 @@ export class InventoryService {
       where: { id: { in: uniqueIds } },
       select: {
         id: true,
+        name: true,
         type: true,
         baseUnit: true,
+        unitDisplayLabel: true,
         inventoryTracked: true,
         properties: true,
         physicalForm: true,
         brand: true,
+        productModel: true,
+        nutritionProfile: true,
         consumptionFactor: true,
         calibrationCount: true,
+        equivalenceGroup: {
+          select: {
+            nutrientKey: true,
+            nutrientLabel: true,
+            nutrientUnit: true,
+          },
+        },
       },
     });
     return new Map(
@@ -3789,6 +3854,23 @@ export class InventoryService {
           calibrationCount: row.calibrationCount,
           edibleYieldRate: row.properties?.edible_yield_rate,
         });
+        const unitConcentration =
+          String(row.type || '').toUpperCase() === 'SUPPLEMENT'
+            ? formatSupplementUnitConcentration({
+                name: row.name,
+                type: row.type,
+                baseUnit: row.baseUnit,
+                unitDisplayLabel: row.unitDisplayLabel,
+                physicalForm: row.physicalForm,
+                productModel: row.productModel,
+                properties:
+                  row.properties && typeof row.properties === 'object'
+                    ? row.properties
+                    : null,
+                nutritionProfile: row.nutritionProfile,
+                equivalenceGroup: row.equivalenceGroup,
+              }) || null
+            : null;
         return [
           row.id,
           {
@@ -3802,6 +3884,8 @@ export class InventoryService {
                 : null,
             physicalForm: row.physicalForm ?? null,
             brand: row.brand ?? null,
+            productModel: row.productModel ?? null,
+            unitConcentration,
           },
         ];
       }),

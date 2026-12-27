@@ -248,6 +248,13 @@ export class PrismaProductionRepository implements ProductionBatchRepository {
       where: { id: unit.id },
       data: {
         status: unit.status as any,
+        ...(unit.recipeSnapshotRefOrderItemId === null &&
+        (unit.recipeSnapshot as any)?._productionSupplementResolved
+          ? {
+              recipeSnapshot: unit.recipeSnapshot as any,
+              recipeSnapshotRefOrderItemId: null,
+            }
+          : {}),
         ingredientsUsageSnapshot: unit.ingredientsUsageSnapshot
           ? (unit.ingredientsUsageSnapshot as any)
           : null,
@@ -475,10 +482,10 @@ export class PrismaProductionRepository implements ProductionBatchRepository {
      */
     const recipeSnapshotRefOrderItemId =
       pu.recipeSnapshotRefOrderItemId ?? null;
-    const recipeSnapshot = (recipeSnapshotRefOrderItemId
-      ? snapshotByRef?.get(recipeSnapshotRefOrderItemId) ??
-        pu.recipeSnapshot
-      : pu.recipeSnapshot) as unknown as RecipeSnapshot;
+    const recipeSnapshot = (pu.recipeSnapshot ??
+      (recipeSnapshotRefOrderItemId
+        ? snapshotByRef?.get(recipeSnapshotRefOrderItemId)
+        : null)) as unknown as RecipeSnapshot;
     const unit = new PackagingUnit(
       pu.id,
       pu.productionBatchId,

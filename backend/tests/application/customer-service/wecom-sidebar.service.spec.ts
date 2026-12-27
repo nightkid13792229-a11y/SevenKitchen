@@ -1,4 +1,9 @@
 import { createHash } from 'crypto';
+import {
+  CustomRecipeStatus,
+  OrderStatus,
+  SupplementOrderStatus,
+} from '@prisma/client';
 import { WecomKfClient } from '../../../src/application/customer-service/wecom-kf.client';
 import { WecomSidebarService } from '../../../src/application/customer-service/wecom-sidebar.service';
 
@@ -431,5 +436,55 @@ describe('WecomSidebarService', () => {
         customerId: 'dead-1',
       }),
     ).rejects.toThrow('已停用且没有合并后的主账号');
+  });
+
+  it('uses only valid Prisma enum statuses when running full order aggregates', async () => {
+    const { prisma, service } = buildMocks();
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'cust-agg',
+      nickname: '小豆包',
+      phone: '15910686679',
+      avatarUrl: null,
+      createdAt: new Date('2026-01-01T00:00:00Z'),
+      lastLoginAt: new Date('2026-12-26T00:00:00Z'),
+      isGuest: false,
+      guestContactName: null,
+      guestContactPhone: null,
+      requiresSousVide: false,
+      status: 'ACTIVE',
+      addresses: [],
+    });
+    prisma.order.count = jest.fn().mockResolvedValue(2);
+    prisma.order.aggregate = jest.fn().mockResolvedValue({
+      _count: { _all: 1 },
+      _sum: { amountTotal: 188 },
+    });
+    prisma.customRecipeOrder.count = jest.fn().mockResolvedValue(1);
+    prisma.customRecipeOrder.aggregate = jest.fn().mockResolvedValue({
+      _count: { _all: 1 },
+      _sum: { amount: 299 },
+    });
+    prisma.supplementOrder.count = jest.fn().mockResolvedValue(4);
+    prisma.supplementOrder.aggregate = jest.fn().mockResolvedValue({
+      _count: { _all: 4 },
+      _sum: { amountTotal: 320 },
+    });
+
+    const res = await service.getCustomerProfile({ customerId: 'cust-agg' });
+    expect(res.matched).toBe(true);
+    expect(res.stats?.totalOrderCount).toBe(7);
+    expect(res.stats?.paidOrderCount).toBe(6);
+    expect(res.stats?.totalSpentYuan).toBe(807);
+
+    const freshStatuses: string[] =
+      prisma.order.aggregate.mock.calls[0][0].where.status.in;
+    const customStatuses: string[] =
+      prisma.customRecipeOrder.aggregate.mock.calls[0][0].where.status.in;
+    const suppStatuses: string[] =
+      prisma.supplementOrder.aggregate.mock.calls[0][0].where.status.in;
+
+    expect(freshStatuses.every((s) => Object.values(OrderStatus).includes(s as OrderStatus))).toBe(true);
+    expect(customStatuses.every((s) => Object.values(CustomRecipeStatus).includes(s as CustomRecipeStatus))).toBe(true);
+    expect(suppStatuses.every((s) => Object.values(SupplementOrderStatus).includes(s as SupplementOrderStatus))).toBe(true);
   });
 });

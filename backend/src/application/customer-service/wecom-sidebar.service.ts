@@ -1,5 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
-import type { Prisma } from '@prisma/client';
+import {
+  CustomRecipeStatus,
+  OrderStatus,
+  SupplementOrderStatus,
+  type Prisma,
+} from '@prisma/client';
 import { PrismaService } from '../../infrastructure/prisma.service';
 import { JwtAuthService } from '../../interfaces/auth/jwt.service';
 import { CustomerMessageService } from '../message/customer-message.service';
@@ -70,31 +75,32 @@ const DEFAULT_INVITE_FRIEND_TEXT =
   '您好呀～因为微信客服对话超过 48 小时会自动关闭，为了方便以后随时跟进宝贝的喂食情况、换粮过渡和物流进度，您可以加一下我的企业微信好友，有任何问题都能随时找到我～';
 
 const PROVIDER_WECOM_KF = 'WECHAT_CUSTOMER_SERVICE';
-const PAID_ORDER_STATUSES = new Set([
-  'PAID',
-  'ALLOCATED',
-  'IN_PRODUCTION',
-  'PRODUCTION_COMPLETED',
-  'FREEZING',
-  'SHIPPED',
-  'COMPLETED',
-  'AFTERSALE',
-]);
-const PAID_CUSTOM_STATUSES = new Set([
-  'PAID',
-  'DESIGNING',
-  'REVIEWING',
-  'DELIVERED',
-  'COMPLETED',
-  'AFTERSALE',
-]);
-const PAID_SUPPLEMENT_STATUSES = new Set([
-  'PAID',
-  'PACKING',
-  'SHIPPED',
-  'COMPLETED',
-  'AFTERSALE',
-]);
+const PAID_ORDER_STATUS_LIST: OrderStatus[] = [
+  OrderStatus.PAID,
+  OrderStatus.PURCHASING,
+  OrderStatus.IN_PRODUCTION,
+  OrderStatus.FREEZING,
+  OrderStatus.SHIPPED,
+  OrderStatus.COMPLETED,
+  OrderStatus.AFTERSALE,
+];
+const PAID_ORDER_STATUSES = new Set<string>(PAID_ORDER_STATUS_LIST);
+const PAID_CUSTOM_STATUS_LIST: CustomRecipeStatus[] = [
+  CustomRecipeStatus.PAID,
+  CustomRecipeStatus.IN_PROGRESS,
+  CustomRecipeStatus.DELIVERED,
+  CustomRecipeStatus.COMPLETED,
+];
+const PAID_CUSTOM_STATUSES = new Set<string>(PAID_CUSTOM_STATUS_LIST);
+const PAID_SUPPLEMENT_STATUS_LIST: SupplementOrderStatus[] = [
+  SupplementOrderStatus.PAID,
+  SupplementOrderStatus.PACKING,
+  SupplementOrderStatus.PACKED,
+  SupplementOrderStatus.SHIPPED,
+  SupplementOrderStatus.COMPLETED,
+  SupplementOrderStatus.AFTERSALE,
+];
+const PAID_SUPPLEMENT_STATUSES = new Set<string>(PAID_SUPPLEMENT_STATUS_LIST);
 
 @Injectable()
 export class WecomSidebarService {
@@ -1144,7 +1150,7 @@ export class WecomSidebarService {
         this.prisma.order.aggregate({
           where: {
             customerId,
-            status: { in: Array.from(PAID_ORDER_STATUSES) as any },
+            status: { in: PAID_ORDER_STATUS_LIST },
           },
           _count: { _all: true },
           _sum: { amountTotal: true },
@@ -1153,7 +1159,7 @@ export class WecomSidebarService {
         this.prisma.customRecipeOrder.aggregate({
           where: {
             customerId,
-            status: { in: Array.from(PAID_CUSTOM_STATUSES) as any },
+            status: { in: PAID_CUSTOM_STATUS_LIST },
           },
           _count: { _all: true },
           _sum: { amount: true },
@@ -1162,7 +1168,7 @@ export class WecomSidebarService {
         this.prisma.supplementOrder.aggregate({
           where: {
             userId: customerId,
-            status: { in: Array.from(PAID_SUPPLEMENT_STATUSES) as any },
+            status: { in: PAID_SUPPLEMENT_STATUS_LIST },
           },
           _count: { _all: true },
           _sum: { amountTotal: true },
@@ -1441,11 +1447,11 @@ export class WecomSidebarService {
       string,
       { label: string; tone: 'primary' | 'success' | 'warning' | 'danger' | 'info' }
     > = {
+      INIT: { label: '初始化', tone: 'info' },
       PENDING_PAYMENT: { label: '待付款', tone: 'warning' },
       PAID: { label: '已付款', tone: 'primary' },
-      ALLOCATED: { label: '已排产', tone: 'primary' },
+      PURCHASING: { label: '采购中', tone: 'primary' },
       IN_PRODUCTION: { label: '制作中', tone: 'primary' },
-      PRODUCTION_COMPLETED: { label: '制作完成', tone: 'primary' },
       FREEZING: { label: '急冻中', tone: 'primary' },
       SHIPPED: { label: '已发货', tone: 'success' },
       COMPLETED: { label: '已完成', tone: 'success' },
@@ -1465,13 +1471,10 @@ export class WecomSidebarService {
     > = {
       PENDING_PAYMENT: { label: '待付款', tone: 'warning' },
       PAID: { label: '已付款待设计', tone: 'primary' },
-      DESIGNING: { label: '设计中', tone: 'primary' },
-      REVIEWING: { label: '审核中', tone: 'primary' },
+      IN_PROGRESS: { label: '设计进行中', tone: 'primary' },
       DELIVERED: { label: '已交付', tone: 'success' },
       COMPLETED: { label: '已完成', tone: 'success' },
       CANCELLED: { label: '已取消', tone: 'info' },
-      REFUNDED: { label: '已退款', tone: 'info' },
-      AFTERSALE: { label: '售后中', tone: 'danger' },
     };
     return map[status] || { label: status, tone: 'info' };
   }
@@ -1487,10 +1490,10 @@ export class WecomSidebarService {
       PENDING_PAYMENT: { label: '待付款', tone: 'warning' },
       PAID: { label: '已付款待分装', tone: 'primary' },
       PACKING: { label: '分装中', tone: 'primary' },
+      PACKED: { label: '已分装待发', tone: 'primary' },
       SHIPPED: { label: '已发货', tone: 'success' },
       COMPLETED: { label: '已完成', tone: 'success' },
       CANCELLED: { label: '已取消', tone: 'info' },
-      REFUNDED: { label: '已退款', tone: 'info' },
       AFTERSALE: { label: '售后中', tone: 'danger' },
     };
     return map[status] || { label: status, tone: 'info' };

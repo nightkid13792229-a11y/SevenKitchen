@@ -33,15 +33,19 @@
    - 先取消勾选目标平台原购物车的所有商品（**绝不删除原商品**）；
    - 逐项加购并核对数量、规格与无调味属性（盒马数量 >1 走弹窗输入，同名叠加必须调回本次应买量）；
    - 离开购物车前核对最终勾选商品数、每项数量与合计金额完全一致并截图留底；**绝不点击结算/付款/选配送时间**。
-4. **收尾汇报**：
+4. **收尾汇报与台账登记**：
    - 切回米家监控画面（`com.xiaomi.smarthome`）；
-   - 通过 **「七号厨房采购助手」** 推送微信汇报（加购明细、各平台比价与省运费方案、需确认的替代品或需转线上备货的原料），等待用户自行付款。
+   - 调用 `python3 ~/.sevenkitchen-auto-buy/procurement-tracker.py upsert --id "daily_fresh:<YYYY-MM-DD>" --type DAILY_FRESH --title "<YYYY-MM-DD> 商超日采" --status CART_READY_WAIT_PAY --list-id "<日采清单ID>" --platforms "<逗号分隔平台>" --next-check-mins 60 --note "<简明加购摘要>"` 登记跟进（若当日无需商超下单且清单已结案，直接 `close`）；
+   - 通过 **「七号厨房采购助手」** 推送微信汇报（加购明细、各平台比价与省运费方案、需确认的替代品或需转线上备货的原料），并提示老板：**付款后无需回复“已付款”，约 1 小时后助手会自动核查送达并完成入库报销**。
 
 ---
 
-## 3. 后半段：付款送达后核单 → 称重退差 → 自动入库与报销
+## 3. 后半段：1 小时后自动核查送达与付款 → 称重退差 → 自动入库与报销
 
-用户确认已付款约 **1 小时**（或确认已送达）后执行：
+**无需等老板主动说“付了”**：加购完成 **1 小时后**由定时跟进任务自动触发核查（白天 08:00～18:00 生效，18:00～次日 08:00 静默）：
+- 若打开目标商超「全部订单」发现**尚未付款**：微信轻提醒老板付款，并更新台账 `--status CART_READY_WAIT_PAY --next-check-mins 30 --mark-checked --mark-reminded`（若一直未付款，每 **30 分钟**复查提醒一次）；
+- 若发现**已付款、配送中/尚未送达**：不要催付款，静默切回米家监控并更新台账 `--status PAID_WAIT_DELIVERY --next-check-mins 30 --mark-checked`（每 **30 分钟**自动复查一次送达）；
+- 若发现**已付款且已送达**（或老板提前告知已送达），立刻执行下方 1～7 步全闭环：
 
 1. **核实送达与称重退差（必核实收克重）**：打开平板对应商超 App 的订单详情页与退款详情页，确认已送达，逐项核对是否有**称重退差**或缺货退款及最终实付净额。**凡出现称重退差，绝不能只扣退款金额不改重量**：务必核对小票/订单页或到货实称克重，按实收克重折算采购数量（例如拍下 2 份×500g=¥40，实收 850g 退 ¥6，数量应填 `1.7` 份），防止账面虚增库存和拉低后续原料单价。
 2. **上传订单长图触发识别**：截取并无缝拼接完整订单详情长图，调用 `POST /staff/purchasing/upload-order-screenshot` → `POST /staff/purchasing/lists/:id/order-imports`（系统自动开始采购清单、自动识别并扣减行级称重退差、拦截单位与品种冲突）。
@@ -49,4 +53,4 @@
 4. **复核草稿并生成正式采购记录**：逐行核对商品、数量、单位与退差后实付金额（确保各行之和与订单商品净额一致；若草稿提示 `weightRefundReviewHint`，先按步骤 1 核实并修正该行实收折算数量），调用 `POST /staff/purchasing/order-imports/confirm`。
 5. **一键清理未采项并完成入库**：调用 `POST /admin/purchasing/lists/:id/items/batch-no-purchase` 将未采购的剩余项标为「无需采购」，再调用 `POST /admin/purchasing/lists/:id/complete` 触发自动入库。
 6. **提交待审报销单**：调用 `POST /staff/purchasing/upload-receipt-photo` 上传订单长图与称重退差凭证，调用 `POST /staff/purchasing/reimbursements` 提交报销单，填齐 `voucherAmount`、`weightRefundAmount`、`platformShippingFee`、`platformPackagingFee`，确认净额与实付一致、状态为「待审核」。**严禁调用已停用的 `agent-review` 接口**。
-7. **收尾汇报**：清理平板临时图片并切回米家监控；通过 **「七号厨房采购助手」** 发送闭环汇报（原付/退差/实付、自动新建商品、入库状态、报销单号），提醒用户在管理后台做最终审批。
+7. **收尾汇报与台账结案**：清理平板临时图片并切回米家监控；调用 `python3 ~/.sevenkitchen-auto-buy/procurement-tracker.py close --id "<日采台账ID>" --reason "已送达完成入库与报销"` 结案；通过 **「七号厨房采购助手」** 发送闭环汇报（原付/退差/实付、自动新建商品、入库状态、报销单号），提醒用户在管理后台做最终审批。

@@ -12,7 +12,9 @@
    - 如拼多多提示被其他设备顶下线，可直接点页面上的「登录」恢复；
    - **严禁点击确认收货或自动入库**；查完立即切回米家监控画面（`com.xiaomi.smarthome`）；
    - 如平板未连接，明确在报告中注明跳过平板查件，只汇报后台预计送达提醒。
-3. 将巡检结果（合并手册 `01` 的安全库存红/黄灯）写入每日留档 `/Users/zhaochen/.sevenkitchen-auto-buy/patrol_logs/<YYYY-MM-DD>.md`，并通过「七号厨房采购助手」推送：
+3. **同步更新全流程跟进台账**（`python3 ~/.sevenkitchen-auto-buy/procurement-tracker.py`）：
+   - 对每个 `parcel:<补货单ID>` 刷新状态：`ARRIVED_WAIT_PICKUP`（附 `--pickup-code` 与 `--station`）、`DELIVERED_WAIT_UNBOX` 或 `IN_TRANSIT`（均传 `--mark-checked`；已推送取件/拆箱提醒的附 `--mark-reminded`），以便白天每 **6 小时**自动跟进提醒直到拆箱入库（18:00～次日 08:00 静默）。
+4. 将巡检结果（合并手册 `01` 的安全库存红/黄灯）写入每日留档 `/Users/zhaochen/.sevenkitchen-auto-buy/patrol_logs/<YYYY-MM-DD>.md`，并通过「七号厨房采购助手」推送：
    - 突出显示：① 已签收 / 到驿站待取件包裹（含取件码，提醒拆箱确认后可回复一键入库）；② 新增安全库存红灯缺口；③ 临近黄灯与在途总览；
    - 若全部正常（无新签收、无待取件、无红灯），发送 **3 行极简平安报**，不打扰用户。
 

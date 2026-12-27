@@ -66,7 +66,10 @@
         v-for="item in orderItemsList"
         :key="item.id"
         class="partial-item-row"
-        :class="{ 'is-selected': selectedOrderItemIds.includes(item.id) }"
+        :class="{
+          'is-selected': selectedOrderItemIds.includes(item.id),
+          'is-disabled': isAftersaleItemDisabled(item.id),
+        }"
         @tap="toggleAftersaleItem(item.id)"
       >
         <view
@@ -79,9 +82,11 @@
           <view class="partial-item-top">
             <text class="partial-item-name">{{ item.recipeSnapshot?.name || '鲜食食谱' }}</text>
             <text v-if="item.discountTag" class="partial-discount-tag">已享{{ item.discountTag }}</text>
+            <text v-if="isAftersaleItemRemade(item.id)" class="partial-discount-tag">已重做</text>
+            <text v-if="isAftersaleItemRefunded(item.id)" class="partial-discount-tag">已退款</text>
           </view>
           <text class="partial-item-spec">
-            {{ item.packageSpecG }}g × {{ item.packageCount }}袋（共 {{ item.quantityG }}g）
+            {{ formatAftersaleItemSpec(item) }}
           </text>
         </view>
         <view v-if="item.itemDisplayTotal !== undefined && item.itemDisplayTotal !== null" class="partial-item-price">
@@ -92,10 +97,15 @@
 
       <view class="partial-summary-bar">
         <text class="partial-summary-left">
-          已选 {{ selectedOrderItemIds.length }}/{{ orderItemsList.length }} 道食谱
+          已选 {{ selectedOrderItemIds.length }}/{{ selectableAftersaleItems.length }} 道可申请食谱
         </text>
         <text v-if="selectedItemsPaidSum > 0" class="partial-summary-right">
           对应实付参考 ¥{{ selectedItemsPaidSum.toFixed(2) }}
+        </text>
+      </view>
+      <view v-if="orderRefundedTotal > 0" class="partial-summary-bar">
+        <text class="partial-summary-left">
+          累计已退 ¥{{ orderRefundedTotal.toFixed(2) }} · 剩余可退 ¥{{ orderRemainingRefundable.toFixed(2) }}
         </text>
       </view>
     </view>
@@ -183,25 +193,88 @@ const showPartialItemSelector = computed(
     orderItemsList.value.length > 1,
 );
 
+const alreadyRemadeItemIds = computed<Set<string>>(() => {
+  const set = new Set<string>();
+  const remakes = Array.isArray(orderInfo.value?.remakeOrders)
+    ? orderInfo.value.remakeOrders
+    : [];
+  for (const r of remakes) {
+    const ids = Array.isArray(r?.remakeSourceOrderItemIds)
+      ? r.remakeSourceOrderItemIds
+      : [];
+    if (ids.length === 0) {
+      orderItemsList.value.forEach((it) => set.add(String(it.id)));
+    } else {
+      ids.forEach((id: any) => set.add(String(id)));
+    }
+  }
+  return set;
+});
+
+const alreadyRefundedItemIds = computed<Set<string>>(() => {
+  const ids = Array.isArray(orderInfo.value?.refundedOrderItemIds)
+    ? orderInfo.value.refundedOrderItemIds
+    : [];
+  return new Set(ids.map((id: any) => String(id)));
+});
+
+function isAftersaleItemRemade(itemId: string): boolean {
+  return alreadyRemadeItemIds.value.has(String(itemId));
+}
+
+function isAftersaleItemRefunded(itemId: string): boolean {
+  return alreadyRefundedItemIds.value.has(String(itemId));
+}
+
+function isAftersaleItemDisabled(itemId: string): boolean {
+  return isAftersaleItemRemade(itemId) || isAftersaleItemRefunded(itemId);
+}
+
+function formatAftersaleItemSpec(item: any): string {
+  if (Array.isArray(item?.packagePlan) && item.packagePlan.length > 1) {
+    return `${item.packagePlan
+      .map((p: any) => `${p.packageSpecG}g×${p.packageCount}袋`)
+      .join(' + ')}（共 ${item.quantityG}g）`;
+  }
+  return `${item?.packageSpecG ?? 0}g × ${item?.packageCount ?? 0}袋（共 ${item?.quantityG ?? 0}g）`;
+}
+
+const selectableAftersaleItems = computed<any[]>(() =>
+  orderItemsList.value.filter((it) => !isAftersaleItemDisabled(String(it.id))),
+);
+
+const orderRefundedTotal = computed(() =>
+  Math.max(0, Number(orderInfo.value?.refundSummary?.totalRefunded || 0)),
+);
+
+const orderRemainingRefundable = computed(() => {
+  if (orderInfo.value?.refundSummary?.remainingRefundable !== undefined) {
+    return Math.max(0, Number(orderInfo.value.refundSummary.remainingRefundable));
+  }
+  return Math.max(0, Number(orderInfo.value?.amountTotal || 0));
+});
+
 const isAllAftersaleItemsSelected = computed(
   () =>
-    orderItemsList.value.length > 0 &&
-    selectedOrderItemIds.value.length === orderItemsList.value.length,
+    selectableAftersaleItems.value.length > 0 &&
+    selectedOrderItemIds.value.length === selectableAftersaleItems.value.length,
 );
 
 const selectedItemsPaidSum = computed(() => {
   const picked = new Set(selectedOrderItemIds.value);
-  return (
+  const rawSum =
     Math.round(
       orderItemsList.value
         .filter((it) => picked.has(it.id))
         .reduce((sum, it) => sum + Number(it.itemDisplayTotal ?? 0), 0) * 100,
-    ) / 100
-  );
+    ) / 100;
+  return selectedType.value === 'REFUND'
+    ? Math.min(rawSum, orderRemainingRefundable.value)
+    : rawSum;
 });
 
 function toggleAftersaleItem(itemId: string) {
-  if (!itemId) return;
+  if (!itemId || isAftersaleItemDisabled(itemId)) return;
   if (selectedOrderItemIds.value.includes(itemId)) {
     selectedOrderItemIds.value = selectedOrderItemIds.value.filter(
       (id) => id !== itemId,
@@ -215,7 +288,7 @@ function toggleSelectAllAftersaleItems() {
   if (isAllAftersaleItemsSelected.value) {
     selectedOrderItemIds.value = [];
   } else {
-    selectedOrderItemIds.value = orderItemsList.value
+    selectedOrderItemIds.value = selectableAftersaleItems.value
       .map((it) => String(it.id || ''))
       .filter(Boolean);
   }
@@ -307,7 +380,7 @@ async function loadOrderInfo() {
       if (Array.isArray(res.data.items) && res.data.items.length > 1) {
         selectedOrderItemIds.value = res.data.items
           .map((it: any) => String(it.id || ''))
-          .filter(Boolean);
+          .filter((id: string) => Boolean(id) && !isAftersaleItemDisabled(id));
       } else {
         selectedOrderItemIds.value = [];
       }
@@ -978,5 +1051,9 @@ function getStatusText(status: string): string {
   font-size: 25rpx;
   font-weight: 700;
   color: #1e3a2f;
+}
+
+.partial-item-row.is-disabled {
+  opacity: 0.55;
 }
 </style>

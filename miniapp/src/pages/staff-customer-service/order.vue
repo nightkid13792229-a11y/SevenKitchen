@@ -471,25 +471,50 @@ function onAddressRegionChange(event: any) {
   addressForm.region.district = value[2] || ''
 }
 
+function resolveWorkspaceTargetRefundAmount(): number {
+  const ord: any = order.value || {}
+  const maxRem =
+    ord.refundSummary?.remainingRefundable !== undefined
+      ? Math.max(0, Number(ord.refundSummary.remainingRefundable))
+      : Math.max(0, Number(ord.amountTotal || ord.totalAmount || 0))
+  const selectedIds: string[] = Array.isArray(ord.aftersaleOrderItemIds)
+    ? ord.aftersaleOrderItemIds
+    : []
+  const items: any[] = Array.isArray(ord.items) ? ord.items : []
+  if (selectedIds.length > 0 && selectedIds.length < items.length) {
+    const idSet = new Set(selectedIds)
+    const sum =
+      Math.round(
+        items
+          .filter((it) => idSet.has(it.id))
+          .reduce((s, it) => s + Number(it.itemDisplayTotal ?? 0), 0) * 100,
+      ) / 100
+    if (sum > 0) {
+      return Math.min(maxRem, sum)
+    }
+  }
+  return maxRem
+}
+
 function approveRefund() {
+  const targetAmount = resolveWorkspaceTargetRefundAmount()
   uni.showModal({
     title: '确认退款',
     content: [
       '该操作不可撤销。',
       '同意后将直接调用微信支付原路退回钱款。',
       `订单：${shortId(orderId.value)}`,
-      `金额：¥${money(order.value.amountTotal || order.value.totalAmount)}`,
+      `金额：¥${money(targetAmount)}`,
     ].join('\n'),
     confirmText: '确认退款',
     confirmColor: '#d93026',
     success: async (res) => {
       if (!res.confirm) return
       await runSaving(async () => {
-        const amount = Number(order.value.amountTotal || order.value.totalAmount || 0)
         if (workspace.value?.actionFlags.hasRefundRequest) {
           await resolveOrderAftersale(orderId.value, 'refunded', '客服处理页同意退款')
         } else {
-          await retryWechatRefund(orderId.value, amount, '管理员客服处理页主动退款')
+          await retryWechatRefund(orderId.value, targetAmount, '管理员客服处理页主动退款')
         }
         await loadWorkspace()
         toast('退款已发起')

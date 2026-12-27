@@ -1128,6 +1128,7 @@ import {
 import { request, requestSubscriptionMessage } from '../../utils/api';
 import {
   importRecipesIntoFreshCart,
+  inferFreshCartModeFromOrderItem,
   setSelectedCartDogId,
 } from '../../utils/fresh-cart';
 import { getLifeStageLabel } from '../../utils/label-mapping';
@@ -3666,30 +3667,33 @@ async function buyAgain() {
   }
 
   if (order.value.type === 'FRESH_FOOD' && order.value.items.length > 1) {
+    const dogMeals = Number(firstItem.dog?.mealsPerDay || 2);
     const validItems = order.value.items
       .map((it) => {
         const snap = (it.recipeSnapshot ?? {}) as Record<string, any>;
         const recipeId = String(snap.recipeId || snap.id || '');
         if (!recipeId) return null;
+        const inferred = inferFreshCartModeFromOrderItem(
+          {
+            quantityG: it.quantityG,
+            packageCount: it.packageCount,
+            packageSpecG: it.packageSpecG,
+            packagePlan: it.packagePlan,
+            dailyIntakeG: it.dailyIntakeG,
+            discountTag: (it as any).discountTag,
+            discountRate: (it as any).discountRate,
+          },
+          dogMeals,
+        );
         return {
           recipeId,
           baseRecipeId: recipeId,
+          seriesId: snap.seriesId || snap.series_id || null,
           name: String(snap.name || '鲜食食谱'),
           coverImageUrl: snap.coverImageUrl || null,
-          mode: 'custom' as const,
-          cycleDays: 7 as const,
-          packagePlan:
-            Array.isArray(it.packagePlan) && it.packagePlan.length > 0
-              ? it.packagePlan.map((p: any) => ({
-                  packageSpecG: Math.max(30, Number(p.packageSpecG) || 100),
-                  packageCount: Math.max(1, Number(p.packageCount) || 10),
-                }))
-              : [
-                  {
-                    packageSpecG: Math.max(30, Number(it.packageSpecG) || 100),
-                    packageCount: Math.max(1, Number(it.packageCount) || 10),
-                  },
-                ],
+          mode: inferred.mode,
+          cycleDays: inferred.cycleDays,
+          packagePlan: inferred.packagePlan,
         };
       })
       .filter((x): x is NonNullable<typeof x> => Boolean(x));

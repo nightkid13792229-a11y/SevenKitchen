@@ -95,6 +95,7 @@ describe('鲜食购物车（fresh-cart/index.vue）与旧入口收口', () => {
     expect(cartSrc).toContain('confirmLifeStageMismatch');
     expect(cartSrc).toContain('allergyHits');
     expect(cartSrc).toContain('isQuoteResponseCurrent');
+    expect(cartSrc).toContain('flushPendingCustomInputs');
     expect(cartSrc).toContain('quoteToken');
     expect(cartSrc).toContain('recipeLoadToken');
     expect(cartSrc).toContain('if (token !== recipeLoadToken) return');

@@ -182,6 +182,7 @@
                   type="number"
                   class="custom-input"
                   :value="String(pRow.packageSpecG)"
+                  @input="onPlanSpecInput(idx, pIdx, $event)"
                   @blur="onPlanSpecBlur(idx, pIdx, $event)"
                 />
                 <text class="custom-unit">g/袋</text>
@@ -192,6 +193,7 @@
                   type="number"
                   class="custom-input"
                   :value="String(pRow.packageCount)"
+                  @input="onPlanCountInput(idx, pIdx, $event)"
                   @blur="onPlanCountBlur(idx, pIdx, $event)"
                 />
                 <text class="custom-unit">袋</text>
@@ -341,11 +343,16 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, reactive, ref } from 'vue';
 import { onLoad, onShow } from '@dcloudio/uni-app';
 import DogContextPanel from '../../components/dog/DogContextPanel.vue';
-import { request } from '../../utils/api';
+import { getToken, request } from '../../utils/api';
 import { normalizeImageUrl } from '../../utils/config';
+import {
+  matchRecipeAllergens,
+  normalizeDogAllergenProfile,
+  type DogAllergenProfile,
+} from '../../utils/dog-allergy-match';
 import {
   quoteMultiRecipeFreshFood,
   type MultiRecipeQuoteItemInput,
@@ -375,6 +382,7 @@ import {
 interface CartRecipeRow {
   baseRecipeId: string;
   recipeId: string;
+  seriesId?: string | null;
   name: string;
   coverImageUrl: string | null;
   energyDensityKcalPerKg: number;
@@ -398,12 +406,18 @@ const CYCLE_OPTIONS: Array<{ days: 7 | 15 | 30; label: string; tag: string }> = 
   { days: 30, label: '30天', tag: '95折' },
 ];
 
+const MAX_CUSTOM_PACKAGE_SPEC_G = 5000;
 const isLoggedIn = ref(false);
 const dogs = ref<any[]>([]);
 const selectedDogId = ref('');
 const dogPanelState = ref<'loading' | 'ready' | 'empty' | 'error'>('loading');
 const useBaselineEnergy = ref(false);
 const hasWeightPlan = ref(false);
+const activeWeightPlanKcal = ref(0);
+const selectedDogAllergenProfile = ref<DogAllergenProfile | null>(null);
+const pendingCustomDrafts = reactive<
+  Record<string, { spec?: string; count?: string }>
+>({});
 const repurchaseOrderId = ref<string | undefined>(undefined);
 
 const loadingRecipes = ref(true);
@@ -416,6 +430,7 @@ const initialLoadDone = ref(false);
 
 let recipeLoadToken = 0;
 let quoteToken = 0;
+let allergenLoadToken = 0;
 
 const selectedDog = computed(
   () => dogs.value.find((d) => d.id === selectedDogId.value) || null,
@@ -426,9 +441,8 @@ const mealsPerDay = computed(() =>
 const dailyEnergyKcal = computed(() => {
   const dog = selectedDog.value;
   if (!dog) return 600;
-  if (!useBaselineEnergy.value) {
-    const planKcal = Number(dog.activeWeightPlanKcal || dog.planKcal || 0);
-    if (planKcal > 0) return Math.round(planKcal);
+  if (!useBaselineEnergy.value && hasWeightPlan.value && activeWeightPlanKcal.value > 0) {
+    return Math.round(activeWeightPlanKcal.value);
   }
   const cached = Number(
     dog.cachedTargetFoodKcal || dog.dailyEnergyKcal || dog.recommendedDailyKcal || 0,
@@ -512,6 +526,7 @@ function syncRowsBackToStorage() {
   const toSave: FreshCartItem[] = recipeRows.value.map((r) => ({
     recipeId: r.recipeId,
     baseRecipeId: r.baseRecipeId,
+    seriesId: r.seriesId || null,
     name: r.name,
     coverImageUrl: r.coverImageUrl,
     energyDensityKcalPerKg: r.energyDensityKcalPerKg,
@@ -535,7 +550,12 @@ function recomputeRow(row: CartRecipeRow): CartRecipeRow {
     const plan =
       row.packagePlan.length > 0
         ? row.packagePlan.map((p) => ({
-            packageSpecG: parseCustomInputNumber(p.packageSpecG, 100, 30, 600),
+            packageSpecG: parseCustomInputNumber(
+              p.packageSpecG,
+              100,
+              30,
+              MAX_CUSTOM_PACKAGE_SPEC_G,
+            ),
             packageCount: parseCustomInputNumber(p.packageCount, 10, 1, 200),
           }))
         : [{ packageSpecG: 100, packageCount: 10 }];
@@ -567,32 +587,99 @@ function recomputeAllRowWeights() {
   recipeRows.value = recipeRows.value.map((r) => recomputeRow(r));
 }
 
-function detectAllergyHits(dog: any, ingredientNames: string[]): string[] {
-  if (!dog || ingredientNames.length === 0) return [];
-  const rawAllergies: string[] = [];
-  if (typeof dog.allergies === 'string' && dog.allergies.trim()) {
-    rawAllergies.push(
-      ...dog.allergies
+function buildEffectiveAllergenProfile(
+  dog: any,
+  apiProfile: DogAllergenProfile | null,
+): DogAllergenProfile | null {
+  const legacyFoodsText =
+    typeof dog?.allergyFoods === 'string' ? dog.allergyFoods.trim() : '';
+  const legacyTerms = legacyFoodsText
+    ? legacyFoodsText
         .split(/[,，、;；\s]+/)
         .map((s: string) => s.trim())
-        .filter(Boolean),
-    );
-  }
-  if (Array.isArray(dog.allergyRecords)) {
-    for (const rec of dog.allergyRecords) {
-      const name = String(rec?.allergenName || rec?.ingredientName || '').trim();
-      if (name) rawAllergies.push(name);
+        .filter((s: string) => s.length >= 2)
+    : [];
+
+  if (!apiProfile && legacyTerms.length === 0) return null;
+  const base = apiProfile ?? {
+    allergens: [],
+    avoidedIngredientNames: [],
+    confirmedIngredientNames: [],
+    hasAnyAllergen: false,
+  };
+  const existingTerms = new Set(
+    base.allergens.map((a) => a.allergen.trim().toLowerCase()),
+  );
+  const mergedAllergens = [...base.allergens];
+  for (const term of legacyTerms) {
+    if (!existingTerms.has(term.toLowerCase())) {
+      mergedAllergens.push({
+        allergen: term,
+        certainty: 'CONFIRMED',
+        source: 'DOG_PROFILE',
+      });
+      existingTerms.add(term.toLowerCase());
     }
   }
-  const keywords = Array.from(new Set(rawAllergies)).filter((k) => k.length >= 1);
-  if (keywords.length === 0) return [];
-  const hits = new Set<string>();
-  for (const kw of keywords) {
-    if (ingredientNames.some((ing) => ing.includes(kw) || kw.includes(ing))) {
-      hits.add(kw);
-    }
+  return {
+    allergens: mergedAllergens,
+    avoidedIngredientNames: base.avoidedIngredientNames,
+    confirmedIngredientNames: base.confirmedIngredientNames,
+    hasAnyAllergen:
+      base.hasAnyAllergen ||
+      mergedAllergens.length > 0 ||
+      base.avoidedIngredientNames.length > 0,
+  };
+}
+
+function detectAllergyHits(
+  dog: any,
+  ingredientNames: string[],
+  profile: DogAllergenProfile | null = selectedDogAllergenProfile.value,
+): string[] {
+  if (!dog || ingredientNames.length === 0) return [];
+  const effectiveProfile = buildEffectiveAllergenProfile(dog, profile);
+  if (!effectiveProfile || !effectiveProfile.hasAnyAllergen) return [];
+  const match = matchRecipeAllergens(ingredientNames, effectiveProfile);
+  if (!match.hasMatch) return [];
+  return match.matchedIngredients.length > 0
+    ? match.matchedIngredients
+    : match.allergenNames;
+}
+
+function refreshAllRowAllergyHits() {
+  recipeRows.value = recipeRows.value.map((row) => ({
+    ...row,
+    allergyHits: detectAllergyHits(
+      selectedDog.value,
+      row.ingredientNames || [],
+      selectedDogAllergenProfile.value,
+    ),
+  }));
+}
+
+async function loadDogAllergenProfile(dogId: string) {
+  const seq = ++allergenLoadToken;
+  if (!dogId || !isLoggedIn.value) {
+    selectedDogAllergenProfile.value = null;
+    refreshAllRowAllergyHits();
+    return;
   }
-  return Array.from(hits);
+  try {
+    const res = await request<any>({
+      url: `/dogs/${encodeURIComponent(dogId)}/allergen-profile`,
+      method: 'GET',
+      quiet: true,
+      suppressErrorToast: true,
+    });
+    if (seq !== allergenLoadToken || selectedDogId.value !== dogId) return;
+    selectedDogAllergenProfile.value =
+      res?.code === 0 ? normalizeDogAllergenProfile(res.data) : null;
+  } catch {
+    if (seq !== allergenLoadToken) return;
+    selectedDogAllergenProfile.value = null;
+  }
+  refreshAllRowAllergyHits();
 }
 
 function buildQuoteItemsPayload(): MultiRecipeQuoteItemInput[] {
@@ -684,6 +771,7 @@ async function refreshQuote(allowResync = true) {
 async function checkDogWeightPlan(dogId: string) {
   if (!dogId || !isLoggedIn.value) {
     hasWeightPlan.value = false;
+    activeWeightPlanKcal.value = 0;
     return;
   }
   try {
@@ -694,19 +782,30 @@ async function checkDogWeightPlan(dogId: string) {
       suppressErrorToast: true,
     });
     const plan = res?.code === 0 ? res.data : null;
-    hasWeightPlan.value = Boolean(plan && plan.status === 'ACTIVE');
+    const isActiveOrMaintenance = Boolean(
+      plan &&
+        plan.isApplied !== false &&
+        (plan.status === 'ACTIVE' || plan.status === 'MAINTENANCE'),
+    );
+    hasWeightPlan.value = isActiveOrMaintenance;
+    activeWeightPlanKcal.value = isActiveOrMaintenance
+      ? Number(plan?.currentKcal || plan?.targetKcal || 0)
+      : 0;
+    if (isActiveOrMaintenance && recipeRows.value.length > 0 && !useBaselineEnergy.value) {
+      recomputeAllRowWeights();
+    }
   } catch {
     hasWeightPlan.value = false;
+    activeWeightPlanKcal.value = 0;
   }
 }
 
 async function loadDogs(options: { silent?: boolean; preferredDogId?: string } = {}) {
-  isLoggedIn.value = Boolean(
-    uni.getStorageSync('customer_id') || uni.getStorageSync('token'),
-  );
+  isLoggedIn.value = Boolean(getToken());
   if (!isLoggedIn.value) {
     dogs.value = [];
     selectedDogId.value = '';
+    selectedDogAllergenProfile.value = null;
     dogPanelState.value = 'empty';
     return;
   }
@@ -723,6 +822,7 @@ async function loadDogs(options: { silent?: boolean; preferredDogId?: string } =
     dogs.value = list;
     if (list.length === 0) {
       selectedDogId.value = '';
+      selectedDogAllergenProfile.value = null;
       dogPanelState.value = 'empty';
       return;
     }
@@ -736,6 +836,7 @@ async function loadDogs(options: { silent?: boolean; preferredDogId?: string } =
     setSelectedCartDogId(selectedDogId.value);
     dogPanelState.value = 'ready';
     void checkDogWeightPlan(selectedDogId.value);
+    void loadDogAllergenProfile(selectedDogId.value);
   } catch {
     if (!options.silent) {
       dogPanelState.value = 'error';
@@ -757,6 +858,9 @@ async function loadRecipesFromCart(preserveCurrentSpecs = false) {
       recipeRows.value = [];
       recipesMatchedDogId.value = targetDogId;
       return;
+    }
+    if (!preserveCurrentSpecs && cartItems.some((it) => it.useBaselineEnergy === true)) {
+      useBaselineEnergy.value = true;
     }
 
     const previousByBase = new Map(
@@ -793,37 +897,50 @@ async function loadRecipesFromCart(preserveCurrentSpecs = false) {
               : cItem.packagePlan && cItem.packagePlan.length > 0
                 ? cItem.packagePlan
                 : [{ packageSpecG: 100, packageCount: 10 }];
-          rows.push(
-            recomputeRow({
-              baseRecipeId: baseId,
-              recipeId:
-                res.data.selectedRecipeId ||
-                res.data.recipeId ||
-                res.data.id ||
-                baseId,
-              name: res.data.name || cItem.name || baseId,
-              coverImageUrl: res.data.coverImageUrl || cItem.coverImageUrl || null,
-              energyDensityKcalPerKg:
-                Number(res.data.energyDensityKcalPerKg) ||
-                cItem.energyDensityKcalPerKg ||
-                1200,
-              mode: rowMode,
-              cycleDays: rowCycleDays,
-              packagePlan: rowPlan,
-              dailyIntakeG: prev?.dailyIntakeG || 200,
-              packageSpecG: rowPlan[0]!.packageSpecG,
-              packageCount: rowPlan.reduce((s, p) => s + p.packageCount, 0),
-              quantityG: rowPlan.reduce(
-                (s, p) => s + p.packageSpecG * p.packageCount,
-                0,
-              ),
-              selectedLifeStage: res.data.selectedLifeStage ?? null,
-              selectedLifeStageLabel: res.data.selectedLifeStageLabel ?? null,
-              lifeStageMatch: res.data.lifeStageMatch ?? null,
-              ingredientNames,
-              allergyHits: detectAllergyHits(selectedDog.value, ingredientNames),
-            }),
+          const candidateRow = recomputeRow({
+            baseRecipeId: String(res.data.recipeId || baseId),
+            recipeId:
+              res.data.selectedRecipeId ||
+              res.data.recipeId ||
+              res.data.id ||
+              baseId,
+            seriesId: res.data.seriesId || cItem.seriesId || null,
+            name: res.data.name || cItem.name || baseId,
+            coverImageUrl: res.data.coverImageUrl || cItem.coverImageUrl || null,
+            energyDensityKcalPerKg:
+              Number(res.data.energyDensityKcalPerKg) ||
+              cItem.energyDensityKcalPerKg ||
+              1200,
+            mode: rowMode,
+            cycleDays: rowCycleDays,
+            packagePlan: rowPlan,
+            dailyIntakeG: prev?.dailyIntakeG || 200,
+            packageSpecG: rowPlan[0]!.packageSpecG,
+            packageCount: rowPlan.reduce((s, p) => s + p.packageCount, 0),
+            quantityG: rowPlan.reduce(
+              (s, p) => s + p.packageSpecG * p.packageCount,
+              0,
+            ),
+            selectedLifeStage: res.data.selectedLifeStage ?? null,
+            selectedLifeStageLabel: res.data.selectedLifeStageLabel ?? null,
+            lifeStageMatch: res.data.lifeStageMatch ?? null,
+            ingredientNames,
+            allergyHits: detectAllergyHits(selectedDog.value, ingredientNames),
+          });
+          const dupIdx = rows.findIndex(
+            (existing) =>
+              existing.recipeId === candidateRow.recipeId ||
+              existing.baseRecipeId === candidateRow.baseRecipeId ||
+              (Boolean(existing.seriesId) &&
+                existing.seriesId === candidateRow.seriesId),
           );
+          if (dupIdx >= 0) {
+            if (candidateRow.mode === 'custom' || rows[dupIdx]!.mode !== 'custom') {
+              rows[dupIdx] = candidateRow;
+            }
+          } else {
+            rows.push(candidateRow);
+          }
           continue;
         }
       } catch {
@@ -876,6 +993,7 @@ async function onSelectDog(dogId: string) {
   setSelectedCartDogId(dogId);
   useBaselineEnergy.value = false;
   void checkDogWeightPlan(dogId);
+  void loadDogAllergenProfile(dogId);
   await loadRecipesFromCart(true);
 }
 
@@ -912,7 +1030,76 @@ function selectCycle(index: number, days: 7 | 15 | 30) {
   void refreshQuote();
 }
 
+function draftKey(rowIdx: number, planIdx: number): string {
+  return `${rowIdx}:${planIdx}`;
+}
+
+function onPlanSpecInput(rowIdx: number, planIdx: number, event: any) {
+  const key = draftKey(rowIdx, planIdx);
+  pendingCustomDrafts[key] = {
+    ...(pendingCustomDrafts[key] || {}),
+    spec: String(event?.detail?.value ?? ''),
+  };
+}
+
+function onPlanCountInput(rowIdx: number, planIdx: number, event: any) {
+  const key = draftKey(rowIdx, planIdx);
+  pendingCustomDrafts[key] = {
+    ...(pendingCustomDrafts[key] || {}),
+    count: String(event?.detail?.value ?? ''),
+  };
+}
+
+function flushPendingCustomInputs(): boolean {
+  const keys = Object.keys(pendingCustomDrafts);
+  if (keys.length === 0) return false;
+  let changed = false;
+  for (const key of keys) {
+    const draft = pendingCustomDrafts[key];
+    delete pendingCustomDrafts[key];
+    if (!draft) continue;
+    const [rStr, pStr] = key.split(':');
+    const rIdx = Number(rStr);
+    const pIdx = Number(pStr);
+    const row = recipeRows.value[rIdx];
+    const pRow = row?.packagePlan?.[pIdx];
+    if (!row || !pRow) continue;
+    if (draft.spec !== undefined) {
+      const nextSpec = parseCustomInputNumber(
+        draft.spec,
+        pRow.packageSpecG,
+        30,
+        MAX_CUSTOM_PACKAGE_SPEC_G,
+      );
+      if (nextSpec !== pRow.packageSpecG) {
+        pRow.packageSpecG = nextSpec;
+        changed = true;
+      }
+    }
+    if (draft.count !== undefined) {
+      const nextCount = parseCustomInputNumber(
+        draft.count,
+        pRow.packageCount,
+        1,
+        200,
+      );
+      if (nextCount !== pRow.packageCount) {
+        pRow.packageCount = nextCount;
+        changed = true;
+      }
+    }
+    if (changed) {
+      recipeRows.value[rIdx] = recomputeRow(row);
+    }
+  }
+  if (changed) {
+    syncRowsBackToStorage();
+  }
+  return changed;
+}
+
 function onPlanSpecBlur(rowIdx: number, planIdx: number, event: any) {
+  delete pendingCustomDrafts[draftKey(rowIdx, planIdx)];
   const row = recipeRows.value[rowIdx];
   const pRow = row?.packagePlan?.[planIdx];
   if (!row || !pRow) return;
@@ -920,7 +1107,7 @@ function onPlanSpecBlur(rowIdx: number, planIdx: number, event: any) {
     event?.detail?.value,
     pRow.packageSpecG,
     30,
-    600,
+    MAX_CUSTOM_PACKAGE_SPEC_G,
   );
   recipeRows.value[rowIdx] = recomputeRow(row);
   syncRowsBackToStorage();
@@ -928,6 +1115,7 @@ function onPlanSpecBlur(rowIdx: number, planIdx: number, event: any) {
 }
 
 function onPlanCountBlur(rowIdx: number, planIdx: number, event: any) {
+  delete pendingCustomDrafts[draftKey(rowIdx, planIdx)];
   const row = recipeRows.value[rowIdx];
   const pRow = row?.packagePlan?.[planIdx];
   if (!row || !pRow) return;
@@ -994,7 +1182,7 @@ function removeRecipe(index: number) {
   const row = recipeRows.value[index];
   if (!row) return;
   recipeRows.value.splice(index, 1);
-  removeFreshCartItem(row.baseRecipeId);
+  removeFreshCartItem(row.baseRecipeId, row.seriesId);
   if (recipeRows.value.length > 0 && selectedDogId.value) {
     void refreshQuote();
   } else {
@@ -1035,9 +1223,26 @@ function goCreateDog() {
 }
 
 async function goCheckout() {
-  if (proceedingCheckout.value || !canProceed.value) return;
+  if (proceedingCheckout.value) return;
   proceedingCheckout.value = true;
   try {
+    const hadPendingEdits = flushPendingCustomInputs();
+    if (hadPendingEdits || quoting.value) {
+      await refreshQuote();
+    }
+    if (
+      loadingRecipes.value ||
+      quoting.value ||
+      !selectedDogId.value ||
+      recipesMatchedDogId.value !== selectedDogId.value ||
+      !allRowsMeetMinWeight.value ||
+      unavailableItems.value.length > 0 ||
+      quoteResult.value?.parcelLimitExceeded ||
+      !quoteResult.value?.minOrderMet ||
+      !quoteResult.value?.snapshotId
+    ) {
+      return;
+    }
     const dog = selectedDog.value;
 
     // 1. 过敏原结算前二次确认
@@ -1106,11 +1311,16 @@ async function goCheckout() {
       }, 0),
     );
     const multiQuoteItems = buildQuoteItemsPayload();
+    const cartRecipeIdByQuoteId: Record<string, string> = {};
+    for (const r of recipeRows.value) {
+      cartRecipeIdByQuoteId[r.recipeId] = r.baseRecipeId;
+    }
     uni.setStorageSync('direct_buy_order_config', {
       orderKind: 'FRESH_FOOD',
       isMultiFresh: true,
       fromFreshCart: true,
       cartRecipeIds: recipeRows.value.map((r) => r.baseRecipeId),
+      cartRecipeIdByQuoteId,
       snapshotId: quoteResult.value.snapshotId,
       dogId: selectedDogId.value,
       dogName: dog?.name || '',
@@ -1118,6 +1328,7 @@ async function goCheckout() {
       weightKg: dog?.currentWeightKg || undefined,
       mealsPerDay: mealsPerDay.value,
       useBaselineEnergy: useBaselineEnergy.value,
+      repurchaseOrderId: repurchaseOrderId.value,
       recipeId: first?.recipeId || '',
       recipeName:
         recipeRows.value.length > 1

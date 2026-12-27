@@ -2642,15 +2642,21 @@ function handleAddCurrentToFreshCart() {
     uni.showToast({ title: '请先点击「确认规格」保存自定义分装', icon: 'none' })
     return
   }
+  const rawEffectiveDays =
+    dogPanelState.value === 'empty' &&
+    activeGuestCycleTier.value &&
+    [7, 15, 30].includes(Number(activeGuestCycleTier.value.days))
+      ? Number(activeGuestCycleTier.value.days)
+      : Number(selectedCycleDays.value)
   const isCustom =
     customState.value === 'confirmed' ||
     (Array.isArray(normalizedPackagePlan.value) &&
       normalizedPackagePlan.value.length > 1) ||
-    ![7, 15, 30].includes(Number(selectedCycleDays.value))
+    ![7, 15, 30].includes(rawEffectiveDays)
   const cycleDays: 7 | 15 | 30 =
-    selectedCycleDays.value === 15
+    rawEffectiveDays === 15
       ? 15
-      : selectedCycleDays.value === 30
+      : rawEffectiveDays === 30
         ? 30
         : 7
   const planRows =
@@ -2665,7 +2671,8 @@ function handleAddCurrentToFreshCart() {
   const res = addFreshCartItem(
     {
       recipeId: recipeId.value,
-      baseRecipeId: recipeId.value,
+      baseRecipeId: String((recipe.value as any)?.recipeId || recipeId.value),
+      seriesId: (recipe.value as any)?.seriesId || null,
       name: recipe.value?.name || '鲜食食谱',
       coverImageUrl: recipe.value?.coverImageUrl || null,
       energyDensityKcalPerKg: Number(recipe.value?.energyDensityKcalPerKg) || 1200,

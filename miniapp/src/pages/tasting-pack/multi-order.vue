@@ -28,7 +28,13 @@ onLoad((options: any) => {
     );
   }
   const dogId = String(options?.dogId || '').trim();
-  const query = dogId ? `?dogId=${encodeURIComponent(dogId)}` : '';
+  const repurchaseOrderId = String(options?.repurchaseOrderId || '').trim();
+  const queryParts: string[] = [];
+  if (dogId) queryParts.push(`dogId=${encodeURIComponent(dogId)}`);
+  if (repurchaseOrderId) {
+    queryParts.push(`repurchaseOrderId=${encodeURIComponent(repurchaseOrderId)}`);
+  }
+  const query = queryParts.length > 0 ? `?${queryParts.join('&')}` : '';
   uni.redirectTo({
     url: `/pages/fresh-cart/index${query}`,
   });

@@ -263,13 +263,13 @@
               </view>
               <view
                 class="card-icon-btn card-icon-btn--cart"
-                :class="{ 'card-icon-btn--cart-added': isRecipeInFreshCart(recipe.id) }"
+                :class="{ 'card-icon-btn--cart-added': isRecipeInFreshCart(recipe.id, (recipe as any).seriesId) }"
                 hover-class="tap-hover"
                 @tap.stop="handleHomeCardCartTap(recipe)"
               >
                 <image
                   class="card-icon-img"
-                  :src="isRecipeInFreshCart(recipe.id) ? '/static/ui-icons/cart-checked.png' : '/static/ui-icons/cart-add.png'"
+                  :src="isRecipeInFreshCart(recipe.id, (recipe as any).seriesId) ? '/static/ui-icons/cart-checked.png' : '/static/ui-icons/cart-add.png'"
                   mode="aspectFit"
                 />
               </view>
@@ -639,7 +639,8 @@ import { storeUnreadMessageCount } from '@/utils/unread-message-badge'
 import { getRecipeCoverImageUrl, isKnownStaleRecipeCoverUrl, normalizeImageUrl } from '../../utils/config'
 import { resolveDogProfileEntryRoute } from '../../utils/dog-profile-form'
 import { resolveDogAvatarSrc } from '../../utils/dog-avatar'
-import { refreshCurrentTabBar, setCurrentTabBarHidden } from '../../utils/tabbar'
+import { refreshCurrentTabBar } from '../../utils/tabbar'
+import { setCurrentTabBarHidden } from '../../utils/tabbar'
 import { trackFunnelEvent } from '../../utils/funnel'
 import { navigateToDogCreate } from '../../utils/dog-profile-entry'
 import { resolveCoverBadgeText } from '../../utils/cover-badge'
@@ -731,9 +732,12 @@ function syncHomeFreshCart() {
   freshCartItems.value = getFreshCart()
 }
 
-function isRecipeInFreshCart(recipeId: string): boolean {
+function isRecipeInFreshCart(recipeId: string, seriesId?: string | null): boolean {
   return freshCartItems.value.some(
-    (it) => it.recipeId === recipeId || it.baseRecipeId === recipeId,
+    (it) =>
+      it.recipeId === recipeId ||
+      it.baseRecipeId === recipeId ||
+      (Boolean(seriesId) && it.seriesId === seriesId),
   )
 }
 
@@ -809,13 +813,14 @@ function closeQuickCartSheet() {
 
 function handleHomeCardCartTap(recipe: Recipe) {
   // 已加购时再次点击唤起底部购物车快速清单，不做静默删菜，防手滑误删
-  if (isRecipeInFreshCart(recipe.id)) {
+  if (isRecipeInFreshCart(recipe.id, (recipe as any).seriesId)) {
     openQuickCartSheet()
     return
   }
   const result = addFreshCartItem({
     recipeId: recipe.id,
-    baseRecipeId: recipe.id,
+    baseRecipeId: String((recipe as any).recipeId || recipe.id),
+    seriesId: (recipe as any).seriesId || null,
     name: recipe.name,
     coverImageUrl: recipe.coverImageUrl || recipe.displayCoverUrl || null,
     energyDensityKcalPerKg: recipe.energyDensityKcalPerKg,

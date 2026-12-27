@@ -496,6 +496,7 @@ import OrderProgressSteps from '../../components/OrderProgressSteps.vue';
 import { buildBuyAgainQueryPairs as buildRepurchaseQueryPairs } from '../../utils/repurchase-config';
 import {
   importRecipesIntoFreshCart,
+  inferFreshCartModeFromOrderItem,
   setSelectedCartDogId,
 } from '../../utils/fresh-cart';
 
@@ -1814,25 +1815,32 @@ async function buyAgain(order: FoodOrderRow) {
       setSelectedCartDogId(String(dogId));
     }
     if (Array.isArray(order.itemsSummary) && order.itemsSummary.length > 0) {
+      const dogMeals = Number(order.firstItem?.dog?.mealsPerDay || 2);
       importRecipesIntoFreshCart(
         order.itemsSummary
           .filter((it) => Boolean(it.recipeId))
-          .map((it) => ({
-            recipeId: it.recipeId,
-            baseRecipeId: it.recipeId,
-            name: it.recipeName || '鲜食食谱',
-            mode: 'custom',
-            cycleDays: 7,
-            packagePlan:
-              Array.isArray(it.packagePlan) && it.packagePlan.length > 0
-                ? it.packagePlan
-                : [
-                    {
-                      packageSpecG: Math.max(30, Number(it.packageSpecG) || 100),
-                      packageCount: Math.max(1, Number(it.packageCount) || 10),
-                    },
-                  ],
-          })),
+          .map((it) => {
+            const inferred = inferFreshCartModeFromOrderItem(
+              {
+                quantityG: it.quantityG,
+                packageCount: it.packageCount,
+                packageSpecG: it.packageSpecG,
+                packagePlan: it.packagePlan,
+                dailyIntakeG: (it as any).dailyIntakeG,
+                discountTag: (it as any).discountTag,
+                discountRate: (it as any).discountRate,
+              },
+              dogMeals,
+            );
+            return {
+              recipeId: it.recipeId,
+              baseRecipeId: it.recipeId,
+              name: it.recipeName || '鲜食食谱',
+              mode: inferred.mode,
+              cycleDays: inferred.cycleDays,
+              packagePlan: inferred.packagePlan,
+            };
+          }),
       );
       const dogQuery = dogId
         ? `?dogId=${encodeURIComponent(String(dogId))}&repurchaseOrderId=${encodeURIComponent(order.id)}`

@@ -223,7 +223,12 @@
               {{ refundTagText(item) }}
             </text>
             <text v-else-if="hasPendingRefund(item)" class="mini-tag refund-pending">
-              退款处理中 · 到账后自动取消
+              {{
+                Number(item.refundAmount || 0) + Number(item.refundPendingAmount || 0) + 0.005 >=
+                Number(item.amount || 0)
+                  ? '退款处理中 · 到账后自动取消'
+                  : '部分退款处理中'
+              }}
             </text>
             <text
               v-if="isAdmin && item.needsRefundReview"

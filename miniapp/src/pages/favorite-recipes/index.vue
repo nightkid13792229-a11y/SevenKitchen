@@ -180,9 +180,12 @@ function syncFavoriteCartState() {
 
 function isFavoriteInCart(item: FavoriteItem): boolean {
   const id = item.recipe?.recipeId || item.recipe?.id || item.recipeId
-  if (!id) return false
+  const seriesId = (item.recipe as any)?.seriesId || null
+  if (!id && !seriesId) return false
   return freshCartItems.value.some(
-    (c) => c.recipeId === id || c.baseRecipeId === id,
+    (c) =>
+      (id && (c.recipeId === id || c.baseRecipeId === id)) ||
+      (Boolean(seriesId) && c.seriesId === seriesId),
   )
 }
 
@@ -197,6 +200,7 @@ function handleFavoriteAddToCart(item: FavoriteItem) {
   const res = addFreshCartItem({
     recipeId: targetId,
     baseRecipeId: targetId,
+    seriesId: (recipe as any)?.seriesId || null,
     name: recipe?.name || '鲜食食谱',
     coverImageUrl: recipe?.coverImageUrl || null,
     energyDensityKcalPerKg: Number(recipe?.energyDensityKcalPerKg) || 1200,

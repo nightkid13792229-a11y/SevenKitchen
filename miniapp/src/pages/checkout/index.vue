@@ -305,11 +305,9 @@
                 已享{{ mItem.discountTag }}
               </text>
             </view>
-            <text class="multi-item-spec"
-              >{{ mItem.packageSpecG }}g × {{ mItem.packageCount }}袋（{{
-                mItem.quantityG
-              }}g）</text
-            >
+            <text class="multi-item-spec">{{
+              formatMultiItemSpecText(mItem)
+            }}</text>
           </view>
           <text
             v-if="mItem.itemDisplayTotal !== undefined || mItem.itemSubtotal !== undefined"
@@ -627,11 +625,9 @@
               <view class="multi-draft-head">
                 <text class="multi-draft-name">{{ row.recipeName }}</text>
                 <view class="multi-draft-head-right">
-                  <text class="multi-draft-spec"
-                    >{{ row.packageSpecG }}g × {{ row.packageCount }}袋（{{
-                      row.quantityG
-                    }}g）</text
-                  >
+                  <text class="multi-draft-spec">{{
+                    formatMultiItemSpecText(row)
+                  }}</text>
                   <text
                     v-if="multiDraftRows.length > 1"
                     class="multi-draft-remove"
@@ -883,6 +879,8 @@ interface MultiDraftRow {
   cycleDays: number;
   packageCount: number;
   quantityG: number;
+  packagePlan: PackagePlanItem[];
+  isCustomPlan: boolean;
 }
 
 const selectedAddress = ref<Address | null>(null);
@@ -1594,17 +1592,44 @@ function openConfigEditor() {
 
     multiDraftRows.value = (orderConfig.value.multiItems || []).map((item) => {
       const q = quoteMap.get(item.recipeId);
-      const rawDays =
-        q?.cycleDays ||
-        Math.max(1, Math.round(item.packageCount / Math.max(1, meals)));
-      const matchedDays = (ORDER_CYCLE_OPTIONS as readonly number[]).includes(
-        rawDays,
-      )
-        ? rawDays
-        : 0;
-      const specG = Math.max(MIN_PACKAGE_SPEC_G, item.packageSpecG || 100);
-      const count = matchedDays > 0 ? meals * matchedDays : item.packageCount;
-      const qty = matchedDays > 0 ? specG * count : item.quantityG;
+      const rawPlan: PackagePlanItem[] =
+        Array.isArray(q?.packagePlan) && q!.packagePlan!.length > 0
+          ? q!.packagePlan!.map((p) => ({
+              packageSpecG: Math.max(MIN_PACKAGE_SPEC_G, Number(p.packageSpecG) || 100),
+              packageCount: Math.max(1, Number(p.packageCount) || 1),
+            }))
+          : Array.isArray((item as any).packagePlan) &&
+              (item as any).packagePlan.length > 0
+            ? (item as any).packagePlan.map((p: any) => ({
+                packageSpecG: Math.max(MIN_PACKAGE_SPEC_G, Number(p.packageSpecG) || 100),
+                packageCount: Math.max(1, Number(p.packageCount) || 1),
+              }))
+            : [
+                {
+                  packageSpecG: Math.max(MIN_PACKAGE_SPEC_G, item.packageSpecG || 100),
+                  packageCount: Math.max(1, item.packageCount || 10),
+                },
+              ];
+      const isExplicitCustom =
+        rawPlan.length > 1 || (q !== undefined && (q.cycleDays === null || q.cycleDays === undefined));
+      const rawDays = isExplicitCustom
+        ? 0
+        : q?.cycleDays ||
+          Math.max(1, Math.round(item.packageCount / Math.max(1, meals)));
+      const matchedDays =
+        !isExplicitCustom &&
+        (ORDER_CYCLE_OPTIONS as readonly number[]).includes(rawDays)
+          ? rawDays
+          : 0;
+      const specG = rawPlan[0]!.packageSpecG;
+      const count =
+        matchedDays > 0
+          ? meals * matchedDays
+          : rawPlan.reduce((s, p) => s + p.packageCount, 0);
+      const qty =
+        matchedDays > 0
+          ? specG * count
+          : rawPlan.reduce((s, p) => s + p.packageSpecG * p.packageCount, 0);
       return {
         recipeId: item.recipeId,
         recipeName: item.recipeName,
@@ -1613,6 +1638,11 @@ function openConfigEditor() {
         cycleDays: matchedDays,
         packageCount: count,
         quantityG: qty,
+        packagePlan:
+          matchedDays > 0
+            ? [{ packageSpecG: specG, packageCount: count }]
+            : rawPlan,
+        isCustomPlan: matchedDays === 0,
       };
     });
   } else {
@@ -1705,14 +1735,37 @@ function removeMultiDraftRow(rowIdx: number) {
   multiDraftRows.value.splice(rowIdx, 1);
 }
 
+function formatMultiItemSpecText(item: {
+  packageSpecG: number;
+  packageCount: number;
+  quantityG: number;
+  packagePlan?: PackagePlanItem[] | null;
+}): string {
+  if (Array.isArray(item.packagePlan) && item.packagePlan.length > 1) {
+    return `${item.packagePlan
+      .map((p) => `${p.packageSpecG}g×${p.packageCount}袋`)
+      .join(' + ')}（${item.quantityG}g）`;
+  }
+  return `${item.packageSpecG}g × ${item.packageCount}袋（${item.quantityG}g）`;
+}
+
 function selectMultiDraftDays(rowIdx: number, days: number) {
   const row = multiDraftRows.value[rowIdx];
   if (!row) return;
   configEditorError.value = '';
   const meals = orderConfig.value.mealsPerDay || 2;
+  const perMealSpec = Math.max(
+    MIN_PACKAGE_SPEC_G,
+    Math.round((row.dailyIntakeG || row.packageSpecG * meals) / meals),
+  );
+  row.isCustomPlan = false;
   row.cycleDays = days;
+  row.packageSpecG = perMealSpec;
   row.packageCount = meals * days;
   row.quantityG = row.packageSpecG * row.packageCount;
+  row.packagePlan = [
+    { packageSpecG: row.packageSpecG, packageCount: row.packageCount },
+  ];
 }
 
 async function confirmConfigEditor() {
@@ -1731,13 +1784,23 @@ async function confirmConfigEditor() {
     const nextQuoteItems: MultiRecipeQuoteItemInput[] = multiDraftRows.value.map(
       (row) => ({
         recipeId: row.recipeId,
-        cycleDays: row.cycleDays > 0 ? row.cycleDays : null,
+        cycleDays: !row.isCustomPlan && row.cycleDays > 0 ? row.cycleDays : null,
         quantityG: row.quantityG,
         packageCount: row.packageCount,
         packageSpecG: row.packageSpecG,
-        packagePlan: [
-          { packageSpecG: row.packageSpecG, packageCount: row.packageCount },
-        ],
+        packagePlan:
+          Array.isArray(row.packagePlan) && row.packagePlan.length > 0
+            ? row.packagePlan.map((p) => ({
+                packageSpecG: p.packageSpecG,
+                packageCount: p.packageCount,
+              }))
+            : [
+                {
+                  packageSpecG: row.packageSpecG,
+                  packageCount: row.packageCount,
+                },
+              ],
+        useBaselineEnergy: Boolean(orderConfig.value.useBaselineEnergy),
       }),
     );
 
@@ -1747,6 +1810,8 @@ async function confirmConfigEditor() {
       const res = await quoteMultiRecipeFreshFood({
         dogId: orderConfig.value.dogId || '',
         addressId: selectedAddress.value?.id,
+        useBaselineEnergy: Boolean(orderConfig.value.useBaselineEnergy),
+        repurchaseOrderId: orderConfig.value.repurchaseOrderId,
         items: nextQuoteItems,
       });
       if (res.code !== 0 || !res.data) {
@@ -1979,8 +2044,25 @@ async function changeStockSets(delta: number) {
 function syncStoredDirectBuyConfig() {
   const storedConfig = (uni.getStorageSync('direct_buy_order_config') ||
     {}) as Record<string, any>;
+  const idMap = (storedConfig.cartRecipeIdByQuoteId || {}) as Record<
+    string,
+    string
+  >;
+  const nextCartRecipeIds =
+    storedConfig.fromFreshCart && Array.isArray(orderConfig.value.multiItems)
+      ? Array.from(
+          new Set(
+            orderConfig.value.multiItems
+              .map((it) => idMap[it.recipeId] || it.recipeId)
+              .filter(Boolean),
+          ),
+        )
+      : storedConfig.cartRecipeIds;
   uni.setStorageSync('direct_buy_order_config', {
     ...storedConfig,
+    ...(nextCartRecipeIds !== undefined
+      ? { cartRecipeIds: nextCartRecipeIds }
+      : {}),
     snapshotId: pricingSnapshotId.value,
     cycleDays: orderConfig.value.cycleDays || undefined,
     packagePlan: orderConfig.value.packagePlan,
@@ -2274,6 +2356,8 @@ async function refreshDirectBuyPricingSnapshot(): Promise<{
       const res = await quoteMultiRecipeFreshFood({
         dogId: orderConfig.value.dogId,
         addressId: selectedAddress.value?.id,
+        useBaselineEnergy: Boolean(orderConfig.value.useBaselineEnergy),
+        repurchaseOrderId: orderConfig.value.repurchaseOrderId,
         items,
       });
       if (res.code !== 0 || !res.data?.snapshotId) {

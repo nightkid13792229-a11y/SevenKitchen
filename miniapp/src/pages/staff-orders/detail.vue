@@ -157,11 +157,18 @@
             审核退款（支持局部）
           </button>
           <button
+            v-if="isAdminUser || order.aftersaleType !== 'REFUND'"
             class="aftersale-action-btn"
             @tap="openStaffAftersaleModal('resolved')"
           >
             驳回/结案
           </button>
+          <text
+            v-else
+            style="font-size: 24rpx; color: #8c6b3f;"
+          >
+            退款申请仅管理员可审核处理
+          </text>
         </view>
       </view>
 
@@ -2102,7 +2109,10 @@ function closeStaffAftersaleModal() {
 function toggleStaffAftersaleItem(item: any) {
   const id = String(item?.id || '')
   if (!id) return
-  if (staffAftersaleForm.value.resolutionType === 'remade' && isStaffItemRemade(id)) {
+  if (
+    isStaffItemRemade(id) ||
+    Boolean((order.value as any)?.refundedOrderItemIds?.includes(id))
+  ) {
     return
   }
   const list = staffAftersaleForm.value.orderItemIds
@@ -2112,8 +2122,11 @@ function toggleStaffAftersaleItem(item: any) {
     staffAftersaleForm.value.orderItemIds = [...list, id]
   }
   if (staffAftersaleForm.value.resolutionType === 'refunded') {
+    if (staffAftersaleForm.value.orderItemIds.length === 0) {
+      staffAftersaleForm.value.refundAmountText = ''
+      return
+    }
     const amt =
-      staffAftersaleForm.value.orderItemIds.length > 0 &&
       staffAftersaleForm.value.orderItemIds.length < orderItems.value.length
         ? calcStaffSelectedRefundSum(staffAftersaleForm.value.orderItemIds)
         : staffRemainingRefundable.value

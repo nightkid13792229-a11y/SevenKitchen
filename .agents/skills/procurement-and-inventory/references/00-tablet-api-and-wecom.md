@@ -81,6 +81,7 @@
 | 调整与确认导入草稿 | `PUT /staff/purchasing/order-imports/:id/lines/:lineId`、`PATCH /staff/purchasing/order-imports/:id`、`POST /staff/purchasing/order-imports/confirm` | 核对每行净额后生成正式采购记录 |
 | 一键无需采购 & 自动入库 | `POST /admin/purchasing/lists/:id/items/batch-no-purchase` → `POST /admin/purchasing/lists/:id/complete` | 清理未采项并触发自动入库 |
 | 报销凭证与提交 | `POST /staff/purchasing/upload-receipt-photo` → `POST /staff/purchasing/reimbursements` | 传入 `voucherAmount`、`weightRefundAmount`、`platformShippingFee`、`platformPackagingFee`；**严禁调用已停用的 `agent-review`** |
+| 日采报销自动审批（已授权边界） | `POST /admin/purchasing/reimbursements/:id/review`（`decision: "APPROVE"`） | **仅限**本助手亲自核过商超订单原图与称重退差、净额与实付完全一致、无未说明差额、且单笔实报金额 **≤ ¥500** 的商超日采报销单；员工手工线下报销、存在未说明差额或单笔 **> ¥500** 的一律保留「待审核」由老板确认 |
 
 ### 3.3 多渠道补货在途、到货入库与退单
 

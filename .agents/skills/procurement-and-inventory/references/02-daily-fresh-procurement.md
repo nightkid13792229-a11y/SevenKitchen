@@ -52,5 +52,6 @@
 3. **自动新建缺失采购商品**：若草稿提示某行匹配不到现有采购商品（`needsNewSku`），按手册 `04` 第一条线直接调用官方接口按实买规格/包装/渠道自动建品并绑定。
 4. **复核草稿并生成正式采购记录**：逐行核对商品、数量、单位与退差后实付金额（确保各行之和与订单商品净额一致；若草稿提示 `weightRefundReviewHint`，先按步骤 1 核实并修正该行实收折算数量），调用 `POST /staff/purchasing/order-imports/confirm`。
 5. **一键清理未采项并完成入库**：调用 `POST /admin/purchasing/lists/:id/items/batch-no-purchase` 将未采购的剩余项标为「无需采购」，再调用 `POST /admin/purchasing/lists/:id/complete` 触发自动入库。
-6. **提交待审报销单**：调用 `POST /staff/purchasing/upload-receipt-photo` 上传订单长图与称重退差凭证，调用 `POST /staff/purchasing/reimbursements` 提交报销单，填齐 `voucherAmount`、`weightRefundAmount`、`platformShippingFee`、`platformPackagingFee`，确认净额与实付一致、状态为「待审核」。**严禁调用已停用的 `agent-review` 接口**。
-7. **收尾汇报与台账结案**：清理平板临时图片并切回米家监控；调用 `python3 ~/.sevenkitchen-auto-buy/procurement-tracker.py close --id "<日采台账ID>" --reason "已送达完成入库与报销"` 结案；通过 **「七号厨房采购助手」** 发送闭环汇报（原付/退差/实付、自动新建商品、入库状态、报销单号），提醒用户在管理后台做最终审批。
+6. **提交报销单与按规则自动审批**：调用 `POST /staff/purchasing/upload-receipt-photo` 上传订单长图与称重退差凭证，调用 `POST /staff/purchasing/reimbursements` 提交报销单，填齐 `voucherAmount`、`weightRefundAmount`、`platformShippingFee`、`platformPackagingFee`，确认净额与实付一致。**严禁调用已停用的 `agent-review` 接口**。
+   - **自动审批授权规则（老板 2026-12-27 授权）**：若该笔商超日采报销单同时满足 ① 由本助手亲自核过商超订单原图与称重退差、② 净额与实付完全一致且无未说明异常差额、③ 单笔实报金额 **≤ ¥500**，提交后直接调用 `POST /admin/purchasing/reimbursements/:id/review`（传入 `decision: "APPROVE"` 与简明核验备注）自动审批通过；若单笔 **> ¥500** 或存在未说明差额（以及任何员工手工线下报销），一律保留「待审核」留给老板本人确认。
+7. **收尾汇报与台账结案**：清理平板临时图片并切回米家监控；调用 `python3 ~/.sevenkitchen-auto-buy/procurement-tracker.py close --id "<日采台账ID>" --reason "已送达完成入库与报销"` 结案；通过 **「七号厨房采购助手」** 发送闭环汇报（原付/退差/实付、自动新建商品、入库状态、报销单号及是否已自动审批通过或待老板审批）。

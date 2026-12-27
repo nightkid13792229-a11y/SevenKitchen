@@ -17,7 +17,7 @@ description: >-
 ## 1. 安全红线与职责边界
 
 1. **严禁直写数据库**：所有读写一律走生产官方 HTTP 接口；正式落库只通过统一提案队列 **`IngredientProposal`**（`source: "EXTERNAL_AGENT"`）。
-2. **严禁自行审批通过**：你只负责查证、传图、校验预览并提交提案至待审（`submitForReview: true` 或调用 `/submit`）。**所有「审核通过 / 退回 / 批量通过」一律由管理员在 Web 原料审核工作台人工完成**（`http://1.14.3.2/ingredients/proposals?id=<id>`）。
+2. **严禁自行审批通过**：你只负责查证、传图、校验预览并提交提案至待审（`submitForReview: true` 或调用 `/submit`）。**所有「审核通过 / 退回 / 批量通过」一律由管理员在 Web 原料审核工作台人工完成**（`https://sevenkitchen.cloud/ingredients/proposals?id=<id>`；严禁发裸 IP `1.14.3.2` 链接）。
 3. **凭据安全与认证**：从 `~/.sevenkitchen-auto-buy/config.json`（权限 `0600`）的 `sevenkitchen` 节点读取账号与环境地址，调用 `POST /api/v1/auth/admin-login`（请求体 `{ "username": "...", "password": "..." }`），取响应 **`data.token`** 作为 Bearer Token；严禁把账号、密码或 Token 回显到对话或写入仓库。
 4. **与 `procurement-and-inventory` 的清晰分工**：
    - **`ingredient-lifecycle`（本技能）**：三类标准原料的新增提案、编辑提案、健康巡检整改、营养档案、过敏原、合规目录、等价组与标签证据。
@@ -84,6 +84,6 @@ description: >-
 1. **变更摘要**：新增或修改了哪条原料、涉及哪些关键关联（营养档案 / 采购 SKU / 过敏原 / 等价组 / 安全库存 / 开关矩阵）。
 2. **核心依据**：营养数据来源（库名 + 记录名/编号）、标签核对要点、合规目录名、过敏原判断、选品链接或比价结论。
 3. **体检与影响面**：`preview` 返回的阻断项（`BLOCKER`）、提醒项（`WARNING`）、受影响的食谱或订单数量；若无异常明确写「零阻断 / 零提醒」。
-4. **一键审核直达链接**：
-   - 单条提案：`http://1.14.3.2/ingredients/proposals?id=<proposalId>`
-   - 批量提案：同时给出 `batchKey` 与队列入口 `http://1.14.3.2/ingredients/proposals?batchKey=<batchKey>`（默认只筛选 `PENDING_REVIEW`；若以草稿状态提交，请追加 `&status=DRAFT`），并提示「请在工作台审核通过，我不会自行通过或直写数据库」。
+4. **一键审核直达链接**（一律使用正式域名 `https://sevenkitchen.cloud`，**严禁发 `http://1.14.3.2/...` 裸 IP 链接**）：
+   - 单条提案：`https://sevenkitchen.cloud/ingredients/proposals?id=<proposalId>`
+   - 批量提案：同时给出 `batchKey` 与队列入口 `https://sevenkitchen.cloud/ingredients/proposals?batchKey=<batchKey>`（默认只筛选 `PENDING_REVIEW`；若以草稿状态提交，请追加 `&status=DRAFT`），并提示「请在工作台审核通过，我不会自行通过或直写数据库」。

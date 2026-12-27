@@ -97,7 +97,7 @@
 | 用途 | 接口 / 后台入口 | 要点 |
 | :--- | :--- | :--- |
 | 已有原料新建采购商品 | `GET /staff/purchasing/ingredients/:ingredientId/procurement-skus`、`GET /staff/purchasing/procurement-sku-form-options?ingredientId=...`、`POST /staff/purchasing/ingredients/:ingredientId/procurement-skus` | 换品牌/规格/渠道时自动建品 |
-| 三类标准原料新增/编辑提案（统一入口） | `POST /admin/ingredient-proposals/upload-image` + `POST /admin/ingredient-proposals`（人工审核入口：`http://1.14.3.2/ingredients/proposals`） | 旧 `/ingredients/supplement-drafts` AI 草稿与 `/admin/ingredient-creation/foods/*` 已于 2026-12-26 下线；详见 `.agents/skills/ingredient-lifecycle/SKILL.md` |
+| 三类标准原料新增/编辑提案（统一入口） | `POST /admin/ingredient-proposals/upload-image` + `POST /admin/ingredient-proposals`（人工审核入口：`https://sevenkitchen.cloud/ingredients/proposals`） | 旧 `/ingredients/supplement-drafts` AI 草稿与 `/admin/ingredient-creation/foods/*` 已于 2026-12-26 下线；详见 `.agents/skills/ingredient-lifecycle/SKILL.md` |
 | 原料健康体检（全局收口） | `GET /admin/ingredients/health-audit?keyword=<原料名>` | 审核通过落库后自动回查，也可随时按关键词巡检安全库存、过敏原、合规目录名、包材自重与挂载等 |
 | 补剂批量替换 | `GET/POST /admin/ingredients/:id/batch-replace/*` | 切换新主力补剂时先预览受影响食谱再执行 |
 

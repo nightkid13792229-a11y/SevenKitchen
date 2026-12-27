@@ -208,3 +208,4 @@ bash scripts/upload-trial.sh "这次改了什么"
 - 用业务语言描述，不用技术术语
 - 用步骤列表说明流程
 - 不展示代码（除非用户要求）
+- **给用户的管理后台网页链接一律使用正式域名 `https://sevenkitchen.cloud/...`**（例如审核工作台 `https://sevenkitchen.cloud/ingredients/proposals`）；**严禁给用户发裸 IP 链接（`http://1.14.3.2/...` 或 `https://1.14.3.2/...`）**——`1.14.3.2` 仅用于服务器 SSH 与部署运维，浏览器直接打开会被强制 HTTPS 跳转并因证书不匹配而无法访问

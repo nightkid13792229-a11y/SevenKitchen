@@ -94,7 +94,7 @@ python3 .agents/skills/procurement-and-inventory/scripts/kb_search.py \
     - **换代清尾货（老款还有余量要先用完）**：保持老款排在前面、新款排在老款之后，两边都开启生产排单；老款消耗至微量阈值（粒/片 `≤ 1`、粉剂 `≤ 2g`、滴剂 `≤ 10 滴`）且无在途时，系统会自动关闭老款生产排单，新款无缝接棒成为生产第 1；
     - **立刻启用新款（老款已清空或停用）**：直接将新款排在首位，并关闭老款生产排单；
     - **纯商城零售 / 纯 DIY 推荐款**：仅按商城/DIY 排序，不开启生产排单，不影响工厂排产切换。
-- **提交后交付审核链接**：将 `preview` 校验结果与 `http://1.14.3.2/ingredients/proposals?id=<proposalId>` 发给用户，等待管理员人工审核通过。
+- **提交后交付审核链接**：将 `preview` 校验结果与 `https://sevenkitchen.cloud/ingredients/proposals?id=<proposalId>` 发给用户，等待管理员人工审核通过。
 
 ### B6. 管理员审核通过后闭环衔接
 
@@ -119,7 +119,7 @@ python3 .agents/skills/procurement-and-inventory/scripts/kb_search.py \
      - **过敏原标签**：凡属禽肉、畜肉、鱼虾贝、蛋奶、谷物、豆类、坚果等潜在致敏食材，必须同步列出拟标注的过敏原标签；
      - **库存与安全库存默认口径**：除饮用水等特殊不盘点项外，**新建食材统一默认「需要入库（`inventoryTracked = true`）」**——商超当日达稳定可买的统一设安全库存为 **`0`**（有剩自动抵扣、扔弃由车间在完工页顺手登记「废料」，极易坏叶菜日后可由员工在小程序库存/盘点页一键切为「无需入库」）；必须走线上快递备货的按「物流天数 + 2～3 天缓冲」设初始安全库存；
      - **DIY 推荐商品（按需）**：如希望在家庭 DIY 制作单展示购买链接与主图，一并确认。
-2. **提交统一提案（旧 `/admin/ingredient-creation/foods/*` 已下线）**：用户确认清单后，按 [ingredient-lifecycle](../../ingredient-lifecycle/SKILL.md) 调用 `POST /api/v1/admin/ingredient-proposals`（必填 `title`，传 `action: "CREATE"`, `ingredientType: "FOOD"`, `source: "EXTERNAL_AGENT"`, `submitForReview: true`），一次性把主档（注意食材 `CREATE` 禁止填大于 0 的 `currentPricePerPurchaseUnit`）、生/熟 `nutritionProfileOps`、`procurementSkuOps`、`procurementEnabled`、`inventoryTracked`、`safetyStock`、`properties.edible_yield_rate`、`properties.label_category` + `properties.label_names`、`allergenTagOps` 及可选 `recommendedProductOps` 完整写入提案并给出 Web 审核直达链接 `http://1.14.3.2/ingredients/proposals?id=<proposalId>`。
+2. **提交统一提案（旧 `/admin/ingredient-creation/foods/*` 已下线）**：用户确认清单后，按 [ingredient-lifecycle](../../ingredient-lifecycle/SKILL.md) 调用 `POST /api/v1/admin/ingredient-proposals`（必填 `title`，传 `action: "CREATE"`, `ingredientType: "FOOD"`, `source: "EXTERNAL_AGENT"`, `submitForReview: true`），一次性把主档（注意食材 `CREATE` 禁止填大于 0 的 `currentPricePerPurchaseUnit`）、生/熟 `nutritionProfileOps`、`procurementSkuOps`、`procurementEnabled`、`inventoryTracked`、`safetyStock`、`properties.edible_yield_rate`、`properties.label_category` + `properties.label_names`、`allergenTagOps` 及可选 `recommendedProductOps` 完整写入提案并给出 Web 审核直达链接 `https://sevenkitchen.cloud/ingredients/proposals?id=<proposalId>`。
 3. **审核通过与体检收口**：管理员在审核工作台点击通过后单事务落库并自动回查（无需再做二次补齐）。如需复核可调用 `GET /admin/ingredients/health-audit?keyword=<原料名>`。
 
 ---
@@ -134,5 +134,5 @@ python3 .agents/skills/procurement-and-inventory/scripts/kb_search.py \
    - 先查现有包材档案避免重复建档；
    - 向用户输出核对清单并确认：标准包材名、品牌与规格、采购渠道、采购单位、换算倍数、参考单价、**单件自重（克，`weightG`，必填）**、泡沫箱等外箱类**最大承重/容量（克，`maxCapacityG`，必填）**、以及按线上快递周期拟定的初始安全库存；**消耗品类型默认固定为「消耗品（`is_consumable = true`）」**，不再询问用户是否固定资产。
 2. **提交统一提案与挂载提醒**：
-   - 用户确认后，按 [ingredient-lifecycle](../../ingredient-lifecycle/SKILL.md) 调用 `POST /api/v1/admin/ingredient-proposals`（必填 `title`，传 `action: "CREATE"`, `ingredientType: "PACKAGING"`, `source: "EXTERNAL_AGENT"`, `submitForReview: true`），`payload` 带上 `procurementEnabled: true`、`inventoryTracked: true`、`properties: { is_consumable: true }`、`safetyStock`、`weightG`（外箱必带 `maxCapacityG`）及采购信息，并将 `http://1.14.3.2/ingredients/proposals?id=<proposalId>` 交管理员审核通过；
+   - 用户确认后，按 [ingredient-lifecycle](../../ingredient-lifecycle/SKILL.md) 调用 `POST /api/v1/admin/ingredient-proposals`（必填 `title`，传 `action: "CREATE"`, `ingredientType: "PACKAGING"`, `source: "EXTERNAL_AGENT"`, `submitForReview: true`），`payload` 带上 `procurementEnabled: true`、`inventoryTracked: true`、`properties: { is_consumable: true }`、`safetyStock`、`weightG`（外箱必带 `maxCapacityG`）及采购信息，并将 `https://sevenkitchen.cloud/ingredients/proposals?id=<proposalId>` 交管理员审核通过；
    - **必核自动扣减挂载**：提醒并协助用户在审核通过后将新包材挂载到「全局配置 → 包材自动扣减」对应槽位或「补剂商城 → 补剂包材规则」（未挂载则发货时不会自动扣减库存）。

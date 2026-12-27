@@ -15,7 +15,8 @@
 | 后端目录 | `/opt/sevenkitchen/SevenKitchen/backend` |
 | 后台目录 | `/opt/sevenkitchen/SevenKitchen/admin-web` |
 | 后端服务 | `systemctl` 的 `sevenkitchen-backend` |
-| 对外域名 | 以实际 DNS/Nginx 配置为准（后台/接口不要凭旧文档猜） |
+| 正式后台域名 | `https://sevenkitchen.cloud`（发给用户的后台链接一律用此域名，严禁发裸 IP `http://1.14.3.2/...`） |
+| 正式接口域名 | `https://api.sevenkitchen.cloud/api/v1` |
 
 > SSH 公共函数在 `backend/scripts/ssh-helper.sh`：
 > `validate_ssh_connection`、`ssh_exec`、`ssh_exec_multiline`、`ssh_upload`、`ssh_download`。

@@ -7,8 +7,15 @@ import { PrismaService } from '../../infrastructure/prisma.service';
 import { ExpensePayerType } from './expense-template.service';
 import { normalizeFinanceAccount } from './finance-accounts';
 import { centsToMoney, toCents } from './finance-expense.service';
+import { toLegacyExpenseCategoryOrOther } from './finance-legacy-category';
 import { monthDateOnlyRange } from './finance-period';
 import { TimezoneUtil } from '../../utils/timezone.util';
+
+/** 固定费用账单编辑（改类别/备注）入参 */
+export type UpdateExpenseBillInput = {
+  categoryId?: string;
+  note?: string | null;
+};
 
 /** 固定费用账单「标记已付」的入参（设计文档 §5.4） */
 export type PayExpenseBillInput = {
@@ -183,6 +190,54 @@ export class ExpenseBillService {
         ? // 付满时把模板金额改写成累计实付，汇总按实际支出算（§6.4）。
           { status: 'PAID', amount: centsToMoney(totalPaidCents) }
         : { status: 'PARTIALLY_PAID' },
+    });
+  }
+
+  /** 修改账单类别或备注（已取消的账单不允许修改） */
+  async update(billId: string, input: UpdateExpenseBillInput) {
+    const bill = await this.prisma.expenseBill.findUnique({
+      where: { id: billId },
+    });
+    if (!bill) throw new NotFoundException('账单不存在');
+    if (bill.status === 'CANCELLED') {
+      throw new BadRequestException('已取消的账单不能修改');
+    }
+
+    const updateData: {
+      categoryId?: string;
+      category?: ReturnType<typeof toLegacyExpenseCategoryOrOther>;
+      note?: string | null;
+    } = {};
+
+    if (input.categoryId !== undefined) {
+      const catId = String(input.categoryId ?? '').trim();
+      if (!catId) {
+        throw new BadRequestException('支出类别必须选择');
+      }
+      const ref = await this.prisma.financeCategory.findUnique({
+        where: { id: catId },
+      });
+      if (!ref) {
+        throw new BadRequestException('支出类别不合法');
+      }
+      if (!ref.isActive && ref.id !== bill.categoryId) {
+        throw new BadRequestException('支出类别已停用，请重新选择');
+      }
+      updateData.categoryId = ref.id;
+      updateData.category = toLegacyExpenseCategoryOrOther(ref.code);
+    }
+
+    if (input.note !== undefined) {
+      updateData.note = input.note;
+    }
+
+    if (Object.keys(updateData).length === 0) {
+      return bill;
+    }
+
+    return this.prisma.expenseBill.update({
+      where: { id: billId },
+      data: updateData,
     });
   }
 }

@@ -132,3 +132,70 @@ describe('报销杂费：同月同类有账单时不再跳过', () => {
     expect(lines[0].title).not.toContain('疑似与固定账单重复');
   });
 });
+
+describe('日采报销单平台包装费与运费计入财务支出', () => {
+  it('日采报销单的平台包装费计入包材、平台运费计入快递', () => {
+    const lines = buildReimbursementExpenseLines(
+      claim({
+        customFees: [],
+        platformPackagingFee: 1,
+        platformShippingFee: 6,
+        purchaseLists: [
+          { kind: 'ORDER_DEMAND', shippingFee: null, packagingFee: null },
+        ],
+      }),
+      NOV,
+      lookup,
+    );
+
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toMatchObject({
+      categoryCode: 'PACKAGING_SUPPLIES',
+      amountCents: 100,
+      sourceType: 'REIMBURSEMENT',
+      rowId: 'claim-1:PLATFORM_PACKAGING_FEE',
+      title: '日采平台包装费',
+    });
+    expect(lines[1]).toMatchObject({
+      categoryCode: 'LOGISTICS_DELIVERY',
+      amountCents: 600,
+      sourceType: 'REIMBURSEMENT',
+      rowId: 'claim-1:PLATFORM_SHIPPING_FEE',
+      title: '日采平台运费',
+    });
+  });
+
+  it('补货单已在采购侧记过包装费/运费时，报销侧不重复计入', () => {
+    const lines = buildReimbursementExpenseLines(
+      claim({
+        customFees: [],
+        platformPackagingFee: 1,
+        platformShippingFee: 6,
+        purchaseLists: [
+          { kind: 'STOCK_REPLENISHMENT', shippingFee: 6, packagingFee: 1 },
+        ],
+      }),
+      NOV,
+      lookup,
+    );
+
+    expect(lines).toHaveLength(0);
+  });
+
+  it('驳回状态报销单的平台包装费不计入支出', () => {
+    const lines = buildReimbursementExpenseLines(
+      claim({
+        status: 'REJECTED',
+        customFees: [],
+        platformPackagingFee: 1,
+        purchaseLists: [
+          { kind: 'ORDER_DEMAND', shippingFee: null, packagingFee: null },
+        ],
+      }),
+      NOV,
+      lookup,
+    );
+
+    expect(lines).toHaveLength(0);
+  });
+});

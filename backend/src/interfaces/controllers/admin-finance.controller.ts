@@ -383,4 +383,22 @@ export class AdminFinanceController {
       'Expense bill payment recorded successfully',
     );
   }
+
+  /** 修改账单类别或备注（用于修正已生成账单的支出分类） */
+  @Patch('bills/:id')
+  @ApiOperation({ summary: '修改固定费用账单分类/备注（仅 ADMIN）' })
+  @ApiParam({ name: 'id', description: '账单ID' })
+  @ApiResponse({ status: 200, description: '修改成功，返回更新后的账单' })
+  @ApiResponse({ status: 400, description: '账单已取消或类别不合法' })
+  @ApiResponse({ status: 404, description: '账单不存在' })
+  @ApiResponse({ status: 403, description: '需要管理员权限' })
+  async updateBill(
+    @Param('id') id: string,
+    @Body() body: { categoryId?: string; note?: string | null },
+  ) {
+    return ApiResponseDto.success(
+      await this.expenseBillService.update(id, body),
+      'Expense bill updated successfully',
+    );
+  }
 }

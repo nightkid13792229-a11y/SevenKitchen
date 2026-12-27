@@ -748,13 +748,22 @@ export const REIMBURSEMENT_EXPENSE_STATUSES: readonly ReimbursementStatus[] = [
  * 只在金额也对得上时加一句提醒（见 `indexBilledCategoryAmounts`）。
  */
 
-/** 报销单取数的最小字段（报销金额已经由采购/账单口径承担，这里只看自定义费） */
+/** 报销单取数的最小字段（含自定义杂费及日采平台包装费/运费） */
 const REIMBURSEMENT_EXPENSE_SELECT = {
   id: true,
   claimNumber: true,
   status: true,
   submittedAt: true,
   customFees: true,
+  platformPackagingFee: true,
+  platformShippingFee: true,
+  purchaseLists: {
+    select: {
+      kind: true,
+      shippingFee: true,
+      packagingFee: true,
+    },
+  },
 } satisfies Prisma.ReimbursementSelect;
 
 type ReimbursementRow = Prisma.ReimbursementGetPayload<{
@@ -861,11 +870,12 @@ function isCustomFeeObject(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * 报销单的零星支出明细行：一条自定义费 = 一行。
- *
- * 金额取 `customFees[].amount`，按 `submittedAt` 归月，付款方是员工个人
- * （报销就是员工先垫的钱）。采购清单、平台运费/包装费都不在这里算：
- * 采购清单走采购支出、平台费用由固定费用账单/采购口径承担，避免同一笔钱两次进成本。
+ * 报销单的零星支出与平台费用明细行：
+ * - 自定义杂费：一条 `customFees` = 一行，按 `submittedAt` 归月，付款方是员工个人；
+ * - 日采商超平台包装费 / 平台运费：日采单（`ORDER_DEMAND`）的采购侧只按商品实付
+ *   `PurchaseRecord.actualCost` 归集，商超包装袋费与配送费记在报销单的
+ *   `platformPackagingFee` / `platformShippingFee` 上，这里补进支出（分别归「包材」/「快递」）；
+ *   若关联的补货单本身已在 `PurchaseList.packagingFee` / `shippingFee` 计过费，则不重复计入。
  *
  * 同月同类别已有固定费用账单时**照算不跳过**：钱确实付了，账上就不能少。
  * `billedCategoryAmounts` 只用来在金额也对得上时补一句「疑似重复」提醒。
@@ -893,7 +903,7 @@ export function buildReimbursementExpenseLines(
     ? reimbursement.customFees
     : [];
 
-  return customFees
+  const customLines = customFees
     .map((fee, index): FinanceExpenseLine | null => {
       if (!isCustomFeeObject(fee)) return null;
       const categoryCode = String(fee.category ?? '')
@@ -938,6 +948,53 @@ export function buildReimbursementExpenseLines(
       };
     })
     .filter((line): line is FinanceExpenseLine => line !== null);
+
+  const linkedLists = Array.isArray(reimbursement.purchaseLists)
+    ? reimbursement.purchaseLists
+    : [];
+  const isOrderDemandReimbursement = linkedLists.some(
+    (list) => list.kind === 'ORDER_DEMAND',
+  );
+  // 补货单若在 PurchaseList 侧已按包装费/运费分摊入账，报销侧不再重复计入
+  const packagingCountedInPurchase = linkedLists.some(
+    (list) => list.kind !== 'ORDER_DEMAND' && toCents(list.packagingFee) > 0,
+  );
+  const shippingCountedInPurchase = linkedLists.some(
+    (list) => list.kind !== 'ORDER_DEMAND' && toCents(list.shippingFee) > 0,
+  );
+
+  const platformLines: FinanceExpenseLine[] = [];
+  const platformPackagingCents = toCents(reimbursement.platformPackagingFee);
+  if (platformPackagingCents > 0 && !packagingCountedInPurchase) {
+    platformLines.push({
+      categoryCode: 'PACKAGING_SUPPLIES',
+      amountCents: platformPackagingCents,
+      occurredAt: reimbursement.submittedAt,
+      sourceType: 'REIMBURSEMENT',
+      sourceId: reimbursement.id,
+      rowId: `${reimbursement.id}:PLATFORM_PACKAGING_FEE`,
+      sourceNo: reimbursement.claimNumber,
+      title: isOrderDemandReimbursement ? '日采平台包装费' : '报销平台包装费',
+      payerAccount: 'PERSONAL_WECHAT',
+    });
+  }
+
+  const platformShippingCents = toCents(reimbursement.platformShippingFee);
+  if (platformShippingCents > 0 && !shippingCountedInPurchase) {
+    platformLines.push({
+      categoryCode: 'LOGISTICS_DELIVERY',
+      amountCents: platformShippingCents,
+      occurredAt: reimbursement.submittedAt,
+      sourceType: 'REIMBURSEMENT',
+      sourceId: reimbursement.id,
+      rowId: `${reimbursement.id}:PLATFORM_SHIPPING_FEE`,
+      sourceNo: reimbursement.claimNumber,
+      title: isOrderDemandReimbursement ? '日采平台运费' : '报销平台运费',
+      payerAccount: 'PERSONAL_WECHAT',
+    });
+  }
+
+  return [...customLines, ...platformLines];
 }
 
 /** 报销单零星支出：按提交时间落在期间、状态待审核/已报销取数 */

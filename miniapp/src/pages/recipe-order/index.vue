@@ -760,6 +760,7 @@ import {
 } from '../../utils/order-package-plan'
 import CustomerServiceInlineButton from '../../components/CustomerServiceInlineButton.vue'
 import { trackFunnelEvent } from '../../utils/funnel'
+import { getWeightSyncSignalKey } from '../../utils/weight-management'
 import {
   buildDogCreateRoute,
   navigateToDogCreate,
@@ -2109,7 +2110,14 @@ async function switchLifeStageVersion(lifeStage: string) {
   }
 }
 
+let lastSeenWeightSyncSignal: any = null
+
 async function loadDogCalcAndCycles(dogId: string) {
+  try {
+    lastSeenWeightSyncSignal = uni.getStorageSync(getWeightSyncSignalKey(dogId)) || null
+  } catch {
+    // ignore storage errors
+  }
   const calcSeq = ++dogCalcRequestSeq
   const tiersSeq = ++cycleTiersRequestSeq
   dogCalcFailed.value = false
@@ -2706,6 +2714,21 @@ onShow(() => {
       }
     })
   } else if (selectedDogId.value) {
+    let latestSyncSignal: any = null
+    try {
+      latestSyncSignal = uni.getStorageSync(getWeightSyncSignalKey(selectedDogId.value)) || null
+    } catch {
+      latestSyncSignal = null
+    }
+    if (latestSyncSignal && latestSyncSignal !== lastSeenWeightSyncSignal) {
+      lastSeenWeightSyncSignal = latestSyncSignal
+      const activeDogId = selectedDogId.value
+      void loadDogs({ silentSelection: true }).then(() => {
+        if (selectedDogId.value === activeDogId) {
+          void loadDogCalcAndCycles(activeDogId)
+        }
+      })
+    }
     void loadSelectedDogAllergenProfile(selectedDogId.value)
   }
 })

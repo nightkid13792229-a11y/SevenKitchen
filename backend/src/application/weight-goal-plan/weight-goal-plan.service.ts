@@ -24,10 +24,14 @@ import {
 import type { DogRepository } from '../../domain/dog/dog.repository';
 import type { DogBreedRepository } from '../../domain/dog/dog-breed.repository';
 import {
+  TreatInputMode,
+  TreatLevel,
   WeightGoalAdjustmentReason,
   WeightGoalDirection,
   WeightGoalPlanStatus,
 } from '../../domain/dog/enums';
+import { TREAT_LIMITS } from '../../domain/dog/constants';
+import { calculateDogEnergy } from '../../domain/dog/dog-calc.service';
 import {
   WeighInOutcome,
   WeightGoalPlanMode,
@@ -276,12 +280,21 @@ export class WeightGoalPlanService {
     }
 
     const breed = await this.dogBreedRepository.findById(dog.breedId);
-    // 统一使用全天总热量毛值（正餐 + 零食），彻底消除与下游 applyActivePlanOverride 的零食二次扣减
-    const energy = calculateDailyEnergyV2ForDog(dog, breed);
-    const grossMaintenanceKcal = Math.round(
-      energy.dailyEnergyKcal + (energy.treatDeduction || 0),
-    );
     const stage = resolveDogProfileStage(dog, breed);
+    // 统一使用全天总热量毛值（正餐 + 零食），彻底消除与下游 applyActivePlanOverride 的零食二次扣减；
+    // 幼犬阶段与 calculateDogEnergy 保持完全同源（确保控体态模式跨页热量分毫不差）
+    let grossMaintenanceKcal: number;
+    if (stage.energyStage === 'PUPPY') {
+      const calc = calculateDogEnergy(dog, undefined, breed, false);
+      grossMaintenanceKcal = Math.round(
+        calc.finalFoodKcal + (calc.treatDeduction || 0),
+      );
+    } else {
+      const energy = calculateDailyEnergyV2ForDog(dog, breed);
+      grossMaintenanceKcal = Math.round(
+        energy.dailyEnergyKcal + (energy.treatDeduction || 0),
+      );
+    }
     const isLargeOrGiantPuppy =
       stage.energyStage === 'PUPPY' &&
       (stage.sizeClass === 'LARGE' || stage.sizeClass === 'GIANT');
@@ -1411,6 +1424,11 @@ export class WeightGoalPlanService {
     dogId: string,
     algorithmGrossKcal: number,
     treatDeduction: number,
+    treatSpec?: {
+      treatInputMode?: TreatInputMode;
+      treatLevel?: TreatLevel;
+      manualTreatKcal?: number | null;
+    },
   ): Promise<{
     /** 最终食物能量（毛值扣掉零食） */
     finalFoodKcal: number;
@@ -1420,6 +1438,7 @@ export class WeightGoalPlanService {
     planKcal: number | null;
     planMode?: WeightGoalPlanMode;
     treatDeductionOverride?: number;
+    isTreatCappedOverride?: boolean;
     direction?: WeightGoalDirection | null;
     status?: WeightGoalPlanStatus | null;
   }> {
@@ -1435,6 +1454,7 @@ export class WeightGoalPlanService {
         planKcal: dynamicGross,
         planMode: 'PUPPY_BODY_CONDITION',
         treatDeductionOverride: 0,
+        isTreatCappedOverride: false,
         direction: meta.direction,
         status: meta.status,
       };
@@ -1451,6 +1471,46 @@ export class WeightGoalPlanService {
         planMode: 'STANDARD',
         direction: null,
         status: null,
+      };
+    }
+
+    // 常规计划生效时，若调用方传入狗狗零食习惯（treatSpec），则以「计划热量 planKcal」为基数
+    // 重新计算零食扣减并严格执行 10% 上限封顶，确保算克数页、鲜食订购、DIY 与下单计价 100% 一致
+    if (treatSpec) {
+      const maxTreatAllowance = planKcal * TREAT_LIMITS.CAP_PERCENT;
+      let rawTreat = 0;
+      if (treatSpec.treatInputMode === TreatInputMode.EXACT_KCAL) {
+        const manual = treatSpec.manualTreatKcal;
+        if (typeof manual === 'number' && Number.isFinite(manual) && manual > 0) {
+          rawTreat = manual;
+        } else {
+          rawTreat = planKcal * TREAT_LIMITS.LOW_RATIO;
+        }
+      } else {
+        let ratio: number = TREAT_LIMITS.LOW_RATIO;
+        if (treatSpec.treatLevel === TreatLevel.NONE) {
+          ratio = 0;
+        } else if (treatSpec.treatLevel === TreatLevel.LOW) {
+          ratio = TREAT_LIMITS.LOW_RATIO;
+        } else if (treatSpec.treatLevel === TreatLevel.MODERATE) {
+          ratio = TREAT_LIMITS.MODERATE_RATIO;
+        } else if (treatSpec.treatLevel === TreatLevel.HIGH) {
+          ratio = TREAT_LIMITS.HIGH_RATIO;
+        }
+        rawTreat = planKcal * ratio;
+      }
+      const isCapped = rawTreat > maxTreatAllowance;
+      const effectiveTreat = Math.round(isCapped ? maxTreatAllowance : rawTreat);
+      return {
+        finalFoodKcal: Math.max(0, Math.round(planKcal - effectiveTreat)),
+        grossKcal: planKcal,
+        source: 'PLAN',
+        planKcal,
+        planMode: 'STANDARD',
+        treatDeductionOverride: effectiveTreat,
+        isTreatCappedOverride: isCapped,
+        direction: meta.direction,
+        status: meta.status,
       };
     }
 
@@ -2268,11 +2328,18 @@ export class WeightGoalPlanService {
       if (!dog) return fallbackKcal;
       const breed = await this.dogBreedRepository.findById(dog.breedId);
       const tempDog = { ...dog, currentWeightKg: weightKg } as Dog;
-      const energy = calculateDailyEnergyV2ForDog(tempDog, breed);
-      // 统一返回全天总热量毛值（正餐 + 零食），避免转入维持期后再被下游二次扣零食
-      const grossKcal = Math.round(
-        energy.dailyEnergyKcal + (energy.treatDeduction || 0),
-      );
+      const stage = resolveDogProfileStage(tempDog, breed);
+      let grossKcal: number;
+      if (stage.energyStage === 'PUPPY') {
+        const calc = calculateDogEnergy(tempDog, undefined, breed, false);
+        grossKcal = Math.round(calc.finalFoodKcal + (calc.treatDeduction || 0));
+      } else {
+        const energy = calculateDailyEnergyV2ForDog(tempDog, breed);
+        // 统一返回全天总热量毛值（正餐 + 零食），避免转入维持期后再被下游二次扣零食
+        grossKcal = Math.round(
+          energy.dailyEnergyKcal + (energy.treatDeduction || 0),
+        );
+      }
       return grossKcal > 0 ? grossKcal : fallbackKcal;
     } catch {
       return fallbackKcal;

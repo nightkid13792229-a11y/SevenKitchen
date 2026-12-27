@@ -768,7 +768,7 @@
         {
           "path": "index",
           "style": {
-            "navigationBarTitleText": "控重喂食规划"
+            "navigationBarTitleText": "每日喂食克数"
           }
         }
       ]

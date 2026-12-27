@@ -1190,4 +1190,59 @@ describe('WeightGoalPlanService V3.0 阶段一 · 总账校准、幼犬控体态
     expect(review.completed).toBe(true);
     expect(review.plan).toBeNull();
   });
+
+  it('阶段二质检：控重计划生效时按 planKcal 基数重算零食比例并严格按 planKcal 的 10% 封顶', async () => {
+    const mocks = createMocks();
+    mocks.prisma.weightGoalPlan.findFirst.mockResolvedValue({
+      ...basePlan,
+      currentKcal: 500,
+      planMode: 'STANDARD',
+    });
+
+    // 原维持 800 kcal、减重计划 500 kcal、零食选 10%（HIGH）：应按 500×10%=50 扣除，而非 800×10%=80
+    const highResult = await build(mocks).applyActivePlanOverride(
+      'dog-1',
+      800,
+      80,
+      {
+        treatInputMode: TreatInputMode.ESTIMATE_LEVEL,
+        treatLevel: TreatLevel.HIGH,
+        manualTreatKcal: null,
+      },
+    );
+    expect(highResult.grossKcal).toBe(500);
+    expect(highResult.treatDeductionOverride).toBe(50);
+    expect(highResult.finalFoodKcal).toBe(450);
+    expect(highResult.isTreatCappedOverride).toBe(false);
+
+    // 原维持 800 kcal、减重计划 500 kcal、手填零食 70 kcal（> 500 的 10%）：必须按 50 封顶并标 isTreatCappedOverride=true
+    const manualCapped = await build(mocks).applyActivePlanOverride(
+      'dog-1',
+      800,
+      70,
+      {
+        treatInputMode: TreatInputMode.EXACT_KCAL,
+        treatLevel: TreatLevel.LOW,
+        manualTreatKcal: 70,
+      },
+    );
+    expect(manualCapped.treatDeductionOverride).toBe(50);
+    expect(manualCapped.finalFoodKcal).toBe(450);
+    expect(manualCapped.isTreatCappedOverride).toBe(true);
+
+    // 少 3%（LOW）：500×3%=15，正餐 485
+    const lowResult = await build(mocks).applyActivePlanOverride(
+      'dog-1',
+      800,
+      24,
+      {
+        treatInputMode: TreatInputMode.ESTIMATE_LEVEL,
+        treatLevel: TreatLevel.LOW,
+        manualTreatKcal: null,
+      },
+    );
+    expect(lowResult.treatDeductionOverride).toBe(15);
+    expect(lowResult.finalFoodKcal).toBe(485);
+    expect(lowResult.isTreatCappedOverride).toBe(false);
+  });
 });

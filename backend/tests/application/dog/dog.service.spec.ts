@@ -680,5 +680,72 @@ describe('DogService', () => {
       expect(dog.treatLevel).toBe(TreatLevel.LOW);
       expect(dogRepository.save).not.toHaveBeenCalled();
     });
+
+    it('支持 kJ/kg 国标高数值保存、同步 mealsPerDay、PCT3 动态比例与手填 0 kcal 映射为 NONE', async () => {
+      const dog = createDogForUpdate({
+        mealsPerDay: 2,
+        treatInputMode: TreatInputMode.ESTIMATE_LEVEL,
+        treatLevel: TreatLevel.HIGH,
+      });
+      dogRepository.findById.mockResolvedValue(dog);
+      dogRepository.save.mockImplementation(async (d) => d);
+      dogBreedRepository.findById.mockResolvedValue(null);
+      (mockPrismaService as any).dog = {
+        findUnique: jest.fn().mockResolvedValue({ feedingPlannerConfig: null }),
+        update: jest.fn().mockResolvedValue({}),
+      };
+
+      const saved = await service.updateFeedingPlannerConfig('dog-id-1', dog.ownerId, {
+        feedingMode: 'mixed',
+        mixedFreshPct: 60,
+        kibbleEnergyDensity: 15062,
+        kibbleEnergyUnit: 'kJ/kg',
+        mealsPerDay: 3,
+        treatMode: 'PCT3',
+        syncTreatToProfile: true,
+      });
+
+      expect(saved.kibbleEnergyDensity).toBe(15062);
+      expect(saved.kibbleEnergyUnit).toBe('kJ/kg');
+      expect(saved.mealsPerDay).toBe(3);
+      expect(dog.mealsPerDay).toBe(3);
+      expect(dog.treatInputMode).toBe(TreatInputMode.ESTIMATE_LEVEL);
+      expect(dog.treatLevel).toBe(TreatLevel.LOW);
+      expect(dog.manualTreatKcal).toBeNull();
+
+      // 手填 0 kcal 时同步为 TreatLevel.NONE，避免 energy-v2 把 0 当缺数据倒扣 3%
+      await service.updateFeedingPlannerConfig('dog-id-1', dog.ownerId, {
+        treatMode: 'MANUAL',
+        manualTreatKcal: 0,
+        syncTreatToProfile: true,
+      });
+      expect(dog.treatInputMode).toBe(TreatInputMode.ESTIMATE_LEVEL);
+      expect(dog.treatLevel).toBe(TreatLevel.NONE);
+      expect(dog.manualTreatKcal).toBeNull();
+    });
+
+    it('syncTreatToProfile 为 false 时仅保存喂食配置，绝不静默改写原档案零食习惯', async () => {
+      const dog = createDogForUpdate({
+        treatInputMode: TreatInputMode.EXACT_KCAL,
+        manualTreatKcal: 55,
+      });
+      dogRepository.findById.mockResolvedValue(dog);
+      dogRepository.save.mockImplementation(async (d) => d);
+      dogBreedRepository.findById.mockResolvedValue(null);
+      (mockPrismaService as any).dog = {
+        findUnique: jest.fn().mockResolvedValue({ feedingPlannerConfig: null }),
+        update: jest.fn().mockResolvedValue({}),
+      };
+
+      await service.updateFeedingPlannerConfig('dog-id-1', dog.ownerId, {
+        feedingMode: 'fresh',
+        treatMode: 'PCT3',
+        syncTreatToProfile: false,
+      });
+
+      expect(dog.treatInputMode).toBe(TreatInputMode.EXACT_KCAL);
+      expect(dog.manualTreatKcal).toBe(55);
+      expect(dogRepository.save).not.toHaveBeenCalled();
+    });
   });
 });

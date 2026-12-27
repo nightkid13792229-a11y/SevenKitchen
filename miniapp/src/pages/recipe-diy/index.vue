@@ -281,6 +281,7 @@ import { request } from '../../utils/api'
 import { normalizeImageUrl, getRecipeShareImageUrl } from '../../utils/config'
 import { trackFunnelEvent } from '../../utils/funnel'
 import { navigateToDogCreate } from '../../utils/dog-profile-entry'
+import { getWeightSyncSignalKey } from '../../utils/weight-management'
 import { getNutritionStandardExplain, getNutritionStandardLabel } from '../../utils/label-mapping'
 import {
   confirmLifeStageMismatch,
@@ -640,10 +641,25 @@ onMounted(async () => {
  * 从建档页返回时本页不会重新挂载，之前只靠 onMounted 拉一次列表，
  * 导致「已建档却仍显示暂无狗狗档案」，用户只能再点一次。
  */
+let lastSeenWeightSyncSignal: any = null
+
 onShow(() => {
   if (!recipeId.value) return
   if (!dogs.value.length) {
     void loadDogs()
+    return
+  }
+  if (selectedDogId.value) {
+    let latestSyncSignal: any = null
+    try {
+      latestSyncSignal = uni.getStorageSync(getWeightSyncSignalKey(selectedDogId.value)) || null
+    } catch {
+      latestSyncSignal = null
+    }
+    if (latestSyncSignal && latestSyncSignal !== lastSeenWeightSyncSignal) {
+      lastSeenWeightSyncSignal = latestSyncSignal
+      void loadDogs()
+    }
   }
 })
 
@@ -832,6 +848,11 @@ async function selectDog(dogId: string) {
 let dogCalcRequestSeq = 0
 
 async function loadDogCalc(dogId: string) {
+  try {
+    lastSeenWeightSyncSignal = uni.getStorageSync(getWeightSyncSignalKey(dogId)) || null
+  } catch {
+    // ignore storage errors
+  }
   const requestSeq = ++dogCalcRequestSeq
   console.log('========== [RecipeDiy] loadDogCalc 开始 ==========')
   console.log('[调用参数]', { dogId, recipeId: recipeId.value })

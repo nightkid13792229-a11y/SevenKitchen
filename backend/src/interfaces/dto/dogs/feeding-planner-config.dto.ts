@@ -23,6 +23,7 @@ export type FeedingPlannerEnergyUnit =
 
 export const FEEDING_PLANNER_TREAT_MODES = [
   'NONE',
+  'PCT3',
   'PCT5',
   'PCT10',
   'MANUAL',
@@ -68,11 +69,11 @@ export class UpdateFeedingPlannerConfigDto {
   @Max(90)
   mixedFreshPct?: number;
 
-  @ApiPropertyOptional({ minimum: 50, maximum: 8000 })
+  @ApiPropertyOptional({ minimum: 50, maximum: 30000 })
   @IsOptional()
   @IsNumber()
   @Min(50)
-  @Max(8000)
+  @Max(30000)
   kibbleEnergyDensity?: number;
 
   @ApiPropertyOptional({ enum: FEEDING_PLANNER_ENERGY_UNITS })

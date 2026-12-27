@@ -4,6 +4,7 @@
       <view
         v-for="item in GUIDE_TOPICS"
         :key="item.key"
+        :id="`guide-section-${item.key}`"
         class="guide-card"
       >
         <view class="guide-card__head" @tap="toggleTopic(item.key)">
@@ -27,8 +28,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
-import { onLoad } from '@dcloudio/uni-app'
+import { ref, nextTick } from 'vue'
+import { onLoad, onReady } from '@dcloudio/uni-app'
+import { scrollPageToSelector } from '../../utils/page-scroll'
 
 interface GuideTopic {
   key: 'bcs' | 'muscle' | 'weigh' | 'treats' | 'redflags'
@@ -84,13 +86,27 @@ const GUIDE_TOPICS: GuideTopic[] = [
 ]
 
 const openKey = ref<GuideTopic['key'] | ''>('bcs')
+const initialDeepLinkSection = ref<GuideTopic['key'] | ''>('')
 
 onLoad((options: any) => {
   const sec = String(options?.section || '').trim() as GuideTopic['key']
   if (GUIDE_TOPICS.some((t) => t.key === sec)) {
     openKey.value = sec
+    initialDeepLinkSection.value = sec
   } else {
     openKey.value = 'bcs'
+    initialDeepLinkSection.value = ''
+  }
+})
+
+onReady(() => {
+  const target = initialDeepLinkSection.value
+  if (target && target !== 'bcs') {
+    void nextTick(() => {
+      setTimeout(() => {
+        scrollPageToSelector(`#guide-section-${target}`, 260)
+      }, 120)
+    })
   }
 })
 

@@ -1558,6 +1558,11 @@ export class DogsController {
       dogId,
       calcResult.finalFoodKcal + calcResult.treatDeduction,
       calcResult.treatDeduction,
+      {
+        treatInputMode: dog.treatInputMode,
+        treatLevel: dog.treatLevel,
+        manualTreatKcal: dog.manualTreatKcal,
+      },
     );
     const baselineDailyIntakeG = Math.round(calcResult.dailyIntakeG || 0);
     const dailyIntakeG =
@@ -1576,7 +1581,11 @@ export class DogsController {
           ? override.treatDeductionOverride
           : calcResult.treatDeduction,
       isTreatCapped:
-        override.treatDeductionOverride === 0 ? false : calcResult.isTreatCapped,
+        override.isTreatCappedOverride !== undefined
+          ? override.isTreatCappedOverride
+          : override.treatDeductionOverride === 0
+            ? false
+            : calcResult.isTreatCapped,
       dailyIntakeG,
       baselineDailyIntakeG,
       perMealIntakeG: dailyIntakeG
@@ -1695,6 +1704,11 @@ export class DogsController {
       dogId,
       calcResult.finalFoodKcal + calcResult.treatDeduction,
       calcResult.treatDeduction,
+      {
+        treatInputMode: dog.treatInputMode,
+        treatLevel: dog.treatLevel,
+        manualTreatKcal: dog.manualTreatKcal,
+      },
     );
 
     const feedingPlannerConfig = await this.dogService
@@ -1722,7 +1736,11 @@ export class DogsController {
           ? override.treatDeductionOverride
           : calcResult.treatDeduction,
       isTreatCapped:
-        override.treatDeductionOverride === 0 ? false : calcResult.isTreatCapped,
+        override.isTreatCappedOverride !== undefined
+          ? override.isTreatCappedOverride
+          : override.treatDeductionOverride === 0
+            ? false
+            : calcResult.isTreatCapped,
       feedingPlannerConfig,
       calcDetails: calcResult.calcDetails || {},
     };

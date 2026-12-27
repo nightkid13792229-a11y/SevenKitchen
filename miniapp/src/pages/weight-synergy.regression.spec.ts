@@ -176,4 +176,36 @@ describe('体重管理与饮食协同（全 9 条定稿规则 + 阶段二优化�
     expect(customRecipe).toContain("plan.planMode === 'PUPPY_BODY_CONDITION'")
     expect(customRecipe).toContain('幼犬温和控体态')
   })
+
+  it('阶段二质检收口守卫：Modified Atwater、单位联动换算、防抖 flush、跨页刷新、幼犬暂停态放行与深链滚动定位', () => {
+    const planner = readSrc('pages/calculate-portion/index.vue')
+    // 宠物临床 Modified Atwater 系数（3.5 / 8.5 / 3.5），严禁误用人类 4 / 9 / 4
+    expect(planner).toContain('protein * 3.5 + fat * 8.5 + nfe * 3.5')
+    expect(planner).not.toContain('protein * 4 + fat * 9 + carbs * 4')
+    // 防抖保存 flush + 单位换算 + 10% 正餐预扣封顶 + 仅改动零食时同步档案
+    expect(planner).toContain('flushCloudSave')
+    expect(planner).toContain('denormalizeEnergyDensity')
+    expect(planner).toContain('mealTreatDeductionKcal')
+    expect(planner).toContain('treatDirty')
+    expect(planner).toContain('returningFromGuide')
+    expect(planner).toContain('按常规鲜食估算')
+
+    const guide = readSrc('pages/weight-goal-plan/guide.vue')
+    expect(guide).toContain('scrollPageToSelector')
+    expect(guide).toContain('guide-section-')
+
+    const order = readSrc('pages/recipe-order/index.vue')
+    expect(order).toContain('getWeightSyncSignalKey')
+    const diy = readSrc('pages/recipe-diy/index.vue')
+    expect(diy).toContain('getWeightSyncSignalKey')
+
+    const customRecipe = readSrc('pages/custom-recipe/index.vue')
+    expect(customRecipe).toContain("plan.planMode === 'PUPPY_BODY_CONDITION' && plan.status === 'ACTIVE'")
+
+    const pagesJson = readSrc('pages.json')
+    expect(pagesJson).toContain('"navigationBarTitleText": "每日喂食克数"')
+
+    const section = readSrc('components/dog-profile/WeightManagementSection.vue')
+    expect(section).toContain("openWeightGuide('weigh')")
+  })
 })

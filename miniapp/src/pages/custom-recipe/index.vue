@@ -1154,8 +1154,8 @@ const BCS_MAINTAIN_GOAL = 'MAINTAIN';
 function resolveTargetGoal(): string {
   const plan = selectedPlan.value;
   if (plan) {
-    // 幼犬温和控体态模式绝不误锁成成犬减重配方，按正常生长期维持配比
-    if (plan.planMode === 'PUPPY_BODY_CONDITION') {
+    // 仅进行中的幼犬温和控体态模式自动按正常生长期维持配比，暂停后允许家长自主重选
+    if (plan.planMode === 'PUPPY_BODY_CONDITION' && plan.status === 'ACTIVE') {
       return BCS_MAINTAIN_GOAL;
     }
     if (plan.status === 'ACTIVE') {

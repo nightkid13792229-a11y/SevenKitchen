@@ -56,4 +56,37 @@ describe('feeding-treat-presets（V3.0 阶段二 · 5 类常见零食快捷换�
     expect(custom.kcalPer100g).toBe(250)
     expect(custom.gramsCap).toBe(20)
   })
+
+  it('边界输入防护：极小正小数、0、负数与超大自定义热量均不会产生 0 密度或 NaN', () => {
+    const tiny = calculateTreatPortionGrams({
+      treatKcal: 20,
+      category: 'custom',
+      customKcalPer100g: 0.2,
+    })
+    expect(tiny.kcalPer100g).toBe(1)
+    expect(tiny.gramsCap).toBeGreaterThan(0)
+
+    const zero = calculateTreatPortionGrams({
+      treatKcal: 38,
+      category: 'custom',
+      customKcalPer100g: 0,
+    })
+    expect(zero.kcalPer100g).toBe(380)
+    expect(zero.gramsCap).toBe(10)
+
+    const neg = calculateTreatPortionGrams({
+      treatKcal: 38,
+      category: 'custom',
+      customKcalPer100g: -120,
+    })
+    expect(neg.kcalPer100g).toBe(380)
+
+    const huge = calculateTreatPortionGrams({
+      treatKcal: 90,
+      category: 'custom',
+      customKcalPer100g: 3800,
+    })
+    expect(huge.kcalPer100g).toBe(900)
+    expect(huge.gramsCap).toBe(10)
+  })
 })

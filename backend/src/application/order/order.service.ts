@@ -485,6 +485,11 @@ export class OrderService {
   private async resolvePlanAwareFinalKcal(
     dogId: string,
     dogCalcResult: { finalFoodKcal: number; treatDeduction: number },
+    dog?: {
+      treatInputMode?: any;
+      treatLevel?: any;
+      manualTreatKcal?: number | null;
+    },
   ): Promise<number> {
     if (!this.weightGoalPlanService) {
       console.warn(
@@ -494,10 +499,20 @@ export class OrderService {
       return dogCalcResult.finalFoodKcal;
     }
 
+    const treatSpec =
+      dog && (dog.treatInputMode !== undefined || dog.treatLevel !== undefined)
+        ? {
+            treatInputMode: dog.treatInputMode,
+            treatLevel: dog.treatLevel,
+            manualTreatKcal: dog.manualTreatKcal,
+          }
+        : undefined;
+
     const override = await this.weightGoalPlanService.applyActivePlanOverride(
       dogId,
       dogCalcResult.finalFoodKcal + dogCalcResult.treatDeduction,
       dogCalcResult.treatDeduction,
+      treatSpec,
     );
     return override.finalFoodKcal;
   }
@@ -1717,6 +1732,7 @@ export class OrderService {
     const finalKcal = await this.resolvePlanAwareFinalKcal(
       dog.id,
       dogCalcResult,
+      dog,
     );
     const dailyIntakeG =
       itemParams.dailyIntakeG ??
@@ -2954,7 +2970,7 @@ export class OrderService {
       // 计划生效时按计划能量换算（阶段 D3）；撤回覆盖时按原算法维持能量
       const finalKcal = dto.useBaselineEnergy
         ? dogCalcResult.finalFoodKcal
-        : await this.resolvePlanAwareFinalKcal(dog.id, dogCalcResult);
+        : await this.resolvePlanAwareFinalKcal(dog.id, dogCalcResult, dog);
 
       // Calculate dailyIntakeG = finalFoodKcal / (energyDensityKcalPerKg / 1000)
       // Formula: dailyIntakeG = (finalFoodKcal / energyDensityKcalPerKg) * 1000
@@ -3374,6 +3390,7 @@ export class OrderService {
     const finalKcal = await this.resolvePlanAwareFinalKcal(
       dog.id,
       dogCalcResult,
+      dog,
     );
     const dailyIntakeG = calculateDailyIntakeG(
       finalKcal,
@@ -4063,6 +4080,11 @@ export class OrderService {
         dog.id,
         baselineFinalFoodKcal + dogCalcResult.treatDeduction,
         dogCalcResult.treatDeduction,
+        {
+          treatInputMode: dog.treatInputMode,
+          treatLevel: dog.treatLevel,
+          manualTreatKcal: dog.manualTreatKcal,
+        },
       );
       const activeFinalFoodKcal = useBaselineEnergy
         ? baselineFinalFoodKcal

@@ -651,6 +651,11 @@ export class DogService {
       dogId,
       calcResult.finalFoodKcal + calcResult.treatDeduction,
       calcResult.treatDeduction,
+      {
+        treatInputMode: dog.treatInputMode,
+        treatLevel: dog.treatLevel,
+        manualTreatKcal: dog.manualTreatKcal,
+      },
     );
 
     const finalFoodKcal = override.finalFoodKcal;
@@ -694,7 +699,11 @@ export class DogService {
           ? override.treatDeductionOverride
           : calcResult.treatDeduction,
       isTreatCapped:
-        override.treatDeductionOverride === 0 ? false : calcResult.isTreatCapped,
+        override.isTreatCappedOverride !== undefined
+          ? override.isTreatCappedOverride
+          : override.treatDeductionOverride === 0
+            ? false
+            : calcResult.isTreatCapped,
       dailyIntakeG,
       energySource: override.source,
       planKcal: override.planKcal,
@@ -788,6 +797,11 @@ export class DogService {
       dogId,
       calcResult.finalFoodKcal + calcResult.treatDeduction,
       calcResult.treatDeduction,
+      {
+        treatInputMode: dog.treatInputMode,
+        treatLevel: dog.treatLevel,
+        manualTreatKcal: dog.manualTreatKcal,
+      },
     );
     const finalFoodKcal = override.finalFoodKcal;
     const baselineDailyIntakeG = Math.round(calcResult.dailyIntakeG || 0);
@@ -809,7 +823,11 @@ export class DogService {
           ? override.treatDeductionOverride
           : calcResult.treatDeduction,
       isTreatCapped:
-        override.treatDeductionOverride === 0 ? false : calcResult.isTreatCapped,
+        override.isTreatCappedOverride !== undefined
+          ? override.isTreatCappedOverride
+          : override.treatDeductionOverride === 0
+            ? false
+            : calcResult.isTreatCapped,
       dailyIntakeG,
       baselineDailyIntakeG,
       perMealIntakeG: perMealG,
@@ -1001,20 +1019,32 @@ export class DogService {
     }
 
     const existing = await this.getFeedingPlannerConfig(dogId, ownerId);
+    const nextUnit =
+      dto.kibbleEnergyUnit ?? existing?.kibbleEnergyUnit ?? 'kcal/100g';
+    const normalizeKibbleToKcalPer100g = (val: number, unit: string): number => {
+      if (unit === 'kJ/100g') return val / 4.184;
+      if (unit === 'kcal/kg') return val / 10;
+      if (unit === 'kJ/kg') return val / 41.84;
+      return val;
+    };
+    const isValidKibbleDensity = (val: unknown, unit: string): val is number => {
+      if (typeof val !== 'number' || !Number.isFinite(val) || val <= 0) {
+        return false;
+      }
+      const per100g = normalizeKibbleToKcalPer100g(val, unit);
+      return per100g >= 50 && per100g <= 900;
+    };
+
     const merged: FeedingPlannerConfigData = {
       feedingMode: dto.feedingMode ?? existing?.feedingMode ?? 'mixed',
       mixedFreshPct:
         typeof dto.mixedFreshPct === 'number' && Number.isFinite(dto.mixedFreshPct)
           ? Math.min(90, Math.max(10, Math.round(dto.mixedFreshPct)))
           : (existing?.mixedFreshPct ?? 65),
-      kibbleEnergyDensity:
-        typeof dto.kibbleEnergyDensity === 'number' &&
-        Number.isFinite(dto.kibbleEnergyDensity) &&
-        dto.kibbleEnergyDensity > 0
-          ? dto.kibbleEnergyDensity
-          : (existing?.kibbleEnergyDensity ?? 360),
-      kibbleEnergyUnit:
-        dto.kibbleEnergyUnit ?? existing?.kibbleEnergyUnit ?? 'kcal/100g',
+      kibbleEnergyDensity: isValidKibbleDensity(dto.kibbleEnergyDensity, nextUnit)
+        ? dto.kibbleEnergyDensity
+        : (existing?.kibbleEnergyDensity ?? 360),
+      kibbleEnergyUnit: nextUnit,
       selectedStoreRecipeId:
         dto.selectedStoreRecipeId !== undefined
           ? dto.selectedStoreRecipeId || null
@@ -1023,12 +1053,12 @@ export class DogService {
         typeof dto.mealsPerDay === 'number' && Number.isFinite(dto.mealsPerDay)
           ? Math.min(6, Math.max(1, Math.round(dto.mealsPerDay)))
           : (existing?.mealsPerDay ?? dog.mealsPerDay ?? 2),
-      treatMode: dto.treatMode ?? existing?.treatMode ?? 'PCT5',
+      treatMode: dto.treatMode ?? existing?.treatMode ?? 'PCT3',
       manualTreatKcal:
         dto.manualTreatKcal !== undefined
           ? dto.manualTreatKcal === null
             ? null
-            : Math.max(0, Math.round(dto.manualTreatKcal))
+            : Math.min(1500, Math.max(0, Math.round(dto.manualTreatKcal)))
           : (existing?.manualTreatKcal ?? null),
       treatCategory:
         dto.treatCategory ?? existing?.treatCategory ?? 'freeze_dried',
@@ -1036,7 +1066,7 @@ export class DogService {
         dto.customTreatKcalPer100g !== undefined
           ? dto.customTreatKcalPer100g === null
             ? null
-            : Math.max(1, Math.round(dto.customTreatKcalPer100g))
+            : Math.min(900, Math.max(1, Math.round(dto.customTreatKcalPer100g)))
           : (existing?.customTreatKcalPer100g ?? null),
       updatedAt: new Date().toISOString(),
     };
@@ -1049,6 +1079,11 @@ export class DogService {
       dogId,
       grossAlgorithmKcal,
       calcResult.treatDeduction,
+      {
+        treatInputMode: dog.treatInputMode,
+        treatLevel: dog.treatLevel,
+        manualTreatKcal: dog.manualTreatKcal,
+      },
     );
     const isPuppyZeroTreatMode =
       planOverride.source === 'PLAN' &&
@@ -1059,12 +1094,30 @@ export class DogService {
       dto.treatMode !== undefined &&
       !isPuppyZeroTreatMode;
 
+    const shouldSyncMeals =
+      typeof dto.mealsPerDay === 'number' &&
+      Number.isFinite(dto.mealsPerDay) &&
+      merged.mealsPerDay !== dog.mealsPerDay;
+
     if (shouldSyncTreat) {
-      const effectiveGrossKcal = planOverride.grossKcal || grossAlgorithmKcal;
       if (merged.treatMode === 'NONE') {
         dog.updateProfile({
           treatInputMode: TreatInputMode.ESTIMATE_LEVEL,
           treatLevel: TreatLevel.NONE,
+          manualTreatKcal: null,
+        });
+      } else if (merged.treatMode === 'PCT3') {
+        // 对应档案标准「少 (3%)」，按比例动态计算，绝不写死静态千卡污染维持期饭量
+        dog.updateProfile({
+          treatInputMode: TreatInputMode.ESTIMATE_LEVEL,
+          treatLevel: TreatLevel.LOW,
+          manualTreatKcal: null,
+        });
+      } else if (merged.treatMode === 'PCT5') {
+        // 兼容旧版客户端 PCT5 传参：映射到比例档 MODERATE，避免写死静态千卡污染档案
+        dog.updateProfile({
+          treatInputMode: TreatInputMode.ESTIMATE_LEVEL,
+          treatLevel: TreatLevel.MODERATE,
           manualTreatKcal: null,
         });
       } else if (merged.treatMode === 'PCT10') {
@@ -1073,18 +1126,29 @@ export class DogService {
           treatLevel: TreatLevel.HIGH,
           manualTreatKcal: null,
         });
-      } else if (merged.treatMode === 'PCT5') {
-        dog.updateProfile({
-          treatInputMode: TreatInputMode.EXACT_KCAL,
-          treatLevel: TreatLevel.MODERATE,
-          manualTreatKcal: Math.max(0, Math.round(effectiveGrossKcal * 0.05)),
-        });
       } else if (merged.treatMode === 'MANUAL') {
-        dog.updateProfile({
-          treatInputMode: TreatInputMode.EXACT_KCAL,
-          manualTreatKcal: Math.max(0, Math.round(merged.manualTreatKcal ?? 0)),
-        });
+        const manualKcal = Math.max(0, Math.round(merged.manualTreatKcal ?? 0));
+        if (manualKcal <= 0) {
+          // 手填 0 kcal 映射为 NONE，避免 energy-v2 将 0 误判为缺数据而回退 3%
+          dog.updateProfile({
+            treatInputMode: TreatInputMode.ESTIMATE_LEVEL,
+            treatLevel: TreatLevel.NONE,
+            manualTreatKcal: null,
+          });
+        } else {
+          dog.updateProfile({
+            treatInputMode: TreatInputMode.EXACT_KCAL,
+            manualTreatKcal: manualKcal,
+          });
+        }
       }
+    }
+
+    if (shouldSyncMeals) {
+      dog.updateProfile({ mealsPerDay: merged.mealsPerDay });
+    }
+
+    if (shouldSyncTreat || shouldSyncMeals) {
       const nextCalc = calculateDogEnergy(dog, undefined, breed, false);
       dog.cachedTargetFoodKcal = Math.round(nextCalc.finalFoodKcal);
       await this.dogRepository.save(dog);

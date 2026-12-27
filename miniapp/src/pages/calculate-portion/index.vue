@@ -55,7 +55,13 @@
               <text class="pl-hero__col-unit">g</text>
             </view>
             <text class="pl-hero__col-sub">
-              {{ feedingMode === 'kibble' ? '纯狗粮模式' : `${plannedFreshPerMealG}g/顿` }}
+              {{
+                feedingMode === 'kibble'
+                  ? '纯狗粮模式'
+                  : hasExactFreshDensity
+                    ? `${plannedFreshPerMealG}g/顿`
+                    : `${plannedFreshPerMealG}g/顿 · 按常规鲜食估算`
+              }}
             </text>
           </view>
 
@@ -234,6 +240,10 @@
             </view>
           </view>
 
+          <view v-if="kibbleDensityError" class="pl-inline-note pl-inline-note--warn">
+            {{ kibbleDensityError }}
+          </view>
+
           <view class="pl-fold-trigger" @tap="toggleAtwaterFold">
             <text class="pl-fold-trigger__text">
               {{ showAtwaterFold ? '收起成分表估算' : '包装袋没写热量？按营养成分表算 ›' }}
@@ -264,15 +274,17 @@
               </view>
             </view>
             <view class="pl-atwater-foot">
-              <text class="pl-atwater-foot__val">
-                推算：{{ calculatedEnergy > 0 ? `${Math.round(calculatedEnergy)} kcal/100g` : '--' }}
+              <text v-if="atwaterError" class="pl-atwater-foot__err">{{ atwaterError }}</text>
+              <text v-else class="pl-atwater-foot__val">
+                推算：{{ calculatedEnergy > 0 ? `${Math.round(calculatedEnergy)} kcal/100g` : '填入蛋白和脂肪后推算' }}
               </text>
               <text
-                v-if="calculatedEnergy > 0"
+                v-if="calculatedEnergy > 0 && !atwaterError"
                 class="pl-atwater-foot__apply"
                 @tap="applyAtwaterEnergy"
               >填入上方</text>
             </view>
+            <text class="pl-atwater-hint">按宠物干粮消化系数（Modified Atwater）推算；未填项默认水分 10% · 灰分 7% · 纤维 4%</text>
           </view>
         </view>
 
@@ -400,12 +412,13 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue'
-import { onLoad, onShow } from '@dcloudio/uni-app'
+import { onHide, onLoad, onShow } from '@dcloudio/uni-app'
 import SynergyIcon from '../../components/common/SynergyIcon.vue'
 import { request, getToken } from '../../utils/api'
 import { normalizeImageUrl } from '../../utils/config'
 import { navigateToDogCreate } from '../../utils/dog-profile-entry'
 import { setPendingLoginRedirect } from '../../utils/login-intent'
+import { getWeightSyncSignalKey } from '../../utils/weight-management'
 import {
   TREAT_PRESET_CATEGORIES,
   calculateTreatPortionGrams,
@@ -431,7 +444,7 @@ interface SavedFeedingPlannerConfig {
   kibbleEnergyUnit?: string
   selectedStoreRecipeId?: string | null
   mealsPerDay?: number
-  treatMode?: 'NONE' | 'PCT5' | 'PCT10' | 'MANUAL'
+  treatMode?: 'NONE' | 'PCT3' | 'PCT5' | 'PCT10' | 'MANUAL'
   manualTreatKcal?: number | null
   treatCategory?: TreatPresetCategory
   customTreatKcalPer100g?: number | null
@@ -452,6 +465,11 @@ interface EnergyCalculation {
   treatDeduction: number
   isTreatCapped: boolean
   feedingPlannerConfig?: SavedFeedingPlannerConfig | null
+  calcDetails?: {
+    treatMode?: string
+    treatLevel?: string
+    treatPercentage?: number
+  }
 }
 
 interface StoreRecipeSummary {
@@ -504,14 +522,14 @@ const showAtwaterFold = ref(false)
 const recipePickerExpanded = ref(false)
 const mixedFreshPct = ref(65)
 
-const treatMode = ref<'NONE' | 'PCT5' | 'PCT10' | 'MANUAL'>('PCT5')
+const treatMode = ref<'NONE' | 'PCT3' | 'PCT10' | 'MANUAL' | 'PROFILE_MODERATE'>('PCT3')
 const manualTreatText = ref('30')
 const treatCategory = ref<TreatPresetCategory>('freeze_dried')
 const customTreatDensityText = ref('380')
 
-const treatPresetOptions: Array<{ key: 'NONE' | 'PCT5' | 'PCT10' | 'MANUAL'; label: string }> = [
+const treatPresetOptions: Array<{ key: 'NONE' | 'PCT3' | 'PCT10' | 'MANUAL'; label: string }> = [
   { key: 'NONE', label: '不喂' },
-  { key: 'PCT5', label: '5%' },
+  { key: 'PCT3', label: '少 3%' },
   { key: 'PCT10', label: '10%' },
   { key: 'MANUAL', label: '手填' },
 ]
@@ -527,9 +545,13 @@ const freshCalcError = ref('')
 let freshCalcRequestSeq = 0
 let hasInitialized = false
 let isHydratingConfig = false
+let treatDirty = false
+let returningFromGuide = false
 let pendingSavedRecipeId = ''
 let saveConfigTimer: ReturnType<typeof setTimeout> | null = null
+let pendingSaveDogId = ''
 const cloudSyncStateText = ref('')
+const atwaterError = ref('')
 
 const foodInfo = ref<FoodInfo>({
   energyDensity: 360,
@@ -596,11 +618,12 @@ const effectiveTreatKcal = computed(() => {
   const total = grossTargetKcal.value
   if (total <= 0) return 0
   if (treatMode.value === 'NONE') return 0
-  if (treatMode.value === 'PCT5') return Math.round(total * 0.05)
+  if (treatMode.value === 'PCT3') return Math.round(total * 0.03)
+  if (treatMode.value === 'PROFILE_MODERATE') return Math.round(total * 0.06)
   if (treatMode.value === 'PCT10') return Math.round(total * 0.1)
   const manual = Number(manualTreatText.value)
   if (!Number.isFinite(manual) || manual <= 0) return 0
-  return Math.min(manual, total)
+  return Math.min(1500, Math.min(manual, total))
 })
 
 const treatSharePercent = computed(() => {
@@ -611,6 +634,13 @@ const treatSharePercent = computed(() => {
 
 const isTreatOverCap = computed(() => treatSharePercent.value > 10)
 
+const mealTreatDeductionKcal = computed(() => {
+  const total = grossTargetKcal.value
+  if (total <= 0) return 0
+  // 正餐预扣严格执行临床 10% 上限封顶，与鲜食订购、DIY、下单计价 100% 一致
+  return Math.min(effectiveTreatKcal.value, Math.round(total * 0.1))
+})
+
 const treatPortion = computed(() =>
   calculateTreatPortionGrams({
     treatKcal: effectiveTreatKcal.value,
@@ -619,7 +649,7 @@ const treatPortion = computed(() =>
   }),
 )
 
-const netFoodKcal = computed(() => Math.max(0, grossTargetKcal.value - effectiveTreatKcal.value))
+const netFoodKcal = computed(() => Math.max(0, grossTargetKcal.value - mealTreatDeductionKcal.value))
 
 const freshFoodKcalBudget = computed(() => {
   if (feedingMode.value === 'fresh') return netFoodKcal.value
@@ -659,13 +689,38 @@ const kibbleKcalPer100g = computed(() => {
   return calculatedEnergy.value > 0 ? calculatedEnergy.value : 0
 })
 
+const isKibbleDensityValid = computed(() => {
+  const per100g = kibbleKcalPer100g.value
+  return per100g >= 50 && per100g <= 900
+})
+
+const kibbleDensityError = computed(() => {
+  if (feedingMode.value === 'fresh') return ''
+  const rawStr = String(foodInfo.value.energyDensity ?? '').trim()
+  if (!rawStr) return ''
+  const val = Number(rawStr)
+  if (!Number.isFinite(val) || val <= 0) return '请输入有效的狗粮热量数字'
+  if (kibbleKcalPer100g.value < 50 || kibbleKcalPer100g.value > 900) {
+    return '狗粮热量超出常规范围（约 50～900 kcal/100g），请核对数字或单位'
+  }
+  return ''
+})
+
 const kibbleDailyG = computed(() => {
-  if (kibbleKcalPer100g.value <= 0 || kibbleKcalBudget.value <= 0) return 0
+  if (!isKibbleDensityValid.value || kibbleKcalBudget.value <= 0) return 0
   return Math.round((kibbleKcalBudget.value / kibbleKcalPer100g.value) * 100)
 })
 
 const kibblePerMealG = computed(() =>
   kibbleDailyG.value > 0 ? Math.round(kibbleDailyG.value / safeMealsPerDay.value) : 0,
+)
+
+const hasExactFreshDensity = computed(() =>
+  Boolean(
+    (freshFoodCalc.value?.energyDensityKcalPerKg && freshFoodCalc.value.energyDensityKcalPerKg > 0) ||
+      (selectedStoreRecipe.value?.energyDensityKcalPerKg &&
+        selectedStoreRecipe.value.energyDensityKcalPerKg > 0),
+  ),
 )
 
 const plannedFreshDailyG = computed(() => {
@@ -713,11 +768,12 @@ onMounted(async () => {
   await Promise.all(tasks)
 })
 
+onHide(() => {
+  void flushCloudSave()
+})
+
 onUnmounted(() => {
-  if (saveConfigTimer) {
-    clearTimeout(saveConfigTimer)
-    saveConfigTimer = null
-  }
+  void flushCloudSave()
 })
 
 onShow(() => {
@@ -734,6 +790,10 @@ onShow(() => {
 
   isLoggedIn.value = true
   if (!hasInitialized) return
+  if (returningFromGuide) {
+    returningFromGuide = false
+    return
+  }
   if (!saveConfigTimer) {
     void loadDogs()
   }
@@ -743,6 +803,7 @@ onShow(() => {
 })
 
 function openTreatGuide(): void {
+  returningFromGuide = true
   uni.navigateTo({ url: '/pages/weight-goal-plan/guide?section=treats' })
 }
 
@@ -894,15 +955,28 @@ function applySavedPlannerConfig(
           ? String(cfg.customTreatKcalPer100g)
           : '380'
       if (!isPuppyZeroTreat) {
-        treatMode.value = cfg.treatMode || 'PCT5'
+        if (cfg.treatMode === 'NONE') {
+          treatMode.value = 'NONE'
+        } else if (cfg.treatMode === 'PCT10') {
+          treatMode.value = 'PCT10'
+        } else if (cfg.treatMode === 'MANUAL') {
+          treatMode.value = 'MANUAL'
+        } else if (cfg.treatMode === 'PCT5') {
+          // 兼容历史保存的 PCT5，不覆写用户原档案
+          treatMode.value =
+            calcData?.calcDetails?.treatLevel === 'MODERATE' ? 'PROFILE_MODERATE' : 'PCT3'
+        } else {
+          treatMode.value = 'PCT3'
+        }
         manualTreatText.value =
           typeof cfg.manualTreatKcal === 'number' && cfg.manualTreatKcal >= 0
             ? String(cfg.manualTreatKcal)
             : '30'
       }
+      treatDirty = false
       cloudSyncStateText.value = '已自动记忆'
     } else {
-      // 该狗尚未保存过云端配置：复位为干净默认值，严防串入上一只狗的设置
+      // 该狗尚未保存过云端配置：按档案真实零食设置精准还原，绝不强改 3% 或手填千卡
       feedingMode.value = 'mixed'
       mixedFreshPct.value = 65
       foodInfo.value.energyDensity = 360
@@ -913,17 +987,26 @@ function applySavedPlannerConfig(
       customTreatDensityText.value = '380'
       pendingSavedRecipeId = ''
       if (!isPuppyZeroTreat) {
-        const der = Number(calcData?.der || 0)
+        const details = calcData?.calcDetails
         const td = Number(calcData?.treatDeduction || 0)
-        if (td <= 0) {
+        if (details?.treatMode === 'EXACT_KCAL') {
+          treatMode.value = 'MANUAL'
+          manualTreatText.value = td > 0 ? String(Math.round(td)) : '0'
+        } else if (details?.treatLevel === 'NONE' || td <= 0) {
           treatMode.value = 'NONE'
-        } else if (der > 0 && td / der >= 0.085) {
+          manualTreatText.value = '30'
+        } else if (details?.treatLevel === 'HIGH') {
           treatMode.value = 'PCT10'
+          manualTreatText.value = String(Math.round(td))
+        } else if (details?.treatLevel === 'MODERATE') {
+          treatMode.value = 'PROFILE_MODERATE'
+          manualTreatText.value = String(Math.round(td))
         } else {
-          treatMode.value = 'PCT5'
+          treatMode.value = 'PCT3'
+          manualTreatText.value = td > 0 ? String(Math.round(td)) : '30'
         }
-        manualTreatText.value = td > 0 ? String(Math.round(td)) : '30'
       }
+      treatDirty = false
       cloudSyncStateText.value = ''
     }
 
@@ -935,59 +1018,98 @@ function applySavedPlannerConfig(
   }
 }
 
+function buildCloudSavePayload(): Record<string, any> {
+  const densityVal = Number(foodInfo.value.energyDensity)
+  const customTreatVal = Number(customTreatDensityText.value)
+  const manualKcalVal = Number(manualTreatText.value)
+  const payload: Record<string, any> = {
+    feedingMode: feedingMode.value,
+    mixedFreshPct: mixedFreshPct.value,
+    kibbleEnergyUnit: foodInfo.value.energyUnit || 'kcal/100g',
+    selectedStoreRecipeId: selectedStoreRecipeId.value || null,
+    mealsPerDay: safeMealsPerDay.value,
+    treatCategory: treatCategory.value,
+    customTreatKcalPer100g:
+      Number.isFinite(customTreatVal) && customTreatVal > 0
+        ? Math.min(900, Math.max(1, Math.round(customTreatVal)))
+        : null,
+    syncTreatToProfile: treatDirty && !isPuppyBodyConditionPlan.value,
+  }
+  if (
+    Number.isFinite(densityVal) &&
+    densityVal >= 50 &&
+    densityVal <= 30000 &&
+    isKibbleDensityValid.value
+  ) {
+    payload.kibbleEnergyDensity = densityVal
+  }
+  if (treatMode.value !== 'PROFILE_MODERATE') {
+    payload.treatMode = treatMode.value
+    payload.manualTreatKcal =
+      treatMode.value === 'MANUAL' && Number.isFinite(manualKcalVal) && manualKcalVal >= 0
+        ? Math.min(1500, Math.round(manualKcalVal))
+        : null
+  }
+  return payload
+}
+
+async function persistCloudSaveForDog(targetDogId: string, payload: Record<string, any>): Promise<void> {
+  if (!targetDogId || !getToken()) return
+  try {
+    const res: any = await request({
+      url: `/dogs/${targetDogId}/feeding-planner-config`,
+      method: 'PUT',
+      data: payload,
+      quiet: true,
+      suppressErrorToast: true,
+    })
+    if (res?.code === 0) {
+      try {
+        uni.setStorageSync(getWeightSyncSignalKey(targetDogId), Date.now())
+      } catch {
+        // ignore storage errors
+      }
+      if (selectedDog.value?.id === targetDogId) {
+        cloudSyncStateText.value = kibbleDensityError.value ? '' : '已自动记忆'
+      }
+    } else if (selectedDog.value?.id === targetDogId) {
+      cloudSyncStateText.value = ''
+    }
+  } catch {
+    if (selectedDog.value?.id === targetDogId) {
+      cloudSyncStateText.value = ''
+    }
+  }
+}
+
+async function flushCloudSave(): Promise<void> {
+  if (!saveConfigTimer) return
+  clearTimeout(saveConfigTimer)
+  saveConfigTimer = null
+  const targetDogId = pendingSaveDogId || selectedDog.value?.id || ''
+  pendingSaveDogId = ''
+  if (!targetDogId || !getToken()) return
+  await persistCloudSaveForDog(targetDogId, buildCloudSavePayload())
+}
+
 function scheduleCloudSave(): void {
   if (isHydratingConfig || !selectedDog.value || !getToken()) return
   const targetDogId = selectedDog.value.id
+  pendingSaveDogId = targetDogId
   if (saveConfigTimer) clearTimeout(saveConfigTimer)
-  cloudSyncStateText.value = '保存中...'
-  saveConfigTimer = setTimeout(async () => {
+  cloudSyncStateText.value = kibbleDensityError.value ? '' : '保存中...'
+  saveConfigTimer = setTimeout(() => {
     saveConfigTimer = null
+    pendingSaveDogId = ''
     if (!selectedDog.value || selectedDog.value.id !== targetDogId) return
-    const densityVal = Number(foodInfo.value.energyDensity)
-    const customTreatVal = Number(customTreatDensityText.value)
-    const manualKcalVal = Number(manualTreatText.value)
-    try {
-      const res: any = await request({
-        url: `/dogs/${targetDogId}/feeding-planner-config`,
-        method: 'PUT',
-        data: {
-          feedingMode: feedingMode.value,
-          mixedFreshPct: mixedFreshPct.value,
-          kibbleEnergyDensity: Number.isFinite(densityVal) && densityVal >= 50 ? densityVal : 360,
-          kibbleEnergyUnit: foodInfo.value.energyUnit || 'kcal/100g',
-          selectedStoreRecipeId: selectedStoreRecipeId.value || null,
-          mealsPerDay: safeMealsPerDay.value,
-          treatMode: treatMode.value,
-          manualTreatKcal:
-            treatMode.value === 'MANUAL' && Number.isFinite(manualKcalVal) && manualKcalVal >= 0
-              ? Math.round(manualKcalVal)
-              : null,
-          treatCategory: treatCategory.value,
-          customTreatKcalPer100g:
-            Number.isFinite(customTreatVal) && customTreatVal > 0 ? Math.round(customTreatVal) : null,
-          syncTreatToProfile: !isPuppyBodyConditionPlan.value,
-        },
-        quiet: true,
-        suppressErrorToast: true,
-      })
-      if (res?.code === 0) {
-        cloudSyncStateText.value = '已自动记忆'
-      } else {
-        cloudSyncStateText.value = ''
-      }
-    } catch {
-      cloudSyncStateText.value = ''
-    }
+    void persistCloudSaveForDog(targetDogId, buildCloudSavePayload())
   }, 600)
 }
 
 async function selectDog(index: number): Promise<void> {
   const dog = dogs.value[index]
   if (!dog) return
-  if (saveConfigTimer) {
-    clearTimeout(saveConfigTimer)
-    saveConfigTimer = null
-  }
+  await flushCloudSave()
   const dogChanged = selectedDog.value?.id !== dog.id
   selectedDogIndex.value = index
   selectedDog.value = dog
@@ -1034,8 +1156,9 @@ async function loadEnergyCalculation(): Promise<void> {
   }
 }
 
-function selectTreatPreset(key: 'NONE' | 'PCT5' | 'PCT10' | 'MANUAL'): void {
+function selectTreatPreset(key: 'NONE' | 'PCT3' | 'PCT10' | 'MANUAL'): void {
   treatMode.value = key
+  treatDirty = true
   scheduleCloudSave()
 }
 
@@ -1046,6 +1169,7 @@ function selectTreatCategory(key: TreatPresetCategory): void {
 
 function onManualTreatInput(e: any): void {
   manualTreatText.value = String(e?.detail?.value ?? '')
+  treatDirty = true
   scheduleCloudSave()
 }
 
@@ -1217,8 +1341,9 @@ function retryFreshFoodCalculation(): void {
   void calculateFreshFoodPortion()
 }
 
-function goOrderWithFreshPlan(): void {
+async function goOrderWithFreshPlan(): Promise<void> {
   if (!freshFoodCalc.value || !selectedDog.value) return
+  await flushCloudSave()
   const recipeIdParam = encodeURIComponent(freshFoodCalc.value.matchedRecipeId)
   const dogIdParam = encodeURIComponent(selectedDog.value.id)
   uni.navigateTo({
@@ -1226,8 +1351,9 @@ function goOrderWithFreshPlan(): void {
   })
 }
 
-function goDetailWithFreshPlan(): void {
+async function goDetailWithFreshPlan(): Promise<void> {
   if (!freshFoodCalc.value || !selectedDog.value) return
+  await flushCloudSave()
   const recipeIdParam = encodeURIComponent(freshFoodCalc.value.matchedRecipeId)
   const dogIdParam = encodeURIComponent(selectedDog.value.id)
   uni.navigateTo({
@@ -1246,19 +1372,45 @@ function getRecipeInitial(name?: string): string {
 }
 
 function onEnergyUnitChange(e: any): void {
-  energyUnitIndex.value = Number(e?.detail?.value) || 0
-  foodInfo.value.energyUnit = energyUnits[energyUnitIndex.value]
+  const prevUnit = foodInfo.value.energyUnit || energyUnits[energyUnitIndex.value] || 'kcal/100g'
+  const nextIndex = Number(e?.detail?.value) || 0
+  const nextUnit = energyUnits[nextIndex] || 'kcal/100g'
+  const currentVal = Number(foodInfo.value.energyDensity)
+  if (prevUnit !== nextUnit && Number.isFinite(currentVal) && currentVal > 0) {
+    const kcalPer100g = normalizeEnergyDensity(currentVal, prevUnit)
+    foodInfo.value.energyDensity = Math.round(denormalizeEnergyDensity(kcalPer100g, nextUnit))
+  }
+  energyUnitIndex.value = nextIndex
+  foodInfo.value.energyUnit = nextUnit
   scheduleCloudSave()
 }
 
 function calculateAtwater(): void {
-  const protein = Number(foodInfo.value.protein) || 0
-  const fat = Number(foodInfo.value.fat) || 0
-  const moisture = Number(foodInfo.value.moisture) || 0
-  const ash = Number(foodInfo.value.ash) || 0
-  const fiber = Number(foodInfo.value.fiber) || 0
-  const carbs = Math.max(0, 100 - protein - fat - moisture - ash - fiber)
-  calculatedEnergy.value = protein * 4 + fat * 9 + carbs * 4
+  const hasProtein = String(foodInfo.value.protein ?? '').trim() !== ''
+  const hasFat = String(foodInfo.value.fat ?? '').trim() !== ''
+  const protein = Number(foodInfo.value.protein)
+  const fat = Number(foodInfo.value.fat)
+  if (!hasProtein || !hasFat || !Number.isFinite(protein) || !Number.isFinite(fat) || protein <= 0 || fat <= 0) {
+    atwaterError.value = ''
+    calculatedEnergy.value = 0
+    return
+  }
+  const hasMoisture = String(foodInfo.value.moisture ?? '').trim() !== ''
+  const hasAsh = String(foodInfo.value.ash ?? '').trim() !== ''
+  const hasFiber = String(foodInfo.value.fiber ?? '').trim() !== ''
+  const moisture = hasMoisture ? Number(foodInfo.value.moisture) || 0 : 10
+  const ash = hasAsh ? Number(foodInfo.value.ash) || 0 : 7
+  const fiber = hasFiber ? Number(foodInfo.value.fiber) || 0 : 4
+  const totalPct = protein + fat + moisture + ash + fiber
+  if (totalPct > 100) {
+    atwaterError.value = '五项比例合计超过 100%，请核对包装成分表'
+    calculatedEnergy.value = 0
+    return
+  }
+  atwaterError.value = ''
+  const nfe = Math.max(0, 100 - totalPct)
+  // AAFCO / NRC 商业犬粮临床标准：Modified Atwater 系数（3.5 / 8.5 / 3.5）
+  calculatedEnergy.value = protein * 3.5 + fat * 8.5 + nfe * 3.5
 }
 
 function normalizeEnergyDensity(value: number, unit: string): number {
@@ -1269,6 +1421,16 @@ function normalizeEnergyDensity(value: number, unit: string): number {
     'kJ/kg': 1 / 41.84,
   }
   return value * (conversions[unit] || 1)
+}
+
+function denormalizeEnergyDensity(kcalPer100g: number, unit: string): number {
+  const multipliers: Record<string, number> = {
+    'kcal/100g': 1,
+    'kJ/100g': 4.184,
+    'kcal/kg': 10,
+    'kJ/kg': 41.84,
+  }
+  return kcalPer100g * (multipliers[unit] || 1)
 }
 
 function calculateDER(): number {
@@ -1497,6 +1659,8 @@ function calculateDER(): number {
   font-size: 28rpx;
   font-weight: 700;
   color: #18201b;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .pl-help-link {
@@ -1524,6 +1688,8 @@ function calculateDER(): number {
   font-size: 22rpx;
   font-weight: 600;
   color: #6e766c;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .pl-seg__item.active {
@@ -1708,6 +1874,8 @@ function calculateDER(): number {
   font-size: 22rpx;
   font-weight: 600;
   color: #6e766c;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .pl-unit-text {
@@ -1771,10 +1939,26 @@ function calculateDER(): number {
   color: #18201b;
 }
 
+.pl-atwater-foot__err {
+  font-size: 22rpx;
+  font-weight: 600;
+  color: #b94f3a;
+}
+
 .pl-atwater-foot__apply {
   font-size: 23rpx;
   font-weight: 700;
   color: #1e3a2f;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.pl-atwater-hint {
+  display: block;
+  margin-top: 10rpx;
+  font-size: 20rpx;
+  line-height: 1.5;
+  color: #8c948a;
 }
 
 .pl-meals-row {

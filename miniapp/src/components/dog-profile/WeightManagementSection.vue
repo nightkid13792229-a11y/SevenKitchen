@@ -252,7 +252,10 @@
       <view class="wm-sheet wm-sheet--scroll" @tap.stop="">
         <view class="wm-sheet__handle" />
         <view class="wm-sheet__head">
-          <text class="wm-sheet__title">{{ editingRecordId ? '修改体重' : '记体重' }}</text>
+          <view class="wm-pace-pill__left">
+            <text class="wm-sheet__title">{{ editingRecordId ? '修改体重' : '记体重' }}</text>
+            <text class="wm-pace-pill__help" @tap="openWeightGuide('weigh')">?</text>
+          </view>
           <view class="wm-sheet__head-right">
             <picker mode="date" :value="formData.recordDate" :end="todayDate" @change="onDateChange">
               <view class="wm-date-pill">

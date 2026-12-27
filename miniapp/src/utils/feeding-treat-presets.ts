@@ -48,7 +48,7 @@ export function calculateTreatPortionGrams(input: {
   const customDensity = Number(input.customKcalPer100g)
   const kcalPer100g =
     item.key === 'custom' && Number.isFinite(customDensity) && customDensity > 0
-      ? Math.round(customDensity)
+      ? Math.min(900, Math.max(1, Math.round(customDensity)))
       : item.kcalPer100g
 
   const safeKcal = Number.isFinite(input.treatKcal) && input.treatKcal > 0 ? input.treatKcal : 0

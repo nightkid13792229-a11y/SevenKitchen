@@ -1818,6 +1818,11 @@ export class CustomRecipeDeliveryService {
               input.dogId,
               calcResult.finalFoodKcal + calcResult.treatDeduction,
               calcResult.treatDeduction,
+              {
+                treatInputMode: dogEntity.treatInputMode,
+                treatLevel: dogEntity.treatLevel,
+                manualTreatKcal: dogEntity.manualTreatKcal,
+              },
             );
           finalKcal = override.finalFoodKcal;
           energySource = override.source;

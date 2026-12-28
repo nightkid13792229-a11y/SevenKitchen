@@ -9,7 +9,7 @@
 | `watchdog_tencent_cdn.sh` | **每日自检 CDN 实际生效的证书**（不一致就自动重新部署） |
 | `session.sh` | **多会话任务工位**：开工 / 提交 / 合并 / 清理（见 `docs/MULTI_SESSION_WORKFLOW.md`） |
 | `gate.sh` | **共享出口门禁**：查看 / 占用 / 释放（合并、部署、上传、迁移） |
-| `upload-trial.sh` | **上传小程序体验版**（固定动作，自动拿门禁） |
+| `upload-trial.sh` | **上传小程序体验版**（固定动作，默认 `miniprogram-ci` 后台静默上传、不打开微信开发者工具，自动拿门禁） |
 
 ## 协作脚本测试
 

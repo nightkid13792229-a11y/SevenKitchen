@@ -41,6 +41,7 @@
         ref="textareaRef"
         v-model="stepsText"
         type="textarea"
+        :disabled="readOnly"
         :autosize="{ minRows: 4 }"
         placeholder="一行代表一步（勿写具体克重/粒数、时长温度或设备清单，补剂按通用形态写处理方式）"
         @blur="flushAutoSave"
@@ -71,6 +72,7 @@ const props = withDefaults(
   defineProps<{
     draftId: string
     legacySteps?: string | null
+    readOnly?: boolean
     contentRevision?: number | null
   }>(),
   { legacySteps: '', contentRevision: null }
@@ -231,11 +233,11 @@ function clearAutoSaveTimer() {
 }
 
 function scheduleAutoSave(delayMs = 900) {
-  if (hydrating || !props.draftId || loadError.value) return
+  if (props.readOnly || hydrating || !props.draftId || loadError.value) return
   clearAutoSaveTimer()
   autoSaveTimer = setTimeout(() => {
     autoSaveTimer = null
-    if (dirty.value && !saving.value) {
+    if (!props.readOnly && dirty.value && !saving.value) {
       void saveSteps(true)
     }
   }, delayMs)
@@ -243,7 +245,7 @@ function scheduleAutoSave(delayMs = 900) {
 
 function flushAutoSave() {
   clearAutoSaveTimer()
-  if (dirty.value && !saving.value) {
+  if (!props.readOnly && dirty.value && !saving.value) {
     void saveSteps(true)
   }
 }

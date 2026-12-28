@@ -3,6 +3,7 @@
     <div class="ai-cover-field__row">
       <el-upload
         :show-file-list="false"
+        :disabled="disabled"
         :before-upload="handleUpload"
         accept="image/jpeg,image/png,image/webp"
       >
@@ -24,7 +25,7 @@
       <div class="ai-cover-field__actions">
         <div class="ai-cover-field__btn-row">
           <el-button
-            v-if="modelValue"
+            v-if="modelValue && !disabled"
             link
             type="danger"
             size="small"
@@ -55,6 +56,7 @@ const props = defineProps<{
   entityType: 'design' | 'series'
   entityId: string
   isAdmin?: boolean
+  disabled?: boolean
   baselineValue?: string
 }>()
 
@@ -67,6 +69,7 @@ const largeVisible = ref(false)
 const pendingUrl = ref('')
 
 function remove() {
+  if (props.disabled) return
   if (pendingUrl.value && props.modelValue === pendingUrl.value) {
     void recipeDesignerApi
       .discardAiCoverPreview(pendingUrl.value, 'UPLOAD_DISCARDED')
@@ -106,6 +109,7 @@ function checkNonLandscapeCoverWarning(file: File): Promise<string | null> {
 }
 
 async function handleUpload(file: File) {
+  if (props.disabled) return false
   if (!file.type.startsWith('image/')) {
     ElMessage.error('只能上传 JPG / PNG / WebP 图片')
     return false

@@ -639,6 +639,7 @@
       :series-id="seriesId"
       :aftersale-id="aftersaleIdForDrawer"
       :slot-status="currentOrderSlot?.status || ''"
+      :read-only="isReadOnlyPreview"
       @published="handleStagePublished"
       @staged="handleOrderStaged"
       @delivered="handleOrderStaged"

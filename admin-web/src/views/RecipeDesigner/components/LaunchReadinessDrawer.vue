@@ -249,6 +249,7 @@
             <div class="lr-name-row">
               <el-input
                 v-model="nameDraft"
+                :disabled="isDrawerReadOnly"
                 :placeholder="
                   isOrderMode
                     ? '例如：燕麦鳕鱼猪肉、南瓜鸡胸红薯（纯食材、主蛋白放最后、≤12 字）'
@@ -273,6 +274,7 @@
             :draft-id="draftId"
             :design-mode="readiness.designMode"
             :is-admin="isAdmin"
+            :read-only="isDrawerReadOnly"
             :content-revision="latestContentRevision"
             @saved="handlePresentationSaved"
             @dirty-change="(value: boolean) => (presentationDirty = value)"
@@ -286,6 +288,7 @@
           <ProductionStepsEditor
             ref="stepsEditorRef"
             :draft-id="draftId"
+            :read-only="isDrawerReadOnly"
             :content-revision="latestContentRevision"
             @saved="handleStepsSaved"
             @dirty-change="(value: boolean) => (stepsDirty = value)"
@@ -436,6 +439,7 @@ const props = defineProps<{
   seriesId?: string
   aftersaleId?: string
   slotStatus?: string
+  readOnly?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -528,6 +532,9 @@ const isOrderMode = computed(
 const isAftersaleRedelivery = computed(() => Boolean(props.aftersaleId))
 const isSlotDelivered = computed(
   () => String(props.slotStatus ?? '').toUpperCase() === 'DELIVERED'
+)
+const isDrawerReadOnly = computed(
+  () => Boolean(props.readOnly) || (isOrderMode.value && isSlotDelivered.value)
 )
 const anySaving = computed(() => presentationSaving.value || stepsSaving.value)
 
@@ -676,6 +683,7 @@ function handleBlockerJump(blocker: LaunchReadinessBlocker): void {
 }
 
 async function saveOrderNameDraft(): Promise<void> {
+  if (isDrawerReadOnly.value) return
   const seriesId = readiness.value?.seriesId || props.seriesId
   const name = nameDraft.value.trim()
   if (!seriesId || !name || name === savedName.value || savingName.value) return

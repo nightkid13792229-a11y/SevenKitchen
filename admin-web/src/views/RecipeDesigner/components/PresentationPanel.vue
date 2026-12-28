@@ -25,6 +25,7 @@
           entity-type="design"
           :entity-id="draftId"
           :is-admin="isAdmin"
+          :disabled="readOnly"
           :baseline-value="baseline.coverImageUrl"
         />
       </div>
@@ -40,6 +41,7 @@
           v-model="form.sellingPoint"
           type="textarea"
           :rows="3"
+          :disabled="readOnly"
           :maxlength="RECIPE_PRESENTATION_LIMITS.sellingPoint"
           show-word-limit
           placeholder="建议 45–70 字（约两句话）：第一句讲核心食材搭配与客观营养结构，第二句讲适合的日常喂养场景"
@@ -57,6 +59,7 @@
           v-model="form.designRationale"
           type="textarea"
           :autosize="{ minRows: 4 }"
+          :disabled="readOnly"
           :maxlength="RECIPE_PRESENTATION_LIMITS.designRationale"
           show-word-limit
           placeholder="写给顾客看的搭配说明（未填不影响交付）"
@@ -109,6 +112,7 @@ const props = defineProps<{
   draftId: string
   designMode?: DesignRecipeDesignMode | null
   isAdmin?: boolean
+  readOnly?: boolean
   contentRevision?: number | null
 }>()
 
@@ -295,6 +299,7 @@ async function loadDraft(): Promise<void> {
 
 async function savePresentation(silent = false): Promise<boolean> {
   clearAutoSaveTimer()
+  if (props.readOnly) return true
   if (!draft.value) return true
   if (saving.value) return false
 

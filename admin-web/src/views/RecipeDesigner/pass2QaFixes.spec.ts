@@ -28,12 +28,14 @@ describe('RecipeDesigner Pass 2 QA Completions', () => {
         publishedSeriesTotal: 2,
         draftSeriesTotal: 0,
         unclassifiedPublishedCount: 0,
+        unclassifiedDraftCount: 0,
       },
       kinds: [
         {
           id: 'k-protein',
           code: 'MAIN_PROTEIN',
           name: '主蛋白',
+          sort: 1,
           totalLeafCount: 2,
           coveredLeafCount: 1,
           nodes: [
@@ -63,6 +65,7 @@ describe('RecipeDesigner Pass 2 QA Completions', () => {
           id: 'k-health',
           code: 'HEALTH_NEED',
           name: '健康需求',
+          sort: 2,
           totalLeafCount: 1,
           coveredLeafCount: 1,
           nodes: [

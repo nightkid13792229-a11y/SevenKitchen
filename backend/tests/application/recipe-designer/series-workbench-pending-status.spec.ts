@@ -372,4 +372,85 @@ describe('RecipeDesignerService · workbench pending status consistency', () => 
     expect(card.hasPendingUpdates).toBe(false);
     expect(result.summary.hasReleaseDraftCount).toBe(0);
   });
+
+  it('defaults listSeries sorting to effective creation time descending matching showcase order', async () => {
+    const newestSeries = makeSeriesRow({
+      id: 'series-newest',
+      name: '南瓜燕麦鸭胸',
+      createdAt: new Date('2026-10-14T14:03:07.000Z'),
+      updatedAt: new Date('2026-12-28T08:00:00.000Z'),
+      designs: [],
+      recipes: [
+        {
+          id: 'r-duck-v1',
+          recipeId: 'rec-duck',
+          version: 1,
+          seriesLifeStage: 'HIGH_ACTIVITY_ADULT',
+          status: 'PUBLIC',
+          createdAt: new Date('2026-11-08T12:46:13.000Z'),
+          updatedAt: new Date('2026-12-28T08:00:00.000Z'),
+        },
+      ],
+    });
+    const backfilledMiddle = makeSeriesRow({
+      id: 'series-middle',
+      name: '西兰花三文鱼鸡胸',
+      createdAt: new Date('2026-06-06T09:24:52.000Z'),
+      updatedAt: new Date('2026-12-28T09:00:00.000Z'),
+      designs: [],
+      recipes: [
+        {
+          id: 'r-broc-v1',
+          recipeId: 'rec-broc',
+          version: 1,
+          seriesLifeStage: 'HIGH_ACTIVITY_ADULT',
+          status: 'PUBLIC',
+          createdAt: new Date('2026-05-28T06:27:56.000Z'),
+          updatedAt: new Date('2026-12-28T09:00:00.000Z'),
+        },
+      ],
+    });
+    const backfilledOldest = makeSeriesRow({
+      id: 'series-oldest',
+      name: '萝卜绿豆猪里脊',
+      createdAt: new Date('2026-06-10T15:14:22.000Z'),
+      updatedAt: new Date('2026-12-28T13:59:00.000Z'),
+      designs: [],
+      recipes: [
+        {
+          id: 'r-radish-v1',
+          recipeId: 'rec-radish',
+          version: 1,
+          seriesLifeStage: 'HIGH_ACTIVITY_ADULT',
+          status: 'PUBLIC',
+          createdAt: new Date('2025-12-31T20:10:08.000Z'),
+          updatedAt: new Date('2026-12-28T13:59:00.000Z'),
+        },
+      ],
+    });
+
+    prisma.recipeSeries.findMany.mockResolvedValueOnce([
+      backfilledOldest,
+      backfilledMiddle,
+      newestSeries,
+    ]);
+
+    const result: any = await service.listSeries(ADMIN_ACCESS, {
+      designMode: 'CATALOG',
+      page: 1,
+      pageSize: 20,
+    });
+
+    expect(result.items.map((c: any) => c.id)).toEqual([
+      'series-newest',
+      'series-middle',
+      'series-oldest',
+    ]);
+    expect(new Date(result.items[0].createdAt).toISOString()).toBe(
+      '2026-10-14T14:03:07.000Z',
+    );
+    expect(new Date(result.items[2].createdAt).toISOString()).toBe(
+      '2025-12-31T20:10:08.000Z',
+    );
+  });
 });

@@ -236,6 +236,11 @@ export class PrismaRecipeRepository implements RecipeRepository {
             healthTag: true,
           },
         },
+        series: {
+          select: {
+            createdAt: true,
+          },
+        },
       },
       orderBy: [{ createdAt: 'desc' }],
     });
@@ -281,12 +286,25 @@ export class PrismaRecipeRepository implements RecipeRepository {
     }
 
     const hasLifeStageFilter = Boolean(options?.lifeStages?.length);
+    const seriesAggregates = this.buildPublicSeriesAggregateMap(allRecipes);
 
     return this.groupPublicRecipeRepresentatives(
       filteredRecipes,
       hasLifeStageFilter,
-    )
-      .map((r) => this.mapToDomain(r));
+      seriesAggregates,
+    ).map((r) => {
+      const aggregate = seriesAggregates.get(r.seriesId || r.recipeId);
+      return {
+        ...this.mapToDomain(r),
+        ...(aggregate
+          ? {
+              viewCount: aggregate.viewCount,
+              favoriteCount: aggregate.favoriteCount,
+              diyGenCount: aggregate.diyGenCount,
+            }
+          : {}),
+      };
+    });
   }
 
   async findPublicRecipesPaginated(options?: FindRecipesOptions): Promise<{
@@ -463,10 +481,12 @@ export class PrismaRecipeRepository implements RecipeRepository {
     }
 
     const hasLifeStageFilter = Boolean(options?.lifeStages?.length);
+    const seriesAggregates = this.buildPublicSeriesAggregateMap(allRecipes);
 
     const uniqueRecipes = this.groupPublicRecipeRepresentatives(
       filteredRecipes,
       hasLifeStageFilter,
+      seriesAggregates,
     );
     const total = uniqueRecipes.length;
 
@@ -482,15 +502,26 @@ export class PrismaRecipeRepository implements RecipeRepository {
 
     return {
       // mapToDomain 只输出领域字段、不保留 series，
-      // 因此系列级封面角标在这里显式带上，避免首页卡片拿不到角标。
-      data: paginatedRecipes.map((r) => ({
-        ...this.mapToDomain(r),
-        coverBadges: pickCoverBadgeNames(
-          ((r as any).series?.coverBadges || []).map(
-            (badge: any) => badge.healthTag?.name,
+      // 因此系列级封面角标与全阶段汇总热度（浏览量/收藏数/制作单数）在这里显式带上，
+      // 避免新增成犬代表阶段后把老阶段积累的热度清零，也确保首页卡片拿到角标。
+      data: paginatedRecipes.map((r) => {
+        const aggregate = seriesAggregates.get(r.seriesId || r.recipeId);
+        return {
+          ...this.mapToDomain(r),
+          ...(aggregate
+            ? {
+                viewCount: aggregate.viewCount,
+                favoriteCount: aggregate.favoriteCount,
+                diyGenCount: aggregate.diyGenCount,
+              }
+            : {}),
+          coverBadges: pickCoverBadgeNames(
+            ((r as any).series?.coverBadges || []).map(
+              (badge: any) => badge.healthTag?.name,
+            ),
           ),
-        ),
-      })),
+        };
+      }),
       total,
       page,
       pageSize,
@@ -880,9 +911,114 @@ export class PrismaRecipeRepository implements RecipeRepository {
     return this.isNewerPublicRepresentative(candidate, existing);
   }
 
+  /**
+   * 按系列（无系列则按 recipeId）聚合两项公开橱窗指标：
+   *  1) 真实创建时间：取 `series.createdAt` 与该系列所有已公开版本 `createdAt` 中最早者，
+   *     既保证新建系列按系列创建时间排最前，也让早期批量迁入系列表的老食谱维持最初诞生顺序，
+   *     且后续改版/新增阶段永不漂移；
+   *  2) 全阶段热度汇总（viewCount / favoriteCount / diyGenCount）：同一阶段（同 recipeId）
+   *     只取最新已公开版本避免跨版本重复累加，再将同一系列不同生命阶段累加，
+   *     解决新增普通成犬代表阶段后老阶段历史浏览量被清零的问题。
+   */
+  private buildPublicSeriesAggregateMap(
+    recipes: Array<RecipeWithItems & { series?: { createdAt?: Date | string | null } | null }>,
+  ): Map<
+    string,
+    {
+      sortCreatedAtMs: number;
+      viewCount: number;
+      favoriteCount: number;
+      diyGenCount: number;
+    }
+  > {
+    const grouped = new Map<
+      string,
+      {
+        sortCreatedAtMs: number;
+        latestByRecipeId: Map<string, RecipeWithItems>;
+      }
+    >();
+
+    for (const recipe of recipes) {
+      const groupKey = recipe.seriesId || recipe.recipeId;
+      const recipeCreatedAtMs = this.getRecipeCreatedAtMs(recipe);
+      const seriesCreatedAtMs = this.getOptionalDateMs(recipe.series?.createdAt);
+      const candidateCreatedAtMs =
+        seriesCreatedAtMs !== null
+          ? Math.min(recipeCreatedAtMs, seriesCreatedAtMs)
+          : recipeCreatedAtMs;
+
+      let entry = grouped.get(groupKey);
+      if (!entry) {
+        entry = {
+          sortCreatedAtMs: candidateCreatedAtMs,
+          latestByRecipeId: new Map(),
+        };
+        grouped.set(groupKey, entry);
+      } else {
+        entry.sortCreatedAtMs = Math.min(
+          entry.sortCreatedAtMs,
+          candidateCreatedAtMs,
+        );
+      }
+
+      const prevLatest = entry.latestByRecipeId.get(recipe.recipeId);
+      if (
+        !prevLatest ||
+        this.isNewerPublicRepresentative(recipe, prevLatest)
+      ) {
+        entry.latestByRecipeId.set(recipe.recipeId, recipe);
+      }
+    }
+
+    const result = new Map<
+      string,
+      {
+        sortCreatedAtMs: number;
+        viewCount: number;
+        favoriteCount: number;
+        diyGenCount: number;
+      }
+    >();
+
+    for (const [groupKey, entry] of grouped.entries()) {
+      let viewCount = 0;
+      let favoriteCount = 0;
+      let diyGenCount = 0;
+      for (const latestStageRecipe of entry.latestByRecipeId.values()) {
+        viewCount += Number(latestStageRecipe.viewCount ?? 0);
+        favoriteCount += Number(latestStageRecipe.favoriteCount ?? 0);
+        diyGenCount += Number(latestStageRecipe.diyGenCount ?? 0);
+      }
+      result.set(groupKey, {
+        sortCreatedAtMs: entry.sortCreatedAtMs,
+        viewCount,
+        favoriteCount,
+        diyGenCount,
+      });
+    }
+
+    return result;
+  }
+
+  private getOptionalDateMs(value?: Date | string | null): number | null {
+    if (!value) return null;
+    const ms = value instanceof Date ? value.getTime() : new Date(value).getTime();
+    return Number.isFinite(ms) ? ms : null;
+  }
+
   private groupPublicRecipeRepresentatives(
-    recipes: RecipeWithItems[],
+    recipes: Array<RecipeWithItems & { series?: { createdAt?: Date | string | null } | null }>,
     hasLifeStageFilter: boolean,
+    seriesAggregates?: Map<
+      string,
+      {
+        sortCreatedAtMs: number;
+        viewCount: number;
+        favoriteCount: number;
+        diyGenCount: number;
+      }
+    >,
   ): RecipeWithItems[] {
     const groups = new Map<
       string,
@@ -892,19 +1028,26 @@ export class PrismaRecipeRepository implements RecipeRepository {
     for (const recipe of recipes) {
       const groupKey = recipe.seriesId || recipe.recipeId;
       const recipeCreatedAtMs = this.getRecipeCreatedAtMs(recipe);
+      const seriesCreatedAtMs = this.getOptionalDateMs(recipe.series?.createdAt);
+      const fallbackCreatedAtMs =
+        seriesCreatedAtMs !== null
+          ? Math.min(recipeCreatedAtMs, seriesCreatedAtMs)
+          : recipeCreatedAtMs;
+      const groupCreatedAtMs =
+        seriesAggregates?.get(groupKey)?.sortCreatedAtMs ?? fallbackCreatedAtMs;
       const existing = groups.get(groupKey);
 
       if (!existing) {
         groups.set(groupKey, {
           representative: recipe,
-          sortCreatedAtMs: recipeCreatedAtMs,
+          sortCreatedAtMs: groupCreatedAtMs,
         });
         continue;
       }
 
       existing.sortCreatedAtMs = Math.min(
         existing.sortCreatedAtMs,
-        recipeCreatedAtMs,
+        groupCreatedAtMs,
       );
 
       if (

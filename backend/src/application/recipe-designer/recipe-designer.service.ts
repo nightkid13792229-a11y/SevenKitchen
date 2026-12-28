@@ -634,6 +634,7 @@ const RECIPE_SERIES_WORKBENCH_RECIPE_SELECT = {
   seriesLifeStage: true,
   status: true,
   referenceDogId: true,
+  createdAt: true,
   updatedAt: true,
 };
 
@@ -1017,6 +1018,7 @@ type RecipeSeriesWorkbenchRecord = {
     nutritionDetailedData?: unknown;
     customerDogId?: string | null;
     referenceDogId?: string | null;
+    createdAt?: Date | string | null;
     updatedAt?: Date | string | null;
     items?: RecipeSeriesCopyableRecipeItem[];
   }>;
@@ -2597,15 +2599,17 @@ export class RecipeDesignerService {
       ...(searchWhere ?? {}),
       AND: [designModeWhere],
     };
+    const effectiveSortBy = query.sortBy ?? 'CREATED_DESC';
     const needsInMemoryFilterOrSort = Boolean(
       isInternalRecipeDesignerRole(context) &&
         (query.taxonomyNodeId?.trim() ||
           query.issueFilter ||
-          query.sortBy === 'STAGES_ASC' ||
-          query.sortBy === 'STAGES_DESC'),
+          effectiveSortBy === 'CREATED_DESC' ||
+          effectiveSortBy === 'STAGES_ASC' ||
+          effectiveSortBy === 'STAGES_DESC'),
     );
     const dbOrderBy: Prisma.RecipeSeriesOrderByWithRelationInput[] =
-      query.sortBy === 'CREATED_DESC'
+      effectiveSortBy === 'CREATED_DESC'
         ? [{ createdAt: 'desc' }, { id: 'desc' }]
         : [{ updatedAt: 'desc' }, { id: 'desc' }];
 
@@ -2805,7 +2809,7 @@ export class RecipeDesignerService {
       );
     }
     if (needsInMemoryFilterOrSort) {
-      items = sortSeriesWorkbenchCards(items, query.sortBy ?? 'UPDATED_DESC');
+      items = sortSeriesWorkbenchCards(items, effectiveSortBy);
       total = items.length;
       if (usePagination) {
         const start = (page - 1) * pageSize;
@@ -6458,11 +6462,39 @@ export class RecipeDesignerService {
       referenceDogName: referenceDogName ?? null,
       referenceDogNames:
         referenceDogNames ?? (referenceDogName ? [referenceDogName] : []),
-      createdAt: series.createdAt ?? null,
+      createdAt: this.resolveSeriesEffectiveCreatedAt(series),
       updatedAt: series.updatedAt,
       publishedStageCount,
       stages,
     };
+  }
+
+  /**
+   * 系列的真实创建时间（与小程序橱窗 `buildPublicSeriesAggregateMap` 同口径）：
+   * 取 `series.createdAt` 与其下历史食谱版本 `createdAt` 中最早者，
+   * 让早期同一秒批量迁入系列表的老食谱仍按最初诞生时间排序，新建系列则稳居最前。
+   */
+  private resolveSeriesEffectiveCreatedAt(
+    series: Pick<RecipeSeriesWorkbenchRecord, 'createdAt' | 'recipes'>,
+  ): Date | string | null {
+    const candidates: Array<{ value: Date | string; ms: number }> = [];
+    const pushCandidate = (value?: Date | string | null) => {
+      if (!value) return;
+      const ms =
+        value instanceof Date ? value.getTime() : new Date(value).getTime();
+      if (Number.isFinite(ms)) {
+        candidates.push({ value, ms });
+      }
+    };
+    pushCandidate(series.createdAt);
+    for (const recipe of series.recipes ?? []) {
+      pushCandidate(recipe.createdAt);
+    }
+    if (candidates.length === 0) {
+      return series.createdAt ?? null;
+    }
+    candidates.sort((a, b) => a.ms - b.ms);
+    return candidates[0].value;
   }
 
   private buildCustomerSeriesCard(

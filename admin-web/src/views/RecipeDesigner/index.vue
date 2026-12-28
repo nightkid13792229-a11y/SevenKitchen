@@ -210,10 +210,10 @@
               class="toolbar-select toolbar-select--sort"
               @change="onToolbarFilterChange"
             >
+              <el-option label="排序：最近创建" value="CREATED_DESC" />
               <el-option label="排序：最近更新" value="UPDATED_DESC" />
               <el-option label="排序：已发布阶段（少→多）" value="STAGES_ASC" />
               <el-option label="排序：已发布阶段（多→少）" value="STAGES_DESC" />
-              <el-option label="排序：最近创建" value="CREATED_DESC" />
             </el-select>
 
             <el-button
@@ -946,7 +946,7 @@ const filters = reactive({
   onlyDraft: false,
   taxonomyNodeId: '',
   issueFilter: '' as '' | RecipeDesignerSeriesIssueFilter,
-  sortBy: 'UPDATED_DESC' as RecipeDesignerSeriesSortBy,
+  sortBy: 'CREATED_DESC' as RecipeDesignerSeriesSortBy,
   viewMode: 'SERIES' as 'SERIES' | 'TAXONOMY',
   layout: 'CARD' as 'CARD' | 'TABLE',
   page: 1
@@ -1096,7 +1096,7 @@ const hasActiveSeriesFilters = computed(() =>
       filters.issueFilter ||
       filters.onlyDraft ||
       (filters.tab === 'CATALOG' && filters.status) ||
-      filters.sortBy !== 'UPDATED_DESC'
+      filters.sortBy !== 'CREATED_DESC'
   )
 )
 
@@ -1105,7 +1105,7 @@ function resetSeriesFilters() {
   filters.taxonomyNodeId = ''
   filters.issueFilter = ''
   filters.onlyDraft = false
-  filters.sortBy = 'UPDATED_DESC'
+  filters.sortBy = 'CREATED_DESC'
   if (filters.tab === 'CATALOG') {
     filters.status = undefined
   }
@@ -1334,7 +1334,7 @@ async function loadSeries(targetPage = filters.page) {
         filters.tab === 'CATALOG' && filters.issueFilter
           ? filters.issueFilter
           : undefined,
-      sortBy: filters.sortBy !== 'UPDATED_DESC' ? filters.sortBy : undefined,
+      sortBy: filters.sortBy,
       includeSummary: true,
       page,
       pageSize: SERIES_PAGE_SIZE

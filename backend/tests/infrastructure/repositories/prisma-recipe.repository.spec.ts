@@ -613,4 +613,133 @@ describe('PrismaRecipeRepository', () => {
     expect(result.total).toBe(1);
     expect(result.data[0].seriesId).toBe('series-fish');
   });
+
+  it('aggregates viewCount, favoriteCount, and diyGenCount across latest PUBLIC stages of a series without double-counting older versions', async () => {
+    const prisma = {
+      recipe: {
+        findMany: jest.fn().mockResolvedValue([
+          // 新补齐的普通成犬代表阶段（v1，自身为 0）
+          publicRecipe({
+            id: 'row-adult-v1',
+            recipeId: 'recipe-rabbit-adult',
+            version: 1,
+            name: '南瓜燕麦兔里脊',
+            seriesId: 'series-rabbit',
+            seriesLifeStage: 'HIGH_ACTIVITY_ADULT',
+            applicableLifeStages: ['HIGH_ACTIVITY_ADULT'],
+            viewCount: 0,
+            favoriteCount: 0,
+            diyGenCount: 0,
+            createdAt: new Date('2026-12-28T08:38:52Z'),
+          }),
+          // 老阶段低能成犬最新版本（v7，继承了历史浏览量）
+          publicRecipe({
+            id: 'row-low-v7',
+            recipeId: 'recipe-rabbit-low',
+            version: 7,
+            name: '南瓜燕麦兔里脊',
+            seriesId: 'series-rabbit',
+            seriesLifeStage: 'LOW_ACTIVITY_ADULT_OR_SENIOR',
+            applicableLifeStages: ['LOW_ACTIVITY_ADULT_OR_SENIOR'],
+            viewCount: 457,
+            favoriteCount: 3,
+            diyGenCount: 90,
+            createdAt: new Date('2026-12-28T08:06:46Z'),
+          }),
+          // 同阶段更老版本 v6（不能重复累加）
+          publicRecipe({
+            id: 'row-low-v6',
+            recipeId: 'recipe-rabbit-low',
+            version: 6,
+            name: '南瓜燕麦兔里脊',
+            seriesId: 'series-rabbit',
+            seriesLifeStage: 'LOW_ACTIVITY_ADULT_OR_SENIOR',
+            applicableLifeStages: ['LOW_ACTIVITY_ADULT_OR_SENIOR'],
+            viewCount: 400,
+            favoriteCount: 3,
+            diyGenCount: 80,
+            createdAt: new Date('2026-11-13T09:30:31Z'),
+          }),
+          // 另一阶段繁殖期
+          publicRecipe({
+            id: 'row-repro-v1',
+            recipeId: 'recipe-rabbit-repro',
+            version: 1,
+            name: '南瓜燕麦兔里脊',
+            seriesId: 'series-rabbit',
+            seriesLifeStage: 'REPRODUCTION',
+            applicableLifeStages: ['REPRODUCTION'],
+            viewCount: 12,
+            favoriteCount: 1,
+            diyGenCount: 2,
+            createdAt: new Date('2026-12-28T08:38:54Z'),
+          }),
+        ]),
+      },
+    };
+    const repository = new PrismaRecipeRepository(prisma as any);
+
+    const result = await repository.findPublicRecipesPaginated({
+      page: 1,
+      pageSize: 10,
+    });
+
+    expect(result.total).toBe(1);
+    expect(result.data[0]).toEqual(
+      expect.objectContaining({
+        id: 'recipe-rabbit-adult',
+        viewCount: 469,
+        favoriteCount: 4,
+        diyGenCount: 92,
+      }),
+    );
+  });
+
+  it('sorts public showcase by earliest of series.createdAt and historical PUBLIC recipe.createdAt descending', async () => {
+    const prisma = {
+      recipe: {
+        findMany: jest.fn().mockResolvedValue([
+          publicRecipe({
+            id: 'row-duck-v3',
+            recipeId: 'recipe-duck',
+            version: 3,
+            name: '南瓜燕麦鸭胸',
+            seriesId: 'series-duck',
+            series: { createdAt: new Date('2026-10-14T14:03:07Z'), coverBadges: [] },
+            createdAt: new Date('2026-11-08T12:46:13Z'),
+          }),
+          publicRecipe({
+            id: 'row-rabbit-v1',
+            recipeId: 'recipe-rabbit',
+            version: 1,
+            name: '南瓜燕麦兔里脊',
+            seriesId: 'series-rabbit',
+            series: { createdAt: new Date('2026-06-10T04:36:53Z'), coverBadges: [] },
+            createdAt: new Date('2026-12-28T08:38:52Z'),
+          }),
+          publicRecipe({
+            id: 'row-radish-v20',
+            recipeId: 'recipe-radish',
+            version: 20,
+            name: '萝卜绿豆猪里脊',
+            seriesId: 'series-radish',
+            series: { createdAt: new Date('2026-06-10T15:14:22Z'), coverBadges: [] },
+            createdAt: new Date('2025-12-31T20:10:08Z'),
+          }),
+        ]),
+      },
+    };
+    const repository = new PrismaRecipeRepository(prisma as any);
+
+    const result = await repository.findPublicRecipesPaginated({
+      page: 1,
+      pageSize: 10,
+    });
+
+    expect(result.data.map((r) => r.name)).toEqual([
+      '南瓜燕麦鸭胸',
+      '南瓜燕麦兔里脊',
+      '萝卜绿豆猪里脊',
+    ]);
+  });
 });

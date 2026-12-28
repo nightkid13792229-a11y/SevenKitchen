@@ -49,4 +49,10 @@ describe('食谱列表 · 管理员视角整体升级（2026-12-09）', () => {
     expect(routerSource).toContain('title: "食谱&设计"')
     expect(indexSource).toContain('<h2>食谱&amp;设计</h2>')
   })
+
+  it('列表页默认按创建时间降序排列（CREATED_DESC），重置后仍保持该默认值', () => {
+    expect(indexSource).toContain("sortBy: 'CREATED_DESC' as RecipeDesignerSeriesSortBy")
+    expect(indexSource).toContain("filters.sortBy = 'CREATED_DESC'")
+    expect(indexSource).toContain("filters.sortBy !== 'CREATED_DESC'")
+  })
 })

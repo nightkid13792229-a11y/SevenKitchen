@@ -180,7 +180,7 @@ function toTimestamp(value?: Date | string | null): number {
 
 export function sortSeriesWorkbenchCards<T extends SeriesWorkbenchFilterableCard>(
   cards: T[],
-  sortBy: RecipeDesignerSeriesSortBy = 'UPDATED_DESC',
+  sortBy: RecipeDesignerSeriesSortBy = 'CREATED_DESC',
 ): T[] {
   const copy = [...cards];
   copy.sort((a, b) => {

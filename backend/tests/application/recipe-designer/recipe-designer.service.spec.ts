@@ -7784,7 +7784,7 @@ describe('RecipeDesignerService', () => {
 
       const result: any = await service.listSeries(
         { userId: 'staff-1', role: 'STAFF' },
-        { hasReleaseDraft: true, page: 1, pageSize: 20 },
+        { hasReleaseDraft: true, sortBy: 'UPDATED_DESC', page: 1, pageSize: 20 },
       );
 
       const query = prisma.recipeSeries.findMany.mock.calls[0][0];
@@ -8086,6 +8086,7 @@ describe('RecipeDesignerService', () => {
                 seriesLifeStage: true,
                 status: true,
                 referenceDogId: true,
+                createdAt: true,
                 updatedAt: true,
               },
               orderBy: { updatedAt: 'desc' },
@@ -8113,7 +8114,7 @@ describe('RecipeDesignerService', () => {
       await expect(
         service.listSeries(
           { userId: 'staff-1', role: 'STAFF' },
-          { page: 2, pageSize: 2 },
+          { page: 2, pageSize: 2, sortBy: 'UPDATED_DESC' },
         ),
       ).resolves.toEqual(
         expect.objectContaining({

@@ -338,7 +338,6 @@
                 :series-id="seriesId"
                 :show-title="false"
                 :persist-links="persistTaxonomyDraft"
-                @saved="refreshReadiness"
               />
               <div class="sr-hint">归类先存进发布草稿，点「发布这一版」后才进货架分组。</div>
             </div>

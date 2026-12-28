@@ -182,56 +182,6 @@ async function handleUpload(file: File) {
   color: #606266;
   font-size: 12px;
 }
-.ai-cover-candidates {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
-}
-.ai-cover-candidate {
-  position: relative;
-  border: 2px solid transparent;
-  border-radius: 8px;
-  overflow: hidden;
-  cursor: pointer;
-  background: #fafafa;
-  transition: border-color 0.15s ease;
-}
-.ai-cover-candidate__badge {
-  position: absolute;
-  top: 8px;
-  left: 8px;
-  z-index: 1;
-  padding: 2px 7px;
-  border-radius: 999px;
-  background: rgba(30, 58, 47, 0.88);
-  color: #fff;
-  font-size: 11px;
-  line-height: 1.4;
-}
-.ai-cover-candidate__score {
-  color: #1e3a2f;
-  font-weight: 500;
-}
-.ai-cover-candidate.is-active {
-  border-color: #1e3a2f;
-}
-.ai-cover-candidate__img {
-  display: block;
-  width: 100%;
-  aspect-ratio: 16 / 9;
-  object-fit: cover;
-}
-.ai-cover-candidate__label {
-  padding: 6px 8px;
-  font-size: 12px;
-  color: #606266;
-  text-align: center;
-}
-.ai-cover-candidates__hint {
-  margin-top: 10px;
-  font-size: 12px;
-  color: #909399;
-}
 
 .ai-cover-field__actions {
   display: flex;

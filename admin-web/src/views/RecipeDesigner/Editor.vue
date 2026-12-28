@@ -1183,9 +1183,6 @@ function resetPaneWidths(splitter: PaneSplitterKey) {
     paneWidths.assessment = DEFAULT_PANE_WIDTHS.assessment
     paneWidths.dog = DEFAULT_PANE_WIDTHS.dog
   }
-  if (splitter === 'dog-agent') {
-    paneWidths.agent = DEFAULT_PANE_WIDTHS.agent
-  }
   persistPaneWidths()
 }
 /** 切换生命阶段中 */

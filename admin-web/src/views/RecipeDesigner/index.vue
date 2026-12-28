@@ -1514,21 +1514,8 @@ async function openOrderCardEditor(card: RecipeDesignerSeriesCard) {
 async function openStage(card: RecipeDesignerSeriesCard, stage: RecipeDesignerSeriesStage) {
   entryOrderId.value =
     filters.mode === 'ORDER' && card.orderNo ? card.orderNo : ''
+  // 已有草稿时直接跳转，消除进编辑页前阻塞式重复拉取 getDraft 导致的双击延迟
   if (stage.draftId) {
-    try {
-      const detail = await recipeDesignerApi.getDraft(stage.draftId)
-      if (detail.items.length === 0 && stage.recipeId) {
-        const draft = await recipeDesignerApi.createSeriesStageDraft(card.id, {
-          scenario: stage.scenario
-        })
-        if (draft?.id) {
-          router.push(draftRoute(card.id, draft.id))
-          return
-        }
-      }
-    } catch {
-      // 查询失败则直接进入原草稿
-    }
     router.push(draftRoute(card.id, stage.draftId))
     return
   }

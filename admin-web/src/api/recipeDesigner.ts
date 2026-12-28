@@ -122,6 +122,7 @@ export interface IngredientOptionListQuery {
   search?: string;
   category?: string;
   type?: "FOOD" | "SUPPLEMENT";
+  procurementEnabled?: boolean;
   nutrientKey?: string;
   scenario?: FediafDogScenario;
   expressionBasis?: string;
@@ -520,12 +521,25 @@ export const recipeDesignerApi = {
     draftId: string,
   ): Promise<{
     draftId: string;
+    contentRevision?: number;
     state: "ACTIVE" | "CLEARED" | "UNSET";
     source: "DRAFT" | "LEGACY_AGENT" | "NONE";
     clinicalPlan: AgentNutritionPlan | null;
     updatedAt: string | null;
     clearedAt: string | null;
-    fediafBaselineSummary: unknown;
+    fediafBaselineSummary: {
+      scenario?: string | null;
+      evaluableKeys?: string[];
+      evaluableOptions?: Array<{
+        key: string;
+        label: string;
+        unit: "PERCENT_DM" | "PER_KG_DM" | "PER_1000_KCAL" | "OTHER";
+        nutrientUnit: string;
+      }>;
+      dryMatterMin?: Record<string, string>;
+      nutritionalMaxPerKgDm?: Record<string, string>;
+      legalMaxPerKgDm?: Record<string, string>;
+    } | null;
   }> => api.get(`/recipe-designer/drafts/${draftId}/clinical-plan`),
   /** 写入/更新草稿独立的临床/特殊营养目标（含 FEDIAF 安全红线与禁药校验）。 */
   upsertDraftClinicalPlan: (
@@ -543,32 +557,61 @@ export const recipeDesignerApi = {
     clinicalPlan: AgentNutritionPlan;
     warnings: Array<{ key: string; message: string }>;
     assessment: unknown;
+    contentRevision?: number;
   }> => api.put(`/recipe-designer/drafts/${draftId}/clinical-plan`, payload),
   /** 显式清空草稿的特殊营养目标，恢复标准 FEDIAF 基准。 */
   clearDraftClinicalPlan: (
     draftId: string,
+    expectedContentRevision?: number,
   ): Promise<{
     cleared: true;
     clearedAt: string;
+    contentRevision?: number;
     assessment: unknown;
-  }> => api.delete(`/recipe-designer/drafts/${draftId}/clinical-plan`),
-  /** 全货架 11 大类食材频次分布统计（用于去重与选材参考）。 */
+  }> =>
+    api.delete(`/recipe-designer/drafts/${draftId}/clinical-plan`, {
+      params:
+        expectedContentRevision !== undefined
+          ? { expectedContentRevision }
+          : undefined,
+    }),
+  /** 全货架 11 大类食材频次分布统计（严格对齐后端 CatalogIngredientStatsResult 结构）。 */
   getCatalogIngredientStats: (params?: {
     seriesId?: string;
     includeDraftDays?: number;
   }): Promise<{
-    totalSeriesCount: number;
-    categories: Array<{
-      categoryKey: string;
-      categoryLabel: string;
-      items: Array<{
-        ingredientName: string;
-        count: number;
-        seriesNames?: string[];
+    publishedSeriesCount: number;
+    recentDraftSeriesCount: number;
+    overusedAlerts: Array<{
+      ingredientId: string;
+      name: string;
+      category11: string;
+      usedCount: number;
+      draftUsedCount: number;
+      ratioPercent: number;
+    }>;
+    byCategory: Array<{
+      category11: string;
+      usedRanking: Array<{
+        ingredientId: string;
+        name: string;
+        usedCount: number;
+        draftUsedCount: number;
+      }>;
+      underusedCandidates: Array<{
+        ingredientId: string;
+        nutritionFoodId: string;
+        name: string;
+        usedCount: number;
+        draftUsedCount: number;
+        missingPurchasePrice: boolean;
+        defaultPrepState: string | null;
       }>;
     }>;
+    peerSeriesInSameNodes?: unknown[];
+    excludedFoundationItems?: string[];
   }> => api.get("/recipe-designer/catalog/ingredient-stats", { params }),
-  /** 确定性补剂配比求解（只读试算，不修改草稿）。 */
+  /** 确定性补剂配比求解（只读试算，不修改草稿；严格对齐后端 SolveSupplementsResult 结构）。 */
   solveDraftSupplements: (
     draftId: string,
     payload?: {
@@ -588,8 +631,29 @@ export const recipeDesignerApi = {
     feasible: boolean;
     overallStatusBefore: string;
     overallStatusAfter: string;
-    actions: unknown[];
-    unsolvableGaps: unknown[];
+    actions: Array<{
+      op: "add" | "set_weight" | "remove" | "keep";
+      itemId?: string;
+      ingredientId?: string;
+      nutritionFoodId?: string;
+      name: string;
+      ingredientType: "SUPPLEMENT" | "FOOD";
+      previousWeightG: number;
+      targetWeightG: number;
+      amountUnit: string;
+      supplementTargets: string[];
+      reason: string;
+    }>;
+    unsolvableGaps: Array<{
+      key: string;
+      label: string;
+      status: "DEFICIENT" | "EXCESS" | "CONFLICT";
+      value: number | null;
+      min: number | null;
+      max: number | null;
+      unit: string;
+      reason: string;
+    }>;
     notes: string[];
   }> =>
     api.post(

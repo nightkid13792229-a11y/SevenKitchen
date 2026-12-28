@@ -252,6 +252,7 @@ describe('原料预处理与结构化制作步骤（Task 4）', () => {
 
       expect(result).toEqual({
         draftId: 'design-1',
+        contentRevision: 0,
         productionSteps: [
           {
             sortOrder: 1,

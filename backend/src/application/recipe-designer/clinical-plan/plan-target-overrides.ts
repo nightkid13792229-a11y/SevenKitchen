@@ -319,70 +319,107 @@ const DRY_MATTER_LEGAL_MAX_KEYS = new Set([
   'seleniumDryDiet',
 ]);
 
+export interface CompactAssessmentBaselineOption {
+  key: string;
+  label: string;
+  unit: 'PERCENT_DM' | 'PER_KG_DM' | 'PER_1000_KCAL' | 'OTHER';
+  nutrientUnit: string;
+}
+
 export interface CompactAssessmentBaselineSummary {
   scenario: string | null;
   evaluableKeys: string[];
+  evaluableOptions: CompactAssessmentBaselineOption[];
   legalMaxPerKgDm: Record<string, string>;
+  nutritionalMaxPerKgDm: Record<string, string>;
   dryMatterMin: Record<string, string>;
 }
 
 /**
  * 从当前实时生效的 FEDIAF 评估目标动态生成紧凑基准速览（零静态配置、永久免维护）：
  * - 直接告诉模型评估引擎内置了哪些标准 nutrientKey（如 epaDha）；
- * - 直接按模型在 propose_plan 使用的口径（微量项 PER_KG_DM，宏量 % DM）列出欧盟法定上限与维持底线，省去翻书盲查。
+ * - 直接按模型在 propose_plan 使用的口径（微量项 PER_KG_DM，宏量 % DM）列出欧盟法定上限、营养学上限与维持底线，省去翻书盲查。
  */
 export function buildCompactAssessmentBaselineSummary(
   targets: FediafAssessmentTarget[],
   scenario?: string | null,
 ): CompactAssessmentBaselineSummary {
   const evaluableKeys: string[] = [];
+  const evaluableOptions: CompactAssessmentBaselineOption[] = [];
   const seenKeys = new Set<string>();
   const legalMaxPerKgDm: Record<string, string> = {};
+  const nutritionalMaxPerKgDm: Record<string, string> = {};
   const dryMatterMin: Record<string, string> = {};
 
   for (const target of Array.isArray(targets) ? targets : []) {
     if (!target?.nutrientKey) continue;
-    if (!seenKeys.has(target.nutrientKey)) {
-      seenKeys.add(target.nutrientKey);
-      evaluableKeys.push(target.nutrientKey);
-    }
-    if (target.expressionBasis !== 'PER_100G_DRY_MATTER') continue;
-
     const normUnit = normalizeNutrientUnit(target.unit);
     const isMicroUnit =
       normUnit === 'mg' || normUnit === 'ug' || normUnit === 'iu';
     const isRatio =
+      target.expressionBasis === 'RATIO' ||
+      target.category === 'RATIO' ||
       !target.unit ||
       target.unit === 'ratio' ||
       target.nutrientKey.toLowerCase().includes('ratio');
 
+    if (!seenKeys.has(target.nutrientKey)) {
+      seenKeys.add(target.nutrientKey);
+      evaluableKeys.push(target.nutrientKey);
+      const optionUnit: CompactAssessmentBaselineOption['unit'] = isRatio
+        ? 'OTHER'
+        : target.expressionBasis === 'PER_1000_KCAL_ME'
+          ? 'PER_1000_KCAL'
+          : isMicroUnit
+            ? 'PER_KG_DM'
+            : 'PERCENT_DM';
+      evaluableOptions.push({
+        key: target.nutrientKey,
+        label: target.label || target.nutrientKey,
+        unit: optionUnit,
+        nutrientUnit: isRatio ? '' : (target.unit || ''),
+      });
+    }
+
+    if (
+      target.expressionBasis !== 'PER_100G_DRY_MATTER' &&
+      target.expressionBasis !== 'RATIO'
+    ) {
+      continue;
+    }
+
     if (target.minValue !== null && Number.isFinite(target.minValue)) {
       dryMatterMin[target.nutrientKey] = isRatio
-        ? `${round(target.minValue)}`
+        ? `${round(target.minValue)} : 1`
         : isMicroUnit
           ? `${round(target.minValue * 10)} ${target.unit}/kg DM`
           : `${round(target.minValue)}% DM`;
     }
 
-    const isLegalMax =
-      target.maxType === 'LEGAL_MAX' ||
-      target.maxValueLabel === '欧盟法定上限' ||
-      DRY_MATTER_LEGAL_MAX_KEYS.has(target.nutrientKey);
-    if (
-      isLegalMax &&
-      target.maxValue !== null &&
-      Number.isFinite(target.maxValue)
-    ) {
-      legalMaxPerKgDm[target.nutrientKey] = isMicroUnit
-        ? `${round(target.maxValue * 10)} ${target.unit}/kg DM`
-        : `${round(target.maxValue)}% DM`;
+    if (target.maxValue !== null && Number.isFinite(target.maxValue)) {
+      const formattedMax = isRatio
+        ? `${round(target.maxValue)} : 1`
+        : isMicroUnit
+          ? `${round(target.maxValue * 10)} ${target.unit}/kg DM`
+          : `${round(target.maxValue)}% DM`;
+      const isLegalMax =
+        target.maxType === 'LEGAL_MAX' ||
+        target.maxValueLabel === '欧盟法定上限' ||
+        DRY_MATTER_LEGAL_MAX_KEYS.has(target.nutrientKey);
+      if (isLegalMax) {
+        legalMaxPerKgDm[target.nutrientKey] = formattedMax;
+      } else {
+        nutritionalMaxPerKgDm[target.nutrientKey] = formattedMax;
+      }
     }
   }
 
   return {
     scenario: scenario ?? null,
     evaluableKeys,
+    evaluableOptions,
     legalMaxPerKgDm,
+    nutritionalMaxPerKgDm,
     dryMatterMin,
   };
 }

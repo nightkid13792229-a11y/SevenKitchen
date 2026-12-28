@@ -1348,10 +1348,23 @@ export class RecipeDesignerController {
   async clearDraftClinicalPlan(
     @Param('id') id: string,
     @CurrentUser() user: RequestUser,
+    @Query('expectedContentRevision') expectedContentRevisionQuery?: string,
+    @Body() body?: { expectedContentRevision?: number },
   ): Promise<ApiResponseDto<any>> {
+    const rawExpected =
+      body?.expectedContentRevision ??
+      (expectedContentRevisionQuery !== undefined &&
+      expectedContentRevisionQuery !== ''
+        ? Number(expectedContentRevisionQuery)
+        : undefined);
+    const expectedContentRevision =
+      rawExpected !== undefined && Number.isFinite(Number(rawExpected))
+        ? Number(rawExpected)
+        : undefined;
     const result = await this.recipeDesignerService.clearDraftClinicalPlan(
       id,
       toRecipeDesignerAccessContext(user),
+      expectedContentRevision,
     );
     return ApiResponseDto.success(result);
   }

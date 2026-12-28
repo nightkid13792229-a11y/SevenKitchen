@@ -2,7 +2,7 @@
   <el-dialog
     :model-value="modelValue"
     title="补剂配比一键试算"
-    width="680px"
+    width="720px"
     append-to-body
     @update:model-value="(val: boolean) => emit('update:modelValue', val)"
   >
@@ -19,7 +19,9 @@
       </el-button>
     </div>
 
-    <div v-if="loading" v-loading="true" class="solver-loading">正在按当前阶段标准与特殊营养目标试算最优补剂配比…</div>
+    <div v-if="loading" v-loading="true" class="solver-loading">
+      正在按当前阶段标准与特殊营养目标试算最优补剂配比…
+    </div>
 
     <el-alert
       v-else-if="errorMsg"
@@ -38,31 +40,41 @@
           评估状态：<b>{{ statusLabel(result.overallStatusBefore) }}</b> →
           <b>{{ statusLabel(result.overallStatusAfter) }}</b>
         </span>
+        <span v-if="keptCount > 0" class="solver-summary__kept">
+          另有 {{ keptCount }} 项补剂保持原用量不变
+        </span>
       </div>
 
-      <div v-if="actions.length > 0" class="solver-section">
-        <div class="solver-section__title">建议补剂 / 食盐调整（共 {{ actions.length }} 项）</div>
-        <el-table :data="actions" size="small" border>
+      <div v-if="actionableActions.length > 0" class="solver-section">
+        <div class="solver-section__title">
+          建议补剂 / 食盐调整（共 {{ actionableActions.length }} 项）
+        </div>
+        <el-table :data="actionableActions" size="small" border>
           <el-table-column label="动作" width="76">
             <template #default="{ row }">
               <el-tag
                 size="small"
-                :type="row.action === 'ADD' ? 'success' : row.action === 'REMOVE' ? 'danger' : 'primary'"
+                :type="opTagType(row.op)"
                 effect="plain"
               >
-                {{ actionLabel(row.action) }}
+                {{ opLabel(row.op) }}
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column prop="ingredientName" label="原料 / 补剂" min-width="150" />
-          <el-table-column label="目标用量" width="120" align="right">
+          <el-table-column prop="name" label="原料 / 补剂" min-width="150" />
+          <el-table-column label="用量变化" width="150" align="right">
             <template #default="{ row }">
-              {{ formatAmount(row.amount ?? row.weightG, row.unit) }}
+              {{ formatActionAmount(row) }}
             </template>
           </el-table-column>
-          <el-table-column label="补充目标 / 说明" min-width="170">
+          <el-table-column label="补充目标 / 说明" min-width="180">
             <template #default="{ row }">
-              {{ row.reason || row.targetNutrientLabel || row.targetNutrientKey || '补齐营养缺口' }}
+              {{
+                row.reason ||
+                  (row.supplementTargets?.length
+                    ? `目标：${row.supplementTargets.join('、')}`
+                    : '补齐营养缺口')
+              }}
             </template>
           </el-table-column>
         </el-table>
@@ -70,10 +82,12 @@
       <el-empty v-else description="当前配方无需新增或调整补剂" :image-size="56" />
 
       <div v-if="unsolvableGaps.length > 0" class="solver-section">
-        <div class="solver-section__title is-warn">仅靠补剂无法解决的缺口（建议优先调天然食材）</div>
+        <div class="solver-section__title is-warn">
+          仅靠补剂无法解决的缺口（建议优先调天然食材）
+        </div>
         <ul class="solver-list">
-          <li v-for="(gap, idx) in unsolvableGaps" :key="idx">
-            {{ gap.label || gap.nutrientKey }}：{{ gap.reason || gap.message || '超出可求解范围' }}
+          <li v-for="(gap, idx) in unsolvableGaps" :key="gap.key || idx">
+            <b>{{ gap.label || gap.key }}</b>：{{ gap.reason || '超出可求解范围' }}
           </li>
         </ul>
       </div>
@@ -89,7 +103,7 @@
     <template #footer>
       <el-button @click="emit('update:modelValue', false)">关闭</el-button>
       <el-button
-        v-if="actions.length > 0"
+        v-if="actionableActions.length > 0"
         type="primary"
         :disabled="loading"
         @click="handleApply"
@@ -106,18 +120,28 @@ import { recipeDesignerApi } from '@/api/recipeDesigner'
 import { getApiErrorMessage } from '@/utils/apiError'
 
 export interface SolverActionRow {
-  action: 'ADD' | 'UPDATE' | 'REMOVE' | string
+  op: 'add' | 'set_weight' | 'remove' | 'keep'
+  itemId?: string
   ingredientId?: string
   nutritionFoodId?: string
-  itemId?: string
-  ingredientName?: string
-  amount?: number
-  weightG?: number
-  unit?: string
-  targetNutrientKey?: string
-  targetNutrientLabel?: string
-  targetFieldPath?: string
-  reason?: string
+  name: string
+  ingredientType: 'SUPPLEMENT' | 'FOOD'
+  previousWeightG: number
+  targetWeightG: number
+  amountUnit: string
+  supplementTargets: string[]
+  reason: string
+}
+
+interface SolverUnsolvableGapRow {
+  key: string
+  label: string
+  status: 'DEFICIENT' | 'EXCESS' | 'CONFLICT'
+  value: number | null
+  min: number | null
+  max: number | null
+  unit: string
+  reason: string
 }
 
 const props = defineProps<{
@@ -138,15 +162,25 @@ const result = ref<{
   overallStatusBefore: string
   overallStatusAfter: string
   actions: SolverActionRow[]
-  unsolvableGaps: Array<{ nutrientKey?: string; label?: string; reason?: string; message?: string }>
+  unsolvableGaps: SolverUnsolvableGapRow[]
   notes: string[]
 } | null>(null)
 
-const actions = computed(() => (Array.isArray(result.value?.actions) ? result.value!.actions : []))
+const allActions = computed(() =>
+  Array.isArray(result.value?.actions) ? result.value!.actions : []
+)
+const actionableActions = computed(() =>
+  allActions.value.filter((a) => a.op !== 'keep')
+)
+const keptCount = computed(() =>
+  allActions.value.filter((a) => a.op === 'keep').length
+)
 const unsolvableGaps = computed(() =>
   Array.isArray(result.value?.unsolvableGaps) ? result.value!.unsolvableGaps : []
 )
-const notes = computed(() => (Array.isArray(result.value?.notes) ? result.value!.notes : []))
+const notes = computed(() =>
+  Array.isArray(result.value?.notes) ? result.value!.notes : []
+)
 
 function statusLabel(status: string): string {
   switch (String(status || '').toUpperCase()) {
@@ -161,23 +195,47 @@ function statusLabel(status: string): string {
   }
 }
 
-function actionLabel(action: string): string {
-  switch (String(action || '').toUpperCase()) {
-    case 'ADD':
+function opLabel(op: SolverActionRow['op']): string {
+  switch (op) {
+    case 'add':
       return '新增'
-    case 'UPDATE':
+    case 'set_weight':
       return '调整'
-    case 'REMOVE':
+    case 'remove':
       return '移除'
     default:
-      return action || '调整'
+      return '保持'
   }
 }
 
-function formatAmount(val: unknown, unit?: string): string {
+function opTagType(op: SolverActionRow['op']): 'success' | 'danger' | 'primary' | 'info' {
+  switch (op) {
+    case 'add':
+      return 'success'
+    case 'remove':
+      return 'danger'
+    case 'set_weight':
+      return 'primary'
+    default:
+      return 'info'
+  }
+}
+
+function formatNum(val: unknown): string {
   const num = Number(val)
   if (!Number.isFinite(num)) return '—'
-  return `${Number(num.toFixed(2))} ${unit || 'g'}`
+  return String(Number(num.toFixed(2)))
+}
+
+function formatActionAmount(row: SolverActionRow): string {
+  const unit = row.amountUnit || 'g'
+  if (row.op === 'add') {
+    return `${formatNum(row.targetWeightG)} ${unit}`
+  }
+  if (row.op === 'remove') {
+    return `${formatNum(row.previousWeightG)} → 0 ${unit}`
+  }
+  return `${formatNum(row.previousWeightG)} → ${formatNum(row.targetWeightG)} ${unit}`
 }
 
 async function runSolve() {
@@ -188,17 +246,20 @@ async function runSolve() {
     const res = await recipeDesignerApi.solveDraftSupplements(props.draftId, {
       adjustSalt: adjustSalt.value
     })
-    result.value = res as any
+    result.value = res
   } catch (err) {
     result.value = null
-    errorMsg.value = getApiErrorMessage(err, '补剂试算失败，请先确保当前配方至少有天然食材且保存成功')
+    errorMsg.value = getApiErrorMessage(
+      err,
+      '补剂试算失败，请先确保当前配方至少有天然食材且保存成功'
+    )
   } finally {
     loading.value = false
   }
 }
 
 function handleApply() {
-  emit('apply', actions.value)
+  emit('apply', actionableActions.value)
   emit('update:modelValue', false)
 }
 
@@ -233,10 +294,15 @@ watch(
 .solver-summary {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 12px;
   margin-bottom: 14px;
   font-size: 13px;
   color: #303133;
+}
+.solver-summary__kept {
+  font-size: 12px;
+  color: #909399;
 }
 .solver-section {
   margin-top: 12px;

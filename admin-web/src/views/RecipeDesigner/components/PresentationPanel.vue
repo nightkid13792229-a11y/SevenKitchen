@@ -115,7 +115,14 @@ const props = defineProps<{
 const emit = defineEmits<{
   (
     e: 'saved',
-    payload: { draftId: string; contentRevision: number | null }
+    payload: {
+      draftId: string
+      contentRevision: number | null
+      coverImageUrl: string | null
+      description: string | null
+      sellingPoint: string | null
+      designRationale: string | null
+    }
   ): void
   (e: 'dirty-change', dirty: boolean): void
   (e: 'saving-change', saving: boolean): void
@@ -299,6 +306,7 @@ async function savePresentation(silent = false): Promise<boolean> {
   const expectedContentRevision =
     props.contentRevision ?? draft.value.contentRevision ?? undefined
   const submitted = clonePresentationForm(form)
+  let saveSucceeded = false
   saving.value = true
   try {
     const presentationSnapshot =
@@ -319,20 +327,27 @@ async function savePresentation(silent = false): Promise<boolean> {
       sellingPoint: submitted.sellingPoint || null,
       designRationale: submitted.designRationale || null
     }
+    saveSucceeded = true
 
     if (!silent) {
       ElMessage.success('展示资料已保存')
     }
     emit('saved', {
       draftId: props.draftId,
-      contentRevision: presentationSnapshot?.contentRevision ?? null
+      contentRevision: presentationSnapshot?.contentRevision ?? null,
+      coverImageUrl: submitted.coverImageUrl || null,
+      description: submitted.description || null,
+      sellingPoint: submitted.sellingPoint || null,
+      designRationale: submitted.designRationale || null
     })
     return true
   } catch {
     return false
   } finally {
     saving.value = false
-    if (dirty.value) {
+    // 仅在本次保存成功且保存期间用户又输入了新改动时，继续防抖保存；
+    // 409 版本冲突或 400 违禁词等保存失败绝不死循环自动重试
+    if (saveSucceeded && dirty.value) {
       scheduleAutoSave(800)
     }
   }

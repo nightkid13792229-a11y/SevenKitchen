@@ -76,26 +76,33 @@ function remove() {
   emit('update:modelValue', '')
 }
 
-function warnIfNonLandscapeCover(file: File): void {
-  if (typeof window === 'undefined' || typeof Image === 'undefined') return
-  const objectUrl = URL.createObjectURL(file)
-  const img = new Image()
-  img.onload = () => {
-    const { naturalWidth, naturalHeight } = img
-    URL.revokeObjectURL(objectUrl)
-    if (naturalWidth > 0 && naturalHeight > 0) {
-      const ratio = naturalWidth / naturalHeight
-      if (ratio < 1.4 || ratio > 2.2) {
-        ElMessage.warning(
-          `当前封面比例约为 ${naturalWidth}×${naturalHeight}，非 16:9 横图（建议 750×422），在小程序卡片展示时可能会被上下裁切`
-        )
+function checkNonLandscapeCoverWarning(file: File): Promise<string | null> {
+  if (typeof window === 'undefined' || typeof Image === 'undefined') {
+    return Promise.resolve(null)
+  }
+  return new Promise((resolve) => {
+    const objectUrl = URL.createObjectURL(file)
+    const img = new Image()
+    img.onload = () => {
+      const { naturalWidth, naturalHeight } = img
+      URL.revokeObjectURL(objectUrl)
+      if (naturalWidth > 0 && naturalHeight > 0) {
+        const ratio = naturalWidth / naturalHeight
+        if (ratio < 1.4 || ratio > 2.2) {
+          resolve(
+            `封面图已上传，但当前尺寸为 ${naturalWidth}×${naturalHeight}，非 16:9 横图（建议 750×422），在小程序卡片展示时可能会被上下裁切`
+          )
+          return
+        }
       }
+      resolve(null)
     }
-  }
-  img.onerror = () => {
-    URL.revokeObjectURL(objectUrl)
-  }
-  img.src = objectUrl
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl)
+      resolve(null)
+    }
+    img.src = objectUrl
+  })
 }
 
 async function handleUpload(file: File) {
@@ -107,10 +114,13 @@ async function handleUpload(file: File) {
     ElMessage.error('图片不能超过 5MB')
     return false
   }
-  warnIfNonLandscapeCover(file)
+  const aspectWarningPromise = checkNonLandscapeCoverWarning(file)
   uploading.value = true
   try {
-    const result = await recipeApi.uploadImage(file)
+    const [result, aspectWarning] = await Promise.all([
+      recipeApi.uploadImage(file),
+      aspectWarningPromise
+    ])
     const previousPending = pendingUrl.value
     if (
       previousPending &&
@@ -123,7 +133,11 @@ async function handleUpload(file: File) {
     }
     pendingUrl.value = result.url
     emit('update:modelValue', result.url)
-    ElMessage.success('封面图上传成功')
+    if (aspectWarning) {
+      ElMessage.warning(aspectWarning)
+    } else {
+      ElMessage.success('封面图上传成功')
+    }
   } catch (error: any) {
     if (!error?.__apiErrorToasted) {
       ElMessage.error(error?.message || '封面图上传失败')

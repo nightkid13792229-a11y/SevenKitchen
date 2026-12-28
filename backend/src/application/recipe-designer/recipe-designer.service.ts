@@ -1061,6 +1061,7 @@ type IngredientOptionRecord = {
   inventoryTracked?: boolean;
   currentPricePerPurchaseUnit?: unknown;
   equivalenceGroup?: { id: string; name: string } | null;
+  baseUnit?: BaseUnit | string | null;
   unitDisplayLabel?: string | null;
   purchaseUnit: string;
   properties?: unknown;
@@ -2139,6 +2140,7 @@ export class RecipeDesignerService {
       type: dto.type ?? {
         in: [IngredientType.FOOD, IngredientType.SUPPLEMENT],
       },
+      ...(dto.procurementEnabled === true ? { procurementEnabled: true } : {}),
       nutritionFoodMappings: { some: verifiedMappingWhere },
       ...(searchFilter ?? {}),
       ...(categoryFilter ? { AND: categoryFilter } : {}),
@@ -2154,10 +2156,14 @@ export class RecipeDesignerService {
         orderBy: { name: 'asc' },
         select,
       });
+      const stockMap = await this.loadIngredientOptionStockMap(
+        ingredients.map((item) => item.id),
+      );
       const options = ingredients.map((ingredient) =>
         this.toIngredientOption(
           ingredient as IngredientOptionRecord,
           nutrientTarget,
+          stockMap,
         ),
       );
       const supplementOptions = options
@@ -2880,6 +2886,11 @@ export class RecipeDesignerService {
       name = assertRecipeNameLength(rawName);
     } catch (error) {
       throw new BadRequestException((error as Error).message);
+    }
+    if (hasRecipeNamePipeSeparator(name)) {
+      throw new BadRequestException(
+        '食谱名称不能包含竖线「|」，请改用纯食材精简命名（如：燕麦鳕鱼猪肉）',
+      );
     }
 
     // W2：食谱设计器不再向所有用户开放。
@@ -4521,6 +4532,11 @@ export class RecipeDesignerService {
     } catch (error) {
       throw new BadRequestException((error as Error).message);
     }
+    if (hasRecipeNamePipeSeparator(name)) {
+      throw new BadRequestException(
+        '食谱名称不能包含竖线「|」，请改用纯食材精简命名（如：燕麦鳕鱼猪肉）',
+      );
+    }
 
     // 名称会同步到 C 端食谱与标签印制，前置合规校验（2026-12-14 封堵漏口 C）
     const nameComplianceHits = scanForbiddenClaims(name);
@@ -4758,6 +4774,16 @@ export class RecipeDesignerService {
     if (series.customerDogId) {
       return { discarded: false, reason: 'HAS_REFERENCE_DOG' };
     }
+    if (typeof (this.prisma as any).recipeSeriesTaxonomy?.count === 'function') {
+      const taxonomyCount = await (
+        this.prisma as any
+      ).recipeSeriesTaxonomy.count({
+        where: { seriesId },
+      });
+      if (taxonomyCount > 0) {
+        return { discarded: false, reason: 'HAS_TAXONOMY' };
+      }
+    }
     if (series.releaseDraft != null) {
       return { discarded: false, reason: 'HAS_RELEASE_DRAFT' };
     }
@@ -4853,6 +4879,14 @@ export class RecipeDesignerService {
       }
       if (freshSeries.customerDogId) {
         return { discarded: false, reason: 'HAS_REFERENCE_DOG' };
+      }
+      if (typeof (tx as any).recipeSeriesTaxonomy?.count === 'function') {
+        const taxonomyCount = await (tx as any).recipeSeriesTaxonomy.count({
+          where: { seriesId },
+        });
+        if (taxonomyCount > 0) {
+          return { discarded: false, reason: 'HAS_TAXONOMY' };
+        }
       }
       if (
         freshSeries.releaseDraft != null ||
@@ -5023,6 +5057,11 @@ export class RecipeDesignerService {
       } catch (error) {
         throw new BadRequestException(
           error instanceof Error ? error.message : '食谱名称不合法',
+        );
+      }
+      if (hasRecipeNamePipeSeparator(patch.name)) {
+        throw new BadRequestException(
+          '食谱名称不能包含竖线「|」，请改用纯食材精简命名（如：燕麦鳕鱼猪肉）',
         );
       }
     }
@@ -6911,7 +6950,10 @@ export class RecipeDesignerService {
       }
     }
 
-    return readiness;
+    return {
+      ...readiness,
+      contentRevision: draft.contentRevision,
+    };
   }
 
   /**
@@ -10272,6 +10314,7 @@ export class RecipeDesignerService {
     access: RecipeDesignerAccessInput,
   ): Promise<{
     draftId: string;
+    contentRevision: number;
     state: DraftClinicalPlanState;
     source: 'DRAFT' | 'LEGACY_AGENT' | 'NONE';
     clinicalPlan: AgentNutritionPlan | null;
@@ -10292,6 +10335,7 @@ export class RecipeDesignerService {
     if (state === 'ACTIVE') {
       return {
         draftId: draft.id,
+        contentRevision: draft.contentRevision,
         state,
         source: 'DRAFT',
         clinicalPlan: (draft as any).clinicalPlanJson as AgentNutritionPlan,
@@ -10304,6 +10348,7 @@ export class RecipeDesignerService {
     if (state === 'CLEARED') {
       return {
         draftId: draft.id,
+        contentRevision: draft.contentRevision,
         state,
         source: 'NONE',
         clinicalPlan: null,
@@ -10331,6 +10376,7 @@ export class RecipeDesignerService {
         ) {
           return {
             draftId: draft.id,
+            contentRevision: draft.contentRevision,
             state: 'UNSET',
             source: 'LEGACY_AGENT',
             clinicalPlan: {
@@ -10352,6 +10398,7 @@ export class RecipeDesignerService {
 
     return {
       draftId: draft.id,
+      contentRevision: draft.contentRevision,
       state: 'UNSET',
       source: 'NONE',
       clinicalPlan: null,
@@ -10439,6 +10486,7 @@ export class RecipeDesignerService {
       clinicalPlan: normalizedPlan,
       warnings,
       assessment,
+      contentRevision: draft.contentRevision + 1,
     };
   }
 
@@ -10449,9 +10497,11 @@ export class RecipeDesignerService {
   async clearDraftClinicalPlan(
     id: string,
     access: RecipeDesignerAccessInput,
+    expectedContentRevision?: number,
   ): Promise<{
     cleared: true;
     clearedAt: string;
+    contentRevision: number;
     assessment: Awaited<ReturnType<RecipeDesignerService['assessDraft']>>;
   }> {
     const context = normalizeRecipeDesignerAccessContext(access);
@@ -10459,6 +10509,11 @@ export class RecipeDesignerService {
     if (this.isPublishedDraft(draft)) {
       throw new BadRequestException('已发布草稿不能清空特殊营养目标');
     }
+    this.assertExpectedContentRevision(
+      draft.contentRevision,
+      expectedContentRevision,
+      '特殊营养目标',
+    );
 
     const now = new Date();
     await this.prisma.designRecipe.update({
@@ -10478,6 +10533,7 @@ export class RecipeDesignerService {
     return {
       cleared: true,
       clearedAt: now.toISOString(),
+      contentRevision: draft.contentRevision + 1,
       assessment,
     };
   }
@@ -14559,18 +14615,21 @@ export class RecipeDesignerService {
     return mapping?.ingredient ?? null;
   }
 
+  /**
+   * 查询原料实时账面结余（严格读取出入库总台账 inventory_ledger_entry，口径与 InventoryService 完全一致）。
+   */
   private async loadIngredientOptionStockMap(
     ingredientIds: string[],
   ): Promise<Map<string, number>> {
     const map = new Map<string, number>();
     if (
       ingredientIds.length === 0 ||
-      typeof (this.prisma as any).inventoryAdjustment?.groupBy !== 'function'
+      typeof (this.prisma as any).inventoryLedgerEntry?.groupBy !== 'function'
     ) {
       return map;
     }
     try {
-      const rows = await (this.prisma as any).inventoryAdjustment.groupBy({
+      const rows = await (this.prisma as any).inventoryLedgerEntry.groupBy({
         by: ['ingredientId'],
         where: { ingredientId: { in: ingredientIds } },
         _sum: { deltaG: true },
@@ -14585,6 +14644,23 @@ export class RecipeDesignerService {
       // 库存聚合失败不影响原料库展示
     }
     return map;
+  }
+
+  /**
+   * 库存台账 deltaG 以原料 baseUnit 计价（G→g, ML→ml, PCS→展示单位），
+   * 绝不可混用采购包装单位（如 袋/盒/瓶/kg）。
+   */
+  private resolveIngredientStockUnit(ingredient: IngredientOptionRecord): string {
+    const base = String(ingredient.baseUnit ?? '').trim().toUpperCase();
+    if (base === BaseUnit.ML) return 'ml';
+    if (base === BaseUnit.PCS) {
+      return (
+        normalizeOptionalText(ingredient.unitDisplayLabel) ??
+        readSupplementDisplayUnit(ingredient.properties) ??
+        '个'
+      );
+    }
+    return 'g';
   }
 
   private extractProfileQuickMacros(nutritionData: unknown): {
@@ -14690,10 +14766,12 @@ export class RecipeDesignerService {
       id: ingredient.id,
       name: ingredient.name,
       type: ingredient.type,
-      procurementEnabled: ingredient.procurementEnabled,
+      procurementEnabled: ingredient.procurementEnabled !== false,
       inventoryTracked: isTracked,
       hasCost,
       currentStock,
+      stockUnit: this.resolveIngredientStockUnit(ingredient),
+      unitDisplayLabel: ingredient.unitDisplayLabel ?? null,
       equivalenceGroupName: ingredient.equivalenceGroup?.name ?? null,
       purchaseUnit: resolveRecipeDesignerIngredientUnit(ingredient),
       brand: ingredient.brand,
@@ -14715,6 +14793,7 @@ export class RecipeDesignerService {
       inventoryTracked: true,
       currentPricePerPurchaseUnit: true,
       equivalenceGroup: { select: { id: true, name: true } },
+      baseUnit: true,
       unitDisplayLabel: true,
       purchaseUnit: true,
       properties: true,

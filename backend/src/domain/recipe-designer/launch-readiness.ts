@@ -1,6 +1,7 @@
 import { scanDesignRationaleClaims } from '../../application/recipe-designer/design-rationale-config';
 import { scanForbiddenClaims } from '../../application/recipe-designer/recipe-copywriting-compliance';
 import { PREPARATION_FIELD_LABEL } from './preparation-field.constants';
+import { hasRecipeNamePipeSeparator } from './series-name';
 
 /**
  * 食谱设计草稿「可发布 / 可下单」统一门槛（2026-10-22 · 发布门槛任务）。
@@ -52,6 +53,7 @@ export type LaunchReadinessScope =
 export type LaunchReadinessBlockerCode =
   | 'NAME_REQUIRED'
   | 'NAME_TOO_LONG'
+  | 'NAME_PIPE_FORBIDDEN'
   | 'NO_INCLUDED_ITEMS'
   | 'TOTAL_WEIGHT_INVALID'
   | 'ENERGY_DENSITY_INVALID'
@@ -127,6 +129,7 @@ export interface DraftLaunchReadiness {
   seriesId: string | null;
   /** CATALOG（产品线）| ORDER（订单绑定），历史系列缺省按 CATALOG */
   designMode: string;
+  contentRevision?: number;
   ready: boolean;
   blockers: LaunchReadinessBlocker[];
   warnings: LaunchReadinessWarning[];
@@ -500,6 +503,15 @@ export const buildDraftLaunchReadiness = (
     }
 
     if (trimmedName) {
+      if (hasRecipeNamePipeSeparator(trimmedName)) {
+        blockers.push({
+          code: 'NAME_PIPE_FORBIDDEN',
+          scope: 'ORDER',
+          message:
+            '食谱名称不能包含竖线「|」，请改用纯食材精简命名（如：燕麦鳕鱼猪肉）',
+          field: 'name',
+        });
+      }
       const nameHits = scanForbiddenClaims(trimmedName);
       if (nameHits.length > 0) {
         blockers.push({
@@ -582,6 +594,15 @@ export const buildDraftLaunchReadiness = (
      *   避免历史草稿上残存不可见的旧字段卡死阶段配方修改入仓）。
      */
     if (trimmedName) {
+      if (hasRecipeNamePipeSeparator(trimmedName)) {
+        blockers.push({
+          code: 'NAME_PIPE_FORBIDDEN',
+          scope: 'CATALOG',
+          message:
+            '食谱名称不能包含竖线「|」，请改用纯食材精简命名（如：燕麦鳕鱼猪肉）',
+          field: 'name',
+        });
+      }
       const nameHits = scanForbiddenClaims(trimmedName);
       if (nameHits.length > 0) {
         blockers.push({

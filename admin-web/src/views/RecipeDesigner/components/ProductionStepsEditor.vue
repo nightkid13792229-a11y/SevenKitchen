@@ -160,7 +160,7 @@ function textToPayloadSteps(raw: string): Array<{
     .filter(Boolean)
     .slice(0, PRODUCTION_STEP_LIMITS.maxSteps)
 
-  // 未改动某一行文字时，保留其原有结构化时长/温度/设备字段，避免人工微调其他步骤时被意外清空
+  // 未改动某一行文字，或行数不变仅修正该行错别字时，保留其原有结构化时长/温度/设备字段
   const originalByFormattedLine = new Map<string, DesignerProductionStep>()
   for (const step of loadedStructuredSteps.value) {
     const formatted = formatStepToLine(step)
@@ -168,6 +168,7 @@ function textToPayloadSteps(raw: string): Array<{
       originalByFormattedLine.set(formatted, step)
     }
   }
+  const sameLineCount = lines.length === loadedStructuredSteps.value.length
 
   return lines.map((line, index) => {
     const matched = originalByFormattedLine.get(line)
@@ -180,6 +181,30 @@ function textToPayloadSteps(raw: string): Array<{
         durationMinutes: matched.durationMinutes ?? null,
         temperatureC: matched.temperatureC ?? null,
         equipment: matched.equipment ?? null
+      }
+    }
+    const positional = sameLineCount ? loadedStructuredSteps.value[index] : undefined
+    if (
+      positional &&
+      (positional.durationMinutes != null ||
+        positional.temperatureC != null ||
+        Boolean(positional.equipment))
+    ) {
+      const extras: string[] = []
+      if (positional.durationMinutes != null) extras.push(`${positional.durationMinutes} 分钟`)
+      if (positional.temperatureC != null) extras.push(`${positional.temperatureC}℃`)
+      if (positional.equipment && String(positional.equipment).trim()) {
+        extras.push(String(positional.equipment).trim())
+      }
+      const suffix = extras.length > 0 ? `（${extras.join(' · ')}）` : ''
+      const cleanInstruction =
+        suffix && line.endsWith(suffix) ? line.slice(0, -suffix.length).trim() : line
+      return {
+        sortOrder: index + 1,
+        instruction: cleanInstruction.slice(0, PRODUCTION_STEP_LIMITS.maxInstructionLength),
+        durationMinutes: positional.durationMinutes ?? null,
+        temperatureC: positional.temperatureC ?? null,
+        equipment: positional.equipment ?? null
       }
     }
     return {

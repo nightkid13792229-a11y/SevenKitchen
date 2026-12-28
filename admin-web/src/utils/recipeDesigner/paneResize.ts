@@ -22,6 +22,7 @@ export interface PaneWidths {
 export type PaneSplitterKey =
   | 'library-items'
   | 'items-dashboard'
+  | 'items-assessment'
   | 'dashboard-assessment'
   | 'assessment-dog'
   | 'dog-agent'
@@ -84,6 +85,15 @@ export function resizePaneWidths(
         Math.min(PANE_MAX_WIDTH, start.dashboard + itemsWidth - PANE_MIN_WIDTHS.items)
       )
       next.dashboard = clamp(start.dashboard - dx, PANE_MIN_WIDTHS.dashboard, max)
+      break
+    }
+    case 'items-assessment': {
+      // 四栏紧凑布局（无独立仪表盘列）：往右拖 = 营养评估变窄、配方明细变宽；往左拖 = 营养评估变宽
+      const max = Math.max(
+        PANE_MIN_WIDTHS.assessment,
+        Math.min(PANE_MAX_WIDTH, start.assessment + itemsWidth - PANE_MIN_WIDTHS.items)
+      )
+      next.assessment = clamp(start.assessment - dx, PANE_MIN_WIDTHS.assessment, max)
       break
     }
     case 'dashboard-assessment': {

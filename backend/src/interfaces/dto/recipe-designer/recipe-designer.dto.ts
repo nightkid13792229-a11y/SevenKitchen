@@ -321,6 +321,12 @@ export class ListRecipeDesignerIngredientOptionsDto {
   @IsIn(['FOOD', 'SUPPLEMENT'])
   type?: 'FOOD' | 'SUPPLEMENT';
 
+  /** 只返回启用采购（在采）原料；下推到数据库分页避免过滤后当前页无法翻页 */
+  @IsOptional()
+  @Transform(({ value }) => value === true || value === 'true' || value === '1')
+  @IsBoolean()
+  procurementEnabled?: boolean;
+
   @IsOptional()
   @IsString()
   nutrientKey?: string;

@@ -1081,6 +1081,10 @@ async function commitNameDraft(): Promise<void> {
     ElMessage.warning(`食谱名称不能超过 ${RECIPE_NAME_MAX_LENGTH} 个字`)
     return
   }
+  if (/[|｜]/.test(name)) {
+    ElMessage.warning('食谱名称不能包含竖线「|」，请改用纯食材精简命名（如：燕麦鳕鱼猪肉）')
+    return
+  }
   if (name === (readiness.value?.name ?? '').trim()) return
   try {
     await enqueueDraftPatch({ name })

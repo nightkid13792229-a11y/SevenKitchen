@@ -88,11 +88,11 @@
             </span>
           </div>
           <div
-            v-if="orderId && orderWorkspace && !isSingleSlotOrder && !isAftersaleRedelivery"
+            v-if="orderId && orderWorkspace && !isSingleSlotOrder"
             class="lr-context__actions"
           >
             <el-button
-              v-if="orderWorkspace.slots.length < orderWorkspace.quantity"
+              v-if="!isAftersaleRedelivery && orderWorkspace.slots.length < orderWorkspace.quantity"
               size="small"
               link
               type="primary"
@@ -470,6 +470,7 @@ const props = defineProps<{
   modelValue: boolean
   draftId: string
   draftName?: string
+  seriesUpdatedAt?: string | null
   orderId?: string
   designId?: string
   seriesId?: string
@@ -483,6 +484,17 @@ const emit = defineEmits<{
   (e: 'staged'): void
   (e: 'delivered'): void
   (e: 'name-updated', name: string): void
+  (
+    e: 'draft-content-updated',
+    payload: {
+      contentRevision?: number | null
+      productionSteps?: unknown[]
+      coverImageUrl?: string | null
+      description?: string | null
+      sellingPoint?: string | null
+      designRationale?: string | null
+    }
+  ): void
   (e: 'open-order-slot', payload: { seriesId?: string; draftId: string; designId: string }): void
   (e: 'go-to-order-workspace'): void
   (e: 'redelivered'): void
@@ -768,9 +780,16 @@ async function saveOrderNameDraft(): Promise<void> {
     ElMessage.warning(`食谱名称不能超过 ${RECIPE_NAME_MAX_LENGTH} 个字`)
     return
   }
+  if (/[|｜]/.test(name)) {
+    ElMessage.warning('食谱名称不能包含竖线「|」，请改用纯食材精简命名（如：燕麦鳕鱼猪肉）')
+    return
+  }
   savingName.value = true
   try {
-    await recipeDesignerApi.renameSeries(seriesId, { name })
+    await recipeDesignerApi.renameSeries(seriesId, {
+      name,
+      ...(props.seriesUpdatedAt ? { expectedUpdatedAt: props.seriesUpdatedAt } : {})
+    })
     savedName.value = name
     ElMessage.success('名称已保存')
     handleNameSaved(name)
@@ -800,24 +819,40 @@ function handlePresentationStateChange(state: {
 const latestContentRevision = ref<number | null>(null)
 
 async function handleStepsSaved(
-  _steps?: unknown,
+  steps?: unknown,
   contentRevision?: number | null
 ): Promise<void> {
   if (typeof contentRevision === 'number') {
     latestContentRevision.value = contentRevision
   }
   stepsDirty.value = false
+  emit('draft-content-updated', {
+    contentRevision: typeof contentRevision === 'number' ? contentRevision : null,
+    ...(Array.isArray(steps) ? { productionSteps: steps } : {})
+  })
   await loadReadiness()
 }
 
 async function handlePresentationSaved(payload?: {
   draftId: string
   contentRevision: number | null
+  coverImageUrl?: string | null
+  description?: string | null
+  sellingPoint?: string | null
+  designRationale?: string | null
 }): Promise<void> {
   if (typeof payload?.contentRevision === 'number') {
     latestContentRevision.value = payload.contentRevision
   }
   presentationDirty.value = false
+  emit('draft-content-updated', {
+    contentRevision:
+      typeof payload?.contentRevision === 'number' ? payload.contentRevision : null,
+    coverImageUrl: payload?.coverImageUrl,
+    description: payload?.description,
+    sellingPoint: payload?.sellingPoint,
+    designRationale: payload?.designRationale
+  })
   await loadReadiness()
 }
 
@@ -1202,6 +1237,7 @@ watch(
       requestSeq += 1
       seriesRequestSeq += 1
       reportRequestSeq += 1
+      latestContentRevision.value = null
       loading.value = false
       seriesLoading.value = false
       seriesReadiness.value = null
@@ -1217,6 +1253,7 @@ watch(
       reportError.value = ''
       return
     }
+    latestContentRevision.value = null
     readiness.value = null
     seriesReadiness.value = null
     error.value = ''

@@ -53,7 +53,7 @@
             @change="(val: string) => syncPresetLabel(row, val)"
           >
             <el-option
-              v-for="opt in COMMON_NUTRIENT_OPTIONS"
+              v-for="opt in nutrientSelectOptions"
               :key="opt.key"
               :label="`${opt.label} (${opt.key})`"
               :value="opt.key"
@@ -175,7 +175,7 @@
 </template>
 
 <script setup lang="ts">
-import { reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   recipeDesignerApi,
@@ -236,10 +236,41 @@ const COMMON_NUTRIENT_OPTIONS = [
   { key: 'lysine', label: '赖氨酸', unit: 'PERCENT_DM', nutrientUnit: 'g' }
 ] as const
 
+interface NutrientSelectOption {
+  key: string
+  label: string
+  unit: string
+  nutrientUnit: string
+}
+
 const fediafBaseline = ref<{
+  evaluableOptions?: NutrientSelectOption[]
   dryMatterMin?: Record<string, string>
+  nutritionalMaxPerKgDm?: Record<string, string>
   legalMaxPerKgDm?: Record<string, string>
 } | null>(null)
+const loadedContentRevision = ref<number | undefined>(undefined)
+
+const nutrientSelectOptions = computed<NutrientSelectOption[]>(() => {
+  const merged = new Map<string, NutrientSelectOption>()
+  for (const preset of COMMON_NUTRIENT_OPTIONS) {
+    merged.set(preset.key, { ...preset })
+  }
+  for (const dyn of fediafBaseline.value?.evaluableOptions ?? []) {
+    if (!dyn?.key || merged.has(dyn.key)) continue
+    // 跳过已有别名映射的重复项
+    if (dyn.key === 'crudeFat' || dyn.key === 'crudeProtein' || dyn.key === 'calciumPhosphorusRatio') {
+      continue
+    }
+    merged.set(dyn.key, {
+      key: dyn.key,
+      label: dyn.label || dyn.key,
+      unit: dyn.unit || 'PER_KG_DM',
+      nutrientUnit: dyn.nutrientUnit || ''
+    })
+  }
+  return Array.from(merged.values())
+})
 
 const BASELINE_KEY_ALIASES: Record<string, string[]> = {
   fat: ['crudeFat', 'fat'],
@@ -252,12 +283,15 @@ function baselineHintForKey(key: string): string {
   if (!fediafBaseline.value || !key) return ''
   const lookupKeys = BASELINE_KEY_ALIASES[key] ?? [key]
   const minMap = fediafBaseline.value.dryMatterMin ?? {}
-  const maxMap = fediafBaseline.value.legalMaxPerKgDm ?? {}
+  const nutMaxMap = fediafBaseline.value.nutritionalMaxPerKgDm ?? {}
+  const legalMaxMap = fediafBaseline.value.legalMaxPerKgDm ?? {}
   const minText = lookupKeys.map((k) => minMap[k]).find(Boolean)
-  const maxText = lookupKeys.map((k) => maxMap[k]).find(Boolean)
+  const nutMaxText = lookupKeys.map((k) => nutMaxMap[k]).find(Boolean)
+  const legalMaxText = lookupKeys.map((k) => legalMaxMap[k]).find(Boolean)
   const parts: string[] = []
   if (minText) parts.push(`下限 ${minText}`)
-  if (maxText) parts.push(`欧盟法定上限 ${maxText}`)
+  if (nutMaxText) parts.push(`营养学上限 ${nutMaxText}`)
+  if (legalMaxText) parts.push(`欧盟法定上限 ${legalMaxText}`)
   return parts.join(' · ')
 }
 
@@ -266,16 +300,18 @@ async function loadFediafBaseline() {
   try {
     const res = await recipeDesignerApi.getDraftClinicalPlan(props.draftId)
     fediafBaseline.value = (res?.fediafBaselineSummary as any) ?? null
+    loadedContentRevision.value =
+      typeof res?.contentRevision === 'number' ? res.contentRevision : undefined
   } catch {
     fediafBaseline.value = null
+    loadedContentRevision.value = undefined
   }
 }
-
-const PRESET_LABEL_SET = new Set<string>(COMMON_NUTRIENT_OPTIONS.map((o) => o.label))
 
 const props = defineProps<{
   modelValue: boolean
   draftId: string
+  contentRevision?: number | null
   initialPlan?: {
     summary?: string
     rationale?: string | null
@@ -378,10 +414,11 @@ watch(
 )
 
 function syncPresetLabel(row: EditableConstraint, key: string) {
-  const preset = COMMON_NUTRIENT_OPTIONS.find((o) => o.key === key)
+  const preset = nutrientSelectOptions.value.find((o) => o.key === key)
   if (!preset) return
+  const presetLabels = new Set(nutrientSelectOptions.value.map((o) => o.label))
   const currentLabel = row.label.trim()
-  if (!currentLabel || PRESET_LABEL_SET.has(currentLabel)) {
+  if (!currentLabel || presetLabels.has(currentLabel)) {
     row.label = preset.label
   }
   row.unit = preset.unit
@@ -420,12 +457,19 @@ async function handleSave() {
     ElMessage.warning('请填写方案摘要')
     return
   }
+  const expectedContentRevision =
+    typeof props.contentRevision === 'number'
+      ? props.contentRevision
+      : loadedContentRevision.value
   saving.value = true
   try {
     const res = await recipeDesignerApi.upsertDraftClinicalPlan(props.draftId, {
       summary,
       rationale: form.rationale.trim() || undefined,
       ...(preservedNotes.value ? { notes: preservedNotes.value } : {}),
+      ...(expectedContentRevision !== undefined
+        ? { expectedContentRevision }
+        : {}),
       planSource: 'HUMAN',
       constraints: form.constraints.map((c) => ({
         ...(c.preservedMeta ?? {}),
@@ -482,9 +526,16 @@ async function handleClear() {
   } catch {
     return
   }
+  const expectedContentRevision =
+    typeof props.contentRevision === 'number'
+      ? props.contentRevision
+      : loadedContentRevision.value
   clearing.value = true
   try {
-    await recipeDesignerApi.clearDraftClinicalPlan(props.draftId)
+    await recipeDesignerApi.clearDraftClinicalPlan(
+      props.draftId,
+      expectedContentRevision
+    )
     ElMessage.success('已清空特殊营养目标，已恢复 FEDIAF 标准评估')
     emit('updated')
     emit('update:modelValue', false)

@@ -244,6 +244,7 @@ export type LaunchReadinessScope =
 export type LaunchReadinessBlockerCode =
   | 'NAME_REQUIRED'
   | 'NAME_TOO_LONG'
+  | 'NAME_PIPE_FORBIDDEN'
   | 'NO_INCLUDED_ITEMS'
   | 'TOTAL_WEIGHT_INVALID'
   | 'ENERGY_DENSITY_INVALID'
@@ -408,6 +409,7 @@ export interface DraftLaunchReadiness {
   /** 草稿所属系列；历史独立草稿为 null（抽屉据此决定能否改名/归类） */
   seriesId: string | null
   designMode: DesignRecipeDesignMode
+  contentRevision?: number
   ready: boolean
   blockers: LaunchReadinessBlocker[]
   warnings: LaunchReadinessWarning[]
@@ -711,6 +713,7 @@ export interface DesignRecipeDraftDetail {
   version: number
   contentRevision?: number
   ingredientsRevision?: number
+  publishedRecipeId?: string | null
   status: string
   reviewStatus: string
   reviewNote?: string | null
@@ -1185,6 +1188,7 @@ export interface RecipeDesignerIngredientOption {
   inventoryTracked?: boolean
   hasCost?: boolean
   currentStock?: number | null
+  stockUnit?: string | null
   equivalenceGroupName?: string | null
   unitDisplayLabel?: string | null
   purchaseUnit?: string

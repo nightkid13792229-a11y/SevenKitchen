@@ -218,7 +218,8 @@ function matchesAllergen(name: string): boolean {
 
 function stockBadgeText(option: RecipeDesignerIngredientOption): string {
   if (option.currentStock === null || option.currentStock === undefined) return ''
-  const unit = option.unitDisplayLabel || option.purchaseUnit || 'g'
+  // 库存台账结余以原料基准单位计（g / ml / 粒等），不可错用采购包装单位（袋/盒/kg）
+  const unit = option.stockUnit || 'g'
   const val = Number(option.currentStock)
   if (!Number.isFinite(val)) return ''
   if (val <= 0) return '无库存'
@@ -328,6 +329,8 @@ async function load(options: { autoSwitch?: boolean } = {}) {
       search: searchTerm || undefined,
       category: category.value || undefined,
       type: activeTab.value === 'supplement' ? 'SUPPLEMENT' : 'FOOD',
+      procurementEnabled: onlyProcurementEnabled.value ? true : undefined,
+      scenario: (props.scenario || undefined) as any,
       page: page.value,
       pageSize: activeTab.value === 'supplement' ? 500 : pageSize
     })
@@ -390,6 +393,8 @@ async function loadMore() {
       search: keyword.value.trim() || undefined,
       category: category.value || undefined,
       type: activeTab.value === 'supplement' ? 'SUPPLEMENT' : 'FOOD',
+      procurementEnabled: onlyProcurementEnabled.value ? true : undefined,
+      scenario: (props.scenario || undefined) as any,
       page: page.value,
       pageSize: activeTab.value === 'supplement' ? 500 : pageSize
     })
@@ -420,14 +425,36 @@ function handleAddProfile(
   emit('add', option, profile)
 }
 
+let switchingTabFilter = false
+
+watch(onlyProcurementEnabled, () => {
+  if (switchingTabFilter) return
+  page.value = 1
+  allOptions.value = []
+  void load()
+})
+
 watch(activeTab, (tab) => {
+  switchingTabFilter = true
   onlyProcurementEnabled.value = tab === 'supplement'
+  switchingTabFilter = false
   category.value = ''
   page.value = 1
   allOptions.value = []
   expandedIds.value = new Set()
-  load()
+  void load()
 })
+
+watch(
+  () => props.scenario,
+  (next, prev) => {
+    if (next && next !== prev) {
+      page.value = 1
+      allOptions.value = []
+      void load()
+    }
+  }
+)
 
 onMounted(load)
 </script>

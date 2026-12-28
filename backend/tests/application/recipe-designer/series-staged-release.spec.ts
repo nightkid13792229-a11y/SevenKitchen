@@ -484,18 +484,29 @@ describe('RecipeDesignerService · staged series release', () => {
       mockEditableSeries();
       const result = await service.saveSeriesReleaseDraft(
         'series-1',
-        { name: '均衡营养｜三文鱼南瓜' },
+        { name: '三文鱼南瓜鲜食' },
         STAFF_ACCESS,
       );
 
       expect(result.changedFields).toEqual(['name']);
-      expect(result.name).toBe('均衡营养｜三文鱼南瓜');
+      expect(result.name).toBe('三文鱼南瓜鲜食');
       expect(result.updatedAt).toBeTruthy();
       const data = prisma.recipeSeries.update.mock.calls.at(-1)?.[0].data;
-      expect(data.releaseDraft.name).toBe('均衡营养｜三文鱼南瓜');
+      expect(data.releaseDraft.name).toBe('三文鱼南瓜鲜食');
       expect(data.releaseDraft.touched).toContain('name');
       // 线上系列名不动，发布时才改
       expect(data.name).toBeUndefined();
+    });
+
+    it('保存发布草稿名称包含竖线分隔符时直接拒绝', async () => {
+      mockEditableSeries();
+      await expect(
+        service.saveSeriesReleaseDraft(
+          'series-1',
+          { name: '均衡营养｜三文鱼南瓜' },
+          STAFF_ACCESS,
+        ),
+      ).rejects.toThrow('不能包含竖线');
     });
 
     it('顾客不能维护发布草稿', async () => {

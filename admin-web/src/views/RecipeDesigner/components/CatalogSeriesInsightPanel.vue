@@ -281,9 +281,10 @@
       </div>
 
       <ClinicalPlanEditorDialog
-        v-if="props.draftId"
+        v-if="props.draftId && !props.readOnly"
         v-model="clinicalPlanDialogVisible"
         :draft-id="props.draftId"
+        :content-revision="props.contentRevision"
         :initial-plan="activePlan"
         @updated="handleClinicalPlanUpdated"
       />
@@ -531,25 +532,44 @@
               </div>
               <template v-else-if="ingredientStatsCategories.length > 0">
                 <div class="ingredient-stats-head">
-                  <span>统计范围：全货架 {{ ingredientStatsTotalSeries }} 个系列</span>
+                  <span>
+                    在售 {{ ingredientStatsPublishedCount }} 个系列<template v-if="ingredientStatsDraftCount > 0"> · 近草稿 {{ ingredientStatsDraftCount }} 个</template>
+                  </span>
                   <el-button size="small" link type="primary" @click="loadIngredientStats">刷新</el-button>
+                </div>
+                <div v-if="ingredientStatsOverused.length > 0" class="ingredient-stats-cat">
+                  <div class="ingredient-stats-cat__name">高频避重提醒</div>
+                  <div class="ingredient-stats-chips">
+                    <el-tag
+                      v-for="alert in ingredientStatsOverused.slice(0, 6)"
+                      :key="alert.ingredientId"
+                      size="small"
+                      type="warning"
+                      effect="light"
+                    >
+                      {{ alert.name }} ×{{ alert.usedCount }} ({{ alert.ratioPercent }}%)
+                    </el-tag>
+                  </div>
                 </div>
                 <div
                   v-for="cat in ingredientStatsCategories"
-                  :key="cat.categoryKey"
+                  :key="cat.category11"
                   class="ingredient-stats-cat"
                 >
-                  <div class="ingredient-stats-cat__name">{{ cat.categoryLabel }}</div>
-                  <div class="ingredient-stats-chips">
+                  <div class="ingredient-stats-cat__name">{{ cat.category11 }}</div>
+                  <div v-if="cat.usedRanking.length > 0" class="ingredient-stats-chips">
                     <el-tag
-                      v-for="item in cat.items.slice(0, 6)"
-                      :key="item.ingredientName"
+                      v-for="item in cat.usedRanking.slice(0, 6)"
+                      :key="item.ingredientId"
                       size="small"
-                      :type="item.count >= 4 ? 'warning' : 'info'"
+                      :type="item.usedCount >= 4 ? 'warning' : 'info'"
                       effect="plain"
                     >
-                      {{ item.ingredientName }} ×{{ item.count }}
+                      {{ item.name }} ×{{ item.usedCount }}<template v-if="item.draftUsedCount > 0">+{{ item.draftUsedCount }}草</template>
                     </el-tag>
+                  </div>
+                  <div v-if="cat.underusedCandidates.length > 0" class="ingredient-stats-cold">
+                    冷门可用：{{ cat.underusedCandidates.slice(0, 4).map((c) => c.name).join('、') }}
                   </div>
                 </div>
               </template>
@@ -740,6 +760,7 @@ import {
   extractCurrentFoodNames,
   formatShortLifeStageLabel
 } from '@/utils/recipeDesigner/catalogSeriesDisplay'
+import { buildAllergyFacts } from '@/utils/recipeDesigner/dogInsight'
 import PeerIngredientCompareDialog from './PeerIngredientCompareDialog.vue'
 import CatalogStageCompareDialog from './CatalogStageCompareDialog.vue'
 import TaxonomyClassifyDialog from './TaxonomyClassifyDialog.vue'
@@ -758,6 +779,8 @@ const DEFAULT_VISIBLE_PEERS = 4
 const props = defineProps<{
   seriesId: string
   draftId?: string
+  contentRevision?: number | null
+  readOnly?: boolean
   currentItemCount?: number
   currentItems?: DesignerItem[]
   energyDensityKcalPerKg?: number | null
@@ -770,6 +793,7 @@ const emit = defineEmits<{
   (e: 'dog-changed', dogId: string | null): void
   (e: 'taxonomy-updated'): void
   (e: 'clinical-plan-updated'): void
+  (e: 'allergens-changed', keywords: string[]): void
 }>()
 
 const clinicalPlanDialogVisible = ref(false)
@@ -787,12 +811,33 @@ const peerCompareDialogVisible = ref(false)
 const stageCompareDialogVisible = ref(false)
 const ingredientStatsLoading = ref(false)
 const ingredientStatsLoaded = ref(false)
-const ingredientStatsTotalSeries = ref(0)
+const ingredientStatsPublishedCount = ref(0)
+const ingredientStatsDraftCount = ref(0)
+const ingredientStatsOverused = ref<
+  Array<{
+    ingredientId: string
+    name: string
+    category11: string
+    usedCount: number
+    draftUsedCount: number
+    ratioPercent: number
+  }>
+>([])
 const ingredientStatsCategories = ref<
   Array<{
-    categoryKey: string
-    categoryLabel: string
-    items: Array<{ ingredientName: string; count: number }>
+    category11: string
+    usedRanking: Array<{
+      ingredientId: string
+      name: string
+      usedCount: number
+      draftUsedCount: number
+    }>
+    underusedCandidates: Array<{
+      ingredientId: string
+      name: string
+      usedCount: number
+      draftUsedCount: number
+    }>
   }>
 >([])
 
@@ -813,12 +858,19 @@ async function loadIngredientStats() {
     const res = await recipeDesignerApi.getCatalogIngredientStats({
       seriesId: props.seriesId
     })
-    ingredientStatsTotalSeries.value = res?.totalSeriesCount ?? 0
-    ingredientStatsCategories.value = (res?.categories ?? []).filter(
-      (c) => Array.isArray(c.items) && c.items.length > 0
+    ingredientStatsPublishedCount.value = res?.publishedSeriesCount ?? 0
+    ingredientStatsDraftCount.value = res?.recentDraftSeriesCount ?? 0
+    ingredientStatsOverused.value = Array.isArray(res?.overusedAlerts)
+      ? res.overusedAlerts
+      : []
+    ingredientStatsCategories.value = (res?.byCategory ?? []).filter(
+      (c) =>
+        (Array.isArray(c.usedRanking) && c.usedRanking.length > 0) ||
+        (Array.isArray(c.underusedCandidates) && c.underusedCandidates.length > 0)
     )
     ingredientStatsLoaded.value = true
   } catch {
+    ingredientStatsOverused.value = []
     ingredientStatsCategories.value = []
   } finally {
     ingredientStatsLoading.value = false
@@ -1131,6 +1183,7 @@ async function copyIngredientsFromStage(
 async function loadRefDogInsight(dogId: string | null | undefined) {
   if (!dogId) {
     refDogInsight.value = null
+    emit('allergens-changed', [])
     return
   }
   try {
@@ -1139,8 +1192,24 @@ async function loadRefDogInsight(dogId: string | null | undefined) {
       90,
       props.draftId
     )
+    const facts = buildAllergyFacts({
+      allergyDetail: refDogInsight.value?.dog?.allergyDetail,
+      structuredAllergies: refDogInsight.value?.dog?.structuredAllergies,
+      orderAllergies: refDogInsight.value?.customRecipeOrder?.allergies,
+      orderAllergyText: refDogInsight.value?.customRecipeOrder?.allergyText,
+    })
+    const ruledOut = new Set(
+      (refDogInsight.value?.dog?.allergyDetail ?? [])
+        .filter((r) => String(r.certainty || '').toUpperCase() === 'RULED_OUT')
+        .map((r) => String(r.allergen || '').trim().toLowerCase())
+    )
+    const keywords = facts.allergens
+      .map((a) => a.text.trim())
+      .filter((t) => t && !ruledOut.has(t.toLowerCase()))
+    emit('allergens-changed', keywords)
   } catch {
     refDogInsight.value = null
+    emit('allergens-changed', [])
   }
 }
 
@@ -2052,6 +2121,12 @@ defineExpose({
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
+}
+.ingredient-stats-cold {
+  margin-top: 4px;
+  font-size: 11px;
+  color: #909399;
+  line-height: 1.4;
 }
 
 .ingredient-stats-empty {

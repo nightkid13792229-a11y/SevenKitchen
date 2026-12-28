@@ -8,6 +8,7 @@
       :select-when-unmatched="true"
       :debounce="0"
       :tabindex="tabindex"
+      :disabled="disabled"
       :placeholder="placeholder"
       maxlength="20"
       clearable
@@ -64,6 +65,7 @@ const props = withDefaults(
     nutritionFoodId?: string | null
     placeholder?: string
     tabindex?: string | number
+    disabled?: boolean
   }>(),
   {
     modelValue: '',
@@ -71,7 +73,8 @@ const props = withDefaults(
     ingredientId: '',
     nutritionFoodId: '',
     placeholder: PREPARATION_FIELD_PLACEHOLDER,
-    tabindex: -1
+    tabindex: -1,
+    disabled: false
   }
 )
 

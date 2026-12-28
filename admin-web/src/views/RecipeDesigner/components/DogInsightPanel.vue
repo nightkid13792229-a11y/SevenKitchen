@@ -682,9 +682,10 @@
       </div>
 
       <ClinicalPlanEditorDialog
-        v-if="props.draftId"
+        v-if="props.draftId && !props.readOnly"
         v-model="clinicalPlanDialogVisible"
         :draft-id="props.draftId"
+        :content-revision="props.contentRevision"
         :initial-plan="activePlan"
         @updated="handleClinicalPlanUpdated"
       />
@@ -953,6 +954,8 @@ const props = defineProps<{
   dogId?: string | null
   draftId?: string
   seriesId?: string
+  contentRevision?: number | null
+  readOnly?: boolean
   lockReferenceDog?: boolean
   /** 当前配方能量密度（kcal/kg），用于把每日目标能量换算成饭量克数 */
   energyDensityKcalPerKg?: number | null
@@ -961,6 +964,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'dog-changed', dogId: string | null): void
   (e: 'clinical-plan-updated'): void
+  (e: 'allergens-changed', keywords: string[]): void
 }>()
 
 const activeTab = ref<'plan' | 'profile'>('plan')
@@ -1386,6 +1390,37 @@ const orderAllergyTextExtra = computed(() => {
 
 /* ---------- 顶部安全红线摘要（只汇总事实，不做二次判断） ---------- */
 
+const allergyKeywords = computed<string[]>(() => {
+  const result: string[] = []
+  const seen = new Set<string>()
+  const pushTerm = (raw: string) => {
+    const clean = String(raw || '').trim()
+    if (!clean) return
+    const key = clean.toLowerCase()
+    if (seen.has(key)) return
+    seen.add(key)
+    result.push(clean)
+  }
+  for (const item of allergyDisplayItems.value) {
+    if (item.certaintyLabel === '已排除') continue
+    pushTerm(item.text)
+  }
+  if (orderAllergyTextExtra.value) {
+    for (const token of orderAllergyTextExtra.value.split(/[、,，;；\n\r/]+/)) {
+      pushTerm(token)
+    }
+  }
+  return result
+})
+
+watch(
+  allergyKeywords,
+  (keywords) => {
+    emit('allergens-changed', keywords)
+  },
+  { immediate: true }
+)
+
 const allergyRedlineText = computed(() => {
   const parts: string[] = allergyDisplayItems.value
     .filter((item) => item.certaintyLabel !== '已排除')
@@ -1810,7 +1845,7 @@ watch(
   { immediate: true }
 )
 
-defineExpose({ loadInsight })
+defineExpose({ loadInsight, allergyKeywords })
 </script>
 
 <style scoped>

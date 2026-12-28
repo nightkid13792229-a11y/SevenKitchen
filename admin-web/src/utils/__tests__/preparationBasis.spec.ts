@@ -61,7 +61,7 @@ describe('preparationBasis（前端一致性提示）', () => {
     );
     expect(
       preparationBasisMismatchHint('牛里脊/熟/去油', 'RAW'),
-    ).toContain('部位 / 状态 / 预处理');
+    ).toContain('预处理方式');
     expect(preparationBasisMismatchHint('生重、充分搅拌', 'OIL')).toContain(
       '不应写',
     );

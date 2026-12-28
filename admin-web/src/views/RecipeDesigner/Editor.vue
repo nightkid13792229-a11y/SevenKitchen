@@ -5,7 +5,7 @@
       <div class="header-info">
         <span class="draft-name">{{ seriesDisplayName }}</span>
         <el-button
-          v-if="draft?.seriesId"
+          v-if="draft?.seriesId && !isReadOnlyPreview"
           size="small"
           text
           :icon="EditPen"
@@ -56,7 +56,7 @@
             <el-button
               text
               :icon="RefreshLeft"
-              :disabled="!canUndo"
+              :disabled="!canUndo || isReadOnlyPreview"
               @click="undo"
             >
               撤销<span v-if="undoCount > 0" class="history-count">({{ undoCount }})</span>
@@ -72,7 +72,7 @@
             <el-button
               text
               :icon="RefreshRight"
-              :disabled="!canRedo"
+              :disabled="!canRedo || isReadOnlyPreview"
               @click="redo"
             >
               重做<span v-if="redoCount > 0" class="history-count">({{ redoCount }})</span>
@@ -92,9 +92,9 @@
           :loading="launchCheckOpening"
           :title="isOrderDesign ? '核对并交付当前定制食谱' : '核对各阶段配方并发布产品线'"
           @click="openLaunchReadiness"
-        >{{ isOrderDesign ? '收尾与交付' : '产品线发布' }}</el-button>
+        >{{ isReadOnlyPreview ? '查看收尾档案' : (isOrderDesign ? '收尾与交付' : '产品线发布') }}</el-button>
         <el-button
-          v-if="!isOrderDesign && draft?.seriesId"
+          v-if="!isOrderDesign && canRevertOfficial"
           text
           :loading="reverting"
           :disabled="!draft"
@@ -153,6 +153,10 @@
           @click="externalUpdateBannerVisible = false"
         >稍后</el-button>
       </div>
+    </div>
+
+    <div v-if="isReadOnlyPreview" class="readonly-preview-banner" data-testid="readonly-preview-banner">
+      <span>已交付配方（只读查看模式）—— 历史交付版本已锁定不可直接编辑；如需改稿请从订单详情发起售后调整。</span>
     </div>
 
     <!--
@@ -225,6 +229,7 @@
         </div>
         <IngredientLibrary
           :scenario="draft?.fediafDogScenario"
+          :disabled="isReadOnlyPreview"
           :allergen-keywords="dogAllergenKeywords"
           @add="handleAddOption"
         />
@@ -257,7 +262,7 @@
             原料 {{ items.length }} 种<span v-if="items.length">（食材 {{ foodItemCount }} · 补剂 {{ supplementItemCount }}）</span> · 总重 {{ includedTotalWeightText }}
           </span>
           <el-button
-            v-if="items.length > 0"
+            v-if="items.length > 0 && !isReadOnlyPreview"
             size="small"
             text
             type="primary"
@@ -290,6 +295,7 @@
                 v-model="items"
                 item-key="clientKey"
                 handle=".drag-handle"
+                :disabled="isReadOnlyPreview"
                 animation="150"
                 ghost-class="drag-ghost"
                 @start="handleReorderStart"
@@ -314,6 +320,7 @@
                         <template v-if="element.profiles && element.profiles.length > 1">
                           <select
                             class="item-profile-select"
+                            :disabled="isReadOnlyPreview"
                             :value="element.nutritionFoodId || ''"
                             @change="(e: Event) => onSwitchNutritionProfile(element, (e.target as HTMLSelectElement).value)"
                           >
@@ -354,6 +361,7 @@
                           :label="element.preparationMethodLabel || ''"
                           :ingredient-id="element.ingredientId"
                           :nutrition-food-id="element.nutritionFoodId"
+                          :disabled="isReadOnlyPreview"
                           :tabindex="-1"
                           @change="(value: string | null) => onPreparationMethodChange(element, value)"
                         />
@@ -364,6 +372,7 @@
                           :min="0"
                           :precision="2"
                           :controls="false"
+                          :disabled="isReadOnlyPreview"
                           size="small"
                           class="weight-input"
                           @update:model-value="(value: number | undefined) => onWeightChange(element, value)"
@@ -376,6 +385,7 @@
                       <div class="item-action-stack">
                         <el-switch
                           :model-value="element.includeInAssessment !== false"
+                          :disabled="isReadOnlyPreview"
                           size="small"
                           :tabindex="-1"
                           @change="(value: string | number | boolean) => onToggleInclude(element, Boolean(value))"
@@ -384,6 +394,7 @@
                           size="small"
                           text
                           type="danger"
+                          :disabled="isReadOnlyPreview"
                           :icon="Delete"
                           :tabindex="-1"
                           @click="handleRemoveItem(element)"
@@ -416,6 +427,7 @@
                         未设置目标营养素（保存 / 发布会被拒绝）
                       </span>
                       <el-button
+                        v-if="!isReadOnlyPreview"
                         size="small"
                         text
                         type="primary"
@@ -471,17 +483,18 @@
         aria-orientation="vertical"
         aria-label="调整配方明细与营养评估的宽度"
         title="拖动调整栏宽，双击恢复默认"
-        @pointerdown="startPaneResize('dashboard-assessment', $event)"
-        @dblclick="resetPaneWidths('dashboard-assessment')"
+        @pointerdown="startPaneResize('items-assessment', $event)"
+        @dblclick="resetPaneWidths('items-assessment')"
       ></div>
 
       <!-- 中右：营养评估（合并关键比例仪表与宏量构成，释放笔记本横向视野） -->
-      <div class="pane pane-right" :style="{ width: Math.max(paneWidths.assessment, 340) + 'px' }">
+      <div class="pane pane-right" :style="{ width: paneWidths.assessment + 'px' }">
         <div v-if="assessing" class="assessing-bar" />
         <div class="pane-title">
           <span>营养评估</span>
           <div class="pane-title__actions">
             <el-button
+              v-if="!isReadOnlyPreview"
               size="small"
               text
               type="primary"
@@ -548,16 +561,21 @@
               :dog-id="referenceDogId"
               :draft-id="draft?.id"
               :series-id="seriesId"
+              :content-revision="draft?.contentRevision ?? null"
+              :read-only="isReadOnlyPreview"
               :lock-reference-dog="Boolean(route.query.orderId)"
               :energy-density-kcal-per-kg="assessment?.energyDensityKcalPerKg ?? null"
               @dog-changed="(dogId: string | null) => (referenceDogId = dogId)"
               @clinical-plan-updated="handleClinicalPlanUpdated"
+              @allergens-changed="(list: string[]) => (dogAllergenKeywords = list)"
             />
             <CatalogSeriesInsightPanel
               v-else
               ref="catalogInsightRef"
               :series-id="seriesId"
               :draft-id="draft?.id || currentDraftId"
+              :content-revision="draft?.contentRevision ?? null"
+              :read-only="isReadOnlyPreview"
               :current-item-count="items.length"
               :current-items="items"
               :energy-density-kcal-per-kg="assessment?.energyDensityKcalPerKg ?? null"
@@ -565,7 +583,9 @@
               @copied-ingredients="handleCatalogIngredientsCopied"
               @open-series-release="openSeriesReleaseDrawerInEditor"
               @dog-changed="(dogId: string | null) => (referenceDogId = dogId)"
+              @taxonomy-updated="freshSeriesTouched = true"
               @clinical-plan-updated="handleClinicalPlanUpdated"
+              @allergens-changed="(list: string[]) => (dogAllergenKeywords = list)"
             />
           </div>
         </div>
@@ -623,6 +643,7 @@
       v-model="launchReadinessVisible"
       :draft-id="currentDraftId"
       :draft-name="draft?.series?.name || draft?.name || ''"
+      :series-updated-at="draft?.series?.updatedAt ?? null"
       :order-id="orderId"
       :design-id="designId"
       :series-id="seriesId"
@@ -632,6 +653,7 @@
       @staged="handleOrderStaged"
       @delivered="handleOrderStaged"
       @name-updated="(name: string) => { if (draft) { draft.name = name; if (draft.series) draft.series.name = name } void loadOrderDesignWorkspace() }"
+      @draft-content-updated="handleDrawerContentUpdated"
       @open-order-slot="(slot: { seriesId?: string; draftId: string; designId: string }) => { void router.push({ name: 'RecipeDesignerEditor', params: { seriesId: slot.seriesId || seriesId, draftId: slot.draftId }, query: { orderId, designId: slot.designId } }) }"
       @go-to-order-workspace="backToOrderWorkspace"
       @redelivered="handleAftersaleRedelivered"
@@ -836,15 +858,48 @@ function setRightInsightCollapsed(val: boolean) {
   }
 }
 
-const dogAllergenKeywords = computed<string[]>(() => {
-  const raw = (dogInsightRef.value as any)?.insight?.allergies
-  if (!Array.isArray(raw)) return []
-  return raw
-    .map((entry: any) =>
-      typeof entry === 'string' ? entry : String(entry?.name ?? entry?.allergenName ?? '')
-    )
-    .filter(Boolean)
-})
+const dogAllergenKeywords = ref<string[]>([])
+
+const isReadOnlyPreview = computed(
+  () =>
+    route.query.readonly === '1' ||
+    (isOrderDesign.value &&
+      currentOrderSlot.value?.status === 'DELIVERED' &&
+      !orderDesignWorkspace.value?.openAftersaleId)
+)
+
+function handleDrawerContentUpdated(payload: {
+  contentRevision?: number | null
+  productionSteps?: unknown[]
+  coverImageUrl?: string | null
+  description?: string | null
+  sellingPoint?: string | null
+  designRationale?: string | null
+}) {
+  if (!draft.value) return
+  if (
+    typeof payload.contentRevision === 'number' &&
+    payload.contentRevision > (draft.value.contentRevision ?? 0)
+  ) {
+    draft.value.contentRevision = payload.contentRevision
+  }
+  if (Array.isArray(payload.productionSteps)) {
+    ;(draft.value as any).productionSteps = payload.productionSteps
+    ;(draft.value as any).productionStepsJson = payload.productionSteps
+  }
+  if (payload.coverImageUrl !== undefined) {
+    draft.value.coverImageUrl = payload.coverImageUrl
+  }
+  if (payload.description !== undefined) {
+    draft.value.description = payload.description
+  }
+  if (payload.sellingPoint !== undefined) {
+    draft.value.sellingPoint = payload.sellingPoint
+  }
+  if (payload.designRationale !== undefined) {
+    draft.value.designRationale = payload.designRationale
+  }
+}
 
 const wrapupPreviewCover = computed(() =>
   String(
@@ -866,7 +921,7 @@ const wrapupPreviewStepCount = computed(() => {
 })
 
 async function openSupplementSolver() {
-  if (!draft.value) return
+  if (!draft.value || isReadOnlyPreview.value) return
   if (hasPending()) {
     const flushed = await flushNow()
     if (!flushed) {
@@ -878,13 +933,14 @@ async function openSupplementSolver() {
 }
 
 async function applySolverActions(actions: SolverActionRow[]) {
-  if (!actions.length) return
+  if (!actions.length || isReadOnlyPreview.value) return
   let changed = 0
+  let addedNewItem = false
   const affectedKeys: string[] = []
   for (const act of actions) {
-    const type = String(act.action || '').toUpperCase()
-    const targetWeight = Number(act.amount ?? act.weightG ?? 0)
-    if (type === 'REMOVE') {
+    if (act.op === 'keep') continue
+    const targetWeight = Number(act.targetWeightG ?? 0)
+    if (act.op === 'remove') {
       const idx = items.value.findIndex(
         (i) =>
           (act.itemId && i.id === act.itemId) ||
@@ -905,11 +961,16 @@ async function applySolverActions(actions: SolverActionRow[]) {
       existing.weightG = Number(targetWeight.toFixed(2))
       affectedKeys.push(getItemClientKey(existing))
       changed += 1
-    } else if (act.ingredientId && Number.isFinite(targetWeight) && targetWeight > 0) {
+    } else if (
+      act.op === 'add' &&
+      act.ingredientId &&
+      Number.isFinite(targetWeight) &&
+      targetWeight > 0
+    ) {
       try {
         const res = await recipeDesignerApi.listIngredientOptions({
-          search: act.ingredientName || undefined,
-          type: 'SUPPLEMENT',
+          search: act.name || undefined,
+          type: act.ingredientType === 'FOOD' ? 'FOOD' : 'SUPPLEMENT',
           page: 1,
           pageSize: 50
         })
@@ -920,13 +981,19 @@ async function applySolverActions(actions: SolverActionRow[]) {
           matchedOpt?.nutritionProfiles[0]
         if (matchedOpt && prof) {
           const clientKey = generateItemClientKey()
-          const defaultTargets = readDefaultSupplementTargets(
-            (matchedOpt.properties ?? null) as { defaultSupplementTargets?: unknown } | null
-          )
-          const targetDef = act.targetFieldPath
-            ? resolveSupplementTargetDefinition(act.targetFieldPath)
-            : null
-          const supplementTargets = targetDef ? [targetDef] : defaultTargets
+          const isFood = matchedOpt.type === 'FOOD'
+          const defaultTargets = isFood
+            ? []
+            : readDefaultSupplementTargets(
+                (matchedOpt.properties ?? null) as { defaultSupplementTargets?: unknown } | null
+              )
+          const solverTargets = isFood
+            ? []
+            : (act.supplementTargets ?? [])
+                .map((fp) => resolveSupplementTargetDefinition(fp))
+                .filter((def): def is NonNullable<typeof def> => Boolean(def))
+          const supplementTargets =
+            solverTargets.length > 0 ? solverTargets : defaultTargets
           items.value.push({
             id: clientKey,
             clientKey,
@@ -945,6 +1012,11 @@ async function applySolverActions(actions: SolverActionRow[]) {
             nutritionFoodId: prof.nutritionFoodId,
             nutritionFoodName: prof.name,
             nutritionProfileDisplayName: prof.name,
+            nutritionFood: {
+              id: prof.nutritionFoodId,
+              name: prof.name,
+              nameEn: prof.nameEn ?? null
+            },
             profiles: matchedOpt.nutritionProfiles.map((p) => ({
               id: p.mappingId,
               nutritionFoodId: p.nutritionFoodId,
@@ -956,9 +1028,10 @@ async function applySolverActions(actions: SolverActionRow[]) {
             })),
             weightG: Number(targetWeight.toFixed(2)),
             includeInAssessment: true,
-            supplementTargets
+            ...(isFood ? {} : { supplementTargets })
           })
           affectedKeys.push(clientKey)
+          addedNewItem = true
           changed += 1
         }
       } catch {
@@ -970,6 +1043,12 @@ async function applySolverActions(actions: SolverActionRow[]) {
     itemsRevision.value += 1
     commitHistory(items.value, { label: '应用补剂试算配比', affectedKeys })
     scheduleSync()
+    if (addedNewItem) {
+      const ok = await flushNow()
+      if (ok) {
+        await refreshInputsKeepingScroll()
+      }
+    }
     ElMessage.success(`已应用 ${changed} 项补剂试算调整（可用顶部「撤销」一键还原）`)
   } else {
     ElMessage.info('未产生可应用的原料变更')
@@ -1175,6 +1254,9 @@ function resetPaneWidths(splitter: PaneSplitterKey) {
   if (splitter === 'items-dashboard') {
     paneWidths.dashboard = DEFAULT_PANE_WIDTHS.dashboard
   }
+  if (splitter === 'items-assessment') {
+    paneWidths.assessment = DEFAULT_PANE_WIDTHS.assessment
+  }
   if (splitter === 'dashboard-assessment') {
     paneWidths.dashboard = DEFAULT_PANE_WIDTHS.dashboard
     paneWidths.assessment = DEFAULT_PANE_WIDTHS.assessment
@@ -1209,6 +1291,10 @@ async function confirmRename() {
   const name = renameForm.name.trim()
   if (!name) {
     ElMessage.warning('请填写系列名称')
+    return
+  }
+  if (/[|｜]/.test(name)) {
+    ElMessage.warning('食谱名称不能包含竖线「|」，请改用纯食材精简命名（如：燕麦鳕鱼猪肉）')
     return
   }
   if (!draft.value?.seriesId) {
@@ -1622,11 +1708,19 @@ const stageLabel = computed(() => {
 const highlightedKeys = ref<Set<string>>(new Set())
 let highlightTimer: ReturnType<typeof setTimeout> | null = null
 
-// 系列生命阶段草稿且非正式版时，允许一键恢复正式版本
+// 系列生命阶段草稿且已有正式发布版本时，允许一键恢复正式版本（全新未发布草稿不显示）
 const canRevert = computed(() => {
   const detail = draft.value
   if (!detail?.seriesId || !detail.seriesLifeStage) return false
   return String(detail.status || '').toUpperCase() !== 'PUBLISHED'
+})
+const canRevertOfficial = computed(() => {
+  const detail = draft.value
+  if (!canRevert.value || !detail) return false
+  return Boolean(
+    detail.publishedRecipeId ||
+      (detail.series as any)?.businessStatus === 'PUBLIC'
+  )
 })
 const reverting = ref(false)
 
@@ -2346,8 +2440,11 @@ async function loadDraft(targetDraftId?: string) {
   try {
     let detail = await recipeDesignerApi.getDraft(id)
     if (reqSeq !== loadDraftSeq) return
-    // 已发布正式草稿不可直接编辑：自动创建可编辑修订版并跳转（与小程序行为一致）
-    if (String(detail.status || '').toUpperCase() === 'PUBLISHED') {
+    // 已发布正式草稿不可直接编辑：自动创建可编辑修订版并跳转（只读查看已交付配方时除外）
+    if (
+      String(detail.status || '').toUpperCase() === 'PUBLISHED' &&
+      !isReadOnlyPreview.value
+    ) {
       try {
         const revision = (await recipeDesignerApi.createRevisionDraft(
           detail.id
@@ -2539,6 +2636,7 @@ async function handleRevert() {
     resetSync(reverted.id, reverted.ingredientsRevision, mappedItems)
     resetHistory(mappedItems)
     await loadInputs(reverted.id, reverted.fediafDogScenario, mappedItems)
+    void catalogInsightRef.value?.refresh?.()
     ElMessage.success('已恢复正式版')
   } catch {
     // 错误提示由拦截器统一处理
@@ -2553,7 +2651,7 @@ async function handleAddOption(
   weightG?: number,
   nutrientKey?: string
 ) {
-  if (!draft.value) return
+  if (!draft.value || isReadOnlyPreview.value) return
   const profile =
     targetProfile ??
     option.nutritionProfiles.find((candidate) => candidate.isPrimary) ??
@@ -2629,6 +2727,7 @@ async function handleAddOption(
 }
 
 function commitWeightChange(item: DesignerItem, weightG: number) {
+  if (isReadOnlyPreview.value) return
   const before = Number(item.weightG ?? 0)
   if (!Number.isFinite(weightG) || weightG < 0) return
   if (weightG === before) return
@@ -2686,6 +2785,7 @@ async function applyItemWeight(itemId: string, weightG: number): Promise<void> {
 }
 
 async function handleRemoveItem(item: DesignerItem) {
+  if (isReadOnlyPreview.value) return
   const clientKey = getItemClientKey(item)
   items.value = items.value.filter(
     (candidate) => getItemClientKey(candidate) !== clientKey
@@ -2995,7 +3095,11 @@ onBeforeRouteLeave(async (to) => {
 
 function handleKeydown(event: KeyboardEvent) {
   const action = shouldHandleUndoShortcut(event, {
-    blocked: initialLoading.value || switchingStage.value || reverting.value,
+    blocked:
+      initialLoading.value ||
+      switchingStage.value ||
+      reverting.value ||
+      isReadOnlyPreview.value,
     hasBlockingOverlay: hasVisibleBlockingOverlayInDom
   })
   if (!action) return
@@ -3094,6 +3198,14 @@ onBeforeUnmount(() => {
   border-bottom: 1px solid #b3d8ff;
   color: #1f4f82;
   font-size: 13px;
+}
+.readonly-preview-banner {
+  padding: 8px 16px;
+  background: #fdf6ec;
+  border-bottom: 1px solid #f3d19e;
+  color: #8c5a11;
+  font-size: 13px;
+  font-weight: 500;
 }
 .external-update-banner__text {
   display: flex;

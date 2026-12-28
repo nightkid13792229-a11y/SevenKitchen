@@ -417,10 +417,16 @@ function openTemplatePicker() {
 }
 
 function openSlotEditor(slot: OrderDesignWorkspaceSlot) {
+  const isDeliveredReadOnly =
+    slot.status === 'DELIVERED' && !workspace.value?.openAftersaleId
   router.push({
     name: 'RecipeDesignerEditor',
     params: { seriesId: slot.seriesId, draftId: slot.draftId },
-    query: { orderId: orderId.value, designId: slot.designId },
+    query: {
+      orderId: orderId.value,
+      designId: slot.designId,
+      ...(isDeliveredReadOnly ? { readonly: '1' } : {}),
+    },
   })
 }
 

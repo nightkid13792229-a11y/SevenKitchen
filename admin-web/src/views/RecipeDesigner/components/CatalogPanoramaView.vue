@@ -418,9 +418,8 @@ async function handleCreateWithTaxonomy(
 function quickCreateFromTile(kindCode: string, nodeId: string): void {
   if (creating.value) return
   quickCreatePrompt.value = null
-  const merged = { ...selectedByKind.value, [kindCode]: nodeId }
-  selectedByKind.value = merged
-  void handleCreateWithTaxonomy(merged)
+  const single = { [kindCode]: nodeId }
+  void handleCreateWithTaxonomy(single)
 }
 
 const visibleKinds = computed(() => {

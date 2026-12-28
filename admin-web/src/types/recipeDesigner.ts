@@ -1172,6 +1172,8 @@ export interface IngredientNutritionProfileOption {
   yieldRate?: number
   isPrimary?: boolean
   notes?: string | null
+  energyKcalPer100g?: number | null
+  moisturePer100g?: number | null
   nutrientMatch?: IngredientNutrientMatch
 }
 
@@ -1179,6 +1181,11 @@ export interface RecipeDesignerIngredientOption {
   id: string
   name: string
   type?: string
+  procurementEnabled?: boolean
+  inventoryTracked?: boolean
+  hasCost?: boolean
+  currentStock?: number | null
+  equivalenceGroupName?: string | null
   unitDisplayLabel?: string | null
   purchaseUnit?: string
   properties?: Record<string, unknown> | null

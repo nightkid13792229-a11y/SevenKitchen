@@ -552,6 +552,22 @@ export const recipeDesignerApi = {
     clearedAt: string;
     assessment: unknown;
   }> => api.delete(`/recipe-designer/drafts/${draftId}/clinical-plan`),
+  /** 全货架 11 大类食材频次分布统计（用于去重与选材参考）。 */
+  getCatalogIngredientStats: (params?: {
+    seriesId?: string;
+    includeDraftDays?: number;
+  }): Promise<{
+    totalSeriesCount: number;
+    categories: Array<{
+      categoryKey: string;
+      categoryLabel: string;
+      items: Array<{
+        ingredientName: string;
+        count: number;
+        seriesNames?: string[];
+      }>;
+    }>;
+  }> => api.get("/recipe-designer/catalog/ingredient-stats", { params }),
   /** 确定性补剂配比求解（只读试算，不修改草稿）。 */
   solveDraftSupplements: (
     draftId: string,

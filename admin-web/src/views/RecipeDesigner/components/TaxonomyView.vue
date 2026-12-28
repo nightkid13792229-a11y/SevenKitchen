@@ -329,6 +329,7 @@ function loadMore() {
 }
 
 async function refresh() {
+  page.value = 1
   await Promise.all([loadTree(), loadUnclassifiedTotal(), loadList()])
 }
 

@@ -29,15 +29,54 @@
           :value="c"
         />
       </el-select>
+      <el-checkbox v-model="onlyProcurementEnabled" size="small" class="active-only-check">
+        仅看在采
+      </el-checkbox>
     </div>
 
     <div v-loading="loading" class="option-list" @scroll.passive="handleScroll">
       <el-empty v-if="!loading && visibleOptions.length === 0" description="没有找到可添加的原料" :image-size="60" />
       <template v-for="option in visibleOptions" :key="option.id">
         <!-- 食材：点击展开营养档案，从档案行添加 -->
-        <div v-if="!isSupplement(option)" class="option-item food-item" :class="{ expanded: expandedIds.has(option.id) }">
+        <div
+          v-if="!isSupplement(option)"
+          class="option-item food-item"
+          :class="{
+            expanded: expandedIds.has(option.id),
+            'is-disabled-opt': option.procurementEnabled === false
+          }"
+        >
           <div class="option-head" @click="toggleExpand(option.id)">
-            <span class="option-name">{{ option.name }}</span>
+            <div class="option-title-wrap">
+              <span class="option-name">{{ option.name }}</span>
+              <div class="option-badges">
+                <el-tag
+                  v-if="option.procurementEnabled === false"
+                  size="small"
+                  type="info"
+                  effect="plain"
+                >停采</el-tag>
+                <el-tag
+                  v-if="option.hasCost === false"
+                  size="small"
+                  type="warning"
+                  effect="plain"
+                >缺成本价</el-tag>
+                <el-tag
+                  v-if="matchesAllergen(option.name)"
+                  size="small"
+                  type="danger"
+                  effect="dark"
+                >过敏红线</el-tag>
+                <span
+                  v-if="stockBadgeText(option)"
+                  class="stock-chip"
+                  :class="{ 'is-zero': (option.currentStock ?? 0) <= 0 }"
+                >
+                  {{ stockBadgeText(option) }}
+                </span>
+              </div>
+            </div>
             <el-icon class="expand-arrow"><ArrowDown v-if="!expandedIds.has(option.id)" /><ArrowUp v-else /></el-icon>
           </div>
           <div v-if="expandedIds.has(option.id)" class="profile-list">
@@ -48,6 +87,9 @@
             >
               <div class="profile-info">
                 <span class="profile-name">{{ profile.name }}</span>
+                <span v-if="profileMacroSummary(profile)" class="profile-macros">
+                  {{ profileMacroSummary(profile) }}
+                </span>
                 <span v-if="profile.nutrientMatch?.displayText" class="nutrient-match">
                   {{ profile.nutrientMatch.displayText }}
                 </span>
@@ -65,11 +107,36 @@
             </div>
           </div>
         </div>
-        <!-- 补剂：展示规格信息，通过添加按钮加入 -->
-        <div v-else class="option-item supplement-item">
+        <!-- 补剂：展示规格、库存、在采状态与等价组信息，通过添加按钮加入 -->
+        <div
+          v-else
+          class="option-item supplement-item"
+          :class="{ 'is-disabled-opt': option.procurementEnabled === false }"
+        >
           <div class="option-body">
             <div class="option-name">
               {{ option.name }}
+            </div>
+            <div class="option-badges">
+              <el-tag
+                v-if="option.procurementEnabled === false"
+                size="small"
+                type="info"
+                effect="plain"
+              >停采</el-tag>
+              <el-tag
+                v-if="option.equivalenceGroupName"
+                size="small"
+                type="primary"
+                effect="plain"
+              >{{ option.equivalenceGroupName }}</el-tag>
+              <span
+                v-if="stockBadgeText(option)"
+                class="stock-chip"
+                :class="{ 'is-zero': (option.currentStock ?? 0) <= 0 }"
+              >
+                {{ stockBadgeText(option) }}
+              </span>
             </div>
             <div class="option-meta">
               <span v-if="supplementSpec(option)" class="supplement-spec">
@@ -110,6 +177,7 @@ import { SupplementCategoryLabels } from '@/types/ingredient'
 const props = defineProps<{
   scenario?: string
   disabled?: boolean
+  allergenKeywords?: string[]
 }>()
 
 const emit = defineEmits<{
@@ -123,6 +191,7 @@ const emit = defineEmits<{
 const keyword = ref('')
 const activeTab = ref<'food' | 'supplement'>('food')
 const category = ref('')
+const onlyProcurementEnabled = ref(false)
 const loading = ref(false)
 const loadingMore = ref(false)
 const allOptions = ref<RecipeDesignerIngredientOption[]>([])
@@ -135,11 +204,53 @@ const foodCategories = ref<string[]>([])
 const supplementCategories = ref<string[]>([])
 let searchTimer: ReturnType<typeof setTimeout> | null = null
 
+const normalizedAllergens = computed(() =>
+  (props.allergenKeywords ?? [])
+    .map((k) => String(k ?? '').trim().toLowerCase())
+    .filter((k) => k.length > 0)
+)
+
+function matchesAllergen(name: string): boolean {
+  if (normalizedAllergens.value.length === 0) return false
+  const lower = String(name || '').toLowerCase()
+  return normalizedAllergens.value.some((term) => lower.includes(term))
+}
+
+function stockBadgeText(option: RecipeDesignerIngredientOption): string {
+  if (option.currentStock === null || option.currentStock === undefined) return ''
+  const unit = option.unitDisplayLabel || option.purchaseUnit || 'g'
+  const val = Number(option.currentStock)
+  if (!Number.isFinite(val)) return ''
+  if (val <= 0) return '无库存'
+  return `库存 ${Number(val.toFixed(1))}${unit}`
+}
+
+function profileMacroSummary(profile: IngredientNutritionProfileOption): string {
+  const parts: string[] = []
+  if (profile.energyKcalPer100g != null) parts.push(`${profile.energyKcalPer100g} kcal`)
+  if (profile.moisturePer100g != null) parts.push(`水 ${profile.moisturePer100g}%`)
+  return parts.join(' · ')
+}
+
 const visibleOptions = computed(() => {
-  if (activeTab.value === 'supplement') {
-    return allOptions.value.filter((option) => isSupplement(option))
-  }
-  return allOptions.value.filter((option) => !isSupplement(option))
+  const base =
+    activeTab.value === 'supplement'
+      ? allOptions.value.filter((option) => isSupplement(option))
+      : allOptions.value.filter((option) => !isSupplement(option))
+  const filtered = onlyProcurementEnabled.value
+    ? base.filter((option) => option.procurementEnabled !== false)
+    : base
+  return [...filtered].sort((a, b) => {
+    const aEnabled = a.procurementEnabled !== false ? 0 : 1
+    const bEnabled = b.procurementEnabled !== false ? 0 : 1
+    if (aEnabled !== bEnabled) return aEnabled - bEnabled
+    if (activeTab.value === 'supplement') {
+      const aStock = (a.currentStock ?? 0) > 0 ? 0 : 1
+      const bStock = (b.currentStock ?? 0) > 0 ? 0 : 1
+      if (aStock !== bStock) return aStock - bStock
+    }
+    return 0
+  })
 })
 
 const categoryOptions = computed(() =>
@@ -280,7 +391,7 @@ async function loadMore() {
       category: category.value || undefined,
       type: activeTab.value === 'supplement' ? 'SUPPLEMENT' : 'FOOD',
       page: page.value,
-      pageSize
+      pageSize: activeTab.value === 'supplement' ? 500 : pageSize
     })
     allOptions.value = [...allOptions.value, ...res.data]
     total.value = res.total ?? allOptions.value.length
@@ -309,18 +420,8 @@ function handleAddProfile(
   emit('add', option, profile)
 }
 
-watch(
-  () => props.scenario,
-  () => {
-    // 场景变化时清空重载（营养匹配优先级可能变化）
-    allOptions.value = []
-    page.value = 1
-    load()
-  }
-)
-
-watch(activeTab, () => {
-  // 切换页签：分类体系不同，重置分类并重载
+watch(activeTab, (tab) => {
+  onlyProcurementEnabled.value = tab === 'supplement'
   category.value = ''
   page.value = 1
   allOptions.value = []
@@ -350,7 +451,45 @@ onMounted(load)
   margin-bottom: 6px;
 }
 .library-category {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin-bottom: 6px;
+}
+.active-only-check {
+  flex-shrink: 0;
+}
+.option-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+.option-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.stock-chip {
+  font-size: 11px;
+  color: #529b2e;
+  background: #f0f9eb;
+  padding: 0 5px;
+  border-radius: 3px;
+  line-height: 18px;
+}
+.stock-chip.is-zero {
+  color: #f56c6c;
+  background: #fef0f0;
+}
+.is-disabled-opt {
+  opacity: 0.65;
+}
+.profile-macros {
+  font-size: 11px;
+  color: #909399;
 }
 .category-select {
   width: 100%;

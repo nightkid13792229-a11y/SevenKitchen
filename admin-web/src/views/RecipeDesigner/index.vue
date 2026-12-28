@@ -945,7 +945,11 @@ if (filters.mode === 'ORDER' && filters.tab !== 'ORDER') {
 const viewMode = computed<'SERIES' | 'TAXONOMY'>({
   get: () => filters.viewMode,
   set: (value) => {
+    const prev = filters.viewMode
     filters.viewMode = value
+    if (prev === 'TAXONOMY' && value === 'SERIES') {
+      void loadSeries(filters.page)
+    }
   }
 })
 
@@ -1768,7 +1772,16 @@ async function confirmCopyItems() {
   }
 }
 
+function rememberListReturnUrl() {
+  try {
+    sessionStorage.setItem('recipe-designer:last-list-url', route.fullPath)
+  } catch {
+    // 忽略无痕模式
+  }
+}
+
 function draftRoute(seriesId: string, draftId: string) {
+  rememberListReturnUrl()
   const base = `/recipe-designer/series/${seriesId}/drafts/${draftId}`
   return entryOrderId.value
     ? `${base}?orderId=${encodeURIComponent(entryOrderId.value)}`

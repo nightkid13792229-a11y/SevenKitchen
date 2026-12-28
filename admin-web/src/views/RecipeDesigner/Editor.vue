@@ -94,6 +94,14 @@
           @click="openLaunchReadiness"
         >{{ isOrderDesign ? '收尾与交付' : '产品线发布' }}</el-button>
         <el-button
+          v-if="!isOrderDesign && draft?.seriesId"
+          text
+          :loading="reverting"
+          :disabled="!draft"
+          title="丢弃未发布修改，恢复到最近一次发布的正式版本"
+          @click="handleRevert"
+        >恢复正式版</el-button>
+        <el-button
           text
           :icon="Refresh"
           :loading="manualRefreshing"
@@ -212,16 +220,20 @@
           <el-button
             size="small"
             text
-            @click="libraryCollapsed = true"
+            @click="setLibraryCollapsed(true)"
           >收起</el-button>
         </div>
-        <IngredientLibrary :scenario="draft?.fediafDogScenario" @add="handleAddOption" />
+        <IngredientLibrary
+          :scenario="draft?.fediafDogScenario"
+          :allergen-keywords="dogAllergenKeywords"
+          @add="handleAddOption"
+        />
       </div>
       <div
         v-else
         class="pane-library-collapsed"
         title="点击展开原料库"
-        @click="libraryCollapsed = false"
+        @click="setLibraryCollapsed(false)"
       >
         <span>展开原料库</span>
       </div>
@@ -240,10 +252,18 @@
       <!-- 中：配方编辑 -->
       <div ref="itemsPaneRef" class="pane pane-items">
         <div class="pane-title">
-          配方明细
+          <span>配方明细</span>
           <span class="item-count">
             原料 {{ items.length }} 种<span v-if="items.length">（食材 {{ foodItemCount }} · 补剂 {{ supplementItemCount }}）</span> · 总重 {{ includedTotalWeightText }}
           </span>
+          <el-button
+            v-if="items.length > 0"
+            size="small"
+            text
+            type="primary"
+            title="按目标总重等比缩放所有克重食材"
+            @click="openWeightScalePrompt"
+          >等比缩放</el-button>
         </div>
         <div v-loading="initialLoading" class="item-list">
           <el-empty v-if="!initialLoading && items.length === 0" description="从左侧原料库点击食材加入配方" />
@@ -408,6 +428,40 @@
               </draggable>
             </div>
           </template>
+
+          <!-- 主画布下方紧凑收尾速览卡（封面 / 卖点或设计思路 / 制作步骤一屏可见） -->
+          <div v-if="draft && !initialLoading" class="wrapup-preview-card" data-testid="wrapup-preview-card">
+            <div class="wrapup-preview-card__head">
+              <span class="wrapup-preview-card__title">收尾图文与制作步骤速览</span>
+              <el-button size="small" link type="primary" @click="openLaunchReadiness">
+                {{ isOrderDesign ? '去收尾与交付 →' : '去完善发布资料 →' }}
+              </el-button>
+            </div>
+            <div class="wrapup-preview-card__body">
+              <div class="wrapup-preview-thumb" @click="openLaunchReadiness">
+                <img v-if="wrapupPreviewCover" :src="wrapupPreviewCover" alt="封面预览" />
+                <span v-else class="wrapup-preview-thumb__empty">未上传封面</span>
+              </div>
+              <div class="wrapup-preview-meta">
+                <div class="wrapup-preview-row">
+                  <span class="wrapup-preview-label">{{ isOrderDesign ? '设计思路' : '一句话卖点' }}：</span>
+                  <span class="wrapup-preview-text" :class="{ 'is-empty': !wrapupPreviewText }">
+                    {{ wrapupPreviewText || '暂未填写' }}
+                  </span>
+                </div>
+                <div class="wrapup-preview-row">
+                  <span class="wrapup-preview-label">制作步骤：</span>
+                  <el-tag
+                    size="small"
+                    :type="wrapupPreviewStepCount > 0 ? 'success' : 'warning'"
+                    effect="plain"
+                  >
+                    {{ wrapupPreviewStepCount > 0 ? `已写 ${wrapupPreviewStepCount} 步` : '待填写' }}
+                  </el-tag>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -415,38 +469,38 @@
         class="pane-splitter"
         role="separator"
         aria-orientation="vertical"
-        aria-label="调整配方明细与关键比例仪表的宽度"
-        title="拖动调整栏宽，双击恢复默认"
-        @pointerdown="startPaneResize('items-dashboard', $event)"
-        @dblclick="resetPaneWidths('items-dashboard')"
-      ></div>
-
-      <!-- 中右：关键比例仪表盘 -->
-      <div class="pane pane-dashboard" :style="{ width: paneWidths.dashboard + 'px' }">
-        <!--
-          「评估中」的细条（批次 5.3）：评估改成后端算之后，
-          结果会比按键晚一点点到。不给提示的话，用户会以为数字没变。
-          ⚠️ 刻意**不隐藏旧结果** —— 每敲一个字面板闪一下比稍微延迟更难受。
-        -->
-        <div v-if="assessing" class="assessing-bar" />
-        <GaugePanel :assessment="assessment" />
-        <MacroCompositionPanel :assessment="assessment" />
-      </div>
-
-      <div
-        class="pane-splitter"
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="调整关键比例仪表与营养评估的宽度"
+        aria-label="调整配方明细与营养评估的宽度"
         title="拖动调整栏宽，双击恢复默认"
         @pointerdown="startPaneResize('dashboard-assessment', $event)"
         @dblclick="resetPaneWidths('dashboard-assessment')"
       ></div>
 
-      <!-- 右：营养评估 -->
-      <div class="pane pane-right" :style="{ width: paneWidths.assessment + 'px' }">
-        <div class="pane-title">营养评估</div>
+      <!-- 中右：营养评估（合并关键比例仪表与宏量构成，释放笔记本横向视野） -->
+      <div class="pane pane-right" :style="{ width: Math.max(paneWidths.assessment, 340) + 'px' }">
+        <div v-if="assessing" class="assessing-bar" />
+        <div class="pane-title">
+          <span>营养评估</span>
+          <div class="pane-title__actions">
+            <el-button
+              size="small"
+              text
+              type="primary"
+              :disabled="!draft || items.length === 0"
+              data-testid="open-supplement-solver-btn"
+              @click="openSupplementSolver"
+            >补剂试算</el-button>
+            <el-button
+              size="small"
+              text
+              @click="ratioSummaryExpanded = !ratioSummaryExpanded"
+            >{{ ratioSummaryExpanded ? '收起比例' : '展开比例' }}</el-button>
+          </div>
+        </div>
         <div class="assessment-pane">
+          <div v-if="ratioSummaryExpanded" class="assessment-ratio-strip">
+            <GaugePanel :assessment="assessment" />
+            <MacroCompositionPanel :assessment="assessment" />
+          </div>
           <AssessmentPanel
             ref="assessmentPanelRef"
             :assessment="assessment"
@@ -484,7 +538,7 @@
               size="small"
               text
               data-testid="collapse-insight-btn"
-              @click="rightInsightCollapsed = true"
+              @click="setRightInsightCollapsed(true)"
             >收起</el-button>
           </div>
           <div class="dog-pane">
@@ -521,7 +575,7 @@
           class="pane-right-collapsed"
           data-testid="expand-insight-btn"
           :title="isOrderDesign ? '点击展开爱犬信息' : '点击展开系列与定位'"
-          @click="rightInsightCollapsed = false"
+          @click="setRightInsightCollapsed(false)"
         >
           <span>{{ isOrderDesign ? '展开爱犬信息' : '展开系列与定位' }}</span>
         </div>
@@ -583,6 +637,13 @@
       @redelivered="handleAftersaleRedelivered"
       @go-to-series-list="goToSeriesListFromCheck"
       @open-series-release="openSeriesReleaseDrawerInEditor"
+    />
+
+    <!-- 补剂配比一键试算弹窗 -->
+    <SupplementSolverDialog
+      v-model="supplementSolverVisible"
+      :draft-id="draft?.id || currentDraftId"
+      @apply="applySolverActions"
     />
 
     <!-- 产品线系列发布抽屉（编辑器内原地直达，不再来回跳回列表页） -->
@@ -647,6 +708,7 @@ import MacroCompositionPanel from './components/MacroCompositionPanel.vue'
 import DogInsightPanel from './components/DogInsightPanel.vue'
 import CatalogSeriesInsightPanel from './components/CatalogSeriesInsightPanel.vue'
 import SeriesReleaseDrawer from './components/SeriesReleaseDrawer.vue'
+import SupplementSolverDialog, { type SolverActionRow } from './components/SupplementSolverDialog.vue'
 import SupplementTargetDialog from './components/SupplementTargetDialog.vue'
 import PreparationMethodField from './components/PreparationMethodField.vue'
 import { PREPARATION_FIELD_LABEL } from '@/constants/preparationField'
@@ -743,10 +805,217 @@ async function loadOrderDesignWorkspace() {
   }
 }
 
+const RIGHT_COLLAPSED_STORAGE_KEY = 'recipe-designer:right-collapsed:v1'
+function readStoredRightCollapsed(): boolean {
+  try {
+    return localStorage.getItem(RIGHT_COLLAPSED_STORAGE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
 // 进入已发布草稿会自动跳转到修订版，此后用 currentDraftId 跟随最新草稿
 const currentDraftId = ref(draftId.value)
-const rightInsightCollapsed = ref(false)
+const rightInsightCollapsed = ref(readStoredRightCollapsed())
+const ratioSummaryExpanded = ref(true)
+const supplementSolverVisible = ref(false)
+let userToggledLibrary = false
 let hasAppliedInitialCatalogOpen = false
+
+function setLibraryCollapsed(val: boolean) {
+  userToggledLibrary = true
+  libraryCollapsed.value = val
+}
+
+function setRightInsightCollapsed(val: boolean) {
+  rightInsightCollapsed.value = val
+  try {
+    localStorage.setItem(RIGHT_COLLAPSED_STORAGE_KEY, val ? '1' : '0')
+  } catch {
+    // 忽略存储受限
+  }
+}
+
+const dogAllergenKeywords = computed<string[]>(() => {
+  const raw = (dogInsightRef.value as any)?.insight?.allergies
+  if (!Array.isArray(raw)) return []
+  return raw
+    .map((entry: any) =>
+      typeof entry === 'string' ? entry : String(entry?.name ?? entry?.allergenName ?? '')
+    )
+    .filter(Boolean)
+})
+
+const wrapupPreviewCover = computed(() =>
+  String(
+    draft.value?.coverImageUrl ||
+      (draft.value?.series as any)?.coverImageUrl ||
+      ''
+  ).trim()
+)
+const wrapupPreviewText = computed(() =>
+  String(
+    isOrderDesign.value
+      ? draft.value?.designRationale || ''
+      : draft.value?.sellingPoint || (draft.value?.series as any)?.sellingPoint || ''
+  ).trim()
+)
+const wrapupPreviewStepCount = computed(() => {
+  const steps = (draft.value as any)?.productionSteps ?? (draft.value as any)?.productionStepsJson
+  return Array.isArray(steps) ? steps.length : 0
+})
+
+async function openSupplementSolver() {
+  if (!draft.value) return
+  if (hasPending()) {
+    const flushed = await flushNow()
+    if (!flushed) {
+      ElMessage.warning('请先等待当前配方改动保存成功后再试算补剂')
+      return
+    }
+  }
+  supplementSolverVisible.value = true
+}
+
+async function applySolverActions(actions: SolverActionRow[]) {
+  if (!actions.length) return
+  let changed = 0
+  const affectedKeys: string[] = []
+  for (const act of actions) {
+    const type = String(act.action || '').toUpperCase()
+    const targetWeight = Number(act.amount ?? act.weightG ?? 0)
+    if (type === 'REMOVE') {
+      const idx = items.value.findIndex(
+        (i) =>
+          (act.itemId && i.id === act.itemId) ||
+          (act.ingredientId && i.ingredientId === act.ingredientId)
+      )
+      if (idx >= 0) {
+        items.value.splice(idx, 1)
+        changed += 1
+      }
+      continue
+    }
+    const existing = items.value.find(
+      (i) =>
+        (act.itemId && i.id === act.itemId) ||
+        (act.ingredientId && i.ingredientId === act.ingredientId)
+    )
+    if (existing && Number.isFinite(targetWeight) && targetWeight > 0) {
+      existing.weightG = Number(targetWeight.toFixed(2))
+      affectedKeys.push(getItemClientKey(existing))
+      changed += 1
+    } else if (act.ingredientId && Number.isFinite(targetWeight) && targetWeight > 0) {
+      try {
+        const res = await recipeDesignerApi.listIngredientOptions({
+          search: act.ingredientName || undefined,
+          type: 'SUPPLEMENT',
+          page: 1,
+          pageSize: 50
+        })
+        const matchedOpt = (res.data ?? []).find((o) => o.id === act.ingredientId)
+        const prof =
+          matchedOpt?.nutritionProfiles.find((p) => p.nutritionFoodId === act.nutritionFoodId) ??
+          matchedOpt?.nutritionProfiles.find((p) => p.isPrimary) ??
+          matchedOpt?.nutritionProfiles[0]
+        if (matchedOpt && prof) {
+          const clientKey = generateItemClientKey()
+          const defaultTargets = readDefaultSupplementTargets(
+            (matchedOpt.properties ?? null) as { defaultSupplementTargets?: unknown } | null
+          )
+          const targetDef = act.targetFieldPath
+            ? resolveSupplementTargetDefinition(act.targetFieldPath)
+            : null
+          const supplementTargets = targetDef ? [targetDef] : defaultTargets
+          items.value.push({
+            id: clientKey,
+            clientKey,
+            name: matchedOpt.name,
+            ingredientId: matchedOpt.id,
+            ingredientName: matchedOpt.name,
+            ingredientType: matchedOpt.type,
+            ingredient: {
+              id: matchedOpt.id,
+              name: matchedOpt.name,
+              type: matchedOpt.type,
+              unitDisplayLabel: matchedOpt.unitDisplayLabel ?? null,
+              purchaseUnit: matchedOpt.purchaseUnit ?? null,
+              properties: matchedOpt.properties ?? null
+            },
+            nutritionFoodId: prof.nutritionFoodId,
+            nutritionFoodName: prof.name,
+            nutritionProfileDisplayName: prof.name,
+            profiles: matchedOpt.nutritionProfiles.map((p) => ({
+              id: p.mappingId,
+              nutritionFoodId: p.nutritionFoodId,
+              name: p.name,
+              preparationState: null,
+              preparationStateLabel: null,
+              dataSource: p.dataSource ?? null,
+              isPrimary: Boolean(p.isPrimary)
+            })),
+            weightG: Number(targetWeight.toFixed(2)),
+            includeInAssessment: true,
+            supplementTargets
+          })
+          affectedKeys.push(clientKey)
+          changed += 1
+        }
+      } catch {
+        // 单项查询失败跳过
+      }
+    }
+  }
+  if (changed > 0) {
+    itemsRevision.value += 1
+    commitHistory(items.value, { label: '应用补剂试算配比', affectedKeys })
+    scheduleSync()
+    ElMessage.success(`已应用 ${changed} 项补剂试算调整（可用顶部「撤销」一键还原）`)
+  } else {
+    ElMessage.info('未产生可应用的原料变更')
+  }
+}
+
+async function openWeightScalePrompt() {
+  const currentTotal = includedTotalWeightG.value
+  if (!Number.isFinite(currentTotal) || currentTotal <= 0) {
+    ElMessage.warning('当前配方食材总重为 0，无法等比缩放')
+    return
+  }
+  try {
+    const { value } = await ElMessageBox.prompt(
+      `当前参与评估的克重总计 ${Math.round(currentTotal)}g，请输入目标总克重（所有克重食材与克重补剂将等比例缩放，粒/片类补剂保持不变）：`,
+      '等比缩放配方总重',
+      {
+        inputValue: '1000',
+        inputPattern: /^[1-9]\d*(\.\d{1,2})?$/,
+        inputErrorMessage: '请输入大于 0 的数字（克）',
+        confirmButtonText: '确认缩放',
+        cancelButtonText: '取消'
+      }
+    )
+    const targetG = Number(value)
+    if (!Number.isFinite(targetG) || targetG <= 0) return
+    const factor = targetG / currentTotal
+    const affectedKeys: string[] = []
+    for (const item of items.value) {
+      if (item.includeInAssessment === false || isNonGramMeasured(item)) continue
+      const prev = Number(item.weightG ?? 0)
+      if (!Number.isFinite(prev) || prev <= 0) continue
+      const precision = isSupplementItem(item) ? 2 : 1
+      item.weightG = Number((prev * factor).toFixed(precision))
+      affectedKeys.push(getItemClientKey(item))
+    }
+    if (affectedKeys.length > 0) {
+      itemsRevision.value += 1
+      commitHistory(items.value, { label: `等比缩放至 ${targetG}g`, affectedKeys })
+      scheduleSync()
+      ElMessage.success(`已按比例缩放至约 ${targetG}g（可用「撤销」还原）`)
+    }
+  } catch {
+    // 取消
+  }
+}
 
 const draft = ref<DesignRecipeDraftDetail | null>(null)
 /** 当前设计模式：路由带订单号，或系列本身标记为 ORDER，都算订单定制 */
@@ -2115,6 +2384,10 @@ async function loadDraft(targetDraftId?: string) {
       attachItemClientKey(item)
     )
     items.value = mappedItems
+    // 决策 3：已有原料的草稿默认收起左侧原料库以给笔记本留足审核空间；0 原料空白新草稿默认展开
+    if (!userToggledLibrary) {
+      libraryCollapsed.value = mappedItems.length > 0
+    }
     resetSync(detail.id, detail.ingredientsRevision, mappedItems)
     resetHistory(mappedItems)
     // 带上当前原料：跨阶段复制/切换阶段会换掉原料 id，缓存对不上时会自动重新拉取
@@ -2640,6 +2913,15 @@ function goBack() {
     backToOrderWorkspace()
     return
   }
+  try {
+    const saved = sessionStorage.getItem('recipe-designer:last-list-url')
+    if (saved && saved.startsWith('/recipe-designer') && !saved.includes('/drafts/')) {
+      router.push(saved)
+      return
+    }
+  } catch {
+    // 忽略存储受限
+  }
   router.push('/recipe-designer')
 }
 
@@ -2831,6 +3113,87 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
+}
+.pane-title__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+.assessment-ratio-strip {
+  border-bottom: 1px solid #ebeef5;
+  margin-bottom: 8px;
+}
+.wrapup-preview-card {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid #ebeef5;
+  border-radius: 8px;
+  background: #fafafa;
+}
+.wrapup-preview-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.wrapup-preview-card__title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #303133;
+}
+.wrapup-preview-card__body {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.wrapup-preview-thumb {
+  width: 112px;
+  height: 63px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #f0f2f5;
+  flex-shrink: 0;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.wrapup-preview-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.wrapup-preview-thumb__empty {
+  font-size: 11px;
+  color: #909399;
+}
+.wrapup-preview-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.wrapup-preview-row {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  font-size: 12px;
+  color: #606266;
+}
+.wrapup-preview-label {
+  color: #909399;
+  flex-shrink: 0;
+}
+.wrapup-preview-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.wrapup-preview-text.is-empty {
+  color: #c0c4cc;
 }
 .editor-header {
   display: flex;

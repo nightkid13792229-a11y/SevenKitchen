@@ -261,13 +261,15 @@ function collectLeaves(
   nodes: TaxonomyNodeView[],
   parentPath: string[] = []
 ): LeafOption[] {
-  return nodes.flatMap((node) => {
-    const path = [...parentPath, node.name]
-    if (node.children.length > 0) {
-      return collectLeaves(node.children, path)
-    }
-    return [{ id: node.id, path: path.join(' › '), definition: node.definition }]
-  })
+  return nodes
+    .filter((node) => node.status !== 'DISABLED')
+    .flatMap((node) => {
+      const path = [...parentPath, node.name]
+      if (node.children.length > 0) {
+        return collectLeaves(node.children, path)
+      }
+      return [{ id: node.id, path: path.join(' › '), definition: node.definition }]
+    })
 }
 
 function leafOptions(kind: TaxonomyKindView): LeafOption[] {

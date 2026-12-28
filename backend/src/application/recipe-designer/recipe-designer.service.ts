@@ -1056,6 +1056,9 @@ type IngredientOptionRecord = {
   name: string;
   type: IngredientType;
   procurementEnabled: boolean;
+  inventoryTracked?: boolean;
+  currentPricePerPurchaseUnit?: unknown;
+  equivalenceGroup?: { id: string; name: string } | null;
   unitDisplayLabel?: string | null;
   purchaseUnit: string;
   properties?: unknown;
@@ -2216,10 +2219,13 @@ export class RecipeDesignerService {
         dto.search,
         rankedIngredients.length,
       );
+      const stockMap = await this.loadIngredientOptionStockMap(
+        pagedIngredients.map(({ ingredient }) => ingredient.id),
+      );
 
       return {
         data: pagedIngredients.map(({ ingredient }) =>
-          this.toIngredientOption(ingredient),
+          this.toIngredientOption(ingredient, null, stockMap),
         ),
         total: rankedIngredients.length,
         page,
@@ -2241,10 +2247,13 @@ export class RecipeDesignerService {
       }),
     ]);
     await this.recordIngredientOptionSearch(dto.search, total);
+    const stockMap = await this.loadIngredientOptionStockMap(
+      ingredients.map((item) => item.id),
+    );
 
     return {
       data: ingredients.map((ingredient) =>
-        this.toIngredientOption(ingredient as IngredientOptionRecord),
+        this.toIngredientOption(ingredient as IngredientOptionRecord, null, stockMap),
       ),
       total,
       page,
@@ -14471,9 +14480,60 @@ export class RecipeDesignerService {
     return mapping?.ingredient ?? null;
   }
 
+  private async loadIngredientOptionStockMap(
+    ingredientIds: string[],
+  ): Promise<Map<string, number>> {
+    const map = new Map<string, number>();
+    if (
+      ingredientIds.length === 0 ||
+      typeof (this.prisma as any).inventoryAdjustment?.groupBy !== 'function'
+    ) {
+      return map;
+    }
+    try {
+      const rows = await (this.prisma as any).inventoryAdjustment.groupBy({
+        by: ['ingredientId'],
+        where: { ingredientId: { in: ingredientIds } },
+        _sum: { deltaG: true },
+      });
+      for (const row of Array.isArray(rows) ? rows : []) {
+        const val = Number(row?._sum?.deltaG ?? 0);
+        if (row?.ingredientId && Number.isFinite(val)) {
+          map.set(row.ingredientId, Math.round(val * 100) / 100);
+        }
+      }
+    } catch {
+      // 库存聚合失败不影响原料库展示
+    }
+    return map;
+  }
+
+  private extractProfileQuickMacros(nutritionData: unknown): {
+    energyKcalPer100g: number | null;
+    moisturePer100g: number | null;
+  } {
+    const macros = (nutritionData as any)?.macros;
+    if (!macros || typeof macros !== 'object') {
+      return { energyKcalPer100g: null, moisturePer100g: null };
+    }
+    const rawEnergy = Number(macros.energyKcal);
+    const rawMoisture = Number(macros.moisture);
+    return {
+      energyKcalPer100g:
+        Number.isFinite(rawEnergy) && rawEnergy >= 0
+          ? Math.round(rawEnergy)
+          : null,
+      moisturePer100g:
+        Number.isFinite(rawMoisture) && rawMoisture >= 0
+          ? Math.round(rawMoisture * 10) / 10
+          : null,
+    };
+  }
+
   private toIngredientOption(
     ingredient: IngredientOptionRecord,
     nutrientTarget?: IngredientNutrientSearchTarget | null,
+    stockMap?: Map<string, number>,
   ) {
     const nutritionProfiles = ingredient.nutritionFoodMappings
       .map((mapping) => {
@@ -14486,6 +14546,9 @@ export class RecipeDesignerService {
               this.resolveIngredientDisplayUnit(ingredient),
             )
           : null;
+        const quickMacros = this.extractProfileQuickMacros(
+          mapping.nutritionFood.nutritionData,
+        );
 
         return {
           mappingId: mapping.id,
@@ -14505,6 +14568,8 @@ export class RecipeDesignerService {
           yieldRate: mapping.yieldRate,
           isPrimary: mapping.isPrimary,
           notes: mapping.notes,
+          energyKcalPer100g: quickMacros.energyKcalPer100g,
+          moisturePer100g: quickMacros.moisturePer100g,
           ...(nutrientMatch ? { nutrientMatch } : {}),
         };
       })
@@ -14534,11 +14599,23 @@ export class RecipeDesignerService {
         nutritionProfiles[0] ??
         null);
 
+    const priceVal = Number(ingredient.currentPricePerPurchaseUnit ?? 0);
+    const hasCost = Number.isFinite(priceVal) && priceVal > 0;
+    const isTracked =
+      ingredient.inventoryTracked !== false ||
+      ingredient.type === IngredientType.SUPPLEMENT;
+    const currentStock =
+      isTracked && stockMap ? (stockMap.get(ingredient.id) ?? 0) : null;
+
     return {
       id: ingredient.id,
       name: ingredient.name,
       type: ingredient.type,
       procurementEnabled: ingredient.procurementEnabled,
+      inventoryTracked: isTracked,
+      hasCost,
+      currentStock,
+      equivalenceGroupName: ingredient.equivalenceGroup?.name ?? null,
       purchaseUnit: resolveRecipeDesignerIngredientUnit(ingredient),
       brand: ingredient.brand,
       productModel: ingredient.productModel,
@@ -14550,12 +14627,15 @@ export class RecipeDesignerService {
     };
   }
 
-  private buildIngredientOptionSelect(includeNutritionData: boolean) {
+  private buildIngredientOptionSelect(_includeNutritionData: boolean) {
     return {
       id: true,
       name: true,
       type: true,
       procurementEnabled: true,
+      inventoryTracked: true,
+      currentPricePerPurchaseUnit: true,
+      equivalenceGroup: { select: { id: true, name: true } },
       unitDisplayLabel: true,
       purchaseUnit: true,
       properties: true,
@@ -14580,7 +14660,7 @@ export class RecipeDesignerService {
               status: true,
               preparationState: true,
               preparationStateLabel: true,
-              ...(includeNutritionData ? { nutritionData: true } : {}),
+              nutritionData: true,
             },
           },
         },

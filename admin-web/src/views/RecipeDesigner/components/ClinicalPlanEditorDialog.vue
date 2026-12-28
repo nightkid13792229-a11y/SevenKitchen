@@ -106,6 +106,9 @@
             style="flex: 1"
           />
         </div>
+        <div v-if="baselineHintForKey(row.key)" class="constraint-baseline-hint">
+          当前阶段 FEDIAF 基准：{{ baselineHintForKey(row.key) }}
+        </div>
       </div>
 
       <div class="section-head" style="margin-top: 14px">
@@ -207,14 +210,66 @@ interface EditableNonNutrient {
 const COMMON_NUTRIENT_OPTIONS = [
   { key: 'fat', label: '粗脂肪', unit: 'PERCENT_DM', nutrientUnit: '' },
   { key: 'protein', label: '粗蛋白', unit: 'PERCENT_DM', nutrientUnit: '' },
+  { key: 'carbohydrate', label: '净碳水', unit: 'PERCENT_DM', nutrientUnit: '' },
+  { key: 'fiber', label: '膳食纤维', unit: 'PERCENT_DM', nutrientUnit: '' },
   { key: 'phosphorus', label: '磷', unit: 'PERCENT_DM', nutrientUnit: 'g' },
   { key: 'calcium', label: '钙', unit: 'PERCENT_DM', nutrientUnit: 'g' },
   { key: 'caPRatio', label: '钙磷比', unit: 'OTHER', nutrientUnit: '' },
   { key: 'sodium', label: '钠', unit: 'PERCENT_DM', nutrientUnit: 'g' },
+  { key: 'chloride', label: '氯', unit: 'PERCENT_DM', nutrientUnit: 'g' },
+  { key: 'potassium', label: '钾', unit: 'PERCENT_DM', nutrientUnit: 'g' },
+  { key: 'magnesium', label: '镁', unit: 'PERCENT_DM', nutrientUnit: 'g' },
   { key: 'copper', label: '铜', unit: 'PER_KG_DM', nutrientUnit: 'mg' },
-  { key: 'fiber', label: '粗纤维', unit: 'PERCENT_DM', nutrientUnit: '' },
-  { key: 'epaDha', label: 'EPA+DHA', unit: 'PER_1000_KCAL', nutrientUnit: 'g' }
+  { key: 'zinc', label: '锌', unit: 'PER_KG_DM', nutrientUnit: 'mg' },
+  { key: 'iron', label: '铁', unit: 'PER_KG_DM', nutrientUnit: 'mg' },
+  { key: 'manganese', label: '锰', unit: 'PER_KG_DM', nutrientUnit: 'mg' },
+  { key: 'iodine', label: '碘', unit: 'PER_KG_DM', nutrientUnit: 'mg' },
+  { key: 'selenium', label: '硒', unit: 'PER_KG_DM', nutrientUnit: 'ug' },
+  { key: 'epaDha', label: 'EPA+DHA', unit: 'PER_1000_KCAL', nutrientUnit: 'g' },
+  { key: 'linoleicAcid', label: '亚油酸 (LA)', unit: 'PERCENT_DM', nutrientUnit: 'g' },
+  { key: 'vitaminA', label: '维生素 A', unit: 'PER_KG_DM', nutrientUnit: 'IU' },
+  { key: 'vitaminD', label: '维生素 D', unit: 'PER_KG_DM', nutrientUnit: 'IU' },
+  { key: 'vitaminE', label: '维生素 E', unit: 'PER_KG_DM', nutrientUnit: 'IU' },
+  { key: 'choline', label: '胆碱', unit: 'PER_KG_DM', nutrientUnit: 'mg' },
+  { key: 'taurine', label: '牛磺酸', unit: 'PER_KG_DM', nutrientUnit: 'mg' },
+  { key: 'arginine', label: '精氨酸', unit: 'PERCENT_DM', nutrientUnit: 'g' },
+  { key: 'lysine', label: '赖氨酸', unit: 'PERCENT_DM', nutrientUnit: 'g' }
 ] as const
+
+const fediafBaseline = ref<{
+  dryMatterMin?: Record<string, string>
+  legalMaxPerKgDm?: Record<string, string>
+} | null>(null)
+
+const BASELINE_KEY_ALIASES: Record<string, string[]> = {
+  fat: ['crudeFat', 'fat'],
+  protein: ['crudeProtein', 'protein'],
+  caPRatio: ['calciumPhosphorusRatio', 'caPRatio'],
+  selenium: ['selenium', 'seleniumWetDiet', 'seleniumDryDiet']
+}
+
+function baselineHintForKey(key: string): string {
+  if (!fediafBaseline.value || !key) return ''
+  const lookupKeys = BASELINE_KEY_ALIASES[key] ?? [key]
+  const minMap = fediafBaseline.value.dryMatterMin ?? {}
+  const maxMap = fediafBaseline.value.legalMaxPerKgDm ?? {}
+  const minText = lookupKeys.map((k) => minMap[k]).find(Boolean)
+  const maxText = lookupKeys.map((k) => maxMap[k]).find(Boolean)
+  const parts: string[] = []
+  if (minText) parts.push(`下限 ${minText}`)
+  if (maxText) parts.push(`欧盟法定上限 ${maxText}`)
+  return parts.join(' · ')
+}
+
+async function loadFediafBaseline() {
+  if (!props.draftId) return
+  try {
+    const res = await recipeDesignerApi.getDraftClinicalPlan(props.draftId)
+    fediafBaseline.value = (res?.fediafBaselineSummary as any) ?? null
+  } catch {
+    fediafBaseline.value = null
+  }
+}
 
 const PRESET_LABEL_SET = new Set<string>(COMMON_NUTRIENT_OPTIONS.map((o) => o.label))
 
@@ -317,6 +372,7 @@ watch(
   (open) => {
     if (open) {
       hydrateFromPlan(props.initialPlan ?? null)
+      void loadFediafBaseline()
     }
   }
 )
@@ -476,6 +532,11 @@ async function handleClear() {
   align-items: center;
   gap: 6px;
   margin-top: 6px;
+}
+.constraint-baseline-hint {
+  margin-top: 6px;
+  font-size: 11px;
+  color: #409eff;
 }
 .range-sep {
   color: #909399;

@@ -293,6 +293,15 @@
         <div class="section-title">
           <span>📋 本系列 5 阶段</span>
           <div class="stages-header-meta">
+            <el-button
+              size="small"
+              link
+              type="primary"
+              data-testid="stage-compare-btn"
+              @click="stageCompareDialogVisible = true"
+            >
+              5 阶段对比
+            </el-button>
             <span class="stages-progress-text">已入仓 {{ readyStageCount }}/5</span>
             <el-tag
               size="small"
@@ -513,6 +522,40 @@
               </el-button>
             </div>
           </el-collapse-item>
+          <el-collapse-item name="ingredientStats" title="📊 全货架 11 大类食材频次">
+            <div v-loading="ingredientStatsLoading" class="ingredient-stats-box">
+              <div v-if="!ingredientStatsLoaded" class="ingredient-stats-empty">
+                <el-button size="small" plain type="primary" @click="loadIngredientStats">
+                  查看全货架食材冷热分布
+                </el-button>
+              </div>
+              <template v-else-if="ingredientStatsCategories.length > 0">
+                <div class="ingredient-stats-head">
+                  <span>统计范围：全货架 {{ ingredientStatsTotalSeries }} 个系列</span>
+                  <el-button size="small" link type="primary" @click="loadIngredientStats">刷新</el-button>
+                </div>
+                <div
+                  v-for="cat in ingredientStatsCategories"
+                  :key="cat.categoryKey"
+                  class="ingredient-stats-cat"
+                >
+                  <div class="ingredient-stats-cat__name">{{ cat.categoryLabel }}</div>
+                  <div class="ingredient-stats-chips">
+                    <el-tag
+                      v-for="item in cat.items.slice(0, 6)"
+                      :key="item.ingredientName"
+                      size="small"
+                      :type="item.count >= 4 ? 'warning' : 'info'"
+                      effect="plain"
+                    >
+                      {{ item.ingredientName }} ×{{ item.count }}
+                    </el-tag>
+                  </div>
+                </div>
+              </template>
+              <div v-else class="ingredient-stats-empty">暂无统计数据</div>
+            </div>
+          </el-collapse-item>
         </el-collapse>
       </div>
     </template>
@@ -643,6 +686,13 @@
       :clashed-series-ids="clashedSeriesIdSet"
     />
 
+    <!-- 本系列 5 生命阶段横向对比弹窗 -->
+    <CatalogStageCompareDialog
+      v-model="stageCompareDialogVisible"
+      :stages="stageCompareSeeds"
+      @switch-stage="(lifeStage: string) => emit('switch-stage', lifeStage)"
+    />
+
     <!-- 内联修改需求分类弹窗（复用二维交叉矩阵） -->
     <TaxonomyClassifyDialog
       v-model="taxonomyDialogVisible"
@@ -691,6 +741,7 @@ import {
   formatShortLifeStageLabel
 } from '@/utils/recipeDesigner/catalogSeriesDisplay'
 import PeerIngredientCompareDialog from './PeerIngredientCompareDialog.vue'
+import CatalogStageCompareDialog from './CatalogStageCompareDialog.vue'
 import TaxonomyClassifyDialog from './TaxonomyClassifyDialog.vue'
 import ClinicalPlanEditorDialog from './ClinicalPlanEditorDialog.vue'
 import type {
@@ -733,6 +784,46 @@ const copyingFromStage = ref<string | null>(null)
 const openOptionalSections = ref<string[]>([])
 const peersExpanded = ref(false)
 const peerCompareDialogVisible = ref(false)
+const stageCompareDialogVisible = ref(false)
+const ingredientStatsLoading = ref(false)
+const ingredientStatsLoaded = ref(false)
+const ingredientStatsTotalSeries = ref(0)
+const ingredientStatsCategories = ref<
+  Array<{
+    categoryKey: string
+    categoryLabel: string
+    items: Array<{ ingredientName: string; count: number }>
+  }>
+>([])
+
+const stageCompareSeeds = computed(() =>
+  (insight.value?.stages ?? []).map((stage) => ({
+    lifeStage: stage.lifeStage,
+    label: stage.label,
+    draftId: stage.draftId ?? null,
+    statusText: stage.statusLabel || (stage.draftId ? '草稿中' : '未设计'),
+    isCurrent: stage.lifeStage === insight.value?.currentStage?.lifeStage
+  }))
+)
+
+async function loadIngredientStats() {
+  if (ingredientStatsLoading.value) return
+  ingredientStatsLoading.value = true
+  try {
+    const res = await recipeDesignerApi.getCatalogIngredientStats({
+      seriesId: props.seriesId
+    })
+    ingredientStatsTotalSeries.value = res?.totalSeriesCount ?? 0
+    ingredientStatsCategories.value = (res?.categories ?? []).filter(
+      (c) => Array.isArray(c.items) && c.items.length > 0
+    )
+    ingredientStatsLoaded.value = true
+  } catch {
+    ingredientStatsCategories.value = []
+  } finally {
+    ingredientStatsLoading.value = false
+  }
+}
 const expandedPeerGroups = reactive<Record<string, boolean>>({})
 
 const taxonomyDialogVisible = ref(false)
@@ -1929,5 +2020,44 @@ defineExpose({
   font-weight: 600;
   color: #606266;
   margin-bottom: 2px;
+}
+
+.ingredient-stats-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ingredient-stats-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: #909399;
+}
+
+.ingredient-stats-cat {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ingredient-stats-cat__name {
+  font-size: 12px;
+  font-weight: 600;
+  color: #606266;
+}
+
+.ingredient-stats-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.ingredient-stats-empty {
+  font-size: 12px;
+  color: #909399;
+  text-align: center;
+  padding: 6px 0;
 }
 </style>

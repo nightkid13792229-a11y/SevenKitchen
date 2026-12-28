@@ -1,0 +1,283 @@
+import { RecipeDesignerService } from '../../../src/application/recipe-designer/recipe-designer.service';
+import { SupplementTargetService } from '../../../src/application/recipe-designer/supplement-target.service';
+import type { PrismaService } from '../../../src/infrastructure/prisma.service';
+
+/**
+ * 列表页与顶部汇总的「待重发」口径回归测试：
+ * 历史遗留的旧版本 DRAFT（版本号低于当前线上 PUBLIC）不得在列表页卡片、
+ * 生命阶段小方块或顶部「有草稿待发布」汇总中被误报为待重发；
+ * 只有当最新 DRAFT 版本新于线上 PUBLIC，或存在未发布的有效编辑草稿时才报待重发。
+ */
+describe('RecipeDesignerService · workbench pending status consistency', () => {
+  const ADMIN_ACCESS = { userId: 'admin-1', role: 'ADMIN' as const };
+
+  let service: RecipeDesignerService;
+  const prisma = {
+    user: { findMany: jest.fn() },
+    dog: { findMany: jest.fn() },
+    recipeSeries: {
+      findMany: jest.fn(),
+      count: jest.fn(),
+    },
+    recipeSeriesCoverBadge: {
+      findMany: jest.fn(),
+    },
+    recipeTaxonomyNode: {
+      findMany: jest.fn(),
+    },
+  } as any;
+
+  beforeEach(() => {
+    service = new RecipeDesignerService(
+      prisma as PrismaService,
+      { getTargets: jest.fn() } as any,
+      { expandQuery: jest.fn(), recordSearchEvent: jest.fn() } as any,
+      undefined,
+      undefined,
+      undefined,
+      new SupplementTargetService(prisma as PrismaService),
+    );
+    jest.clearAllMocks();
+
+    prisma.user.findMany.mockResolvedValue([{ id: 'admin-1' }]);
+    prisma.dog.findMany.mockResolvedValue([]);
+    prisma.recipeSeriesCoverBadge.findMany.mockResolvedValue([]);
+    prisma.recipeTaxonomyNode.findMany.mockResolvedValue([]);
+  });
+
+  function makeSeriesRow(overrides: Record<string, unknown> = {}) {
+    return {
+      id: 'series-1',
+      name: '南瓜燕麦兔里脊',
+      status: 'ACTIVE',
+      businessStatus: 'PUBLIC',
+      designMode: 'CATALOG',
+      createdBy: 'admin-1',
+      customerDogId: null,
+      referenceDogId: null,
+      orderId: null,
+      orderQuantity: null,
+      deletedAt: null,
+      createdAt: new Date('2026-06-10T00:00:00.000Z'),
+      updatedAt: new Date('2026-12-28T13:26:54.000Z'),
+      releaseDraft: null,
+      releaseDraftUpdatedAt: null,
+      coverImageUrl: 'https://img.example.com/cover.jpg',
+      coverTitle: null,
+      sellingPoint: '精选低脂兔里脊搭配南瓜燕麦，温和易消化。',
+      targetHealthTags: ['tag-1'],
+      taxonomyLinks: [
+        {
+          kindId: 'kind-protein',
+          nodeId: 'node-rabbit',
+          node: {
+            id: 'node-rabbit',
+            name: '兔',
+            kind: { code: 'MAIN_PROTEIN', name: '主蛋白' },
+          },
+        },
+      ],
+      designs: [
+        {
+          id: 'draft-low-1',
+          seriesId: 'series-1',
+          seriesLifeStage: 'LOW_ACTIVITY_ADULT_OR_SENIOR',
+          status: 'PUBLISHED',
+          reviewStatus: 'APPROVED',
+          publishedRecipeId: 'recipe-low',
+          publishedAt: new Date('2026-12-28T08:06:47.000Z'),
+          updatedAt: new Date('2026-12-28T08:11:00.000Z'),
+          _count: { items: 12 },
+        },
+      ],
+      recipes: [],
+      ...overrides,
+    };
+  }
+
+  it('ignores stale historical DRAFT older than latest PUBLIC on list card and summary', async () => {
+    const staleDraftSeries = makeSeriesRow({
+      recipes: [
+        {
+          id: 'row-v7',
+          recipeId: 'recipe-low',
+          version: 7,
+          seriesLifeStage: 'LOW_ACTIVITY_ADULT_OR_SENIOR',
+          status: 'PUBLIC',
+          updatedAt: new Date('2026-12-28T13:26:54.000Z'),
+        },
+        {
+          id: 'row-v3-old-draft',
+          recipeId: 'recipe-low',
+          version: 3,
+          seriesLifeStage: 'LOW_ACTIVITY_ADULT_OR_SENIOR',
+          status: 'DRAFT',
+          updatedAt: new Date('2026-12-28T08:11:00.000Z'),
+        },
+      ],
+    });
+
+    prisma.recipeSeries.findMany
+      .mockResolvedValueOnce([staleDraftSeries])
+      .mockResolvedValueOnce([staleDraftSeries]);
+    prisma.recipeSeries.count.mockResolvedValue(1);
+
+    const result: any = await service.listSeries(ADMIN_ACCESS, {
+      designMode: 'CATALOG',
+      page: 1,
+      pageSize: 20,
+      includeSummary: true,
+    });
+
+    expect(result.items).toHaveLength(1);
+    const card = result.items[0];
+    const lowStage = card.stages.find(
+      (s: any) => s.lifeStage === 'LOW_ACTIVITY_ADULT_OR_SENIOR',
+    );
+    expect(lowStage.status).toBe('PUBLISHED');
+    expect(lowStage.hasPendingUpdate).toBe(false);
+    expect(card.hasPendingUpdates).toBe(false);
+    expect(card.pendingStageCount).toBe(0);
+    expect(result.summary.hasReleaseDraftCount).toBe(0);
+  });
+
+  it('flags pending update when DRAFT recipe version is newer than latest PUBLIC', async () => {
+    const newerDraftSeries = makeSeriesRow({
+      recipes: [
+        {
+          id: 'row-v8-new-draft',
+          recipeId: 'recipe-low',
+          version: 8,
+          seriesLifeStage: 'LOW_ACTIVITY_ADULT_OR_SENIOR',
+          status: 'DRAFT',
+          updatedAt: new Date('2026-12-28T14:00:00.000Z'),
+        },
+        {
+          id: 'row-v7',
+          recipeId: 'recipe-low',
+          version: 7,
+          seriesLifeStage: 'LOW_ACTIVITY_ADULT_OR_SENIOR',
+          status: 'PUBLIC',
+          updatedAt: new Date('2026-12-28T13:26:54.000Z'),
+        },
+      ],
+    });
+
+    prisma.recipeSeries.findMany
+      .mockResolvedValueOnce([newerDraftSeries])
+      .mockResolvedValueOnce([newerDraftSeries]);
+    prisma.recipeSeries.count.mockResolvedValue(1);
+
+    const result: any = await service.listSeries(ADMIN_ACCESS, {
+      designMode: 'CATALOG',
+      page: 1,
+      pageSize: 20,
+      includeSummary: true,
+    });
+
+    const card = result.items[0];
+    const lowStage = card.stages.find(
+      (s: any) => s.lifeStage === 'LOW_ACTIVITY_ADULT_OR_SENIOR',
+    );
+    expect(lowStage.status).toBe('SUBMITTED');
+    expect(lowStage.hasPendingUpdate).toBe(true);
+    expect(card.hasPendingUpdates).toBe(true);
+    expect(card.pendingStageCount).toBe(1);
+    expect(result.summary.hasReleaseDraftCount).toBe(1);
+  });
+
+  it('still flags MODIFIED when a published stage with stale DRAFT also has an active edited design', async () => {
+    const modifiedSeries = makeSeriesRow({
+      designs: [
+        {
+          id: 'draft-low-new-edit',
+          seriesId: 'series-1',
+          seriesLifeStage: 'LOW_ACTIVITY_ADULT_OR_SENIOR',
+          status: 'DRAFT',
+          reviewStatus: 'PENDING',
+          publishedRecipeId: null,
+          publishedAt: null,
+          updatedAt: new Date('2026-12-28T14:30:00.000Z'),
+          _count: { items: 10 },
+        },
+      ],
+      recipes: [
+        {
+          id: 'row-v7',
+          recipeId: 'recipe-low',
+          version: 7,
+          seriesLifeStage: 'LOW_ACTIVITY_ADULT_OR_SENIOR',
+          status: 'PUBLIC',
+          updatedAt: new Date('2026-12-28T13:26:54.000Z'),
+        },
+        {
+          id: 'row-v3-old-draft',
+          recipeId: 'recipe-low',
+          version: 3,
+          seriesLifeStage: 'LOW_ACTIVITY_ADULT_OR_SENIOR',
+          status: 'DRAFT',
+          updatedAt: new Date('2026-12-28T08:11:00.000Z'),
+        },
+      ],
+    });
+
+    prisma.recipeSeries.findMany
+      .mockResolvedValueOnce([modifiedSeries])
+      .mockResolvedValueOnce([modifiedSeries]);
+    prisma.recipeSeries.count.mockResolvedValue(1);
+
+    const result: any = await service.listSeries(ADMIN_ACCESS, {
+      designMode: 'CATALOG',
+      page: 1,
+      pageSize: 20,
+      includeSummary: true,
+    });
+
+    const card = result.items[0];
+    const lowStage = card.stages.find(
+      (s: any) => s.lifeStage === 'LOW_ACTIVITY_ADULT_OR_SENIOR',
+    );
+    expect(lowStage.status).toBe('MODIFIED');
+    expect(lowStage.hasPendingUpdate).toBe(true);
+    expect(card.hasPendingUpdates).toBe(true);
+    expect(result.summary.hasReleaseDraftCount).toBe(1);
+  });
+
+  it('keeps SUBMITTED for unpublished stage that only has a DRAFT recipe', async () => {
+    const unpublishedSeries = makeSeriesRow({
+      businessStatus: 'DRAFT',
+      designs: [],
+      recipes: [
+        {
+          id: 'row-v1-draft',
+          recipeId: 'recipe-low',
+          version: 1,
+          seriesLifeStage: 'LOW_ACTIVITY_ADULT_OR_SENIOR',
+          status: 'DRAFT',
+          updatedAt: new Date('2026-12-28T10:00:00.000Z'),
+        },
+      ],
+    });
+
+    prisma.recipeSeries.findMany
+      .mockResolvedValueOnce([unpublishedSeries])
+      .mockResolvedValueOnce([unpublishedSeries]);
+    prisma.recipeSeries.count.mockResolvedValue(1);
+
+    const result: any = await service.listSeries(ADMIN_ACCESS, {
+      designMode: 'CATALOG',
+      page: 1,
+      pageSize: 20,
+      includeSummary: true,
+    });
+
+    const card = result.items[0];
+    const lowStage = card.stages.find(
+      (s: any) => s.lifeStage === 'LOW_ACTIVITY_ADULT_OR_SENIOR',
+    );
+    expect(lowStage.status).toBe('SUBMITTED');
+    expect(lowStage.hasPendingUpdate).toBe(false);
+    expect(card.hasPendingUpdates).toBe(false);
+    expect(result.summary.hasReleaseDraftCount).toBe(0);
+  });
+});

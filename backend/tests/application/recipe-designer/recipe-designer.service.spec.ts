@@ -8073,7 +8073,9 @@ describe('RecipeDesignerService', () => {
           include: expect.objectContaining({
             recipes: {
               select: {
+                id: true,
                 recipeId: true,
+                version: true,
                 seriesLifeStage: true,
                 status: true,
                 referenceDogId: true,

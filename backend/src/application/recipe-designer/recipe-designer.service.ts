@@ -621,7 +621,9 @@ const DESIGN_RECIPE_SERIES_LIST_SELECT = {
 };
 
 const RECIPE_SERIES_WORKBENCH_RECIPE_SELECT = {
+  id: true,
   recipeId: true,
+  version: true,
   seriesLifeStage: true,
   status: true,
   referenceDogId: true,
@@ -6153,9 +6155,12 @@ export class RecipeDesignerService {
         taxonomyLinks: { select: { nodeId: true } },
         recipes: {
           select: {
+            id: true,
             recipeId: true,
+            version: true,
             seriesLifeStage: true,
             status: true,
+            updatedAt: true,
           },
         },
         designs: {
@@ -6233,11 +6238,13 @@ export class RecipeDesignerService {
           )
           .map((recipe) => recipe.seriesLifeStage as string),
       );
-      const hasDraftRecipeOnPublishedStage = row.recipes.some(
-        (recipe) =>
-          recipe.status === RecipeStatus.DRAFT &&
-          recipe.seriesLifeStage &&
-          publicStageSet.has(recipe.seriesLifeStage),
+      const hasDraftRecipeOnPublishedStage = Array.from(publicStageSet).some(
+        (lifeStage) => {
+          const stageRecipes = row.recipes.filter(
+            (recipe) => recipe.seriesLifeStage === lifeStage,
+          );
+          return this.hasNewerPendingDraftRecipe(stageRecipes);
+        },
       );
       const hasModifiedDesignOnPublishedStage = row.designs.some(
         (design) =>
@@ -6649,7 +6656,7 @@ export class RecipeDesignerService {
     ) {
       return 'PRIVATE_CUSTOM';
     }
-    if (recipes.some((recipe) => recipe.status === RecipeStatus.DRAFT)) {
+    if (this.hasNewerPendingDraftRecipe(recipes)) {
       return 'SUBMITTED';
     }
     if (effectiveDesigns.some((design) => this.hasDesignRecipeItems(design))) {
@@ -6659,6 +6666,83 @@ export class RecipeDesignerService {
       return 'PUBLISHED';
     }
     return 'NOT_DESIGNED';
+  }
+
+  /**
+   * 判定某个阶段是否存在「尚未发布的有效草稿版本」（与发布抽屉 `buildSeriesReleaseStageSnapshots` 同口径）：
+   *  · 没有 PUBLIC 版本时，只要有 DRAFT 版本即视为待首次发布（SUBMITTED）；
+   *  · 已有 PUBLIC 版本时，只有当最新 DRAFT 版本严格新于最新 PUBLIC 版本才算待重发；
+   *    历史遗留的旧版本 DRAFT（例如线上已是 v7/v20，库里留着未发过的 v3/v19）不再误报待重发。
+   */
+  private hasNewerPendingDraftRecipe(
+    stageRecipes: Array<{
+      id?: string;
+      status: string;
+      version?: number | null;
+      updatedAt?: Date | string | null;
+    }>,
+  ): boolean {
+    const draftRecipes = stageRecipes.filter(
+      (recipe) => recipe.status === RecipeStatus.DRAFT,
+    );
+    if (draftRecipes.length === 0) {
+      return false;
+    }
+
+    const publicRecipes = stageRecipes.filter(
+      (recipe) => recipe.status === RecipeStatus.PUBLIC,
+    );
+    if (publicRecipes.length === 0) {
+      return true;
+    }
+
+    const latestDraft = this.pickLatestStageVersionRecipe(draftRecipes);
+    const latestPublic = this.pickLatestStageVersionRecipe(publicRecipes);
+    if (!latestDraft || !latestPublic) {
+      return false;
+    }
+
+    if (
+      typeof latestDraft.version === 'number' &&
+      typeof latestPublic.version === 'number'
+    ) {
+      return this.isSeriesReleaseRecipeNewer(
+        { id: latestDraft.id ?? '', version: latestDraft.version },
+        { id: latestPublic.id ?? '', version: latestPublic.version },
+      );
+    }
+
+    const draftTime = this.getUpdatedTime(latestDraft);
+    const publicTime = this.getUpdatedTime(latestPublic);
+    if (draftTime > 0 && publicTime > 0 && draftTime !== publicTime) {
+      return draftTime > publicTime;
+    }
+
+    return true;
+  }
+
+  private pickLatestStageVersionRecipe<
+    T extends {
+      id?: string;
+      version?: number | null;
+      updatedAt?: Date | string | null;
+    },
+  >(recipes: T[]): T | null {
+    if (recipes.length === 0) {
+      return null;
+    }
+    return [...recipes].sort((left, right) => {
+      const leftHasVersion = typeof left.version === 'number';
+      const rightHasVersion = typeof right.version === 'number';
+      if (leftHasVersion && rightHasVersion && left.version !== right.version) {
+        return (right.version as number) - (left.version as number);
+      }
+      const byTime = this.getUpdatedTime(right) - this.getUpdatedTime(left);
+      if (byTime !== 0) {
+        return byTime;
+      }
+      return String(right.id ?? '').localeCompare(String(left.id ?? ''));
+    })[0];
   }
 
   private hasDesignRecipeItems(design: {

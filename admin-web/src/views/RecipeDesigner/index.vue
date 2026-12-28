@@ -256,7 +256,7 @@
               批量归类
             </el-button>
             <el-button
-              v-if="filters.tab !== 'ORDER'"
+              v-if="isAdmin && filters.tab !== 'ORDER'"
               size="small"
               type="danger"
               plain
@@ -399,8 +399,8 @@
               </div>
             </div>
 
-            <!-- 中部 5 个生命阶段（短名零截断，悬停才浮现复制菜单） -->
-            <div class="stage-grid">
+            <!-- 中部：通用/私人定制展示 5 个生命阶段；订单定制单份只对应 1 个阶段，不展示空白阶段格避免误建孤儿草稿 -->
+            <div v-if="filters.mode !== 'ORDER'" class="stage-grid">
               <div
                 v-for="stage in card.stages"
                 :key="stage.lifeStage"
@@ -436,6 +436,16 @@
                 </div>
               </div>
             </div>
+            <div v-else class="order-stage-summary">
+              <template v-for="activeStage in getOrderActiveStages(card)" :key="activeStage.lifeStage">
+                <el-tag size="small" type="info" effect="plain">
+                  适用阶段：{{ activeStage.label }}（{{ stageVisual(activeStage).statusText }}）
+                </el-tag>
+              </template>
+              <span v-if="getOrderActiveStages(card).length === 0" class="order-stage-summary__empty">
+                请进入本单工作台查看并管理本单槽位
+              </span>
+            </div>
 
             <!-- 底部：真实状态摘要 + 主按钮 + 更多菜单 -->
             <div class="series-card__footer">
@@ -453,7 +463,25 @@
                 </div>
               </div>
 
-              <div v-if="filters.mode === 'CATALOG'" class="series-card-actions">
+              <div v-if="filters.mode === 'ORDER'" class="series-card-actions">
+                <el-button
+                  v-if="card.orderNo"
+                  size="small"
+                  type="primary"
+                  plain
+                  @click="openOrderWorkspace(card)"
+                >
+                  本单工作台
+                </el-button>
+                <el-button
+                  size="small"
+                  type="primary"
+                  @click="openOrderCardEditor(card)"
+                >
+                  进入编辑
+                </el-button>
+              </div>
+              <div v-else class="series-card-actions">
                 <el-button
                   size="small"
                   :type="primaryAction(card).buttonType"
@@ -476,12 +504,12 @@
                         快速设置归类
                       </el-dropdown-item>
                       <el-dropdown-item
-                        v-if="filters.tab === 'CATALOG' && card.businessStatus === 'PUBLIC'"
+                        v-if="isAdmin && filters.tab === 'CATALOG' && card.businessStatus === 'PUBLIC'"
                         command="unpublish"
                       >
                         <span class="dropdown-warn-text">下架该系列</span>
                       </el-dropdown-item>
-                      <el-dropdown-item divided command="delete">
+                      <el-dropdown-item v-if="isAdmin" divided command="delete">
                         <span class="dropdown-danger-text">删除系列</span>
                       </el-dropdown-item>
                     </el-dropdown-menu>
@@ -576,7 +604,7 @@
               </template>
             </el-table-column>
 
-            <el-table-column label="5 阶段状态（点击进编辑）" min-width="255">
+            <el-table-column v-if="filters.mode !== 'ORDER'" label="5 阶段状态（点击进编辑）" min-width="255">
               <template #default="{ row }">
                 <div class="table-stages">
                   <button
@@ -590,6 +618,21 @@
                   >
                     {{ getStageTableLabel(stage) }}
                   </button>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column v-else label="适用阶段" min-width="170">
+              <template #default="{ row }">
+                <div class="table-tags">
+                  <el-tag
+                    v-for="stage in getOrderActiveStages(row)"
+                    :key="stage.lifeStage"
+                    size="small"
+                    type="info"
+                    effect="plain"
+                  >
+                    {{ stage.label }}
+                  </el-tag>
                 </div>
               </template>
             </el-table-column>
@@ -611,9 +654,27 @@
               </template>
             </el-table-column>
 
-            <el-table-column v-if="filters.mode === 'CATALOG'" label="操作" width="145" align="right" fixed="right">
+            <el-table-column label="操作" width="165" align="right" fixed="right">
               <template #default="{ row }">
-                <div class="table-actions">
+                <div v-if="filters.mode === 'ORDER'" class="table-actions">
+                  <el-button
+                    v-if="row.orderNo"
+                    size="small"
+                    type="primary"
+                    plain
+                    @click="openOrderWorkspace(row)"
+                  >
+                    本单工作台
+                  </el-button>
+                  <el-button
+                    size="small"
+                    type="primary"
+                    @click="openOrderCardEditor(row)"
+                  >
+                    编辑
+                  </el-button>
+                </div>
+                <div v-else class="table-actions">
                   <el-button
                     size="small"
                     :type="primaryAction(row).buttonType"
@@ -636,12 +697,12 @@
                           快速设置归类
                         </el-dropdown-item>
                         <el-dropdown-item
-                          v-if="filters.tab === 'CATALOG' && row.businessStatus === 'PUBLIC'"
+                          v-if="isAdmin && filters.tab === 'CATALOG' && row.businessStatus === 'PUBLIC'"
                           command="unpublish"
                         >
                           <span class="dropdown-warn-text">下架该系列</span>
                         </el-dropdown-item>
-                        <el-dropdown-item divided command="delete">
+                        <el-dropdown-item v-if="isAdmin" divided command="delete">
                           <span class="dropdown-danger-text">删除系列</span>
                         </el-dropdown-item>
                       </el-dropdown-menu>
@@ -795,6 +856,8 @@ import {
 } from '@/utils/recipeDesigner/seriesListDisplay'
 import { dogApi } from '@/api/dogs'
 import { customRecipeApi } from '@/api/customRecipe'
+import { orderRecipeDesignApi } from '@/api/orderRecipeDesign'
+import { useIsAdmin } from '@/composables/useAdminRole'
 import SeriesReleaseDrawer from './components/SeriesReleaseDrawer.vue'
 import TaxonomyClassifyDialog from './components/TaxonomyClassifyDialog.vue'
 import TaxonomyView from './components/TaxonomyView.vue'
@@ -812,6 +875,7 @@ import {
 
 const router = useRouter()
 const route = useRoute()
+const isAdmin = useIsAdmin()
 
 /** 从定制订单进入时的“共 N 份 / 已设计 X 份”进度 */
 const multiOrderProgress = ref<{
@@ -1392,6 +1456,54 @@ async function createSeries() {
     // 错误提示由拦截器统一处理
   } finally {
     creating.value = false
+  }
+}
+
+function getOrderActiveStages(card: RecipeDesignerSeriesCard): RecipeDesignerSeriesStage[] {
+  return (card.stages ?? []).filter((stage) => Boolean(stage.draftId || stage.recipeId))
+}
+
+function openOrderWorkspace(card: RecipeDesignerSeriesCard) {
+  const orderNo = String(card.orderNo || '').trim()
+  if (!orderNo) {
+    ElMessage.warning('该记录缺少关联订单号，无法打开本单工作台')
+    return
+  }
+  router.push(`/order-design/${encodeURIComponent(orderNo)}`)
+}
+
+async function openOrderCardEditor(card: RecipeDesignerSeriesCard) {
+  const orderNo = String(card.orderNo || '').trim()
+  const activeStage = getOrderActiveStages(card)[0]
+  if (orderNo) {
+    try {
+      const workspace = await orderRecipeDesignApi.getWorkspace(orderNo)
+      const matched = workspace.slots.find(
+        (slot) =>
+          slot.seriesId === card.id ||
+          (activeStage?.draftId && slot.draftId === activeStage.draftId)
+      )
+      if (matched) {
+        router.push({
+          name: 'RecipeDesignerEditor',
+          params: { seriesId: matched.seriesId, draftId: matched.draftId },
+          query: { orderId: orderNo, designId: matched.designId }
+        })
+        return
+      }
+      // 找不到对应槽位时优先进入工作台，避免漏传 designId 导致无法入仓交付
+      router.push(`/order-design/${encodeURIComponent(orderNo)}`)
+      return
+    } catch {
+      // 回落到原阶段跳转
+    }
+  }
+  if (activeStage) {
+    await openStage(card, activeStage)
+  } else if (orderNo) {
+    router.push(`/order-design/${encodeURIComponent(orderNo)}`)
+  } else {
+    ElMessage.warning('该定制记录暂无可打开的设计草稿')
   }
 }
 
@@ -2417,6 +2529,17 @@ onBeforeUnmount(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
+}
+.order-stage-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 0 2px;
+}
+.order-stage-summary__empty {
+  font-size: 12px;
+  color: #909399;
 }
 .table-stages {
   display: flex;

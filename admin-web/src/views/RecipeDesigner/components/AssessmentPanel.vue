@@ -234,7 +234,7 @@
                   <el-input-number
                     :model-value="c.draftWeight ?? c.weightG ?? undefined"
                     :min="0"
-                    :precision="1"
+                    :precision="c.ingredientType === 'SUPPLEMENT' ? 2 : 1"
                     :controls="false"
                     size="small"
                     class="weight-input"
@@ -256,7 +256,7 @@
             </tr>
             <tr class="total-row">
               <td>合计</td>
-              <td>{{ detailTotalWeightG != null ? detailTotalWeightG + ' 克' : '—' }}</td>
+              <td>{{ detailTotalWeightText }}</td>
               <td>{{ detailTotalText ?? '—' }}</td>
               <td>100%</td>
             </tr>
@@ -888,15 +888,30 @@ const detailTotalText = computed(() => {
   return formatNutrientAmount(detailTotalG.value, entry.unit)
 })
 
-/** 全配方原料用量合计（克） */
-const detailTotalWeightG = computed<number | null>(() => {
+/** 全配方原料用量合计（按克与非克单位分开汇总，避免将「克」与「粒/片/勺」直接相加） */
+const detailTotalWeightText = computed<string>(() => {
   const contributors = activeEntry.value?.contributors ?? []
-  if (!contributors.length) return null
-  const total = contributors.reduce(
-    (sum, c) => sum + (typeof c.weightG === 'number' ? c.weightG : 0),
-    0
-  )
-  return Number(total.toFixed(1))
+  if (!contributors.length) return '—'
+  let gramTotal = 0
+  let hasGram = false
+  const nonGramByUnit = new Map<string, number>()
+  for (const c of contributors) {
+    const val = typeof c.weightG === 'number' && Number.isFinite(c.weightG) ? c.weightG : 0
+    const unitRaw = String(c.amountUnit || 'g').trim()
+    const unitLower = unitRaw.toLowerCase()
+    if (!unitLower || unitLower === 'g' || unitLower === '克') {
+      gramTotal += val
+      hasGram = true
+    } else {
+      nonGramByUnit.set(unitRaw, (nonGramByUnit.get(unitRaw) ?? 0) + val)
+    }
+  }
+  const parts: string[] = []
+  if (hasGram) parts.push(`${Number(gramTotal.toFixed(1))} 克`)
+  for (const [unit, total] of nonGramByUnit.entries()) {
+    parts.push(`${Number(total.toFixed(2))} ${unit}`)
+  }
+  return parts.length > 0 ? parts.join(' + ') : '—'
 })
 
 /* ---- 弹窗内含量刻度（与行内三段式一致） ---- */
@@ -981,6 +996,7 @@ async function applyWeight(c: DetailContributor) {
 interface DetailContributor {
   itemId: string
   itemName: string
+  ingredientType?: string
   weightG: number | null
   amountUnit: string
   draftWeight: number | null
@@ -998,14 +1014,17 @@ const detailContributors = computed<DetailContributor[]>(() => {
     const amount = contributor.amount
     const weightG = typeof contributor.weightG === 'number' ? contributor.weightG : null
     const draftWeight = weightDrafts[contributor.itemId] ?? null
+    const isSupplement = contributor.ingredientType === 'SUPPLEMENT'
+    const dirtyThreshold = isSupplement ? 0.005 : 0.05
     return {
       itemId: contributor.itemId,
       itemName: contributor.itemName,
+      ingredientType: contributor.ingredientType,
       weightG,
       amountUnit: contributor.amountUnit || 'g',
       draftWeight,
       dirty:
-        draftWeight != null && weightG != null && Math.abs(draftWeight - weightG) >= 0.05,
+        draftWeight != null && weightG != null && Math.abs(draftWeight - weightG) >= dirtyThreshold,
       updating: updatingWeightItemId.value === contributor.itemId,
       /**
        * 用统一的营养素格式化：镁这类单份 0.005–0.03 g 的项，

@@ -164,9 +164,15 @@ function buildConstraintTargetOverrides(
       continue;
     }
     const unit = constraint.unit.trim().toUpperCase();
-    let basis: 'DM' | 'PER_1000_KCAL';
+    const candidates = findMatchingFediafTargets(constraint.key, targets);
+    const ratioTarget = candidates.find(
+      (target) => target.expressionBasis === 'RATIO',
+    );
+    let basis: 'DM' | 'PER_1000_KCAL' | 'RATIO';
     let factor = 1;
-    if (unit === 'PERCENT_DM') {
+    if (ratioTarget && (unit === 'OTHER' || unit === 'RATIO')) {
+      basis = 'RATIO';
+    } else if (unit === 'PERCENT_DM') {
       // 读时保持向后兼容：历史持久化的 PERCENT_DM + mg/ug/IU 按原每 100g DM 口径读取不抛异常。
       basis = 'DM';
     } else if (unit === 'PER_KG_DM') {
@@ -187,7 +193,6 @@ function buildConstraintTargetOverrides(
       continue;
     }
 
-    const candidates = findMatchingFediafTargets(constraint.key, targets);
     if (candidates.length === 0) {
       const canonKey = canonicalNutrientKey(constraint.key);
       const hasMergedEpaDha =
@@ -202,7 +207,11 @@ function buildConstraintTargetOverrides(
       continue;
     }
     const desiredBasis =
-      basis === 'DM' ? 'PER_100G_DRY_MATTER' : 'PER_1000_KCAL_ME';
+      basis === 'RATIO'
+        ? 'RATIO'
+        : basis === 'DM'
+          ? 'PER_100G_DRY_MATTER'
+          : 'PER_1000_KCAL_ME';
     const base =
       candidates.find((target) => target.expressionBasis === desiredBasis) ??
       candidates[0];
@@ -224,6 +233,9 @@ function buildConstraintTargetOverrides(
     const targetUnit = base.unit;
     const planUnit = constraint.nutrientUnit?.trim() || targetUnit;
     const toTargetUnit = (value: number): number | null => {
+      if (basis === 'RATIO') {
+        return round(value);
+      }
       const converted = convertNutrientValue(
         value * factor,
         planUnit,

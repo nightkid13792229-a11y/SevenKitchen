@@ -51,19 +51,25 @@ const rows = computed(() => {
   const energyKcal = a.totalEnergyKcal
   return MACRO_DETAIL_DEFINITIONS.map((def) => {
     const metric = a.macroMetrics?.[def.key]
-    const total = metric?.total ?? null
+    const rawTotal = metric?.total ?? null
+    // 可溶/不可溶纤维全配方均未录入时（missingAsZero 且为 0）显示 "—"，避免误读为 0.0%
+    const treatAsMissing =
+      (def.key === 'solubleFiber' || def.key === 'insolubleFiber') &&
+      Boolean(metric?.missingAsZero) &&
+      (rawTotal == null || rawTotal === 0)
+    const total = treatAsMissing ? null : rawTotal
     const weightPct =
       total != null && totalWeightG > 0 ? (total * 100) / totalWeightG : null
+    const dryMatterPct = treatAsMissing ? null : (metric?.dryMatterPercent ?? null)
     const energyPct =
-      total != null && energyKcal != null && energyKcal > 0
+      def.energyFactor > 0 && total != null && energyKcal != null && energyKcal > 0
         ? (total * def.energyFactor * 100) / energyKcal
         : null
     return {
       key: def.key,
       name: def.name,
       weightPctText: weightPct == null ? '—' : `${weightPct.toFixed(1)}%`,
-      dryMatterPctText:
-        metric?.dryMatterPercent == null ? '—' : `${metric.dryMatterPercent.toFixed(1)}%`,
+      dryMatterPctText: dryMatterPct == null ? '—' : `${dryMatterPct.toFixed(1)}%`,
       energyPctText: energyPct == null ? '—' : `${energyPct.toFixed(1)}%`
     }
   })

@@ -113,6 +113,7 @@ describe('seriesListDisplay helpers', () => {
         code: 'MAIN_PROTEIN',
         name: '主蛋白',
         sort: 1,
+        rollupSeriesCount: 2,
         nodes: [
           {
             id: 'p1',

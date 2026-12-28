@@ -197,6 +197,7 @@
               class="sr-stage-steps-box"
             >
               <ProductionStepsEditor
+                ref="inlineStepsEditorRef"
                 :draft-id="row.stage.designDraftId"
                 @saved="reloadSingleStageReadiness(row.stage)"
               />
@@ -496,6 +497,15 @@ const stageDraftReadinessMap = reactive<Record<string, DraftLaunchReadiness>>({}
 const stageCheckSelectedMap = reactive<Record<string, boolean>>({})
 const stageReviewNotes = reactive<Record<string, string>>({})
 const expandedStepsStageCode = ref<string | null>(null)
+const inlineStepsEditorRef = ref<InstanceType<typeof ProductionStepsEditor> | InstanceType<typeof ProductionStepsEditor>[] | null>(null)
+
+async function flushInlineStepsEditor(): Promise<boolean> {
+  const raw = inlineStepsEditorRef.value
+  const instance = Array.isArray(raw) ? raw[0] : raw
+  if (!instance?.save) return true
+  const ok = await instance.save()
+  return ok !== false
+}
 let stageCheckSeq = 0
 
 // 营养报告预览
@@ -849,7 +859,14 @@ function setStageAutoInclude(stageCode: string, checked: boolean): void {
   stageCheckSelectedMap[stageCode] = checked
 }
 
-function toggleStageSteps(stageCode: string): void {
+async function toggleStageSteps(stageCode: string): Promise<void> {
+  if (expandedStepsStageCode.value) {
+    const flushed = await flushInlineStepsEditor()
+    if (!flushed) {
+      ElMessage.warning('当前制作步骤尚未保存成功，请先处理后再收起')
+      return
+    }
+  }
   expandedStepsStageCode.value =
     expandedStepsStageCode.value === stageCode ? null : stageCode
 }
@@ -1177,6 +1194,12 @@ async function handleRelease(): Promise<void> {
 
   publishing.value = true
   try {
+    // 若展开了某阶段的内联制作步骤，先强制落盘，避免 1 秒防抖窗口内点发布丢步骤
+    const stepsFlushed = await flushInlineStepsEditor()
+    if (!stepsFlushed) {
+      ElMessage.error('制作步骤尚未保存成功，请先保存步骤后再发布')
+      return
+    }
     // 发布前把排队中的草稿全部写完：最后一笔改动也必须进这一版
     try {
       await flushDraftSaves()
@@ -1300,6 +1323,7 @@ watch(
       expandedStepsStageCode.value = null
       for (const k of Object.keys(stageDraftReadinessMap)) delete stageDraftReadinessMap[k]
       for (const k of Object.keys(stageCheckSelectedMap)) delete stageCheckSelectedMap[k]
+      for (const k of Object.keys(stageReviewNotes)) delete stageReviewNotes[k]
       return
     }
     readiness.value = null
@@ -1311,6 +1335,7 @@ watch(
     expandedStepsStageCode.value = null
     for (const k of Object.keys(stageDraftReadinessMap)) delete stageDraftReadinessMap[k]
     for (const k of Object.keys(stageCheckSelectedMap)) delete stageCheckSelectedMap[k]
+    for (const k of Object.keys(stageReviewNotes)) delete stageReviewNotes[k]
     void loadReadiness()
   },
   { immediate: true }

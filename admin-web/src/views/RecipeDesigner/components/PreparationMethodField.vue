@@ -25,13 +25,19 @@
       class="preparation-method-count"
       :class="{ 'is-over': contentLength > PREPARATION_METHOD_MAX_CONTENT_LENGTH }"
     >
-      {{ contentLength }}/{{ PREPARATION_METHOD_MAX_CONTENT_LENGTH }} 字（不含符号）
+      <template v-if="contentLength > PREPARATION_METHOD_MAX_CONTENT_LENGTH">
+        超出 {{ PREPARATION_METHOD_MAX_CONTENT_LENGTH }} 字（当前 {{ contentLength }} 字），未保存，请删减
+      </template>
+      <template v-else>
+        {{ contentLength }}/{{ PREPARATION_METHOD_MAX_CONTENT_LENGTH }} 字（不含符号）
+      </template>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
 import { recipeApi } from '@/api/recipes'
 import { PREPARATION_FIELD_PLACEHOLDER } from '@/constants/preparationField'
 import {
@@ -156,10 +162,16 @@ async function fetchSuggestions(
   )
 }
 
-function commitText() {
-  // 超出 10 个内容字符时不提交，保留输入让用户自己删；
-  // 后端 DTO 也会再校验一次。
-  if (contentLength.value > PREPARATION_METHOD_MAX_CONTENT_LENGTH) return
+function commitText(notifyOnOverflow = false) {
+  // 超出 10 个内容字符时不提交，明确告知用户尚未保存，避免顶栏绿标误导。
+  if (contentLength.value > PREPARATION_METHOD_MAX_CONTENT_LENGTH) {
+    if (notifyOnOverflow) {
+      ElMessage.warning(
+        `预处理文案超过 ${PREPARATION_METHOD_MAX_CONTENT_LENGTH} 字（不含符号），当前改动未保存，请精简后再保存`
+      )
+    }
+    return
+  }
   const commit = resolvePreparationMethodCommitText(text.value)
   text.value = commit.text
   focusText.value = commit.text
@@ -176,13 +188,13 @@ function commitText() {
 function handleSelect(item: PreparationMethodSuggestion) {
   // 历史建议是整句文案，直接替换整段，不按段拼接。
   text.value = String(item?.value ?? text.value)
-  commitText()
+  commitText(true)
 }
 
 function handleChange() {
   // 原生 change 在失焦时触发；文字没变就不重复保存。
   if (normalize(text.value) === normalize(focusText.value)) return
-  commitText()
+  commitText(true)
 }
 
 function handleFocus() {
@@ -197,7 +209,7 @@ function handleBlur() {
     text.value = committedText.value
     return
   }
-  commitText()
+  commitText(true)
 }
 
 function handleClear() {

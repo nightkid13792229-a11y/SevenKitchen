@@ -201,6 +201,9 @@ watch(
 
 onBeforeUnmount(() => {
   clearAutoSaveTimer()
+  if (dirty.value && !saving.value) {
+    void saveSteps(true)
+  }
   emit('dirty-change', false)
   emit('saving-change', false)
 })
@@ -237,32 +240,57 @@ async function loadSteps(): Promise<void> {
   }
 }
 
+let pendingSaveAfterInflight = false
+let inflightSavePromise: Promise<boolean> | null = null
+
 async function saveSteps(silent = false): Promise<boolean> {
   clearAutoSaveTimer()
   if (!props.draftId || loadError.value) return true
   if (!dirty.value) return true
-  if (saving.value) return false
-
-  const payloadSteps = textToPayloadSteps(stepsText.value)
-  const snapshotText = stepsText.value.replace(/\r\n?/g, '\n').trim()
-  saving.value = true
-  saveError.value = ''
-  try {
-    const res = await recipeDesignerApi.updateDraftProductionSteps(props.draftId, {
-      steps: payloadSteps
-    })
-    baselineText.value = snapshotText
-    if (!silent) {
-      ElMessage.success('制作步骤已保存')
+  if (saving.value) {
+    pendingSaveAfterInflight = true
+    if (inflightSavePromise) {
+      await inflightSavePromise
+      if (dirty.value && !saving.value) {
+        return saveSteps(silent)
+      }
+      return !dirty.value
     }
-    emit('saved', res.productionSteps ?? [])
-    return true
-  } catch (error: any) {
-    saveError.value = error?.message || '制作步骤保存失败'
     return false
-  } finally {
-    saving.value = false
   }
+
+  const runSave = async (): Promise<boolean> => {
+    const payloadSteps = textToPayloadSteps(stepsText.value)
+    const snapshotText = stepsText.value.replace(/\r\n?/g, '\n').trim()
+    saving.value = true
+    saveError.value = ''
+    try {
+      const res = await recipeDesignerApi.updateDraftProductionSteps(props.draftId, {
+        steps: payloadSteps
+      })
+      baselineText.value = snapshotText
+      if (!silent) {
+        ElMessage.success('制作步骤已保存')
+      }
+      emit('saved', res.productionSteps ?? [])
+      return true
+    } catch (error: any) {
+      saveError.value = error?.message || '制作步骤保存失败'
+      return false
+    } finally {
+      saving.value = false
+      inflightSavePromise = null
+      if (pendingSaveAfterInflight) {
+        pendingSaveAfterInflight = false
+        if (dirty.value) {
+          scheduleAutoSave(120)
+        }
+      }
+    }
+  }
+
+  inflightSavePromise = runSave()
+  return inflightSavePromise
 }
 
 function focusInput() {

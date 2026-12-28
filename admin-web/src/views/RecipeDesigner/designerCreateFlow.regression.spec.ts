@@ -21,12 +21,11 @@ describe('食谱设计器 · 新建食谱（一键创建 + 空白退出自动不
     expect(catalogPanorama).toContain('markFreshCreatedSeries')
   })
 
-  it('编辑器离开路由或关闭标签页时，会检查并自动清理刚新建的空白食谱', () => {
+  it('编辑器离开路由时检查并自动清理刚新建的空白食谱，且不绑定 pagehide 以免刷新页面误删 404', () => {
     expect(editor).toContain('onBeforeRouteLeave')
     expect(editor).toContain('shouldAttemptDiscardFreshSeries')
     expect(editor).toContain('discardEmptySeries')
-    expect(editor).toContain('discardEmptySeriesKeepalive')
-    expect(editor).toContain("window.addEventListener('pagehide', handlePageHide)")
+    expect(editor).not.toContain("window.addEventListener('pagehide'")
   })
 
   it('从订单入口带入参考爱犬并自动推断默认阶段，但不弹窗', () => {

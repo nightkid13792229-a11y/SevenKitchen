@@ -41,7 +41,7 @@
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, ref } from 'vue'
+import { ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 import { recipeApi } from '@/api/recipes'
@@ -73,18 +73,6 @@ function remove() {
   emit('update:modelValue', '')
 }
 
-onBeforeUnmount(() => {
-  if (
-    pendingUrl.value &&
-    props.modelValue === pendingUrl.value &&
-    props.baselineValue !== pendingUrl.value
-  ) {
-    void recipeDesignerApi
-      .discardAiCoverPreview(pendingUrl.value, 'UPLOAD_DISCARDED')
-      .catch(() => undefined)
-  }
-})
-
 async function handleUpload(file: File) {
   if (!file.type.startsWith('image/')) {
     ElMessage.error('只能上传 JPG / PNG / WebP 图片')
@@ -97,6 +85,16 @@ async function handleUpload(file: File) {
   uploading.value = true
   try {
     const result = await recipeApi.uploadImage(file)
+    const previousPending = pendingUrl.value
+    if (
+      previousPending &&
+      previousPending !== result.url &&
+      previousPending !== props.baselineValue
+    ) {
+      void recipeDesignerApi
+        .discardAiCoverPreview(previousPending, 'UPLOAD_DISCARDED')
+        .catch(() => undefined)
+    }
     pendingUrl.value = result.url
     emit('update:modelValue', result.url)
     ElMessage.success('封面图上传成功')
@@ -124,6 +122,7 @@ async function handleUpload(file: File) {
   align-items: flex-start;
 }
 .ai-cover-field__box {
+  position: relative;
   width: 240px;
   height: 135px;
   border: 1px dashed #dcdfe6;

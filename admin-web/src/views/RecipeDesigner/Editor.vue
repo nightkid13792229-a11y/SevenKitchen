@@ -547,7 +547,7 @@
       @staged="handleOrderStaged"
       @delivered="handleOrderStaged"
       @name-updated="(name: string) => { if (draft) { draft.name = name; if (draft.series) draft.series.name = name } void loadOrderDesignWorkspace() }"
-      @open-order-slot="(slot: { draftId: string; designId: string }) => { void router.push({ name: 'RecipeDesignerEditor', params: { draftId: slot.draftId }, query: { orderId, designId: slot.designId } }) }"
+      @open-order-slot="(slot: { seriesId?: string; draftId: string; designId: string }) => { void router.push({ name: 'RecipeDesignerEditor', params: { seriesId: slot.seriesId || seriesId, draftId: slot.draftId }, query: { orderId, designId: slot.designId } }) }"
       @go-to-order-workspace="backToOrderWorkspace"
       @redelivered="handleAftersaleRedelivered"
       @go-to-series-list="goToSeriesListFromCheck"
@@ -649,7 +649,8 @@ import {
 import { preparationBasisMismatchHint } from '@/utils/preparationBasis'
 import {
   isSupplementDesignerItem,
-  itemIngredientName
+  itemIngredientName,
+  itemMappingIngredient
 } from '@/utils/recipeDesigner/itemIdentity'
 
 /** 兜底烹饪方式选项（后端未提供时使用） */
@@ -665,19 +666,23 @@ const SERIES_LIFE_STAGE_LABELS: Record<string, string> = {
 
 const route = useRoute()
 const router = useRouter()
-const draftId = route.params.draftId as string
-const seriesId = route.params.seriesId as string
-// 从「订单设计工作台」进入时带上的本单上下文（2026-10-22）
-const orderId = String(route.query.orderId || '').trim()
-const designId = String(route.query.designId || '').trim()
+const draftId = computed(() => String(route.params.draftId || '').trim())
+const seriesId = computed(
+  () => String(route.params.seriesId || draft.value?.seriesId || '').trim()
+)
+// 从「订单设计工作台」进入时带上的本单上下文（2026-10-22），改为响应式以支持同页多份槽位切换
+const orderId = computed(() => String(route.query.orderId || '').trim())
+const designId = computed(() => String(route.query.designId || '').trim())
 const isAdmin = useIsAdmin()
 const orderDesignWorkspace = ref<OrderDesignWorkspace | null>(null)
+/** 本次新建空白系列是否已进行过有效配置（如绑定参考爱犬、改归类、设特殊营养目标） */
+const freshSeriesTouched = ref(false)
 
 const currentOrderSlot = computed<OrderDesignWorkspaceSlot | null>(() => {
-  if (!designId || !orderDesignWorkspace.value) return null
+  if (!designId.value || !orderDesignWorkspace.value) return null
   return (
     orderDesignWorkspace.value.slots.find(
-      (slot) => slot.designId === designId
+      (slot) => slot.designId === designId.value
     ) ?? null
   )
 })
@@ -697,10 +702,10 @@ const aftersaleIdForDrawer = computed(() => {
 })
 
 async function loadOrderDesignWorkspace() {
-  if (!orderId) return
+  if (!orderId.value) return
   try {
     orderDesignWorkspace.value =
-      await orderRecipeDesignApi.getWorkspace(orderId)
+      await orderRecipeDesignApi.getWorkspace(orderId.value)
   } catch {
     // 本单进度拉不到不影响编辑；页面至少还能锁定狗狗继续设计
     orderDesignWorkspace.value = null
@@ -708,14 +713,14 @@ async function loadOrderDesignWorkspace() {
 }
 
 // 进入已发布草稿会自动跳转到修订版，此后用 currentDraftId 跟随最新草稿
-const currentDraftId = ref(draftId)
+const currentDraftId = ref(draftId.value)
 const rightInsightCollapsed = ref(false)
 let hasAppliedInitialCatalogOpen = false
 
 const draft = ref<DesignRecipeDraftDetail | null>(null)
 /** 当前设计模式：路由带订单号，或系列本身标记为 ORDER，都算订单定制 */
 const isOrderDesign = computed(
-  () => Boolean(orderId) || draft.value?.series?.designMode === 'ORDER'
+  () => Boolean(orderId.value) || draft.value?.series?.designMode === 'ORDER'
 )
 /**
  * 顶部「切换阶段」入口（2026-10-30）。
@@ -726,8 +731,8 @@ const isOrderDesign = computed(
 const stageSwitchVisible = computed(
   () =>
     Boolean(draft.value) &&
-    (!orderId ||
-      (Boolean(designId) && currentOrderSlot.value?.status !== 'DELIVERED'))
+    (!orderId.value ||
+      (Boolean(designId.value) && currentOrderSlot.value?.status !== 'DELIVERED'))
 )
 const items = ref<DesignerItem[]>([])
 /** 原料对象内部字段变更的修订号；watch 必须显式读它，否则改开关不会触发评估 */
@@ -1135,8 +1140,16 @@ const catalogInsightRef = ref<InstanceType<typeof CatalogSeriesInsightPanel> | n
 const seriesReleaseDrawerVisible = ref(false)
 
 async function handleClinicalPlanUpdated() {
+  freshSeriesTouched.value = true
   const targetId = draft.value?.id || currentDraftId.value
   if (!targetId) return
+  if (hasPending()) {
+    const flushed = await flushNow()
+    if (!flushed) {
+      ElMessage.warning('当前原料改动尚未保存成功，请先保存后再刷新特殊营养目标')
+      return
+    }
+  }
   await loadDraft(targetId)
 }
 
@@ -1600,7 +1613,14 @@ function itemSupplementTargetViews(item: DesignerItem): SupplementTargetView[] {
     if (legacyDefinition) definitions.push(legacyDefinition)
   }
 
-  const totalWeightG = assessment.value?.totalWeightG ?? null
+  // 补剂每公斤添加浓度分母严格对齐正式报告与车间制作单：按纯食材总重（不含补剂）计算，全补剂时回落总重
+  const pureFoodWeightG = items.value.reduce((sum, entry) => {
+    if (entry.includeInAssessment === false || isSupplementItem(entry)) return sum
+    const weight = Number(entry.weightG ?? 0)
+    return Number.isFinite(weight) && weight > 0 ? sum + weight : sum
+  }, 0)
+  const concentrationBasisWeightG =
+    pureFoodWeightG > 0 ? pureFoodWeightG : (assessment.value?.totalWeightG ?? null)
   return definitions.map((definition) => {
     const valuePerKg =
       item.includeInAssessment === false
@@ -1609,7 +1629,7 @@ function itemSupplementTargetViews(item: DesignerItem): SupplementTargetView[] {
             item.nutritionFood?.nutritionData,
             definition.fieldPath,
             Number(item.weightG ?? 0),
-            totalWeightG
+            concentrationBasisWeightG
           )
     return {
       ...definition,
@@ -1871,7 +1891,7 @@ function readIngredientUnit(source: any): string {
 
 function itemUnitLabel(item: DesignerItem): string {
   if (!isSupplementItem(item)) return 'g'
-  return readIngredientUnit(item.ingredient) || 'g'
+  return readIngredientUnit(item.ingredient ?? itemMappingIngredient(item)?.ingredient) || 'g'
 }
 
 /**
@@ -1883,7 +1903,9 @@ function itemUnitLabel(item: DesignerItem): string {
  */
 function isNonGramMeasured(item: DesignerItem): boolean {
   if (!isSupplementItem(item)) return false
-  const unit = readIngredientUnit(item.ingredient).toLowerCase()
+  const unit = readIngredientUnit(
+    item.ingredient ?? itemMappingIngredient(item)?.ingredient
+  ).toLowerCase()
   return unit !== '' && unit !== 'g' && unit !== '克' && unit !== 'ml' && unit !== '毫升'
 }
 
@@ -1892,7 +1914,7 @@ let loadDraftSeq = 0
 async function loadDraft(targetDraftId?: string) {
   const reqSeq = ++loadDraftSeq
   initialLoading.value = true
-  const id = targetDraftId ?? draftId
+  const id = targetDraftId ?? draftId.value
   try {
     let detail = await recipeDesignerApi.getDraft(id)
     if (reqSeq !== loadDraftSeq) return
@@ -1908,7 +1930,7 @@ async function loadDraft(targetDraftId?: string) {
           ElMessage.info('已创建可编辑修订版本')
           currentDraftId.value = revision.id
           router.replace({
-            path: `/recipe-designer/series/${detail.seriesId ?? seriesId}/drafts/${revision.id}`,
+            path: `/recipe-designer/series/${detail.seriesId ?? seriesId.value}/drafts/${revision.id}`,
             query: route.query
           })
         } else {
@@ -1951,7 +1973,7 @@ async function handleSwitchStage(scenario: string) {
   if (!draft.value || switchingStage.value) return
   if (scenario === draft.value.fediafDogScenario) return
   // 订单定制：原地换这一份草稿的阶段，不另开阶段草稿（2026-10-30）
-  if (orderId) {
+  if (orderId.value) {
     await switchOrderDesignStage(scenario)
     return
   }
@@ -1971,15 +1993,19 @@ async function handleSwitchStage(scenario: string) {
   }
   switchingStage.value = true
   try {
-    await flushNow()
+    const flushed = await flushNow()
+    if (!flushed || hasPending() || saveStatus.value === 'error' || saveStatus.value === 'conflict') {
+      ElMessage.warning('当前修改尚未保存成功，已取消切换阶段，请先处理保存异常')
+      return
+    }
     const payload: CreateRecipeSeriesStageDraftPayload = {
       scenario: scenario as FediafDogScenario,
       sourceDraftId: currentDraftId.value
     }
-    const next = await recipeDesignerApi.createSeriesStageDraft(seriesId, payload)
+    const next = await recipeDesignerApi.createSeriesStageDraft(seriesId.value, payload)
     currentDraftId.value = next.id
     router.replace({
-      path: `/recipe-designer/series/${seriesId}/drafts/${next.id}`,
+      path: `/recipe-designer/series/${seriesId.value}/drafts/${next.id}`,
       query: route.query
     })
     await loadDraft(next.id)
@@ -2001,7 +2027,7 @@ async function handleSwitchStage(scenario: string) {
  * 所以提示里必须说清楚「需要重新加入」，否则会以为已经交过了。
  */
 async function switchOrderDesignStage(scenario: string) {
-  if (!draft.value || !orderId) return
+  if (!draft.value || !orderId.value) return
   const targetLabel =
     FEDIAF_DOG_SCENARIO_LABELS[scenario as FediafDogScenario] ?? scenario
   const wasReady = currentOrderSlot.value?.status === 'READY'
@@ -2031,12 +2057,12 @@ async function switchOrderDesignStage(scenario: string) {
   switchingStage.value = true
   try {
     // 先把还在保存队列里的克数 / 排序刷完，否则紧接着刷新草稿会把它们丢掉
-    await flushNow()
-    if (hasPending() || saveStatus.value === 'error' || saveStatus.value === 'conflict') {
+    const flushed = await flushNow()
+    if (!flushed || hasPending() || saveStatus.value === 'error' || saveStatus.value === 'conflict') {
       ElMessage.warning('还有改动尚未保存成功，请稍候再试')
       return
     }
-    const result = await orderRecipeDesignApi.switchStage(orderId, designId, scenario)
+    const result = await orderRecipeDesignApi.switchStage(orderId.value, designId.value, scenario)
     await loadDraft(currentDraftId.value)
     await loadOrderDesignWorkspace()
     ElMessage.success(
@@ -2113,7 +2139,7 @@ async function handleAddOption(
     await openSupplementTargetAddDialog(
       option,
       profile,
-      weightG ?? 100,
+      weightG ?? 1,
       nutrientKey
     )
     return
@@ -2319,7 +2345,7 @@ async function openLaunchReadiness() {
       ElMessage.error('还有改动尚未保存成功，已停止本次上线检查；请等待保存完成后再试')
       return
     }
-    if (!isOrderDesign.value && seriesId) {
+    if (!isOrderDesign.value && seriesId.value) {
       launchReadinessVisible.value = false
       seriesReleaseDrawerVisible.value = true
     } else {
@@ -2348,18 +2374,22 @@ const LIFE_STAGE_TO_SCENARIO: Record<string, FediafDogScenario> = {
 /** 从右侧 5 阶段面板或系列发布抽屉直接切换目标阶段（已有草稿直接打开，空白则新建空草稿） */
 async function handleSwitchStageByLifeStage(lifeStage: string) {
   const scenario = LIFE_STAGE_TO_SCENARIO[lifeStage]
-  if (!scenario || !seriesId || switchingStage.value) return
+  if (!scenario || !seriesId.value || switchingStage.value) return
   if (draft.value?.fediafDogScenario === scenario) return
   switchingStage.value = true
   try {
-    await flushNow()
-    const next = await recipeDesignerApi.createSeriesStageDraft(seriesId, {
+    const flushed = await flushNow()
+    if (!flushed || hasPending() || saveStatus.value === 'error' || saveStatus.value === 'conflict') {
+      ElMessage.warning('当前修改尚未保存成功，已取消切换阶段，请先处理保存异常')
+      return
+    }
+    const next = await recipeDesignerApi.createSeriesStageDraft(seriesId.value, {
       scenario
     })
     currentDraftId.value = next.id
     seriesReleaseDrawerVisible.value = false
     router.replace({
-      path: `/recipe-designer/series/${seriesId}/drafts/${next.id}`,
+      path: `/recipe-designer/series/${seriesId.value}/drafts/${next.id}`,
       query: route.query
     })
     await loadDraft(next.id)
@@ -2400,13 +2430,13 @@ async function handleSeriesReleaseUpdated() {
 }
 
 function goToSeriesListFromCheck(): void {
-  if (seriesId && !isOrderDesign.value) {
+  if (seriesId.value && !isOrderDesign.value) {
     openSeriesReleaseDrawerInEditor()
     return
   }
   launchReadinessVisible.value = false
   const query: Record<string, string> = {}
-  if (seriesId) query.releaseSeriesId = seriesId
+  if (seriesId.value) query.releaseSeriesId = seriesId.value
   const name = String(
     draft.value?.series?.name || draft.value?.name || ''
   ).trim()
@@ -2415,15 +2445,15 @@ function goToSeriesListFromCheck(): void {
 }
 
 function backToOrderWorkspace() {
-  if (!orderId) return
-  router.push(`/order-design/${encodeURIComponent(orderId)}`)
+  if (!orderId.value) return
+  router.push(`/order-design/${encodeURIComponent(orderId.value)}`)
 }
 
 async function handleOrderStaged() {
   launchReadinessVisible.value = false
   await loadOrderDesignWorkspace()
-  if (orderId) {
-    await router.push(`/order-design/${encodeURIComponent(orderId)}`)
+  if (orderId.value) {
+    await router.push(`/order-design/${encodeURIComponent(orderId.value)}`)
   }
 }
 
@@ -2444,7 +2474,7 @@ function handleStagePublished() {
 }
 
 function goBack() {
-  if (orderId) {
+  if (orderId.value) {
     backToOrderWorkspace()
     return
   }
@@ -2459,60 +2489,63 @@ const handleBeforeUnload = (event: BeforeUnloadEvent) => {
     event.returnValue = ''
   }
 }
-const handlePageHide = () => {
-  if (freshDiscardHandled || !seriesId) return
-  const record = getFreshCreatedSeries(seriesId)
-  if (!record) return
-  const shouldDiscard = shouldAttemptDiscardFreshSeries({
-    record,
-    isOrderDesign: isOrderDesign.value,
-    itemCount: items.value.length,
-    hasPendingChanges: hasPending(),
-    currentSeriesName: draft.value?.series?.name ?? draft.value?.name
-  })
-  freshDiscardHandled = true
-  clearFreshCreatedSeries(seriesId)
-  if (shouldDiscard) {
-    recipeDesignerApi.discardEmptySeriesKeepalive(seriesId, {
-      expectedInitialName: record.initialName
-    })
-  }
-}
 function registerBeforeUnload() {
   if (beforeUnloadRegistered) return
   beforeUnloadRegistered = true
   window.addEventListener('beforeunload', handleBeforeUnload)
-  window.addEventListener('pagehide', handlePageHide)
 }
 
 onBeforeRouteLeave(async (to) => {
+  const currentSeriesId = seriesId.value
   if (
     to.name === 'RecipeDesignerEditor' &&
-    String(to.params.seriesId || '') === seriesId
+    String(to.params.seriesId || '') === currentSeriesId
   ) {
     return
   }
   if (hasPending()) {
-    await flushNow()
-    clearFreshCreatedSeries(seriesId)
-    freshDiscardHandled = true
-    return
+    const flushed = await flushNow()
+    if (!flushed || hasPending() || saveStatus.value === 'error' || saveStatus.value === 'conflict') {
+      try {
+        await ElMessageBox.confirm(
+          '当前仍有未保存成功的配方修改，直接离开将丢失未保存改动。确认离开吗？',
+          '仍有未保存修改',
+          {
+            type: 'warning',
+            confirmButtonText: '放弃修改并离开',
+            cancelButtonText: '留下继续保存'
+          }
+        )
+      } catch {
+        return false
+      }
+      clearFreshCreatedSeries(currentSeriesId)
+      freshDiscardHandled = true
+      return
+    }
+    // 刷盘后如果仍有原料，则无需走空白回收；若用户删光原料归零且未做其他设置，继续向下判断是否自动回收
+    if (items.value.length > 0) {
+      clearFreshCreatedSeries(currentSeriesId)
+      freshDiscardHandled = true
+      return
+    }
   }
-  if (freshDiscardHandled || !seriesId) return
-  const record = getFreshCreatedSeries(seriesId)
+  if (freshDiscardHandled || !currentSeriesId) return
+  const record = getFreshCreatedSeries(currentSeriesId)
   if (!record) return
   const shouldDiscard = shouldAttemptDiscardFreshSeries({
     record,
     isOrderDesign: isOrderDesign.value,
     itemCount: items.value.length,
     hasPendingChanges: hasPending(),
-    currentSeriesName: draft.value?.series?.name ?? draft.value?.name
+    currentSeriesName: draft.value?.series?.name ?? draft.value?.name,
+    hasCustomSetup: freshSeriesTouched.value || Boolean(referenceDogId.value)
   })
   freshDiscardHandled = true
-  clearFreshCreatedSeries(seriesId)
+  clearFreshCreatedSeries(currentSeriesId)
   if (shouldDiscard) {
     await recipeDesignerApi
-      .discardEmptySeries(seriesId, {
+      .discardEmptySeries(currentSeriesId, {
         expectedInitialName: record.initialName
       })
       .catch(() => undefined)
@@ -2550,15 +2583,27 @@ watch(
 )
 
 watch(
-  () => route.params.draftId,
-  async (nextDraftId) => {
+  () => [route.params.draftId, route.query.orderId, route.query.designId] as const,
+  async ([nextDraftId, nextOrderId], [, prevOrderId]) => {
     const targetId = String(nextDraftId || '').trim()
+    if (nextOrderId && nextOrderId !== prevOrderId) {
+      void loadOrderDesignWorkspace()
+    }
     if (!targetId || targetId === currentDraftId.value) return
     if (hasPending()) {
-      await flushNow()
+      const flushed = await flushNow()
+      if (!flushed) {
+        ElMessage.warning('当前修改尚未保存成功，请先处理后再切换')
+        return
+      }
     }
+    freshDiscardHandled = false
+    freshSeriesTouched.value = false
     currentDraftId.value = targetId
     await loadDraft(targetId)
+    if (orderId.value) {
+      void loadOrderDesignWorkspace()
+    }
   }
 )
 
@@ -2570,7 +2615,6 @@ onBeforeUnmount(() => {
   }
   window.removeEventListener('keydown', handleKeydown)
   window.removeEventListener('beforeunload', handleBeforeUnload)
-  window.removeEventListener('pagehide', handlePageHide)
   beforeUnloadRegistered = false
   if (hasPending()) {
     void flushNow()

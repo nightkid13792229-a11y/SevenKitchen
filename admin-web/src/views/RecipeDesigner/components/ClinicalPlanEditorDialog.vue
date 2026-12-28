@@ -177,7 +177,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   recipeDesignerApi,
   type AgentPlanConstraint,
-  type AgentPlanNonNutrientConstraint
+  type AgentPlanNonNutrient
 } from '@/api/recipeDesigner'
 
 interface EditableConstraint {
@@ -190,6 +190,8 @@ interface EditableConstraint {
   basis: string
   source: string
   hard: boolean
+  /** 保留外部 Agent 写入的文献溯源证据字段，人工微调保存时不抹除 */
+  preservedMeta?: Partial<AgentPlanConstraint>
 }
 
 interface EditableNonNutrient {
@@ -199,6 +201,7 @@ interface EditableNonNutrient {
   unit: string
   note: string
   hard: boolean
+  preservedMeta?: Partial<AgentPlanNonNutrient>
 }
 
 const COMMON_NUTRIENT_OPTIONS = [
@@ -213,14 +216,17 @@ const COMMON_NUTRIENT_OPTIONS = [
   { key: 'epaDha', label: 'EPA+DHA', unit: 'PER_1000_KCAL', nutrientUnit: 'g' }
 ] as const
 
+const PRESET_LABEL_SET = new Set<string>(COMMON_NUTRIENT_OPTIONS.map((o) => o.label))
+
 const props = defineProps<{
   modelValue: boolean
   draftId: string
   initialPlan?: {
     summary?: string
     rationale?: string | null
+    notes?: string | null
     constraints?: AgentPlanConstraint[]
-    nonNutrient?: AgentPlanNonNutrientConstraint[]
+    nonNutrient?: AgentPlanNonNutrient[]
   } | null
 }>()
 
@@ -232,6 +238,7 @@ const emit = defineEmits<{
 const saving = ref(false)
 const clearing = ref(false)
 const hasExistingPlan = ref(false)
+const preservedNotes = ref<string | undefined>(undefined)
 
 const form = reactive<{
   summary: string
@@ -245,10 +252,39 @@ const form = reactive<{
   nonNutrient: []
 })
 
+function extractConstraintMeta(c: AgentPlanConstraint): Partial<AgentPlanConstraint> {
+  const meta: Partial<AgentPlanConstraint> = {}
+  if (c.sourceType) meta.sourceType = c.sourceType
+  if (c.sourceUrl) meta.sourceUrl = c.sourceUrl
+  if (c.valueSourceGrade) meta.valueSourceGrade = c.valueSourceGrade
+  if (c.safetyWarning) meta.safetyWarning = c.safetyWarning
+  if (c.citationId) meta.citationId = c.citationId
+  if (c.establishmentBasis) meta.establishmentBasis = c.establishmentBasis
+  if (c.conclusionBasis) meta.conclusionBasis = c.conclusionBasis
+  if (c.sourceReference) meta.sourceReference = c.sourceReference
+  if (c.sourceQuote) meta.sourceQuote = c.sourceQuote
+  if (c.sourceQuoteZh) meta.sourceQuoteZh = c.sourceQuoteZh
+  return meta
+}
+
+function extractNonNutrientMeta(n: AgentPlanNonNutrient): Partial<AgentPlanNonNutrient> {
+  const meta: Partial<AgentPlanNonNutrient> = {}
+  if (n.sourceType) meta.sourceType = n.sourceType
+  if (n.sourceUrl) meta.sourceUrl = n.sourceUrl
+  if (n.valueSourceGrade) meta.valueSourceGrade = n.valueSourceGrade
+  if (n.establishmentBasis) meta.establishmentBasis = n.establishmentBasis
+  if (n.conclusionBasis) meta.conclusionBasis = n.conclusionBasis
+  if (n.sourceReference) meta.sourceReference = n.sourceReference
+  if (n.sourceQuote) meta.sourceQuote = n.sourceQuote
+  if (n.sourceQuoteZh) meta.sourceQuoteZh = n.sourceQuoteZh
+  return meta
+}
+
 function hydrateFromPlan(plan: typeof props.initialPlan) {
   hasExistingPlan.value = Boolean(plan && plan.summary)
   form.summary = plan?.summary ?? ''
   form.rationale = plan?.rationale ?? ''
+  preservedNotes.value = plan?.notes ? String(plan.notes) : undefined
   form.constraints = Array.isArray(plan?.constraints)
     ? plan!.constraints.map((c) => ({
         key: c.key ?? '',
@@ -259,7 +295,8 @@ function hydrateFromPlan(plan: typeof props.initialPlan) {
         nutrientUnit: c.nutrientUnit ?? '',
         basis: c.basis ?? '',
         source: c.source ?? '',
-        hard: c.hard !== false
+        hard: c.hard !== false,
+        preservedMeta: extractConstraintMeta(c)
       }))
     : []
   form.nonNutrient = Array.isArray(plan?.nonNutrient)
@@ -269,7 +306,8 @@ function hydrateFromPlan(plan: typeof props.initialPlan) {
         value: n.value ?? '',
         unit: n.unit ?? '',
         note: n.note ?? '',
-        hard: n.hard !== false
+        hard: n.hard !== false,
+        preservedMeta: extractNonNutrientMeta(n)
       }))
     : []
 }
@@ -286,11 +324,12 @@ watch(
 function syncPresetLabel(row: EditableConstraint, key: string) {
   const preset = COMMON_NUTRIENT_OPTIONS.find((o) => o.key === key)
   if (!preset) return
-  if (!row.label.trim()) row.label = preset.label
-  row.unit = preset.unit
-  if (!row.nutrientUnit.trim() && preset.nutrientUnit) {
-    row.nutrientUnit = preset.nutrientUnit
+  const currentLabel = row.label.trim()
+  if (!currentLabel || PRESET_LABEL_SET.has(currentLabel)) {
+    row.label = preset.label
   }
+  row.unit = preset.unit
+  row.nutrientUnit = preset.nutrientUnit
 }
 
 function addConstraint() {
@@ -330,8 +369,10 @@ async function handleSave() {
     const res = await recipeDesignerApi.upsertDraftClinicalPlan(props.draftId, {
       summary,
       rationale: form.rationale.trim() || undefined,
+      ...(preservedNotes.value ? { notes: preservedNotes.value } : {}),
       planSource: 'HUMAN',
       constraints: form.constraints.map((c) => ({
+        ...(c.preservedMeta ?? {}),
         key: c.key.trim(),
         label: c.label.trim(),
         min: c.min === undefined || c.min === null ? null : Number(c.min),
@@ -345,6 +386,7 @@ async function handleSave() {
       nonNutrient: form.nonNutrient
         .filter((n) => n.label.trim() || n.value.trim())
         .map((n, idx) => ({
+          ...(n.preservedMeta ?? {}),
           key: n.key.trim() || `non_nutrient_${idx + 1}`,
           label: n.label.trim(),
           value: n.value.trim(),

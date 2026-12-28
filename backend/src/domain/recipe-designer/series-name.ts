@@ -23,6 +23,11 @@ export function countRecipeNameLength(name: string): number {
   return [...name.trim()].length;
 }
 
+/** 是否包含旧版竖线分隔符（半角 | 或全角 ｜）。 */
+export function hasRecipeNamePipeSeparator(name: string): boolean {
+  return /[|｜]/.test(name);
+}
+
 /**
  * 校验并返回去掉首尾空格的名称。
  * 空名由调用方决定文案（各入口语境不同），这里只管长度。

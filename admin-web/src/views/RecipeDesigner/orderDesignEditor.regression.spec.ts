@@ -14,9 +14,9 @@ function clean(source: string) {
 describe('编辑器 · 本单设计横幅', () => {
   const source = clean(editor)
 
-  it('从本单工作台进入的编辑器带 orderId + designId', () => {
-    expect(source).toContain("const orderId = String(route.query.orderId || '').trim()")
-    expect(source).toContain("const designId = String(route.query.designId || '').trim()")
+  it('从本单工作台进入的编辑器带响应式 orderId + designId', () => {
+    expect(source).toContain("const orderId = computed(() => String(route.query.orderId || '').trim())")
+    expect(source).toContain("const designId = computed(() => String(route.query.designId || '').trim())")
     expect(source).toContain('v-if="orderId"')
     expect(source).toContain('本单设计')
     expect(source).toContain('订单 {{ orderId }}')
@@ -54,13 +54,13 @@ describe('编辑器 · 管理员加入本单待提交', () => {
 
   it('标记就绪后回到本单工作台，让员工看到进度更新', () => {
     expect(source).toContain('返回本单工作台')
-    expect(source).toContain("router.push(`/order-design/${encodeURIComponent(orderId)}`)")
+    expect(source).toContain("router.push(`/order-design/${encodeURIComponent(orderId.value)}`)")
     expect(clean(drawer)).toContain('已标记本份就绪')
   })
 
   it('本单设计模式不提供目录发布入口，避免绕过待提交', () => {
     expect(source).not.toContain('保存到系列仓库')
-    expect(source).toContain("if (orderId) {")
+    expect(source).toContain("if (orderId.value) {")
   })
 })
 
@@ -77,10 +77,10 @@ describe('编辑器 · 本单设计换生命阶段（2026-10-30）', () => {
     const start = source.indexOf('async function handleSwitchStage')
     expect(start).toBeGreaterThan(-1)
     const block = source.slice(start, start + 900)
-    expect(block).toContain('if (orderId) {')
+    expect(block).toContain('if (orderId.value) {')
     expect(block).toContain('await switchOrderDesignStage(scenario)')
     expect(source).toContain(
-      'orderRecipeDesignApi.switchStage(orderId, designId, scenario)',
+      'orderRecipeDesignApi.switchStage(orderId.value, designId.value, scenario)',
     )
   })
 

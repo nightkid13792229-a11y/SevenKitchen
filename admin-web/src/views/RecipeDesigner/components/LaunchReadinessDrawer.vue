@@ -365,9 +365,17 @@
               </template>
               <template v-else-if="isAftersaleRedelivery">
                 <el-button
+                  v-if="orderQuantity > 1"
+                  plain
+                  type="success"
+                  :loading="staging"
+                  :disabled="!canSubmitOrderAction || redelivering"
+                  @click="stageOrder"
+                >仅标记本份就绪</el-button>
+                <el-button
                   type="success"
                   :loading="redelivering"
-                  :disabled="!canSubmitOrderAction"
+                  :disabled="!canSubmitOrderAction || staging"
                   @click="redeliverToCustomer"
                 >重新交付并完成售后</el-button>
               </template>
@@ -473,7 +481,7 @@ const emit = defineEmits<{
   (e: 'staged'): void
   (e: 'delivered'): void
   (e: 'name-updated', name: string): void
-  (e: 'open-order-slot', payload: { draftId: string; designId: string }): void
+  (e: 'open-order-slot', payload: { seriesId?: string; draftId: string; designId: string }): void
   (e: 'go-to-order-workspace'): void
   (e: 'redelivered'): void
   (e: 'go-to-series-list'): void
@@ -699,11 +707,16 @@ const footerStatusText = computed(() => {
   if (!isAdmin.value) {
     return '仅管理员可执行交付或入仓操作'
   }
+  if (isOrderMode.value && (!props.orderId || !props.designId)) {
+    return '缺少本单槽位信息，请从「本单食谱设计工作台」重新进入本份食谱'
+  }
   if (!isOrderMode.value) {
     return '入仓时自动生成最新正式营养报告'
   }
   if (isAftersaleRedelivery.value) {
-    return '交付后顾客收到更新通知，售后自动结单'
+    return orderQuantity.value > 1
+      ? '多份售后改稿可逐份「仅标记本份就绪」，全改完后再点「重新交付并完成售后」'
+      : '交付后顾客收到更新通知，售后自动结单'
   }
   if (isSingleSlotOrder.value) {
     return '交付时自动附带最新正式营养报告'
@@ -932,11 +945,27 @@ async function createBlankOrderSlotInDrawer(): Promise<void> {
   creatingBlankSlot.value = true
   try {
     const created = await orderRecipeDesignApi.createBlank(props.orderId)
+    let resolvedDesignId = (created as { designId?: string }).designId ?? ''
+    if (!resolvedDesignId) {
+      try {
+        const latestWorkspace = await orderRecipeDesignApi.getWorkspace(props.orderId)
+        orderWorkspace.value = latestWorkspace
+        resolvedDesignId =
+          latestWorkspace.slots.find(
+            (slot) =>
+              slot.draftId === created.draftId ||
+              slot.seriesId === created.seriesId
+          )?.designId ?? ''
+      } catch {
+        // 忽略工作台刷新失败
+      }
+    }
     ElMessage.success('已新增空白草稿，正在打开')
     emit('update:modelValue', false)
     emit('open-order-slot', {
+      seriesId: created.seriesId,
       draftId: created.draftId,
-      designId: (created as { designId?: string }).designId ?? ''
+      designId: resolvedDesignId
     })
   } catch {
     // 拦截器提示
@@ -1125,9 +1154,24 @@ async function publishStageToWarehouse(): Promise<void> {
 }
 
 async function handleBeforeClose(done: () => void): Promise<void> {
-  // 自动兜底把尚未落盘的微调保存掉，避免关闭弹窗丢失文字
+  // 自动兜底把尚未落盘的微调保存掉；若保存失败（如触碰禁用词），拦住弹窗避免销毁丢失长文案
   if (presentationDirty.value || stepsDirty.value) {
-    await flushPendingWrapupEdits()
+    const flushed = await flushPendingWrapupEdits()
+    if (!flushed) {
+      try {
+        await ElMessageBox.confirm(
+          '当前仍有未保存成功的文案或制作步骤（可能含校验未通过项）。直接关闭将丢失未保存修改，确定关闭吗？',
+          '仍有未保存修改',
+          {
+            type: 'warning',
+            confirmButtonText: '放弃修改并关闭',
+            cancelButtonText: '留下继续修改'
+          }
+        )
+      } catch {
+        return
+      }
+    }
   }
   done()
 }

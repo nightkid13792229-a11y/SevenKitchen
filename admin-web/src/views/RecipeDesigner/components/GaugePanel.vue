@@ -158,8 +158,19 @@ function buildGauges(assessment: DesignRecipeAssessmentResult | null): GaugeSpec
 
   const gauges: GaugeSpec[] = []
 
-  // 钙磷比：FEDIAF 标准 1~2:1
+  // 钙磷比：动态读取当前生命阶段或临床方案的实际上下限（如 >=14 周大型幼犬上限 1.6:1）
   const caP = findEntry('calciumPhosphorusRatio')
+  const caPMin = caP?.minValue != null && Number.isFinite(Number(caP.minValue)) ? Number(caP.minValue) : 1.0
+  const caPMax = caP?.maxValue != null && Number.isFinite(Number(caP.maxValue)) ? Number(caP.maxValue) : 2.0
+  const caPScaleMax = Math.max(2.5, Number((caPMax + 0.5).toFixed(2)))
+  const caPRangeText =
+    caP?.minValue != null && caP?.maxValue != null
+      ? `标准 ${caPMin.toFixed(1)} ~ ${caPMax.toFixed(1)} : 1`
+      : caP?.minValue != null
+        ? `标准 ≥ ${caPMin.toFixed(1)} : 1`
+        : caP?.maxValue != null
+          ? `标准 ≤ ${caPMax.toFixed(1)} : 1`
+          : '标准 1.0 ~ 2.0 : 1'
   gauges.push({
     key: 'calciumPhosphorusRatio',
     title: '钙磷比',
@@ -168,13 +179,13 @@ function buildGauges(assessment: DesignRecipeAssessmentResult | null): GaugeSpec
     statusClass: caP ? statusClassOf(String(caP.status || '')) : 'missing',
     statusText: caP ? statusTextOf(String(caP.status || '')) : '无数据',
     scaleMin: 0,
-    scaleMax: 2.5,
+    scaleMax: caPScaleMax,
     zones: [
-      { from: 0, to: 1, className: 'deficient' },
-      { from: 1, to: 2, className: 'compliant' },
-      { from: 2, to: 2.5, className: 'excess' }
+      { from: 0, to: caPMin, className: 'deficient' },
+      { from: caPMin, to: caPMax, className: 'compliant' },
+      { from: caPMax, to: caPScaleMax, className: 'excess' }
     ],
-    rangeText: '标准 1.0 ~ 2.0 : 1',
+    rangeText: caPRangeText,
     valueText: caP?.currentValue != null ? Number(caP.currentValue).toFixed(2) : '—'
   })
 

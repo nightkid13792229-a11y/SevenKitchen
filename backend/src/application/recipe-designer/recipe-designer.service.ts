@@ -83,7 +83,10 @@ import {
   type DraftLaunchReadiness,
   type LaunchReadinessAssessmentSnapshot,
 } from '../../domain/recipe-designer/launch-readiness';
-import { assertRecipeNameLength } from '../../domain/recipe-designer/series-name';
+import {
+  assertRecipeNameLength,
+  hasRecipeNamePipeSeparator,
+} from '../../domain/recipe-designer/series-name';
 import { convertNutrientValue } from '../../domain/recipe-designer/unit-conversion';
 import {
   buildSeriesReleaseReadiness,
@@ -4727,6 +4730,9 @@ export class RecipeDesignerService {
     ) {
       return { discarded: false, reason: 'HAS_PUBLISHED_RECIPE' };
     }
+    if (series.customerDogId) {
+      return { discarded: false, reason: 'HAS_REFERENCE_DOG' };
+    }
     if (series.releaseDraft != null) {
       return { discarded: false, reason: 'HAS_RELEASE_DRAFT' };
     }
@@ -4780,6 +4786,7 @@ export class RecipeDesignerService {
           businessStatus: true,
           deletedAt: true,
           designMode: true,
+          customerDogId: true,
           releaseDraft: true,
           coverImageUrl: true,
           coverTitle: true,
@@ -4818,6 +4825,9 @@ export class RecipeDesignerService {
         )
       ) {
         return { discarded: false, reason: 'HAS_PUBLISHED_RECIPE' };
+      }
+      if (freshSeries.customerDogId) {
+        return { discarded: false, reason: 'HAS_REFERENCE_DOG' };
       }
       if (
         freshSeries.releaseDraft != null ||
@@ -5198,12 +5208,17 @@ export class RecipeDesignerService {
         '系列名称还是临时名称，先在发布抽屉里改成正式名称再发布',
       );
     }
-    // 存量数据可能绕过保存入口：发布这一道也按标签 12 字上限再拦一次
+    // 存量数据可能绕过保存入口：发布这一道也按标签 12 字上限及无竖线规则再拦一次
     try {
       assertRecipeNameLength(releaseName);
     } catch (error) {
       throw new BadRequestException(
         error instanceof Error ? error.message : '食谱名称不合法',
+      );
+    }
+    if (hasRecipeNamePipeSeparator(releaseName)) {
+      throw new BadRequestException(
+        '食谱名称不能包含竖线“|”，请改用纯食材精简命名（主蛋白放最后，如：燕麦鳕鱼猪肉）',
       );
     }
     // 公开产品线（CATALOG）发布前合规兜底：防止存量违规名称/卖点/封面标题上线到 C 端
@@ -9563,17 +9578,20 @@ export class RecipeDesignerService {
    * 客户端不用传 `targets` —— 那是 FEDIAF 标准表里的东西，
    * 客户端不该知道、也省得它缓存一份可能过期的。
    */
-  async assessItems(input: {
-    scenario: string;
-    draftId?: string;
-    items: Array<{
-      id: string;
-      name: string;
-      ingredientType?: string | null;
-      weightG: number;
-      nutritionProfile?: unknown;
-    }>;
-  }): Promise<
+  async assessItems(
+    input: {
+      scenario: string;
+      draftId?: string;
+      items: Array<{
+        id: string;
+        name: string;
+        ingredientType?: string | null;
+        weightG: number;
+        nutritionProfile?: unknown;
+      }>;
+    },
+    access?: RecipeDesignerAccessInput,
+  ): Promise<
     ClientDesignRecipeAssessmentResult & { dataGaps: AssessmentDataGap[] }
   > {
     const scenario = String(input.scenario || '').trim();
@@ -9588,9 +9606,37 @@ export class RecipeDesignerService {
       throw new BadRequestException('配方里还没有原料，暂时无法评估');
     }
 
+    const trimmedDraftId = String(input.draftId ?? '').trim();
+    if (trimmedDraftId && access && typeof this.prisma.designRecipe?.findUnique === 'function') {
+      const draftAccessRow = await this.prisma.designRecipe.findUnique({
+        where: { id: trimmedDraftId },
+        select: {
+          id: true,
+          series: {
+            select: {
+              id: true,
+              createdBy: true,
+              customerDogId: true,
+              designMode: true,
+              businessStatus: true,
+            },
+          },
+        },
+      });
+      if (
+        draftAccessRow?.series &&
+        !(await this.isSeriesAccessibleByContext(
+          draftAccessRow.series as any,
+          normalizeRecipeDesignerAccessContext(access),
+        ))
+      ) {
+        throw new NotFoundException(`Recipe draft ${trimmedDraftId} not found`);
+      }
+    }
+
     const baseTargets = await this.targetProvider.getTargets(scenario as never);
-    const targets = input.draftId
-      ? await this.resolveEffectiveTargetsForDraft(input.draftId, baseTargets)
+    const targets = trimmedDraftId
+      ? await this.resolveEffectiveTargetsForDraft(trimmedDraftId, baseTargets)
       : baseTargets;
 
     const result = assessRecipeDraft({
@@ -9750,7 +9796,11 @@ export class RecipeDesignerService {
         );
       }
       const desiredBasis =
-        override.basis === 'DM' ? 'PER_100G_DRY_MATTER' : 'PER_1000_KCAL_ME';
+        override.basis === 'RATIO'
+          ? 'RATIO'
+          : override.basis === 'DM'
+            ? 'PER_100G_DRY_MATTER'
+            : 'PER_1000_KCAL_ME';
       const base =
         candidates.find((target) => target.expressionBasis === desiredBasis) ??
         candidates[0];
@@ -9778,6 +9828,8 @@ export class RecipeDesignerService {
       const toTargetUnit = (value: number | null): number | null => {
         if (value === null) return null;
         if (
+          override.basis === 'RATIO' ||
+          base.expressionBasis === 'RATIO' ||
           !fromUnit ||
           !targetUnit ||
           fromUnit.toLowerCase() === targetUnit.toLowerCase()

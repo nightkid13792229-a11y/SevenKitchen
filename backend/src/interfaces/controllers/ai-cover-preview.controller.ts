@@ -11,14 +11,14 @@ import { ApiBearerAuth, ApiOperation, ApiSecurity, ApiTags } from '@nestjs/swagg
 import { AiCoverPreviewService } from '../../application/recipe-designer/ai-cover-preview.service';
 import { AuthGuard } from '../auth';
 import { ApiResponseDto } from '../dto/common/response.dto';
-import { AdminGuard } from '../guards/role.guard';
+import { StaffGuard } from '../guards/role.guard';
 
-/** 预览 / 未保存上传图清理：管理员，引用安全 + 7 天回收站 */
+/** 预览 / 未保存上传图清理：员工与管理员均可用，引用安全 + 7 天回收站 */
 @ApiTags('Admin AI Cover')
 @ApiBearerAuth()
 @ApiSecurity('wechat-auth')
 @Controller('api/v1/admin/ai-covers')
-@UseGuards(AuthGuard, AdminGuard)
+@UseGuards(AuthGuard, StaffGuard)
 export class AiCoverPreviewController {
   constructor(private readonly aiCoverPreviewService: AiCoverPreviewService) {}
 

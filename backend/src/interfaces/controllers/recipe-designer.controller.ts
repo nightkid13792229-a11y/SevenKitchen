@@ -429,6 +429,7 @@ export class RecipeDesignerController {
 
   @Delete('orders/:orderId/designs/:designId')
   @UseGuards(StaffGuard)
+  @Roles('ADMIN')
   @ApiOperation({
     summary: 'Remove an order-bound design slot',
   })
@@ -552,6 +553,8 @@ export class RecipeDesignerController {
   }
 
   @Delete('series/:seriesId')
+  @UseGuards(StaffGuard)
+  @Roles('ADMIN')
   @ApiOperation({ summary: 'Delete a recipe design series safely' })
   async deleteSeries(
     @Param('seriesId') seriesId: string,
@@ -567,6 +570,8 @@ export class RecipeDesignerController {
   }
 
   @Post('series/:seriesId/delete')
+  @UseGuards(StaffGuard)
+  @Roles('ADMIN')
   @ApiOperation({ summary: 'Delete a recipe design series safely' })
   async deleteSeriesCommand(
     @Param('seriesId') seriesId: string,
@@ -1151,6 +1156,7 @@ export class RecipeDesignerController {
    * 目标值（FEDIAF 标准）由后端按 scenario 取，客户端不用传。
    */
   @Post('assess-items')
+  @UseGuards(StaffGuard)
   @ApiOperation({ summary: 'Assess the given items (unsaved editor content)' })
   async assessItems(
     @Body()
@@ -1165,14 +1171,17 @@ export class RecipeDesignerController {
         nutritionProfile?: unknown;
       }>;
     },
+    @CurrentUser() user: RequestUser,
   ) {
     const result = await this.recipeDesignerService.assessItems(
       body ?? { scenario: '', items: [] },
+      toRecipeDesignerAccessContext(user),
     );
     return ApiResponseDto.success(result);
   }
 
   @Post('assess-contributors')
+  @UseGuards(StaffGuard)
   @ApiOperation({
     summary: 'Return ingredient contributors for one assessed nutrient',
   })

@@ -173,16 +173,15 @@
             </div>
             <div class="slot-card__actions">
               <el-button
-                v-if="slot.status !== 'DELIVERED'"
                 size="small"
-                type="primary"
+                :type="slot.status === 'DELIVERED' ? 'default' : 'primary'"
                 plain
                 @click="openSlotEditor(slot)"
               >
-                打开编辑器
+                {{ slot.status === 'DELIVERED' ? '查看配方' : '打开编辑器' }}
               </el-button>
               <el-button
-                v-if="slot.status !== 'DELIVERED'"
+                v-if="isAdmin && slot.status !== 'DELIVERED' && !workspace?.openAftersaleId"
                 size="small"
                 type="danger"
                 text

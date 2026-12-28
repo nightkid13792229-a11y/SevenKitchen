@@ -72,8 +72,8 @@ export interface FediafAssessmentTarget {
 
 export interface AssessmentTargetOverride {
   nutrientKey: string;
-  /** DM = 每 100g 干物质（数值按百分比填写，如 0.2–0.5）；PER_1000_KCAL = 每 1000 kcal */
-  basis: 'DM' | 'PER_1000_KCAL';
+  /** DM = 每 100g 干物质（数值按百分比填写，如 0.2–0.5）；PER_1000_KCAL = 每 1000 kcal；RATIO = 比例指标（如钙磷比） */
+  basis: 'DM' | 'PER_1000_KCAL' | 'RATIO';
   minValue: number | null;
   maxValue: number | null;
   /**

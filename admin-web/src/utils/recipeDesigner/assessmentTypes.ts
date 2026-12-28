@@ -65,6 +65,7 @@ export type AssessmentOverallStatus =
 export interface AssessmentNutrientContributor {
   itemId: string;
   itemName: string;
+  ingredientType?: string;
   weightG: number;
   amountUnit?: string;
   amount: number | null;

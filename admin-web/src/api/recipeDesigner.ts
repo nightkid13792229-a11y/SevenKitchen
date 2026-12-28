@@ -273,7 +273,10 @@ export const recipeDesignerApi = {
     url: string,
     reason: "PREVIEW_DISCARDED" | "UPLOAD_DISCARDED" = "PREVIEW_DISCARDED",
   ): Promise<{ trashed: boolean }> =>
-    api.delete("/admin/ai-covers/preview", { data: { url, reason } }),
+    api.delete("/admin/ai-covers/preview", {
+      data: { url, reason },
+      headers: { "X-Silent-Error": "1" },
+    }),
 
   // 草稿
   getDraft: (draftId: string): Promise<DesignRecipeDraftDetail> =>
@@ -532,7 +535,7 @@ export const recipeDesignerApi = {
       rationale?: string;
       notes?: string;
       constraints: Array<Partial<AgentPlanConstraint>>;
-      nonNutrient: Array<Partial<AgentPlanNonNutrientConstraint>>;
+      nonNutrient: Array<Partial<AgentPlanNonNutrient>>;
       planSource?: "EXTERNAL_AGENT" | "HUMAN" | "INHERITED" | "LEGACY_AGENT";
     },
   ): Promise<{
@@ -590,8 +593,8 @@ export interface AgentPlanConstraint {
   unit: string;
   /** 该营养素的计量单位（g / mg / ug / IU）；后端可能不填 */
   nutrientUnit?: string;
-  basis: string;
-  source: string;
+  basis?: string;
+  source?: string;
   sourceType?: "KB" | "ACADEMIC_WEB" | "USER_SPECIFIED";
   sourceUrl?: string;
   valueSourceGrade?:
@@ -606,7 +609,7 @@ export interface AgentPlanConstraint {
   sourceReference?: string;
   sourceQuote?: string;
   sourceQuoteZh?: string;
-  hard: boolean;
+  hard?: boolean;
 }
 
 export interface AgentPlanNonNutrient {
@@ -627,8 +630,10 @@ export interface AgentPlanNonNutrient {
   sourceReference?: string;
   sourceQuote?: string;
   sourceQuoteZh?: string;
-  hard: boolean;
+  hard?: boolean;
 }
+
+export type AgentPlanNonNutrientConstraint = AgentPlanNonNutrient;
 
 export interface AgentPlanInheritedFrom {
   draftId: string;

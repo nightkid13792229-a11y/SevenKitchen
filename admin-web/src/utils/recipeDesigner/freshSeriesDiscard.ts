@@ -114,6 +114,8 @@ export interface ShouldAttemptDiscardInput {
   itemCount: number
   hasPendingChanges: boolean
   currentSeriesName?: string | null
+  /** 已绑定参考爱犬、修改过归类或特殊营养目标等配置时，不自动丢弃 */
+  hasCustomSetup?: boolean
 }
 
 /**
@@ -124,6 +126,7 @@ export function shouldAttemptDiscardFreshSeries(
 ): boolean {
   if (!input.record) return false
   if (input.isOrderDesign) return false
+  if (input.hasCustomSetup) return false
   if (input.itemCount > 0) return false
   if (input.hasPendingChanges) return false
   const currentName = String(input.currentSeriesName ?? '').trim()

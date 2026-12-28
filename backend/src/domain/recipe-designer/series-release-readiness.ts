@@ -39,6 +39,13 @@
  *  · 待更新**不阻断**发布：发布动作只把选中的阶段最新 DRAFT 版本发出去。
  */
 
+import { scanForbiddenClaims } from '../../application/recipe-designer/recipe-copywriting-compliance';
+import {
+  RECIPE_NAME_MAX_LENGTH,
+  countRecipeNameLength,
+  hasRecipeNamePipeSeparator,
+} from './series-name';
+
 /** 阶段在系列仓库里的就绪状态（不含历史版本 / 私密定制等实现细节）。 */
 export const SERIES_RELEASE_STAGE_STATUSES = [
   'EMPTY',
@@ -67,16 +74,22 @@ export type SeriesReleaseState = (typeof SERIES_RELEASE_STATES)[number];
 /** 问题归属：系列级设置 / 产品展示 / 单个生命阶段。 */
 export type SeriesReleaseIssueScope = 'SERIES' | 'PRESENTATION' | 'STAGE';
 
-/** 阻断发布的问题（名称 / 封面图 / 一句话卖点 / 需求分类）。 */
+/** 阻断发布的问题（名称 / 名称合规与规范 / 封面图 / 一句话卖点 / 需求分类）。 */
 export type SeriesReleaseBlockerCode =
   | 'NAME_REQUIRED'
+  | 'NAME_TOO_LONG'
+  | 'NAME_PIPE_FORBIDDEN'
+  | 'NAME_COMPLIANCE_FORBIDDEN'
   | 'COVER_IMAGE_REQUIRED'
   | 'SELLING_POINT_REQUIRED'
+  | 'SELLING_POINT_COMPLIANCE_FORBIDDEN'
   | 'TAXONOMY_REQUIRED'
   | 'HEALTH_TAG_REQUIRED';
 
-/** 只提醒、不阻断的问题（未设置封面角标时封面左下角为空）。 */
-export type SeriesReleaseWarningCode = 'COVER_BADGE_MISSING';
+/** 只提醒、不阻断的问题（未设置封面角标，或封面角标误选全店通用基础背书词）。 */
+export type SeriesReleaseWarningCode =
+  | 'COVER_BADGE_MISSING'
+  | 'COVER_BADGE_GENERIC';
 
 export interface SeriesReleaseIssue<TCode extends string = string> {
   code: TCode;
@@ -227,6 +240,19 @@ export interface SeriesReleaseReadiness {
   };
 }
 
+const GENERIC_STORE_WIDE_BADGE_PATTERNS = [
+  /FEDIAF/i,
+  /鲜肉现制/,
+  /纯鲜肉/,
+  /低温蒸煮/,
+  /冷链配送/,
+  /无防腐剂/,
+  /无添加/,
+];
+
+const isGenericStoreWideBadge = (badge: string): boolean =>
+  GENERIC_STORE_WIDE_BADGE_PATTERNS.some((pattern) => pattern.test(badge));
+
 const normalizeText = (value: unknown): string =>
   typeof value === 'string' ? value.trim() : '';
 
@@ -328,16 +354,43 @@ export const buildSeriesReleaseReadiness = (
    * 不能发布。只有调用方显式传了 name 才校验，避免影响不关心名称的旧调用。
    */
   const releaseName = normalizeText(input.name);
-  if (
-    input.name !== undefined &&
-    (!releaseName || releaseName.startsWith('未命名'))
-  ) {
-    blockers.push({
-      code: 'NAME_REQUIRED',
-      scope: 'SERIES',
-      field: 'name',
-      message: '系列还是临时名称，先在发布抽屉里改成正式名称再发布',
-    });
+  if (input.name !== undefined) {
+    if (!releaseName || releaseName.startsWith('未命名')) {
+      blockers.push({
+        code: 'NAME_REQUIRED',
+        scope: 'SERIES',
+        field: 'name',
+        message: '系列还是临时名称，先在发布抽屉里改成正式名称再发布',
+      });
+    } else {
+      const nameLength = countRecipeNameLength(releaseName);
+      if (nameLength > RECIPE_NAME_MAX_LENGTH) {
+        blockers.push({
+          code: 'NAME_TOO_LONG',
+          scope: 'SERIES',
+          field: 'name',
+          message: `食谱名称已超过 ${RECIPE_NAME_MAX_LENGTH} 字（当前 ${nameLength} 字），标签印不下，请精简至 ${RECIPE_NAME_MAX_LENGTH} 字以内`,
+        });
+      }
+      if (hasRecipeNamePipeSeparator(releaseName)) {
+        blockers.push({
+          code: 'NAME_PIPE_FORBIDDEN',
+          scope: 'SERIES',
+          field: 'name',
+          message:
+            '食谱名称不能包含竖线“|”，请改用纯食材精简命名（主蛋白放最后，如：燕麦鳕鱼猪肉）',
+        });
+      }
+      const nameComplianceHits = scanForbiddenClaims(releaseName);
+      if (nameComplianceHits.length > 0) {
+        blockers.push({
+          code: 'NAME_COMPLIANCE_FORBIDDEN',
+          scope: 'SERIES',
+          field: 'name',
+          message: `系列名称含禁用医疗/药物表述：${nameComplianceHits.join('、')}，请修改后再发布`,
+        });
+      }
+    }
   }
 
   if (!coverImageUrl) {
@@ -355,6 +408,16 @@ export const buildSeriesReleaseReadiness = (
       message: '请填写一句话卖点（最多 200 个字符）',
       field: 'sellingPoint',
     });
+  } else {
+    const sellingPointHits = scanForbiddenClaims(sellingPoint);
+    if (sellingPointHits.length > 0) {
+      blockers.push({
+        code: 'SELLING_POINT_COMPLIANCE_FORBIDDEN',
+        scope: 'PRESENTATION',
+        field: 'sellingPoint',
+        message: `一句话卖点含禁用医疗/药物表述：${sellingPointHits.join('、')}，请修改后再发布`,
+      });
+    }
   }
 
   // 需求分类门禁（2026-10-27）：只卡产品线。
@@ -399,6 +462,16 @@ export const buildSeriesReleaseReadiness = (
       message: '未设置封面角标，封面左下角将没有文字（不影响发布）',
       field: 'coverBadges',
     });
+  } else {
+    const genericBadges = coverBadges.filter(isGenericStoreWideBadge);
+    if (genericBadges.length > 0) {
+      warnings.push({
+        code: 'COVER_BADGE_GENERIC',
+        scope: 'PRESENTATION',
+        message: `封面角标「${genericBadges.join('、')}」属于全店通用基础背书，建议留在健康标签库，封面角标只保留能拉开差异的特征标签`,
+        field: 'coverBadges',
+      });
+    }
   }
 
   const totalStageCount = stages.length;

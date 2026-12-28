@@ -1804,6 +1804,31 @@ function getDogAtwaterEnergyTotal(
         missing = true;
         continue;
       }
+      if (read.missingAsZero && read.amount === 0) {
+        // 鱼油/藻油等补剂常只填了粗脂肪（或宏量）而未单独录 energyKcal：
+        // 按 Atwater 系数（4/9/4）折算宏量热量，避免总脂肪含补剂而总热量不含补剂导致供能占比之和超过 100%。
+        const proteinRead = readProfileFieldAmount(
+          item.nutritionProfile,
+          'macros.crudeProtein',
+          item.weightG,
+          { missingValueAsZero: true },
+        );
+        const fatRead = readProfileFieldAmount(
+          item.nutritionProfile,
+          'macros.crudeFat',
+          item.weightG,
+          { missingValueAsZero: true },
+        );
+        const nfeRead = readItemDogAtwaterNfeAmount(item);
+        const fallbackKcal =
+          4 * (proteinRead.amount ?? 0) +
+          9 * (fatRead.amount ?? 0) +
+          4 * (nfeRead.amount ?? 0);
+        if (Number.isFinite(fallbackKcal) && fallbackKcal > 0) {
+          total += fallbackKcal;
+          continue;
+        }
+      }
       total += read.amount;
       missingAsZero = missingAsZero || Boolean(read.missingAsZero);
       continue;

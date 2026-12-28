@@ -28,12 +28,26 @@
         <span v-if="draft?.seriesLifeStage" class="stage-tag">
           {{ stageLabel }}
         </span>
-        <el-dropdown v-if="stageSwitchVisible" trigger="click" @command="handleSwitchStage">
+        <el-dropdown
+          v-if="stageSwitchVisible && !isReadOnlyPreview"
+          trigger="click"
+          @command="handleTopStageDropdownCommand"
+        >
           <el-button size="small" class="stage-switch-btn" :loading="switchingStage">
             切换阶段<el-icon class="el-icon--right"><ArrowDown /></el-icon>
           </el-button>
           <template #dropdown>
-            <el-dropdown-menu>
+            <el-dropdown-menu v-if="!isOrderDesign">
+              <el-dropdown-item
+                v-for="(label, lifeStage) in SERIES_LIFE_STAGE_LABELS"
+                :key="lifeStage"
+                :command="lifeStage"
+                :disabled="lifeStage === draft?.seriesLifeStage"
+              >
+                {{ label }}<span v-if="lifeStage === draft?.seriesLifeStage" class="stage-current">（当前）</span>
+              </el-dropdown-item>
+            </el-dropdown-menu>
+            <el-dropdown-menu v-else>
               <el-dropdown-item
                 v-for="(label, key) in FEDIAF_DOG_SCENARIO_LABELS"
                 :key="key"
@@ -441,39 +455,15 @@
             </div>
           </template>
 
-          <!-- 主画布下方紧凑收尾速览卡（封面 / 卖点或设计思路 / 制作步骤一屏可见） -->
-          <div v-if="draft && !initialLoading" class="wrapup-preview-card" data-testid="wrapup-preview-card">
-            <div class="wrapup-preview-card__head">
-              <span class="wrapup-preview-card__title">收尾图文与制作步骤速览</span>
-              <el-button size="small" link type="primary" @click="openLaunchReadiness">
-                {{ isOrderDesign ? '去收尾与交付 →' : '去完善发布资料 →' }}
-              </el-button>
-            </div>
-            <div class="wrapup-preview-card__body">
-              <div class="wrapup-preview-thumb" @click="openLaunchReadiness">
-                <img v-if="wrapupPreviewCover" :src="wrapupPreviewCover" alt="封面预览" />
-                <span v-else class="wrapup-preview-thumb__empty">未上传封面</span>
-              </div>
-              <div class="wrapup-preview-meta">
-                <div class="wrapup-preview-row">
-                  <span class="wrapup-preview-label">{{ isOrderDesign ? '设计思路' : '一句话卖点' }}：</span>
-                  <span class="wrapup-preview-text" :class="{ 'is-empty': !wrapupPreviewText }">
-                    {{ wrapupPreviewText || '暂未填写' }}
-                  </span>
-                </div>
-                <div class="wrapup-preview-row">
-                  <span class="wrapup-preview-label">制作步骤：</span>
-                  <el-tag
-                    size="small"
-                    :type="wrapupPreviewStepCount > 0 ? 'success' : 'warning'"
-                    effect="plain"
-                  >
-                    {{ wrapupPreviewStepCount > 0 ? `已写 ${wrapupPreviewStepCount} 步` : '待填写' }}
-                  </el-tag>
-                </div>
-              </div>
-            </div>
-          </div>
+          <!-- 主画布下方紧凑收尾速览卡（抽离为独立子组件 EditorWrapupPreviewCard） -->
+          <EditorWrapupPreviewCard
+            v-if="draft && !initialLoading"
+            :is-order-design="isOrderDesign"
+            :cover-url="wrapupPreviewCover"
+            :summary-text="wrapupPreviewText"
+            :step-count="wrapupPreviewStepCount"
+            @open="openLaunchReadiness"
+          />
         </div>
       </div>
 
@@ -720,10 +710,11 @@ import {
   useRecipeDesignerHistory
 } from '@/composables/useRecipeDesignerHistory'
 import {
-  useDraftItemsSync,
-  type DraftSyncConflictInfo
+  useDraftItemsSync
 } from '@/composables/useDraftItemsSync'
+import { useEditorExternalSync } from '@/composables/useEditorExternalSync'
 import IngredientLibrary from './components/IngredientLibrary.vue'
+import EditorWrapupPreviewCard from './components/EditorWrapupPreviewCard.vue'
 import AssessmentPanel from './components/AssessmentPanel.vue'
 import GaugePanel from './components/GaugePanel.vue'
 import MacroCompositionPanel from './components/MacroCompositionPanel.vue'
@@ -1355,7 +1346,6 @@ const {
   applyServerIdMap
 } = useRecipeDesignerHistory()
 
-let conflictDialogOpen = false
 
 const {
   saveStatus,
@@ -1841,161 +1831,38 @@ async function reloadExternalItemsAsSnapshot(label: string) {
   await loadInputs(detail.id, detail.fediafDogScenario, nextItems)
 }
 
-const externalUpdateBannerVisible = ref(false)
-const externalUpdateBannerText = ref(
-  '检测到外部 Agent 或其他页面已更新当前草稿，点击「立即刷新最新」查看最新内容。'
-)
-const manualRefreshing = ref(false)
-let lastRemoteCheckAt = 0
-let remoteCheckInFlight = false
-
-function snapshotRemoteVersion(detail: DesignRecipeDraftDetail | null) {
-  return {
-    contentRevision: detail?.contentRevision ?? 0,
-    ingredientsRevision: detail?.ingredientsRevision ?? 0,
-    seriesName: String(detail?.series?.name ?? detail?.name ?? '').trim(),
-    updatedAt: String(detail?.updatedAt ?? '')
-  }
-}
-
-async function checkForExternalDraftUpdates(): Promise<void> {
-  const id = draft.value?.id || currentDraftId.value
-  if (
-    !id ||
-    initialLoading.value ||
-    manualRefreshing.value ||
-    remoteCheckInFlight ||
-    conflictDialogOpen ||
-    saveStatus.value === 'saving'
-  ) {
-    return
-  }
-  const now = Date.now()
-  if (now - lastRemoteCheckAt < 4000) return
-  lastRemoteCheckAt = now
-  remoteCheckInFlight = true
-  try {
-    const latest = await recipeDesignerApi.getDraft(id)
-    if (!draft.value || draft.value.id !== latest.id) return
-    const localSnap = snapshotRemoteVersion(draft.value)
-    const remoteSnap = snapshotRemoteVersion(latest)
-    const hasRemoteChange =
-      remoteSnap.contentRevision > localSnap.contentRevision ||
-      remoteSnap.ingredientsRevision > localSnap.ingredientsRevision ||
-      (remoteSnap.seriesName !== '' && remoteSnap.seriesName !== localSnap.seriesName)
-    if (hasRemoteChange) {
-      const reasons: string[] = []
-      if (remoteSnap.ingredientsRevision > localSnap.ingredientsRevision) {
-        reasons.push('原料配方')
-      }
-      if (remoteSnap.contentRevision > localSnap.contentRevision) {
-        reasons.push('步骤/文案/特殊营养目标')
-      }
-      if (remoteSnap.seriesName !== localSnap.seriesName) {
-        reasons.push(`名称已更新为「${remoteSnap.seriesName}」`)
-      }
-      externalUpdateBannerText.value = `检测到后台已有最新更新（${reasons.join('、') || '草稿内容已变化'}），点击右侧按钮刷新最新内容。`
-      externalUpdateBannerVisible.value = true
-    }
-  } catch {
-    // 静默检查失败不打扰用户
-  } finally {
-    remoteCheckInFlight = false
-  }
-}
-
-function handleVisibilityOrFocus() {
-  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
-  void checkForExternalDraftUpdates()
-}
-
-async function handleManualRefresh() {
-  const id = draft.value?.id || currentDraftId.value
-  if (!id || manualRefreshing.value) return
-  if (hasPending()) {
-    try {
-      await ElMessageBox.confirm(
-        '当前页面还有尚未保存成功的本地修改。刷新最新内容将会以服务端最新数据为准（原本地修改会保留在撤销历史中），是否继续？',
-        '刷新最新内容',
-        {
-          type: 'warning',
-          confirmButtonText: '确认刷新',
-          cancelButtonText: '先不刷新'
-        }
-      )
-    } catch {
-      return
-    }
-  }
-  manualRefreshing.value = true
-  try {
-    discardPending()
-    await loadDraft(id)
-    externalUpdateBannerVisible.value = false
+const {
+  externalUpdateBannerVisible,
+  externalUpdateBannerText,
+  manualRefreshing,
+  handleVisibilityOrFocus,
+  handleManualRefresh,
+  resolveConflictByReload,
+  handleSyncConflict
+} = useEditorExternalSync({
+  draft,
+  currentDraftId,
+  initialLoading,
+  saveStatus,
+  hasPending,
+  discardPending,
+  flushNow,
+  loadDraft,
+  reloadExternalItemsAsSnapshot,
+  onAfterManualRefresh: () => {
     if (orderId.value) {
       void loadOrderDesignWorkspace()
     }
     void catalogInsightRef.value?.refresh?.()
-    ElMessage.success('已加载服务端最新内容')
-  } catch {
-    ElMessage.error('刷新失败，请稍后重试')
-  } finally {
-    manualRefreshing.value = false
   }
-}
+})
 
-async function resolveConflictByReload() {
-  try {
-    externalUpdateBannerVisible.value = false
-    await reloadExternalItemsAsSnapshot('同步最新服务端配方')
-    ElMessage.success('已加载最新配方（之前的本地修改保留在撤销历史中）')
-  } catch {
-    ElMessage.error('加载最新配方失败，请重试')
+function handleTopStageDropdownCommand(command: string) {
+  if (!isOrderDesign.value) {
+    void handleSwitchStageByLifeStage(command)
+    return
   }
-}
-
-async function handleSyncConflict(info: DraftSyncConflictInfo) {
-  if (conflictDialogOpen) return
-  conflictDialogOpen = true
-  try {
-    await ElMessageBox.confirm(
-      `${info.message || '这份配方刚刚被外部 Agent 或其他窗口修改过。'}\n\n推荐选择「加载最新配方」：系统会加载最新数据，并把你刚才的本地改动保留在「撤销」上一步。\n若确需覆盖后台修改，请点「保留本地页面」后再确认覆盖。`,
-      '检测到后台已有更新',
-      {
-        type: 'warning',
-        confirmButtonText: '加载最新配方（推荐）',
-        cancelButtonText: '保留本地页面',
-        distinguishCancelAndClose: true
-      }
-    )
-    await resolveConflictByReload()
-  } catch (action) {
-    if (action === 'cancel') {
-      try {
-        await ElMessageBox.confirm(
-          '警告：强制覆盖将会丢弃外部 Agent 或其他页面刚刚保存的配方改动，确认以当前网页内容覆盖保存吗？',
-          '二次确认：强制覆盖后台修改',
-          {
-            type: 'error',
-            confirmButtonText: '确认覆盖后台',
-            cancelButtonText: '取消（先看看最新内容）'
-          }
-        )
-        const ok = await flushNow({ forceOverwrite: true })
-        if (ok) {
-          externalUpdateBannerVisible.value = false
-          ElMessage.success('已使用当前本地配方覆盖保存')
-        }
-      } catch {
-        externalUpdateBannerVisible.value = true
-      }
-    } else {
-      // 关闭弹窗（× / ESC）时不卡死在悬空态，弹出顶部刷新提醒条让用户随时恢复
-      externalUpdateBannerVisible.value = true
-    }
-  } finally {
-    conflictDialogOpen = false
-  }
+  void handleSwitchStage(command as FediafDogScenario)
 }
 
 function isSupplementItem(item: DesignerItem): boolean {
@@ -3232,77 +3099,6 @@ onBeforeUnmount(() => {
 .assessment-ratio-strip {
   border-bottom: 1px solid #ebeef5;
   margin-bottom: 8px;
-}
-.wrapup-preview-card {
-  margin-top: 12px;
-  padding: 10px 12px;
-  border: 1px solid #ebeef5;
-  border-radius: 8px;
-  background: #fafafa;
-}
-.wrapup-preview-card__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 8px;
-}
-.wrapup-preview-card__title {
-  font-size: 12px;
-  font-weight: 600;
-  color: #303133;
-}
-.wrapup-preview-card__body {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-}
-.wrapup-preview-thumb {
-  width: 112px;
-  height: 63px;
-  border-radius: 6px;
-  overflow: hidden;
-  background: #f0f2f5;
-  flex-shrink: 0;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.wrapup-preview-thumb img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-.wrapup-preview-thumb__empty {
-  font-size: 11px;
-  color: #909399;
-}
-.wrapup-preview-meta {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.wrapup-preview-row {
-  display: flex;
-  align-items: baseline;
-  gap: 4px;
-  font-size: 12px;
-  color: #606266;
-}
-.wrapup-preview-label {
-  color: #909399;
-  flex-shrink: 0;
-}
-.wrapup-preview-text {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-.wrapup-preview-text.is-empty {
-  color: #c0c4cc;
 }
 .editor-header {
   display: flex;

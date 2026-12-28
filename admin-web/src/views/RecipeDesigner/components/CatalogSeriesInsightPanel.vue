@@ -585,115 +585,22 @@
       <el-button size="small" text type="primary" @click="loadInsight">重试</el-button>
     </div>
 
-    <!-- 方案总览弹窗 -->
-    <el-dialog
-      v-model="planOverviewVisible"
-      title="当前营养方案总览"
-      width="560px"
-      append-to-body
-    >
-      <div v-if="activePlan" class="plan-overview-body">
-        <div v-if="activePlan.inheritedFrom?.name" class="plan-overview-origin">
-          约束沿用自「{{ activePlan.inheritedFrom.name }}」
-        </div>
-        <div class="plan-overview-section">
-          <div class="plan-overview-section__title">方案定位</div>
-          <div class="plan-overview-section__text">{{ activePlan.summary }}</div>
-        </div>
-        <div v-if="activePlan.rationale" class="plan-overview-section">
-          <div class="plan-overview-section__title">核心判断与取舍</div>
-          <div class="plan-overview-section__text plan-overview-section__text--pre">
-            {{ activePlan.rationale }}
-          </div>
-        </div>
-      </div>
-    </el-dialog>
+    <!-- 共用：方案总览与约束依据双板块弹窗 -->
+    <ClinicalPlanDetailDialogs
+      v-model:overview-visible="planOverviewVisible"
+      v-model:constraint-visible="constraintDetailVisible"
+      :active-plan="activePlan"
+      :constraint-detail="constraintDetail"
+      test-id-prefix="catalog-insight"
+    />
 
-    <!-- 约束双板块依据弹窗（设立依据 + 结论依据/文献原文/中文直译） -->
-    <el-dialog
-      v-model="constraintDetailVisible"
-      :title="constraintDetail?.title || '约束依据详情'"
-      width="560px"
-      append-to-body
-    >
-      <div v-if="constraintDetail" class="constraint-detail-body">
-        <div class="constraint-detail-row">
-          <span class="constraint-detail-label">当前目标</span>
-          <span class="constraint-detail-value">{{ constraintDetail.targetText }}</span>
-          <el-tag
-            v-if="constraintDetail.valueSourceGradeBadge"
-            size="small"
-            :type="constraintDetail.valueSourceGradeBadge.tagType"
-            effect="light"
-            data-testid="catalog-insight-grounding-grade-badge"
-          >
-            {{ constraintDetail.valueSourceGradeBadge.label }}
-          </el-tag>
-          <el-tag
-            v-if="constraintDetail.academicReadStatusBadge"
-            size="small"
-            :type="constraintDetail.academicReadStatusBadge.tagType"
-            effect="light"
-            data-testid="catalog-insight-grounding-academic-badge"
-          >
-            {{ constraintDetail.academicReadStatusBadge.label }}
-          </el-tag>
-          <el-tag
-            v-if="constraintDetail.quoteStatusBadge"
-            size="small"
-            :type="constraintDetail.quoteStatusBadge.tagType"
-            effect="light"
-            data-testid="catalog-insight-grounding-quote-badge"
-          >
-            {{ constraintDetail.quoteStatusBadge.label }}
-          </el-tag>
-        </div>
-        <div class="constraint-detail-section">
-          <div class="constraint-detail-section__title">一、设立依据</div>
-          <div class="constraint-detail-section__text">
-            {{ constraintDetail.establishmentBasis || '未单独填写设立依据' }}
-          </div>
-        </div>
-        <div class="constraint-detail-section">
-          <div class="constraint-detail-section__title">二、结论依据</div>
-          <div v-if="constraintDetail.sourceReference" class="constraint-detail-source">
-            来源：{{ constraintDetail.sourceReference }}
-          </div>
-          <div v-if="constraintDetail.sourceQuote" class="constraint-detail-quote">
-            <div class="constraint-detail-quote__label">文献原文</div>
-            <div class="constraint-detail-quote__text">{{ constraintDetail.sourceQuote }}</div>
-          </div>
-          <div v-if="constraintDetail.sourceQuoteZh" class="constraint-detail-quote">
-            <div class="constraint-detail-quote__label">中文直译</div>
-            <div class="constraint-detail-quote__text">{{ constraintDetail.sourceQuoteZh }}</div>
-          </div>
-          <div class="constraint-detail-section__text">
-            {{ constraintDetail.conclusionBasis || '以本阶段配方定位与评估标准为准' }}
-          </div>
-        </div>
-      </div>
-    </el-dialog>
-
-    <!-- 可选参考爱犬弹窗 -->
-    <el-dialog v-model="dogPickerVisible" title="设置参考爱犬（可选）" width="460px" append-to-body>
-      <el-select
-        v-model="dogPickerId"
-        filterable
-        remote
-        clearable
-        placeholder="搜索爱犬姓名或品种；清空保存即解除关联"
-        :remote-method="searchDogs"
-        :loading="dogLoading"
-        style="width: 100%"
-      >
-        <el-option v-for="dog in dogOptions" :key="dog.id" :label="dogLabel(dog)" :value="dog.id" />
-      </el-select>
-      <div class="form-tip">参考爱犬仅用于换算示例每日喂食克数，不参与产品线配方约束，发布后自动解耦。</div>
-      <template #footer>
-        <el-button @click="dogPickerVisible = false">取消</el-button>
-        <el-button type="primary" :loading="savingDog" @click="saveReferenceDog">保存</el-button>
-      </template>
-    </el-dialog>
+    <!-- 共用：可选参考爱犬弹窗 -->
+    <ReferenceDogPickerDialog
+      v-model="dogPickerVisible"
+      :initial-dog-id="insight?.series.referenceDogId ?? null"
+      :saving="savingDog"
+      @confirm="saveReferenceDog"
+    />
 
     <!-- 同分类食谱原料对比弹窗 -->
     <PeerIngredientCompareDialog
@@ -765,6 +672,8 @@ import PeerIngredientCompareDialog from './PeerIngredientCompareDialog.vue'
 import CatalogStageCompareDialog from './CatalogStageCompareDialog.vue'
 import TaxonomyClassifyDialog from './TaxonomyClassifyDialog.vue'
 import ClinicalPlanEditorDialog from './ClinicalPlanEditorDialog.vue'
+import ClinicalPlanDetailDialogs from './ClinicalPlanDetailDialogs.vue'
+import ReferenceDogPickerDialog from './ReferenceDogPickerDialog.vue'
 import type {
   CatalogSeriesInsight,
   CatalogSeriesInsightStage,
@@ -898,12 +807,9 @@ const constraintDetail = ref<{
   sourceQuoteZh: string
 } | null>(null)
 
-// 参考爱犬（可选）
+// 参考爱犬（可选，复用 ReferenceDogPickerDialog）
 const refDogInsight = ref<DogDesignInsight | null>(null)
 const dogPickerVisible = ref(false)
-const dogPickerId = ref<string | undefined>(undefined)
-const dogOptions = ref<any[]>([])
-const dogLoading = ref(false)
 const savingDog = ref(false)
 
 const activePlan = computed(() => insight.value?.activeNutritionPlan ?? null)
@@ -1268,39 +1174,14 @@ async function handleTaxonomySaved() {
   await loadInsight()
 }
 
-async function searchDogs(query: string) {
-  dogLoading.value = true
-  try {
-    const res = await dogApi.list({ search: query || undefined, page: 1, pageSize: 20 })
-    dogOptions.value = Array.isArray((res as any)?.data)
-      ? (res as any).data
-      : Array.isArray(res)
-        ? (res as any)
-        : []
-  } catch {
-    dogOptions.value = []
-  } finally {
-    dogLoading.value = false
-  }
-}
-
-function dogLabel(dog: any): string {
-  const breed = dog.breedName || dog.customBreedName || ''
-  const weight = dog.currentWeightKg ? `${dog.currentWeightKg}kg` : ''
-  return [dog.name || '未命名', breed, weight].filter(Boolean).join(' · ')
-}
-
 function openDogPicker() {
-  dogPickerId.value = insight.value?.series.referenceDogId ?? undefined
   dogPickerVisible.value = true
-  void searchDogs('')
 }
 
-async function saveReferenceDog() {
+async function saveReferenceDog(nextId: string | null) {
   if (!props.seriesId) return
   savingDog.value = true
   try {
-    const nextId = dogPickerId.value || null
     await recipeDesignerApi.setReferenceDog(props.seriesId, nextId)
     dogPickerVisible.value = false
     emit('dog-changed', nextId)

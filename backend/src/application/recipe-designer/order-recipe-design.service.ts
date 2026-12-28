@@ -52,6 +52,12 @@ export interface OrderDesignWorkspaceSlot {
   currentContentRevision: number | null;
   /** 加入待提交后草稿又改过 */
   stale: boolean;
+  /** 营养评估是否已全部达标（未评估或旧草稿为 null） */
+  isCompliant?: boolean | null;
+  /** 草稿是否配置了特殊营养目标 */
+  hasClinicalPlan?: boolean;
+  /** 排名前 3 的天然食材名称摘要 */
+  coreFoodsSummary?: string[];
   updatedAt: Date;
 }
 
@@ -186,7 +192,21 @@ export class OrderRecipeDesignService {
       include: {
         series: { select: { name: true } },
         designDraft: {
-          select: { name: true, updatedAt: true, contentRevision: true },
+          select: {
+            name: true,
+            updatedAt: true,
+            contentRevision: true,
+            isCompliant: true,
+            clinicalPlanJson: true,
+            items: {
+              where: { includeInAssessment: true },
+              orderBy: [{ weightG: 'desc' }],
+              select: {
+                weightG: true,
+                ingredient: { select: { name: true, type: true } },
+              },
+            },
+          },
         },
       },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
@@ -243,6 +263,20 @@ export class OrderRecipeDesignService {
           slot.stagedContentRevision !== null &&
           slot.designDraft?.contentRevision !== undefined &&
           slot.stagedContentRevision !== slot.designDraft.contentRevision,
+        isCompliant:
+          typeof (slot.designDraft as any)?.isCompliant === 'boolean'
+            ? (slot.designDraft as any).isCompliant
+            : null,
+        hasClinicalPlan: Boolean((slot.designDraft as any)?.clinicalPlanJson),
+        coreFoodsSummary: Array.isArray((slot.designDraft as any)?.items)
+          ? ((slot.designDraft as any).items as Array<{
+              ingredient?: { name?: string | null; type?: string | null } | null;
+            }>)
+              .filter((item) => item.ingredient?.type !== 'SUPPLEMENT' && item.ingredient?.name)
+              .map((item) => String(item.ingredient!.name).trim())
+              .filter((name, idx, arr) => Boolean(name) && arr.indexOf(name) === idx)
+              .slice(0, 3)
+          : [],
         updatedAt: slot.designDraft?.updatedAt ?? slot.updatedAt,
       })),
     };

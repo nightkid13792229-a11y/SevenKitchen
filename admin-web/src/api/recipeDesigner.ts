@@ -444,22 +444,6 @@ export const recipeDesignerApi = {
     api.put(`/recipe-designer/drafts/${draftId}/items/sync`, data, {
       silent: true,
     }),
-  addItem: (
-    draftId: string,
-    data: DesignRecipeItemPayload,
-  ): Promise<DesignerItem> =>
-    api.post(`/recipe-designer/drafts/${draftId}/items`, data),
-  updateItem: (
-    itemId: string,
-    data: UpdateDesignRecipeItemPayload,
-  ): Promise<DesignerItem> =>
-    api.patch(`/recipe-designer/items/${itemId}`, data),
-  removeItem: (itemId: string): Promise<void> =>
-    api.delete(`/recipe-designer/items/${itemId}`),
-  batchUpdateItemOrder: (
-    order: Array<{ id: string; sortOrder: number }>,
-  ): Promise<{ updated: number }> =>
-    api.post("/recipe-designer/items/batch-order", { order }),
 
   // 原料库
   listIngredientOptions: (
@@ -481,15 +465,6 @@ export const recipeDesignerApi = {
   createSupplementOption: (
     data: CreateSupplementOptionPayload,
   ): Promise<unknown> => api.post("/recipe-designer/supplement-options", data),
-  extractSupplementLabel: (
-    file: File,
-  ): Promise<SupplementLabelExtractionDraft> => {
-    const formData = new FormData();
-    formData.append("file", file);
-    return api.post("/recipe-designer/supplement-label/extract", formData, {
-      headers: { "Content-Type": "multipart/form-data" },
-    });
-  },
 
   // 爱犬洞察 + 产品线系列洞察
   getDogDesignInsight: (

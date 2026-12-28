@@ -73,6 +73,12 @@ export interface OrderDesignWorkspaceSlot {
   currentContentRevision: number | null
   /** 加入待提交后草稿又改过 */
   stale: boolean
+  /** 营养评估是否已达标 */
+  isCompliant?: boolean | null
+  /** 是否配置了特殊营养目标 */
+  hasClinicalPlan?: boolean
+  /** 排名前 3 的天然食材名称摘要 */
+  coreFoodsSummary?: string[]
   updatedAt: string
 }
 

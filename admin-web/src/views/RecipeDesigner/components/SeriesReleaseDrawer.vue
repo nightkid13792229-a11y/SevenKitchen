@@ -401,6 +401,15 @@
       <div v-if="readiness" class="sr-foot">
         <span class="sr-foot__tip">{{ footerTip }}</span>
         <div class="sr-foot__actions">
+          <el-button
+            v-if="activeStageRows.length > 0"
+            size="small"
+            plain
+            data-testid="release-open-stage-compare"
+            @click="stageCompareDialogVisible = true"
+          >
+            5 阶段对比
+          </el-button>
           <el-button v-if="canUnpublish && isAdmin" type="danger" text :loading="unpublishing" @click="handleUnpublish">
             下架整个系列
           </el-button>
@@ -430,6 +439,13 @@
       :error="reportError"
       @retry="retryStageNutritionReport"
     />
+
+    <!-- 5 生命阶段横向对比弹窗 -->
+    <CatalogStageCompareDialog
+      v-model="stageCompareDialogVisible"
+      :stages="releaseCompareSeeds"
+      @switch-stage="handleSwitchStageFromCompare"
+    />
   </el-drawer>
 </template>
 
@@ -449,6 +465,7 @@ import { isTemporarySeriesName } from '@/utils/recipeDesigner/seriesName'
 import { getApiErrorMessage } from '@/utils/apiError'
 import { useIsAdmin } from '@/composables/useAdminRole'
 import NutritionReportDrawer from './NutritionReportDrawer.vue'
+import CatalogStageCompareDialog from './CatalogStageCompareDialog.vue'
 import ProductionStepsEditor from './ProductionStepsEditor.vue'
 import QuickTaxonomyPicker from './QuickTaxonomyPicker.vue'
 import { resolveNutritionReportAction } from '@/utils/recipeDesigner/nutritionReport'
@@ -566,6 +583,30 @@ const pendingCoverUrl = ref('')
 
 /** 点封面缩略图看大图 */
 const coverPreviewUrl = ref('')
+const stageCompareDialogVisible = ref(false)
+const releaseCompareSeeds = computed(() =>
+  (readiness.value?.stages ?? []).map((stage) => ({
+    lifeStage: stage.stageCode,
+    label: stage.label,
+    draftId: stage.designDraftId ?? null,
+    statusText:
+      stage.status === 'PUBLIC'
+        ? stage.hasPendingUpdate
+          ? '已发布 · 待更新'
+          : '已发布'
+        : stage.status === 'READY'
+          ? '已入库'
+          : stage.status === 'DRAFT'
+            ? '草稿中'
+            : '未设计',
+    isCurrent: false
+  }))
+)
+function handleSwitchStageFromCompare(stageCode: string) {
+  stageCompareDialogVisible.value = false
+  visible.value = false
+  emit('design-stage', stageCode)
+}
 const coverPreviewVisible = computed({
   get: () => Boolean(coverPreviewUrl.value),
   set: (visible: boolean) => {

@@ -380,6 +380,22 @@
                     </el-tag>
                   </template>
                   <span v-if="card.referenceDogName" class="dog-chip">🐶 {{ card.referenceDogName }}</span>
+                  <el-tag
+                    v-if="card.hasClinicalPlan"
+                    size="small"
+                    type="danger"
+                    effect="light"
+                  >
+                    含特殊营养目标
+                  </el-tag>
+                  <el-tag
+                    v-if="(card.designedStageCount ?? 0) > 0"
+                    size="small"
+                    :type="(card.compliantStageCount ?? 0) >= (card.designedStageCount ?? 0) ? 'success' : 'warning'"
+                    effect="plain"
+                  >
+                    {{ (card.compliantStageCount ?? 0) >= (card.designedStageCount ?? 0) ? '营养全达标' : `达标 ${card.compliantStageCount ?? 0}/${card.designedStageCount}` }}
+                  </el-tag>
                   <span
                     v-if="historicalDogNames(card)"
                     class="dog-chip muted"
@@ -387,6 +403,14 @@
                   >
                     曾参考：{{ historicalDogNames(card) }}
                   </span>
+                </div>
+
+                <div
+                  v-if="card.coreFoodsSummary && card.coreFoodsSummary.length > 0"
+                  class="series-core-foods"
+                  :title="`核心天然食材：${card.coreFoodsSummary.join('、')}`"
+                >
+                  主食材：{{ card.coreFoodsSummary.join('、') }}
                 </div>
 
                 <div v-if="filters.mode === 'ORDER'" class="order-meta">
@@ -2272,6 +2296,14 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 6px;
   margin-top: 6px;
+}
+.series-core-foods {
+  margin-top: 6px;
+  font-size: 12px;
+  color: #606266;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .dog-chip {
   display: inline-flex;

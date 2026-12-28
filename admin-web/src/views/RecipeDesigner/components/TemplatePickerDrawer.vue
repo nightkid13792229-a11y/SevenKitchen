@@ -29,6 +29,9 @@
       <p class="picker-note">
         模板只会被复制成新的本单草稿，原食谱和原狗狗/顾客不会改动。
         同一模板可以重复使用，每次都会生成独立的食谱。
+        <span v-if="!loading && templates.length > 0" class="picker-count">
+          （当前共匹配 {{ templates.length }} 款<template v-if="templates.length >= 200">，可输入关键词精准筛选</template>）
+        </span>
       </p>
 
       <div v-loading="loading" class="template-list">

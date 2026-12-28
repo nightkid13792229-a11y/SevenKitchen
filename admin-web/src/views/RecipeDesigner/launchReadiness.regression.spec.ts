@@ -93,13 +93,11 @@ describe('收尾与交付抽屉 · 极简结构与交互', () => {
     expect(drawer).toContain('if (seq !== requestSeq) return')
   })
 
-  it('CATALOG 抽屉只读展示系列共用资料，并支持就地打开系列发布抽屉', () => {
+  it('CATALOG 兜底入口统一引导至「产品线发布」抽屉，不再保留废弃的旧版独立入仓分支', () => {
     expect(drawer).toContain('seriesId?: string')
-    expect(drawer).toContain('if (!props.seriesId || props.orderId)')
-    expect(drawer).toContain('recipeDesignerApi.getSeriesReleaseReadiness(props.seriesId)')
     expect(drawer).toContain("emit('open-series-release')")
-    expect(drawer).toContain('系列共用资料')
-    expect(drawer).toContain('编辑 / 发布系列资料')
+    expect(drawer).toContain('打开产品线发布抽屉')
+    expect(drawer).not.toContain('publishStageToWarehouse')
     expect(drawer).not.toContain('目标健康标签')
   })
 
@@ -109,7 +107,6 @@ describe('收尾与交付抽屉 · 极简结构与交互', () => {
     expect(drawer).toContain('标记本份就绪')
     expect(drawer).toContain('本份就绪并整单交付')
     expect(drawer).toContain('重新交付并完成售后')
-    expect(drawer).toContain('保存到系列仓库')
     expect(drawer).toContain('REVIEW_REQUIRED')
     expect(drawer).toContain('manualReviewNote')
     expect(drawer).toContain('footerStatusText')

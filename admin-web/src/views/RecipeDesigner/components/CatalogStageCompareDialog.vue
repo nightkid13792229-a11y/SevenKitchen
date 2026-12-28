@@ -2,7 +2,7 @@
   <el-dialog
     :model-value="modelValue"
     title="本系列 5 生命阶段横向对比"
-    width="920px"
+    width="1080px"
     append-to-body
     @update:model-value="(val: boolean) => emit('update:modelValue', val)"
   >
@@ -22,7 +22,12 @@
         <el-table-column prop="fatDmText" label="干基脂肪" width="84" align="right" />
         <el-table-column prop="carbDmText" label="干基净碳水" width="90" align="right" />
         <el-table-column prop="caPRatioText" label="钙磷比" width="76" align="right" />
-        <el-table-column prop="supplementCountText" label="补剂数" width="74" align="center" />
+        <el-table-column label="核心补剂用量" min-width="210" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span v-if="row.supplementSummaryText">{{ row.supplementSummaryText }}</span>
+            <span v-else class="muted">—</span>
+          </template>
+        </el-table-column>
         <el-table-column label="评估结论" width="96" align="center">
           <template #default="{ row }">
             <el-tag
@@ -84,6 +89,7 @@ interface CompareRow {
   carbDmText: string
   caPRatioText: string
   supplementCountText: string
+  supplementSummaryText: string
   assessmentStatus: string
   assessmentLabel: string
 }
@@ -138,6 +144,7 @@ async function loadComparison() {
           carbDmText: '—',
           caPRatioText: '—',
           supplementCountText: '—',
+          supplementSummaryText: '',
           assessmentStatus: '',
           assessmentLabel: '—'
         }
@@ -148,9 +155,23 @@ async function loadComparison() {
           const foodWeightG = included
             .filter((i) => !isSupplementDesignerItem(i))
             .reduce((sum, i) => sum + Number(i.weightG ?? 0), 0)
-          const suppCount = included.filter((i) => isSupplementDesignerItem(i)).length
+          const supplements = included.filter((i) => isSupplementDesignerItem(i))
           base.foodWeightText = foodWeightG > 0 ? `${Math.round(foodWeightG)}g` : '0g'
-          base.supplementCountText = `${suppCount} 种`
+          base.supplementCountText = `${supplements.length} 种`
+          base.supplementSummaryText = supplements.length
+            ? supplements
+                .map((s) => {
+                  const unit =
+                    s.ingredient?.unitDisplayLabel ||
+                    s.ingredient?.purchaseUnit ||
+                    'g'
+                  const w = Number(s.weightG ?? 0)
+                  const wText = Number.isFinite(w) ? Number(w.toFixed(2)) : 0
+                  const name = (s.ingredient?.name || s.ingredientName || s.name || '').trim()
+                  return `${name} ${wText}${unit}`
+                })
+                .join(' · ')
+            : '无补剂'
           if (included.length === 0) return base
 
           const assessment: any = await recipeDesignerApi.assessItems({

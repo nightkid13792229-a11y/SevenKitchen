@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 // admin-web 的 vitest 是 node 环境、没有 jsdom / test-utils，
 // 所以页面接线用 `?raw` 读源码来锁；算法本身由 dogInsight.spec.ts 真跑。
 import panelSource from '@/views/RecipeDesigner/components/DogInsightPanel.vue?raw'
+import clinicalPlanDetailDialogsSource from '@/views/RecipeDesigner/components/ClinicalPlanDetailDialogs.vue?raw'
 import editorSource from '@/views/RecipeDesigner/Editor.vue?raw'
 import typeSource from '@/types/recipeDesigner.ts?raw'
 
@@ -99,11 +100,12 @@ describe('爱犬指导面板 · 方案 A 顶卡固定 + 双页签布局', () => 
     expect(template).toContain('健康管理')
     expect(template).toContain('喜好与忌口')
     expect(template).toContain('当前营养方案')
-    expect(template).toContain('一、设立依据')
-    expect(template).toContain('二、结论依据')
-    expect(template).toContain('具体来源')
-    expect(template).toContain('原文摘录')
-    expect(template).toContain('中文翻译')
+    expect(template).toContain('<ClinicalPlanDetailDialogs')
+    expect(clinicalPlanDetailDialogsSource).toContain('一、设立依据')
+    expect(clinicalPlanDetailDialogsSource).toContain('二、结论依据')
+    expect(clinicalPlanDetailDialogsSource).toContain('具体来源')
+    expect(clinicalPlanDetailDialogsSource).toContain('文献原文')
+    expect(clinicalPlanDetailDialogsSource).toContain('中文直译')
     expect(template).not.toContain('知识库定位')
     expect(script).toContain('formatPlanConstraintBadge')
     expect(script).toContain('openNumericConstraintDetail')

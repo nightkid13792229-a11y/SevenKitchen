@@ -696,25 +696,15 @@
       <el-button size="small" type="primary" plain @click="openDogPicker">选择参考爱犬</el-button>
     </div>
 
-    <el-dialog v-model="dogPickerVisible" title="设置参考爱犬" width="480px" append-to-body>
-      <el-select
-        v-model="dogPickerId"
-        filterable
-        remote
-        clearable
-        placeholder="选择一位客户的爱犬；清空并保存即解除关联"
-        :remote-method="searchDogs"
-        :loading="dogLoading"
-        style="width: 100%"
-      >
-        <el-option v-for="dog in dogOptions" :key="dog.id" :label="dogLabel(dog)" :value="dog.id" />
-      </el-select>
-      <div class="form-tip">参考爱犬仅作为设计参考：其档案与历史食材会在本面板展示，AI 食谱设计也会结合该犬档案生成；正式食谱发布后与犬解耦，不影响其他犬使用</div>
-      <template #footer>
-        <el-button @click="dogPickerVisible = false">取消</el-button>
-        <el-button type="primary" :loading="savingDog" @click="saveDog">保存</el-button>
-      </template>
-    </el-dialog>
+    <ReferenceDogPickerDialog
+      v-model="dogPickerVisible"
+      :initial-dog-id="props.dogId ?? null"
+      :saving="savingDog"
+      title="设置参考爱犬"
+      placeholder="选择一位客户的爱犬；清空并保存即解除关联"
+      tip="参考爱犬仅作为设计参考：其档案与历史食材会在本面板展示；正式食谱发布后与犬解耦，不影响其他犬使用"
+      @confirm="saveDog"
+    />
 
     <el-dialog
       v-model="historyDialogVisible"
@@ -812,107 +802,13 @@
       </div>
     </el-dialog>
 
-    <el-dialog
-      v-model="constraintDetailVisible"
-      :title="constraintDetail ? `${constraintDetail.label} · 约束依据详情` : '约束依据详情'"
-      width="620px"
-      append-to-body
-      destroy-on-close
-    >
-      <div v-if="constraintDetail" class="constraint-detail-body">
-        <div class="constraint-detail-head">
-          <el-tag size="small" :type="constraintDetail.kind === 'NUMERIC' ? 'warning' : 'primary'" effect="light">
-            {{ constraintDetail.kind === 'NUMERIC' ? '数值约束' : '非数值约束' }}
-          </el-tag>
-          <el-tag v-if="constraintDetail.hard !== undefined" size="small" :type="constraintDetail.hard ? 'danger' : 'info'" effect="plain">
-            {{ constraintDetail.hard ? '硬约束' : '参考建议' }}
-          </el-tag>
-          <el-tag
-            v-if="constraintDetail.valueSourceGradeBadge"
-            size="small"
-            :type="constraintDetail.valueSourceGradeBadge.tagType"
-            effect="light"
-            data-testid="dog-insight-grounding-grade-badge"
-          >
-            {{ constraintDetail.valueSourceGradeBadge.label }}
-          </el-tag>
-          <el-tag
-            v-if="constraintDetail.academicReadStatusBadge"
-            size="small"
-            :type="constraintDetail.academicReadStatusBadge.tagType"
-            effect="light"
-            data-testid="dog-insight-grounding-academic-badge"
-          >
-            {{ constraintDetail.academicReadStatusBadge.label }}
-          </el-tag>
-          <el-tag
-            v-if="constraintDetail.quoteStatusBadge"
-            size="small"
-            :type="constraintDetail.quoteStatusBadge.tagType"
-            effect="light"
-            data-testid="dog-insight-grounding-quote-badge"
-          >
-            {{ constraintDetail.quoteStatusBadge.label }}
-          </el-tag>
-          <span class="constraint-detail-value">{{ constraintDetail.requirementText }}</span>
-        </div>
-
-        <div class="constraint-basis-card">
-          <div class="constraint-basis-card__title">一、设立依据</div>
-          <div class="constraint-basis-card__sub">该条约束为何设立（对应狗狗档案、本单订单信息或营养师指定）</div>
-          <div class="constraint-basis-card__text">
-            {{ constraintDetail.establishmentBasis }}
-          </div>
-        </div>
-
-        <div class="constraint-basis-card">
-          <div class="constraint-basis-card__title">二、结论依据</div>
-          <div class="constraint-basis-card__sub">本单采用结论与参考材料出处（具体章节、原文与中文翻译）</div>
-          <div class="constraint-basis-card__text">
-            {{ constraintDetail.conclusionBasis }}
-          </div>
-          <div
-            v-if="constraintDetail.sourceReference || constraintDetail.sourceQuote || constraintDetail.sourceQuoteZh"
-            class="constraint-source-box"
-          >
-            <div v-if="constraintDetail.sourceReference" class="constraint-source-item">
-              <div class="constraint-source-item__label">具体来源</div>
-              <div class="constraint-source-item__value">{{ constraintDetail.sourceReference }}</div>
-            </div>
-            <div v-if="constraintDetail.sourceQuote" class="constraint-source-item">
-              <div class="constraint-source-item__label">原文摘录</div>
-              <div class="constraint-source-item__quote">{{ constraintDetail.sourceQuote }}</div>
-            </div>
-            <div v-if="constraintDetail.sourceQuoteZh" class="constraint-source-item">
-              <div class="constraint-source-item__label">中文翻译</div>
-              <div class="constraint-source-item__value">{{ constraintDetail.sourceQuoteZh }}</div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </el-dialog>
-
-    <el-dialog
-      v-model="planOverviewVisible"
-      title="当前营养方案总览"
-      width="600px"
-      append-to-body
-      destroy-on-close
-    >
-      <div v-if="activePlan" class="plan-overview-body">
-        <div v-if="activePlan.inheritedFrom?.name" class="plan-overview-origin">
-          约束沿用自《{{ activePlan.inheritedFrom.name }}》
-        </div>
-        <div class="plan-overview-section">
-          <div class="plan-overview-section__title">方案定位</div>
-          <div class="plan-overview-section__text">{{ activePlan.summary }}</div>
-        </div>
-        <div v-if="activePlan.rationale" class="plan-overview-section">
-          <div class="plan-overview-section__title">理由与建议</div>
-          <div class="plan-overview-section__text plan-overview-section__text--pre">{{ activePlan.rationale }}</div>
-        </div>
-      </div>
-    </el-dialog>
+    <ClinicalPlanDetailDialogs
+      v-model:overview-visible="planOverviewVisible"
+      v-model:constraint-visible="constraintDetailVisible"
+      :active-plan="activePlan"
+      :constraint-detail="sharedConstraintDetail"
+      test-id-prefix="dog-insight"
+    />
   </div>
 </template>
 
@@ -949,6 +845,10 @@ import {
   type PlanCitationAudit,
 } from '@/utils/recipeDesigner/planGroundingBadges'
 import ClinicalPlanEditorDialog from './ClinicalPlanEditorDialog.vue'
+import ClinicalPlanDetailDialogs, {
+  type SharedConstraintDetailView
+} from './ClinicalPlanDetailDialogs.vue'
+import ReferenceDogPickerDialog from './ReferenceDogPickerDialog.vue'
 
 const props = defineProps<{
   dogId?: string | null
@@ -1080,6 +980,25 @@ const constraintDetail = ref<{
   sourceQuote?: string
   sourceQuoteZh?: string
 } | null>(null)
+
+const sharedConstraintDetail = computed<SharedConstraintDetailView | null>(() => {
+  const d = constraintDetail.value
+  if (!d) return null
+  return {
+    title: `${d.label} · 约束依据详情`,
+    targetText: d.requirementText,
+    kind: d.kind,
+    hard: d.hard,
+    valueSourceGradeBadge: d.valueSourceGradeBadge,
+    academicReadStatusBadge: d.academicReadStatusBadge,
+    quoteStatusBadge: d.quoteStatusBadge,
+    establishmentBasis: d.establishmentBasis,
+    conclusionBasis: d.conclusionBasis,
+    sourceReference: d.sourceReference,
+    sourceQuote: d.sourceQuote,
+    sourceQuoteZh: d.sourceQuoteZh
+  }
+})
 
 function formatPlanConstraintRange(c: {
   min: number | null
@@ -1717,88 +1636,25 @@ function relativeTimeText(iso: string | null): string {
   return `${months} 个月前`
 }
 
-// 参考爱犬选择器
+// 参考爱犬选择器（复用 ReferenceDogPickerDialog）
 const dogPickerVisible = ref(false)
-const dogPickerId = ref<string | null>(null)
-const dogOptions = ref<DogProfile[]>([])
-const dogLoading = ref(false)
 const savingDog = ref(false)
 
-/** 重名狗狗的区分：姓名 + 品种 + 性别 + 体重 + 年龄 */
-function dogLabel(dog: DogProfile): string {
-  const parts: string[] = [dog.name || '未命名']
-  const breed = dog.breedName || dog.customBreedName
-  if (breed) parts.push(breed)
-  if (dog.gender) parts.push(DogGenderLabels[dog.gender])
-  if (dog.currentWeightKg) parts.push(`${dog.currentWeightKg}kg`)
-  const ageStr = dogAgeText(dog.birthday)
-  if (ageStr) parts.push(ageStr)
-  const ownerText = dogOwnerLabel(dog)
-  if (ownerText) parts.push(ownerText)
-  return parts.filter(Boolean).join(' · ')
-}
-
-/** 归属客户展示：微信昵称优先，缺失/占位时用手机号后四位兜底，都没有则显示"客户" */
-function dogOwnerLabel(dog: DogProfile): string {
-  const nickname = dog.ownerNickname?.trim()
-  if (nickname && nickname !== '微信用户') return nickname
-  const phone = dog.ownerPhone?.trim()
-  if (phone) return maskPhone(phone)
-  return '客户'
-}
-
-/** 手机号后四位掩码，如 138****5678 */
-function maskPhone(phone: string): string {
-  const digits = phone.replace(/\D/g, '')
-  if (digits.length < 4) return phone
-  return `${digits.slice(0, 3)}****${digits.slice(-4)}`
-}
-
-/** 从出生日期计算年龄文本（岁/月） */
-function dogAgeText(birthday?: string): string {
-  if (!birthday) return ''
-  const birth = new Date(birthday)
-  const now = new Date()
-  if (Number.isNaN(birth.getTime()) || birth > now) return ''
-  const months =
-    (now.getFullYear() - birth.getFullYear()) * 12 +
-    (now.getMonth() - birth.getMonth())
-  if (months < 0) return ''
-  if (months < 12) return `${months} 个月`
-  const years = Math.floor(months / 12)
-  const remMonths = months % 12
-  return remMonths ? `${years} 岁 ${remMonths} 个月` : `${years} 岁`
-}
-
-async function searchDogs(keyword: string) {
-  dogLoading.value = true
-  try {
-    const res = await dogApi.list({ search: keyword, pageSize: 50 })
-    dogOptions.value = ((res as unknown as { data: DogProfile[] }).data ?? res ?? []) as DogProfile[]
-  } catch {
-    dogOptions.value = []
-  } finally {
-    dogLoading.value = false
-  }
-}
-
 function openDogPicker() {
-  dogPickerId.value = props.dogId ?? null
   dogPickerVisible.value = true
-  searchDogs('')
 }
 
-async function saveDog() {
+async function saveDog(selectedDogId: string | null) {
   if (!props.seriesId) {
     ElMessage.warning('缺少系列信息，无法设置参考爱犬')
     return
   }
   savingDog.value = true
   try {
-    await recipeDesignerApi.setReferenceDog(props.seriesId, dogPickerId.value ?? null)
+    await recipeDesignerApi.setReferenceDog(props.seriesId, selectedDogId)
     ElMessage.success('参考爱犬已更新')
     dogPickerVisible.value = false
-    emit('dog-changed', dogPickerId.value ?? null)
+    emit('dog-changed', selectedDogId)
   } finally {
     savingDog.value = false
   }

@@ -87,6 +87,14 @@ export interface RecipeDesignerSeriesCard {
   missingFields?: string[]
   /** 仅草稿态、0 正式配方且所有草稿无原料的空壳系列，供批量清理 */
   isEmptyDraft?: boolean
+  /** 旗下任意草稿配置了特殊营养目标 */
+  hasClinicalPlan?: boolean
+  /** 已设计阶段数 */
+  designedStageCount?: number
+  /** 营养评估已达标阶段数 */
+  compliantStageCount?: number
+  /** 代表阶段核心天然食材（主蛋白/碳水）前 4 项摘要 */
+  coreFoodsSummary?: string[]
   /**
    * 工作台卡片可选的发布状态扩展字段（2026-10-22 重新发布）。
    */

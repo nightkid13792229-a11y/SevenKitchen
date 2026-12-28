@@ -379,8 +379,8 @@ describe('OrderRecipeTemplateService', () => {
       );
     });
 
-    it('orders by updatedAt descending and caps the result at 50', async () => {
-      const versions = Array.from({ length: 55 }, (_, index) =>
+    it('orders by updatedAt descending and caps the result at 200', async () => {
+      const versions = Array.from({ length: 205 }, (_, index) =>
         buildVersionRow({
           id: `recipe-${index}`,
           recipeId: `chain-${index}`,
@@ -398,10 +398,10 @@ describe('OrderRecipeTemplateService', () => {
 
       const result = await service.searchTemplates({ kind: 'CATALOG' });
 
-      expect(RECIPE_TEMPLATE_SEARCH_LIMIT).toBe(50);
-      expect(result).toHaveLength(50);
-      expect(result[0].recipeId).toBe('recipe-54');
-      expect(result[49].recipeId).toBe('recipe-5');
+      expect(RECIPE_TEMPLATE_SEARCH_LIMIT).toBe(200);
+      expect(result).toHaveLength(200);
+      expect(result[0].recipeId).toBe('recipe-204');
+      expect(result[199].recipeId).toBe('recipe-5');
       expect(prisma.recipe.findMany).toHaveBeenNthCalledWith(
         2,
         expect.objectContaining({

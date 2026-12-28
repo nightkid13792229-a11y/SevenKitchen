@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import editorSource from '@/views/RecipeDesigner/Editor.vue?raw'
 import catalogPanelSource from '@/views/RecipeDesigner/components/CatalogSeriesInsightPanel.vue?raw'
+import clinicalPlanDetailDialogsSource from '@/views/RecipeDesigner/components/ClinicalPlanDetailDialogs.vue?raw'
 import releaseDrawerSource from '@/views/RecipeDesigner/components/SeriesReleaseDrawer.vue?raw'
 import agentConfigPageSource from '@/views/AgentConfig/index.vue?raw'
 
@@ -16,8 +17,9 @@ describe('通用食谱（CATALOG）工作台与外部 Agent 基座回归契约',
 
   it('CatalogSeriesInsightPanel.vue 具备置顶营养方案依据弹窗、五阶段样板复制、货架竞品对比与可选参考爱犬', () => {
     expect(catalogPanelSource).toContain('当前营养方案')
-    expect(catalogPanelSource).toContain('一、设立依据')
-    expect(catalogPanelSource).toContain('二、结论依据')
+    expect(catalogPanelSource).toContain('<ClinicalPlanDetailDialogs')
+    expect(clinicalPlanDetailDialogsSource).toContain('一、设立依据')
+    expect(clinicalPlanDetailDialogsSource).toContain('二、结论依据')
     expect(catalogPanelSource).toContain('推荐样板')
     expect(catalogPanelSource).toContain('copySeriesStageIngredients')
     expect(catalogPanelSource).toContain('一键复制「')

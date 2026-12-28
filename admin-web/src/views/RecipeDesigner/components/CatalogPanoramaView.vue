@@ -193,7 +193,7 @@
       <div class="drawer-section">
         <div class="drawer-section-title">已上架食谱（{{ drawerPublishedSeries.length }}）</div>
         <div v-if="drawerPublishedSeries.length === 0" class="drawer-empty">该定位暂未上架任何通用食谱（货架空缺）</div>
-        <div v-for="item in drawerPublishedSeries" :key="item.seriesId" class="drawer-series-card" @click="openSeriesInEditor(item.seriesId)">
+        <div v-for="item in drawerPublishedSeries" :key="item.seriesId" class="drawer-series-card" @click="openPublishedSeriesStagePicker(item)">
           <div class="drawer-series-head">
             <span class="drawer-series-name">{{ item.name }}</span>
             <el-tag v-if="item.hasDraftTaxonomy" size="small" type="warning" effect="plain">归类待发布</el-tag>
@@ -230,6 +230,42 @@
         </el-button>
       </template>
     </el-drawer>
+
+    <!-- 已上架系列选择生命阶段进入编辑器 -->
+    <el-dialog
+      v-model="stagePickerVisible"
+      :title="`选择生命阶段 · ${stagePickerSeriesName}`"
+      width="460px"
+      append-to-body
+    >
+      <div v-loading="stagePickerLoading" class="stage-picker-list">
+        <div
+          v-for="stage in stagePickerStages"
+          :key="stage.stageCode"
+          class="stage-picker-row"
+          @click="openPickedStageInEditor(stage)"
+        >
+          <span class="stage-picker-row__label">{{ stage.label }}</span>
+          <el-tag
+            size="small"
+            :type="stage.status === 'PUBLIC' ? 'success' : stage.status === 'READY' ? 'primary' : stage.status === 'DRAFT' ? 'warning' : 'info'"
+            effect="plain"
+          >
+            {{
+              stage.status === 'PUBLIC'
+                ? stage.hasPendingUpdate
+                  ? '已发布 · 待更新'
+                  : '已发布'
+                : stage.status === 'READY'
+                  ? '已入库'
+                  : stage.status === 'DRAFT'
+                    ? '草稿中'
+                    : '未设计（点击新建）'
+            }}
+          </el-tag>
+        </div>
+      </div>
+    </el-dialog>
   </div>
 </template>
 
@@ -285,6 +321,20 @@ const drawerPublishedSeries = ref<CatalogTaxonomyPanoramaSeries[]>([])
 const drawerDraftSeries = ref<CatalogTaxonomyPanoramaSeries[]>([])
 const drawerSelection = ref<Record<string, string>>({})
 
+const stagePickerVisible = ref(false)
+const stagePickerLoading = ref(false)
+const stagePickerSeriesId = ref('')
+const stagePickerSeriesName = ref('')
+const stagePickerStages = ref<
+  Array<{
+    stageCode: string
+    label: string
+    status: string
+    designDraftId?: string | null
+    hasPendingUpdate?: boolean
+  }>
+>([])
+
 watch(
   subView,
   (val, prev) => {
@@ -332,6 +382,9 @@ const nodeLookup = computed(() => {
   >()
   for (const kind of panorama.value?.kinds ?? []) {
     for (const node of kind.nodes) {
+      if (String((node as { status?: string }).status ?? 'ACTIVE').toUpperCase() === 'DISABLED') {
+        continue
+      }
       map.set(node.id, { kindCode: kind.code, kindName: kind.name, node })
     }
   }
@@ -426,10 +479,13 @@ const visibleKinds = computed(() => {
   const q = keyword.value.trim().toLowerCase()
   return (panorama.value?.kinds ?? [])
     .map((kind) => {
-      const parentById = new Map(
-        kind.nodes.filter((n) => !n.isLeaf).map((n) => [n.id, n])
+      const activeNodes = kind.nodes.filter(
+        (n) => String((n as { status?: string }).status ?? 'ACTIVE').toUpperCase() !== 'DISABLED'
       )
-      const leaves = kind.nodes.filter((n) => n.isLeaf)
+      const parentById = new Map(
+        activeNodes.filter((n) => !n.isLeaf).map((n) => [n.id, n])
+      )
+      const leaves = activeNodes.filter((n) => n.isLeaf)
       const filteredLeaves = leaves.filter((n) => {
         if (onlyBlank.value && n.publishedCount > 0) return false
         if (q) {
@@ -513,11 +569,82 @@ const STAGE_CODE_TO_SCENARIO: Record<string, FediafDogScenario> = {
   REPRODUCTION: 'REPRODUCTION'
 }
 
-async function openSeriesInEditor(seriesId: string): Promise<void> {
+async function openPublishedSeriesStagePicker(
+  item: CatalogTaxonomyPanoramaSeries
+): Promise<void> {
+  if (stagePickerLoading.value || openingSeries.value) return
+  stagePickerLoading.value = true
+  try {
+    const readiness = await recipeDesignerApi.getSeriesReleaseReadiness(item.seriesId)
+    const stages = Array.isArray(readiness?.stages)
+      ? readiness.stages.map((s) => ({
+          stageCode: s.stageCode,
+          label: s.label,
+          status: s.status,
+          designDraftId: s.designDraftId,
+          hasPendingUpdate: s.hasPendingUpdate
+        }))
+      : []
+    const nonEmptyStages = stages.filter((s) => s.status && s.status !== 'EMPTY')
+    // 只有多个阶段时才弹阶段选择器；单阶段直接直达编辑页，减少多余点击
+    if (nonEmptyStages.length <= 1) {
+      stagePickerLoading.value = false
+      await openSeriesInEditor(item.seriesId, readiness)
+      return
+    }
+    stagePickerSeriesId.value = item.seriesId
+    stagePickerSeriesName.value = item.name
+    stagePickerStages.value = stages
+    stagePickerVisible.value = true
+  } catch {
+    stagePickerVisible.value = false
+  } finally {
+    stagePickerLoading.value = false
+  }
+}
+
+async function openPickedStageInEditor(stage: {
+  stageCode: string
+  designDraftId?: string | null
+}): Promise<void> {
+  const seriesId = stagePickerSeriesId.value
+  if (!seriesId || openingSeries.value) return
+  openingSeries.value = true
+  try {
+    let draftId = stage.designDraftId ?? ''
+    if (!draftId) {
+      const scenario = STAGE_CODE_TO_SCENARIO[stage.stageCode] ?? 'ADULT_MER_110'
+      const created = await recipeDesignerApi.createSeriesStageDraft(seriesId, {
+        scenario
+      })
+      draftId = created?.id ?? ''
+    }
+    if (draftId) {
+      stagePickerVisible.value = false
+      drawerVisible.value = false
+      await router.push(
+        `/recipe-designer/series/${encodeURIComponent(seriesId)}/drafts/${encodeURIComponent(draftId)}`
+      )
+    } else {
+      ElMessage.warning('未能定位该阶段的可编辑草稿')
+    }
+  } catch {
+    // 拦截器提示
+  } finally {
+    openingSeries.value = false
+  }
+}
+
+async function openSeriesInEditor(
+  seriesId: string,
+  prefetchedReadiness?: Awaited<ReturnType<typeof recipeDesignerApi.getSeriesReleaseReadiness>>
+): Promise<void> {
   if (openingSeries.value) return
   openingSeries.value = true
   try {
-    const readiness = await recipeDesignerApi.getSeriesReleaseReadiness(seriesId)
+    const readiness =
+      prefetchedReadiness ??
+      (await recipeDesignerApi.getSeriesReleaseReadiness(seriesId))
     const stages = Array.isArray(readiness?.stages) ? readiness.stages : []
     const preferredOrder = [
       'HIGH_ACTIVITY_ADULT',
@@ -593,6 +720,31 @@ onMounted(() => {
 .coverage-pill {
   font-size: 12px;
   padding: 3px 10px;
+}
+.stage-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 120px;
+}
+.stage-picker-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border: 1px solid #ebeef5;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: border-color 0.15s, background-color 0.15s;
+}
+.stage-picker-row:hover {
+  border-color: #409eff;
+  background: #f5f9ff;
+}
+.stage-picker-row__label {
+  font-size: 13px;
+  font-weight: 500;
+  color: #303133;
   border-radius: 999px;
   background: #f0f9eb;
   color: #529b2e;

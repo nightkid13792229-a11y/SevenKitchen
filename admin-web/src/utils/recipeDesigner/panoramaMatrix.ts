@@ -122,11 +122,15 @@ export function buildInitialCatalogTempName(selectedLabels: string[]): string {
     : Array.from(trimmed).slice(0, TEMP_CATALOG_NAME_MAX_LENGTH).join('').replace(/·+$/, '')
 }
 
+export const MULTI_OR_NO_PROTEIN_COL_ID = '__MULTI_OR_NO_PROTEIN__'
+
 function resolveKindNodes(
   panorama: CatalogTaxonomyPanoramaResult,
   kindCode: string
 ): CatalogTaxonomyPanoramaNode[] {
-  return panorama.kinds.find((k) => k.code === kindCode)?.nodes ?? []
+  return (panorama.kinds.find((k) => k.code === kindCode)?.nodes ?? []).filter(
+    (node) => String((node as { status?: string }).status ?? 'ACTIVE').toUpperCase() !== 'DISABLED'
+  )
 }
 
 function collectMatchingNodeIds(
@@ -255,19 +259,49 @@ export function buildCrossMatrix(
   const colMatchSets = new Map<string, Set<string>>(
     columns.map((c) => [c.id, collectMatchingNodeIds(proteinNodes, c.id)])
   )
+  const allActiveProteinIds = new Set<string>()
+  for (const s of colMatchSets.values()) {
+    for (const id of s) allActiveProteinIds.add(id)
+  }
+
+  // 当未按单一主蛋白大类筛选、且存在未挂主蛋白或主蛋白归属多蛋白双拼的系列时，追加「双拼 / 无主蛋白」列防止盲区
+  const hasOtherProteinSeries =
+    !options.proteinParentId &&
+    panorama.series.some((s) => {
+      const proteinId = s.nodeIdsByKind?.MAIN_PROTEIN
+      return !proteinId || !allActiveProteinIds.has(proteinId)
+    })
+  if (hasOtherProteinSeries) {
+    const otherSeries = panorama.series.filter((s) => {
+      const proteinId = s.nodeIdsByKind?.MAIN_PROTEIN
+      return !proteinId || !allActiveProteinIds.has(proteinId)
+    })
+    columns.push({
+      id: MULTI_OR_NO_PROTEIN_COL_ID,
+      name: '双拼 / 无主蛋白',
+      parentId: null,
+      totalPublishedCount: otherSeries.filter((s) => s.businessStatus === 'PUBLIC').length,
+      totalDraftCount: otherSeries.filter((s) => s.businessStatus !== 'PUBLIC').length
+    })
+  }
 
   const rows: CrossMatrixRow[] = rowDefinitions.map((rowDef) => {
     const cells: Record<string, CrossMatrixCell> = {}
     for (const col of columns) {
-      const colMatch = colMatchSets.get(col.id)!
+      const isOtherCol = col.id === MULTI_OR_NO_PROTEIN_COL_ID
+      const colMatch = colMatchSets.get(col.id)
       const publishedMap = new Map<string, CatalogTaxonomyPanoramaSeries>()
       const draftMap = new Map<string, CatalogTaxonomyPanoramaSeries>()
 
       for (const s of panorama.series) {
         const proteinId = s.nodeIdsByKind?.MAIN_PROTEIN
         const rowId = s.nodeIdsByKind?.[rowDef.kindCode]
-        if (!proteinId || !rowId) continue
-        if (!colMatch.has(proteinId) || !rowDef.matchSet.has(rowId)) continue
+        if (!rowId || !rowDef.matchSet.has(rowId)) continue
+        if (isOtherCol) {
+          if (proteinId && allActiveProteinIds.has(proteinId)) continue
+        } else {
+          if (!proteinId || !colMatch?.has(proteinId)) continue
+        }
 
         if (s.businessStatus === 'PUBLIC') {
           publishedMap.set(s.seriesId, s)

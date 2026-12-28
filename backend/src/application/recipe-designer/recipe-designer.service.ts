@@ -594,13 +594,14 @@ const DESIGN_RECIPE_SERIES_LIST_SELECT = {
   revisionBaseRecipeId: true,
   customerDogId: true,
   isCompliant: true,
+  clinicalPlanJson: true,
   reviewStatus: true,
   createdAt: true,
   updatedAt: true,
   _count: {
     select: { items: true },
   },
-  // 修订对比需要 item 标量字段；列表不需要食材/营养档案嵌套，故只取标量
+  // 修订对比需要 item 标量字段；同时带出轻量原料名称/类型用于列表卡片主食材摘要
   items: {
     select: {
       id: true,
@@ -613,6 +614,12 @@ const DESIGN_RECIPE_SERIES_LIST_SELECT = {
       nutrientTargetValue: true,
       supplementTargets: true,
       sortOrder: true,
+      ingredient: {
+        select: {
+          name: true,
+          type: true,
+        },
+      },
     },
     orderBy: [{ sortOrder: 'asc' as const }, { createdAt: 'asc' as const }],
   },
@@ -6387,6 +6394,42 @@ export class RecipeDesignerService {
       initialDraftIdOverride ||
       (stages.find((stage) => stage.draftId)?.draftId ?? '');
 
+    const hasClinicalPlan = series.designs.some((design) =>
+      Boolean((design as any).clinicalPlanJson),
+    );
+    const designedStageRows = stages.filter((stage) => Boolean(stage.draftId));
+    const draftById = new Map(series.designs.map((d) => [d.id, d]));
+    const compliantStageCount = designedStageRows.filter((stage) => {
+      const d = stage.draftId ? draftById.get(stage.draftId) : null;
+      return Boolean(d?.isCompliant);
+    }).length;
+    const representativeDraft =
+      (stages.find((s) => s.lifeStage === 'HIGH_ACTIVITY_ADULT' && s.draftId)?.draftId
+        ? draftById.get(
+            stages.find((s) => s.lifeStage === 'HIGH_ACTIVITY_ADULT' && s.draftId)!
+              .draftId!,
+          )
+        : null) ??
+      series.designs.find((d) => this.hasDesignRecipeItems(d)) ??
+      null;
+    const coreFoodsSummary = Array.isArray((representativeDraft as any)?.items)
+      ? ([...(representativeDraft as any).items] as Array<{
+          weightG?: number | null;
+          includeInAssessment?: boolean | null;
+          ingredient?: { name?: string | null; type?: string | null } | null;
+        }>)
+          .filter(
+            (item) =>
+              item.includeInAssessment !== false &&
+              item.ingredient?.type !== IngredientType.SUPPLEMENT &&
+              item.ingredient?.name,
+          )
+          .sort((a, b) => Number(b.weightG ?? 0) - Number(a.weightG ?? 0))
+          .map((item) => String(item.ingredient!.name).trim())
+          .filter((name, idx, arr) => Boolean(name) && arr.indexOf(name) === idx)
+          .slice(0, 4)
+      : [];
+
     return {
       id: series.id,
       initialDraftId,
@@ -6397,6 +6440,10 @@ export class RecipeDesignerService {
       pendingStageCodes,
       pendingStageCount,
       isEmptyDraft,
+      hasClinicalPlan,
+      designedStageCount: designedStageRows.length,
+      compliantStageCount,
+      coreFoodsSummary,
       coverImageUrl:
         presentationMeta?.coverImageUrl ?? series.coverImageUrl ?? null,
       sellingPoint:

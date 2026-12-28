@@ -219,57 +219,19 @@
           </div>
         </section>
 
-        <!-- 区块 2（产品线专属）：系列共用资料紧凑条 -->
+        <!-- 非定制单兜底提示：通用产品线统一由「产品线发布」抽屉处理 -->
         <section
           v-if="!isOrderMode && seriesId"
           class="lr-card"
         >
           <div class="lr-card__head">
-            <h3 class="lr-card__title">系列共用资料</h3>
+            <h3 class="lr-card__title">通用产品线已统一迁至「产品线发布」</h3>
             <el-button
               size="small"
               type="primary"
               plain
               @click="emit('open-series-release')"
-            >编辑 / 发布系列资料 →</el-button>
-          </div>
-
-          <div v-if="seriesLoading">
-            <el-skeleton :rows="2" animated />
-          </div>
-          <el-alert
-            v-else-if="seriesError"
-            type="warning"
-            :closable="false"
-            show-icon
-            title="系列资料加载失败"
-            :description="seriesError"
-          />
-          <div v-else-if="seriesReadiness" class="lr-series-grid">
-            <div class="lr-series-cell">
-              <div class="lr-series-cell__k">食谱名称</div>
-              <div class="lr-series-cell__v">{{ draftName || '未命名' }}</div>
-            </div>
-            <div class="lr-series-cell">
-              <div class="lr-series-cell__k">快速归类</div>
-              <div
-                class="lr-series-cell__v"
-                :class="seriesTaxonomyReady ? 'is-success' : 'is-danger'"
-              >{{ seriesTaxonomyReady ? '✓ 已归类' : '✗ 未归类' }}</div>
-            </div>
-            <div class="lr-series-cell">
-              <div class="lr-series-cell__k">封面与卖点</div>
-              <div
-                class="lr-series-cell__v"
-                :class="seriesReadiness.presentation.coverImageUrl && seriesReadiness.presentation.sellingPoint ? 'is-success' : 'is-danger'"
-              >
-                {{ seriesReadiness.presentation.coverImageUrl && seriesReadiness.presentation.sellingPoint ? '✓ 已设置' : '✗ 待补齐' }}
-              </div>
-            </div>
-            <div class="lr-series-cell">
-              <div class="lr-series-cell__k">封面角标</div>
-              <div class="lr-series-cell__v">{{ seriesCoverBadgeText }}</div>
-            </div>
+            >打开产品线发布抽屉 →</el-button>
           </div>
         </section>
 
@@ -416,10 +378,9 @@
             <template v-else>
               <el-button
                 type="primary"
-                :loading="publishing"
-                :disabled="!canPublishStage"
-                @click="publishStageToWarehouse"
-              >保存到系列仓库</el-button>
+                plain
+                @click="emit('open-series-release')"
+              >前往产品线发布 →</el-button>
             </template>
           </div>
         </div>
@@ -457,8 +418,7 @@ import type { OrderDesignWorkspace } from '@/types/orderRecipeDesign'
 import type {
   DraftLaunchReadiness,
   DraftNutritionReportEnvelope,
-  LaunchReadinessBlocker,
-  SeriesReleaseReadiness
+  LaunchReadinessBlocker
 } from '@/types/recipeDesigner'
 import {
   buildLaunchCorePassedChecks,
@@ -530,9 +490,6 @@ const isNameOverLimit = computed(() => nameCharLength.value > RECIPE_NAME_MAX_LE
 const loading = ref(false)
 const error = ref('')
 const readiness = ref<DraftLaunchReadiness | null>(null)
-const seriesReadiness = ref<SeriesReleaseReadiness | null>(null)
-const seriesLoading = ref(false)
-const seriesError = ref('')
 const orderWorkspace = ref<OrderDesignWorkspace | null>(null)
 
 const passedExpanded = ref(false)
@@ -545,7 +502,6 @@ const presentationState = reactive({
   hasRationale: false
 })
 
-const publishing = ref(false)
 const staging = ref(false)
 const delivering = ref(false)
 const redelivering = ref(false)
@@ -564,7 +520,6 @@ const reviewBoxRef = ref<HTMLElement | null>(null)
 const reviewInputRef = ref<{ focus?: () => void } | null>(null)
 
 let requestSeq = 0
-let seriesRequestSeq = 0
 let reportRequestSeq = 0
 
 const isOrderMode = computed(
@@ -625,51 +580,8 @@ const needsReviewNote = computed(() =>
   )
 )
 
-const isWrapupStale = computed(() =>
-  Boolean(
-    readiness.value?.warnings.some(
-      (warning) => warning.code === 'WRAPUP_CONTENT_STALE'
-    )
-  )
-)
-
-function isPlaceholderOrderName(name: string): boolean {
-  const trimmed = String(name ?? '').trim()
-  if (!trimmed) return true
-  if ([...trimmed].length > 12) return true
-  if (/^未命名/.test(trimmed)) return true
-  if (/定制\s*[·・]/.test(trimmed)) return true
-  const dog = String(orderWorkspace.value?.dogName ?? '').trim()
-  if (dog && trimmed.startsWith(`${dog}定制`)) return true
-  return false
-}
-
-const hasMissingWrapup = computed(() => {
-  if (!readiness.value || !isOrderMode.value) return false
-  return (
-    isPlaceholderOrderName(nameDraft.value) ||
-    !presentationState.hasCover ||
-    !presentationState.hasRationale ||
-    readiness.value.summary.stepCount === 0
-  )
-})
-
 const corePassedChecks = computed(() =>
   readiness.value ? buildLaunchCorePassedChecks(readiness.value) : []
-)
-
-const seriesCoverBadgeText = computed(() => {
-  const badges = (seriesReadiness.value?.presentation.coverBadges ?? [])
-    .map((badge) => String(badge ?? '').trim())
-    .filter(Boolean)
-  return badges.length > 0 ? badges.join(' · ') : '未设置'
-})
-
-const seriesTaxonomyReady = computed(
-  () =>
-    !(seriesReadiness.value?.blockers ?? []).some(
-      (blocker) => blocker.code === 'TAXONOMY_REQUIRED'
-    )
 )
 
 const missingManualReviewNote = computed(
@@ -686,15 +598,6 @@ const canSubmitOrderAction = computed(
     !redelivering.value &&
     isAdmin.value &&
     Boolean(props.orderId && props.designId)
-)
-
-const canPublishStage = computed(
-  () =>
-    Boolean(readiness.value?.ready) &&
-    !missingManualReviewNote.value &&
-    !anySaving.value &&
-    !publishing.value &&
-    isAdmin.value
 )
 
 const footerStatusTone = computed(() => {
@@ -880,32 +783,6 @@ async function loadReadiness(): Promise<void> {
   } finally {
     if (seq === requestSeq) {
       loading.value = false
-    }
-  }
-}
-
-async function loadSeriesReadiness(): Promise<void> {
-  if (!props.seriesId || props.orderId) {
-    seriesReadiness.value = null
-    seriesLoading.value = false
-    seriesError.value = ''
-    return
-  }
-
-  const seq = ++seriesRequestSeq
-  seriesLoading.value = true
-  seriesError.value = ''
-  try {
-    const result = await recipeDesignerApi.getSeriesReleaseReadiness(props.seriesId)
-    if (seq !== seriesRequestSeq) return
-    seriesReadiness.value = result
-  } catch {
-    if (seq !== seriesRequestSeq) return
-    seriesReadiness.value = null
-    seriesError.value = '系列资料加载失败，请稍后重试'
-  } finally {
-    if (seq === seriesRequestSeq) {
-      seriesLoading.value = false
     }
   }
 }
@@ -1161,52 +1038,6 @@ async function redeliverToCustomer(): Promise<void> {
   }
 }
 
-async function publishStageToWarehouse(): Promise<void> {
-  if (!readiness.value || isOrderMode.value) return
-  if (!readiness.value.ready) {
-    ElMessage.warning('还有阻断项未处理，暂时不能入仓')
-    return
-  }
-  if (!isAdmin.value) {
-    ElMessage.warning('仅管理员可以保存到系列仓库')
-    return
-  }
-  const name = String(props.draftName ?? '').trim()
-  if (!name) {
-    ElMessage.warning('请先填写系列名称')
-    return
-  }
-  const reviewNote = ensureInlineReviewNote()
-  if (reviewNote === null) return
-
-  const flushed = await flushPendingWrapupEdits()
-  if (!flushed) {
-    ElMessage.warning('请先等待制作步骤保存完成再入仓')
-    return
-  }
-
-  try {
-    await ElMessageBox.confirm(
-      '确认把当前生命阶段保存到系列仓库？保存后不会直接上橱窗，需等系列齐套后统一发布。',
-      '保存到系列仓库',
-      { type: 'info', confirmButtonText: '确认入仓', cancelButtonText: '取消' }
-    )
-  } catch {
-    return
-  }
-
-  publishing.value = true
-  try {
-    await recipeDesignerApi.publishDraft(props.draftId, { name, reviewNote })
-    ElMessage.success('已保存到系列仓库，等待系列齐套')
-    emit('published')
-  } catch {
-    // 拦截器提示
-  } finally {
-    publishing.value = false
-  }
-}
-
 async function handleBeforeClose(done: () => void): Promise<void> {
   // 自动兜底把尚未落盘的微调保存掉；若保存失败（如触碰禁用词），拦住弹窗避免销毁丢失长文案
   if (presentationDirty.value || stepsDirty.value) {
@@ -1235,13 +1066,9 @@ watch(
   ([open, draftId]) => {
     if (!open) {
       requestSeq += 1
-      seriesRequestSeq += 1
       reportRequestSeq += 1
       latestContentRevision.value = null
       loading.value = false
-      seriesLoading.value = false
-      seriesReadiness.value = null
-      seriesError.value = ''
       stepsDirty.value = false
       stepsSaving.value = false
       presentationDirty.value = false
@@ -1255,10 +1082,7 @@ watch(
     }
     latestContentRevision.value = null
     readiness.value = null
-    seriesReadiness.value = null
     error.value = ''
-    seriesError.value = ''
-    seriesLoading.value = false
     stepsDirty.value = false
     stepsSaving.value = false
     presentationDirty.value = false
@@ -1273,7 +1097,6 @@ watch(
       return
     }
     void loadReadiness()
-    void loadSeriesReadiness()
     void loadOrderWorkspaceInDrawer()
   },
   { immediate: true }

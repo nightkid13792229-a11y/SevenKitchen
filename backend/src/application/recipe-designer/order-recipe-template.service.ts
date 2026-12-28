@@ -31,8 +31,8 @@ export type OrderRecipeTemplateKind = RecipeTemplateKind;
 /** 模板来源类型（返回给后台的展示口径，不含 ALL）。 */
 export type RecipeTemplateSourceKind = 'CATALOG' | 'CUSTOM';
 
-/** 单次模板搜索最多返回多少条（产品约定 50）。 */
-export const RECIPE_TEMPLATE_SEARCH_LIMIT = 50;
+/** 单次模板搜索最多返回多少条（由 50 放宽至 200，避免在架款数增多后静默截断）。 */
+export const RECIPE_TEMPLATE_SEARCH_LIMIT = 200;
 
 /** 模板没有阶段信息时的提示（只提示，不阻断）。 */
 export const TEMPLATE_STAGE_MISSING_WARNING = '模板未标注适用阶段，请自行核对';

@@ -170,6 +170,30 @@
               >
                 来自模板
               </el-tag>
+              <el-tag
+                v-if="slot.hasClinicalPlan"
+                size="small"
+                type="danger"
+                effect="light"
+              >
+                含特殊营养目标
+              </el-tag>
+              <el-tag
+                v-if="slot.isCompliant === true"
+                size="small"
+                type="success"
+                effect="plain"
+              >
+                营养达标
+              </el-tag>
+              <el-tag
+                v-else-if="slot.isCompliant === false"
+                size="small"
+                type="warning"
+                effect="plain"
+              >
+                待营养达标
+              </el-tag>
             </div>
             <div class="slot-card__actions">
               <el-button
@@ -194,6 +218,9 @@
           </div>
 
           <div class="slot-card__meta">
+            <span v-if="slot.coreFoodsSummary && slot.coreFoodsSummary.length > 0">
+              主食材：{{ slot.coreFoodsSummary.join('、') }}
+            </span>
             <span>更新于 {{ formatDateTime(slot.updatedAt) }}</span>
             <span v-if="slot.recipeId">已生成私密食谱</span>
             <span v-else>还没有加入本单待提交</span>

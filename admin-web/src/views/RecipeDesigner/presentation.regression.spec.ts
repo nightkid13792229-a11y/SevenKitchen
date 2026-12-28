@@ -118,11 +118,11 @@ describe('收尾与交付抽屉 · 产品展示集成', () => {
     expect(drawer).toContain('@saving-change=')
   })
 
-  it('产品线入仓与订单交付动作都在收尾抽屉', () => {
+  it('订单交付动作在收尾抽屉，产品线统一引导至发布抽屉', () => {
     const editor = clean(editorSource)
     expect(editor).not.toContain('保存到系列仓库')
     expect(editor).not.toContain('发布到产品线')
-    expect(drawer).toContain('保存到系列仓库')
+    expect(drawer).toContain('open-series-release')
     expect(drawer).toContain('确认并交付给顾客')
   })
 })

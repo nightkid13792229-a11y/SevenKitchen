@@ -10,6 +10,7 @@ import {
   Put,
   Body,
   Param,
+  Query,
   HttpCode,
   HttpStatus,
   NotFoundException,
@@ -85,6 +86,7 @@ import {
   ShippingNotificationService,
   type ShippingNotificationChoice,
 } from '../../application/shipping/shipping-notification.service';
+import { WechatLogisticsService } from '../../application/shipping/wechat-logistics.service';
 import { buildCookingAdviceForOrder } from '../../application/cooking/cooking-time';
 import { TastingPackConfigService } from '../../application/tasting-pack/tasting-pack-config.service';
 
@@ -113,6 +115,8 @@ export class OrdersController {
     private readonly orderSummaryService?: OrderSummaryService,
     @Optional()
     private readonly tastingPackConfigService?: TastingPackConfigService,
+    @Optional()
+    private readonly wechatLogisticsService?: WechatLogisticsService,
   ) {}
 
   @Post()
@@ -418,6 +422,36 @@ export class OrdersController {
 
       return ApiResponseDto.success(packages);
     } catch (error: any) {
+      if (error instanceof NotFoundException) {
+        return ApiResponseDto.error(404, error.message);
+      }
+      throw error;
+    }
+  }
+
+  @Get(':orderId/wechat-logistics-token')
+  @UseGuards(AuthGuard)
+  @ApiOperation({ summary: '获取微信官方物流查询组件 waybill_token（顾客端）' })
+  @ApiSecurity('X-Customer-Id')
+  async getWechatLogisticsToken(
+    @Param('orderId') orderId: string,
+    @Query('trackingNumber') trackingNumber: string | undefined,
+    @CurrentUser() user: RequestUser,
+  ) {
+    if (!this.wechatLogisticsService) {
+      return ApiResponseDto.success({
+        supported: false,
+        reason: '微信物流查询服务暂未启用，请复制运单号查询',
+      });
+    }
+    try {
+      const result = await this.wechatLogisticsService.getTraceTokenForFreshOrder(
+        orderId,
+        user.customerId,
+        trackingNumber,
+      );
+      return ApiResponseDto.success(result);
+    } catch (error) {
       if (error instanceof NotFoundException) {
         return ApiResponseDto.error(404, error.message);
       }

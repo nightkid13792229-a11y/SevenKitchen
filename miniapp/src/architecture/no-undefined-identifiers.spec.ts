@@ -52,7 +52,7 @@ const BUILTINS = new Set([
   'Set', 'RegExp', 'Error', 'Symbol', 'BigInt', 'Intl', 'parseInt', 'parseFloat', 'isNaN',
   'isFinite', 'encodeURIComponent', 'decodeURIComponent', 'structuredClone', 'queueMicrotask',
   // 小程序 / uni-app 运行时
-  'uni', 'wx', 'getApp', 'getCurrentPages', 'console', 'setTimeout', 'clearTimeout',
+  'uni', 'wx', 'getApp', 'getCurrentPages', 'requirePlugin', 'console', 'setTimeout', 'clearTimeout',
   'setInterval', 'clearInterval', 'requestAnimationFrame', 'defineProps', 'defineEmits',
   'defineExpose', 'withDefaults', 'defineOptions', 'defineSlots', 'defineModel',
   // 常见"名字本身就是函数"的写法（`fn` 作为参数名时会被误判 ✓）

@@ -118,9 +118,18 @@
           </view>
           <view class="logistics-row">
             <text class="logistics-no">{{ order.trackingNumber }}</text>
-            <button class="btn-copy-tracking" @tap="copyTrackingNumber">
-              复制运单号
-            </button>
+            <view class="logistics-actions">
+              <button
+                v-if="canUseWechatLogistics"
+                class="btn-track-logistics"
+                @tap="openWechatLogistics"
+              >
+                查看物流
+              </button>
+              <button class="btn-copy-tracking" @tap="copyTrackingNumber">
+                复制运单号
+              </button>
+            </view>
           </view>
           <view v-if="order.shippedAt" class="logistics-time">
             发货时间 {{ formatTime(order.shippedAt) }}
@@ -179,6 +188,7 @@ import {
   cancelSupplementOrder,
   fetchSupplementAftersales,
   fetchSupplementOrderDetail,
+  getSupplementOrderWechatLogisticsToken,
   saveSupplementPurchaseDraft,
   updateSupplementAddress,
   type SupplementAftersale,
@@ -186,6 +196,10 @@ import {
 } from '../../api/supplements'
 import { runSupplementPayment } from '../../utils/supplement-payment'
 import { resolveSupplementUsageDisplay } from '../../utils/supplement-plan'
+import {
+  isWechatOnlinePaymentMethod,
+  launchWechatLogisticsFlow,
+} from '../../utils/wechat-logistics'
 import { carrierNameOf } from '../../constants/carriers'
 import CustomerServiceInlineButton from '../../components/CustomerServiceInlineButton.vue'
 
@@ -207,6 +221,10 @@ const serviceStaffTarget = computed(() =>
 )
 const canCancel = computed(() =>
   order.value ? ['PENDING_PAYMENT', 'PAID'].includes(order.value.status) : false,
+)
+const canUseWechatLogistics = computed(() =>
+  Boolean(order.value?.trackingNumber) &&
+  isWechatOnlinePaymentMethod(order.value?.paymentMethod),
 )
 /** 钱已原路退回：订单履约状态可能仍是「已发货」，但顾客侧必须显示已退款 */
 const isRefunded = computed(
@@ -344,6 +362,14 @@ function copyTrackingNumber() {
       uni.showToast({ title: '运单号已复制', icon: 'success' })
     },
   })
+}
+
+async function openWechatLogistics() {
+  const currentId = order.value?.id || orderId.value
+  if (!currentId) return
+  await launchWechatLogisticsFlow(() =>
+    getSupplementOrderWechatLogisticsToken(currentId),
+  )
 }
 
 async function load() {
@@ -522,6 +548,9 @@ onUnload(() => uni.$off('address-selected', onAddressSelected))
 .logistics-status { font-size: 20rpx; color: #7a8a6a; }
 .logistics-row { display: flex; align-items: center; justify-content: space-between; gap: 14rpx; margin-top: 10rpx; }
 .logistics-no { flex: 1; font-size: 24rpx; color: #26261f; letter-spacing: 0.4rpx; word-break: break-all; }
+.logistics-actions { flex-shrink: 0; display: flex; align-items: center; gap: 10rpx; }
+.btn-track-logistics { flex-shrink: 0; margin: 0; padding: 4rpx 16rpx; border-radius: 8rpx; border: 1rpx solid #2f4f3d; background: #2f4f3d; color: #ffffff; font-size: 20rpx; line-height: 1.5; }
+.btn-track-logistics::after { border: none; }
 .btn-copy-tracking { flex-shrink: 0; margin: 0; padding: 4rpx 14rpx; border-radius: 8rpx; border: 1rpx solid #dfe3d0; background: #ffffff; color: #2f4f3d; font-size: 20rpx; line-height: 1.5; }
 .btn-copy-tracking::after { border: none; }
 .logistics-time { margin-top: 8rpx; font-size: 20rpx; color: #9a9a86; }

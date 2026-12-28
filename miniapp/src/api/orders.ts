@@ -886,3 +886,25 @@ export function previewGuestEstimate(params: {
     suppressErrorToast: true,
   });
 }
+
+export interface WechatLogisticsTokenResult {
+  supported: boolean;
+  waybillToken?: string;
+  trackingNumber?: string;
+  carrierCode?: string;
+  reason?: string;
+}
+
+/** 获取鲜食订单微信官方物流查询组件 waybill_token（拆包时可传指定运单号） */
+export function getFreshOrderWechatLogisticsToken(
+  orderId: string,
+  trackingNumber?: string,
+) {
+  return request<WechatLogisticsTokenResult>({
+    url: `/orders/${encodeURIComponent(orderId)}/wechat-logistics-token`,
+    method: 'GET',
+    data: trackingNumber ? { trackingNumber } : undefined,
+    quiet: true,
+    suppressErrorToast: true,
+  });
+}

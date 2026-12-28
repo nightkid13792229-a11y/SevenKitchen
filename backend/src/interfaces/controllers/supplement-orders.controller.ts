@@ -10,6 +10,7 @@ import {
   Get,
   HttpCode,
   HttpStatus,
+  Optional,
   Param,
   Patch,
   Post,
@@ -36,6 +37,7 @@ import {
 import { ApiResponseDto } from '../dto/common/response.dto';
 import { AuthGuard, CurrentUser } from '../auth';
 import { TencentCosService } from '../../infrastructure/services/tencent-cos.service';
+import { WechatLogisticsService } from '../../application/shipping/wechat-logistics.service';
 import type { RequestUser } from '../auth';
 
 @ApiTags('Supplement Orders')
@@ -48,6 +50,8 @@ export class SupplementOrdersController {
     private readonly wechatPaymentService: WechatPaymentService,
     private readonly aftersaleService: SupplementAftersaleService,
     private readonly cosService: TencentCosService,
+    @Optional()
+    private readonly wechatLogisticsService?: WechatLogisticsService,
   ) {}
 
   @Post()
@@ -221,6 +225,27 @@ export class SupplementOrdersController {
   ) {
     return ApiResponseDto.success(
       await this.aftersaleService.listForOrder(user.userId, id),
+    );
+  }
+
+  @Get(':id/wechat-logistics-token')
+  @ApiSecurity('X-Customer-Id')
+  @ApiOperation({ summary: '获取补剂订单微信官方物流查询组件 waybill_token' })
+  async getWechatLogisticsToken(
+    @CurrentUser() user: RequestUser,
+    @Param('id') id: string,
+  ) {
+    if (!this.wechatLogisticsService) {
+      return ApiResponseDto.success({
+        supported: false,
+        reason: '微信物流查询服务暂未启用，请复制运单号查询',
+      });
+    }
+    return ApiResponseDto.success(
+      await this.wechatLogisticsService.getTraceTokenForSupplementOrder(
+        id,
+        user.userId,
+      ),
     );
   }
 

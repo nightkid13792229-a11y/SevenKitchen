@@ -52,12 +52,19 @@
           <view class="info-row">
             <text class="info-label">运单号</text>
             <text class="info-value tracking">{{ pkg.trackingNumber || '暂未生成' }}</text>
+          </view>
+          <view v-if="pkg.trackingNumber" class="package-actions">
             <button
-              v-if="pkg.trackingNumber"
-              class="copy-btn"
+              class="track-btn"
+              @tap="openWechatLogistics(pkg.trackingNumber)"
+            >
+              查看物流
+            </button>
+            <button
+              class="copy-btn copy-btn--secondary"
               @tap="copyTrackingNumber(pkg.trackingNumber)"
             >
-              复制
+              复制运单号
             </button>
           </view>
         </view>
@@ -86,9 +93,11 @@
 import { computed, onMounted, ref } from 'vue';
 import {
   getCustomerShippingNotice,
+  getFreshOrderWechatLogisticsToken,
   type CustomerShippingNotice,
   type CustomerShippingNoticePackage,
 } from '../../api/orders';
+import { launchWechatLogisticsFlow } from '../../utils/wechat-logistics';
 
 const orderId = ref('');
 const loading = ref(false);
@@ -149,6 +158,13 @@ function copyTrackingNumber(trackingNumber?: string) {
       uni.showToast({ title: '运单号已复制', icon: 'success' });
     },
   });
+}
+
+async function openWechatLogistics(trackingNumber?: string) {
+  if (!orderId.value) return;
+  await launchWechatLogisticsFlow(() =>
+    getFreshOrderWechatLogisticsToken(orderId.value, trackingNumber),
+  );
 }
 </script>
 
@@ -284,8 +300,18 @@ function copyTrackingNumber(trackingNumber?: string) {
   word-break: break-all;
 }
 
+.package-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 14rpx;
+  margin-top: 12rpx;
+}
+
+.track-btn,
 .copy-btn,
 .retry-btn {
+  margin: 0;
   height: 56rpx;
   line-height: 56rpx;
   padding: 0 22rpx;
@@ -295,6 +321,13 @@ function copyTrackingNumber(trackingNumber?: string) {
   font-size: 24rpx;
 }
 
+.copy-btn--secondary {
+  background: #ffffff;
+  color: #1e3a2f;
+  border: 1rpx solid #d4ddd7;
+}
+
+.track-btn::after,
 .copy-btn::after,
 .retry-btn::after {
   border: none;

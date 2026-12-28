@@ -462,12 +462,12 @@
 
         <!-- 拆成多个包裹时逐个列单号（2026-11-07）；正常一单仍是一行 -->
         <view
-          v-if="order.status === 'SHIPPED' && customerPackages.length > 1"
+          v-if="(order.status === 'SHIPPED' || order.status === 'COMPLETED') && customerPackages.length > 1"
           class="logistics-inline"
         >
           <view class="logistics-head">
             <text class="logistics-title">分了 {{ customerPackages.length }} 个包裹</text>
-            <text class="logistics-status">已发出</text>
+            <text class="logistics-status">{{ order.status === 'COMPLETED' ? '已完成' : '已发出' }}</text>
           </view>
           <view
             v-for="pkg in customerPackages"
@@ -478,9 +478,18 @@
               <text class="logistics-pkg-label">包裹 {{ pkg.sortOrder }} · {{ getCarrierName(pkg.carrierCode) }}</text>
               <text class="logistics-no">{{ pkg.trackingNumber }}</text>
             </view>
-            <button class="btn-copy-tracking" @tap="copyPackageTracking(pkg.trackingNumber)">
-              复制运单号
-            </button>
+            <view class="logistics-actions">
+              <button
+                v-if="canUseWechatLogistics"
+                class="btn-track-logistics"
+                @tap="openWechatLogistics(pkg.trackingNumber)"
+              >
+                查看物流
+              </button>
+              <button class="btn-copy-tracking" @tap="copyPackageTracking(pkg.trackingNumber)">
+                复制运单号
+              </button>
+            </view>
           </view>
           <view v-if="order.shippedAt" class="logistics-time">
             发货时间 {{ formatMonthDayTime(order.shippedAt) }}
@@ -488,20 +497,29 @@
         </view>
 
         <view
-          v-else-if="order.status === 'SHIPPED' && order.trackingNumber"
+          v-else-if="(order.status === 'SHIPPED' || order.status === 'COMPLETED') && order.trackingNumber"
           class="logistics-inline"
         >
           <view class="logistics-head">
             <text class="logistics-title">{{
               getCarrierName(order.carrierCode)
             }}</text>
-            <text class="logistics-status">已发出</text>
+            <text class="logistics-status">{{ order.status === 'COMPLETED' ? '已完成' : '已发出' }}</text>
           </view>
           <view class="logistics-row">
             <text class="logistics-no">{{ order.trackingNumber }}</text>
-            <button class="btn-copy-tracking" @tap="copyTrackingNumber">
-              复制运单号
-            </button>
+            <view class="logistics-actions">
+              <button
+                v-if="canUseWechatLogistics"
+                class="btn-track-logistics"
+                @tap="openWechatLogistics(order.trackingNumber)"
+              >
+                查看物流
+              </button>
+              <button class="btn-copy-tracking" @tap="copyTrackingNumber">
+                复制运单号
+              </button>
+            </view>
           </view>
           <view v-if="order.shippedAt" class="logistics-time">
             发货时间 {{ formatMonthDayTime(order.shippedAt) }}
@@ -1136,6 +1154,7 @@ import {
   bindOrderCustomerAddress as bindExistingOrderAddress,
   createOrderCustomerAddress,
   createWechatPayment,
+  getFreshOrderWechatLogisticsToken,
   getShippingNotificationPreference,
   getAdminOrderDetail,
   getAdminOrderFinancialSummary,
@@ -1162,6 +1181,10 @@ import { openCustomerServiceChat } from '../../utils/customer-service';
 import CustomerServiceInlineButton from '../../components/CustomerServiceInlineButton.vue';
 import { buildBuyAgainQueryPairs } from '../../utils/repurchase-config';
 import { confirmWechatReceiptBeforeInternalComplete } from '../../utils/wechat-confirm-receipt';
+import {
+  isWechatOnlinePaymentMethod,
+  launchWechatLogisticsFlow,
+} from '../../utils/wechat-logistics';
 import {
   getOrderStatusText,
   canApplyRefund,
@@ -1398,6 +1421,17 @@ const userInfo = ref({
 
 const isStaffOrAdmin = computed(() => {
   return userInfo.value.role === 'STAFF' || userInfo.value.role === 'ADMIN';
+});
+
+const canUseWechatLogistics = computed(() => {
+  const current = order.value;
+  if (!current) return false;
+  if (!isWechatOnlinePaymentMethod(current.paymentMethod)) return false;
+  if (!current.transactionId) return false;
+  if (current.customerId && userInfo.value.id && current.customerId !== userInfo.value.id) {
+    return false;
+  }
+  return true;
 });
 
 
@@ -3292,6 +3326,14 @@ async function loadCustomerPackages() {
 
 function copyPackageTracking(tracking: string) {
   uni.setClipboardData({ data: tracking })
+}
+
+async function openWechatLogistics(trackingNumber?: string) {
+  const currentOrderId = order.value?.id || orderId.value;
+  if (!currentOrderId) return;
+  await launchWechatLogisticsFlow(() =>
+    getFreshOrderWechatLogisticsToken(currentOrderId, trackingNumber),
+  );
 }
 
 function copyTrackingNumber() {
@@ -5485,9 +5527,34 @@ async function applyRefund() {
 }
 
 .logistics-no {
+  flex: 1;
+  min-width: 0;
   font-size: 24rpx;
   color: #26261f;
   letter-spacing: 0.4rpx;
+  word-break: break-all;
+}
+
+.logistics-actions {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+}
+
+.btn-track-logistics {
+  margin: 0;
+  padding: 4rpx 16rpx;
+  border-radius: 8rpx;
+  border: 1rpx solid #2f4f3d;
+  background: #2f4f3d;
+  color: #ffffff;
+  font-size: 20rpx;
+  line-height: 1.5;
+}
+
+.btn-track-logistics::after {
+  border: none;
 }
 
 .btn-copy-tracking {

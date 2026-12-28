@@ -1,9 +1,10 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { PrismaService } from '../../infrastructure/prisma.service';
 import {
   WechatService,
   WechatShippingInfoPayload,
 } from '../../infrastructure/wechat/wechat.service';
+import { WechatLogisticsService } from './wechat-logistics.service';
 
 export interface WechatShippingUploadResult {
   success: boolean;
@@ -87,6 +88,8 @@ export class WechatShippingUploadService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly wechatService: WechatService,
+    @Optional()
+    private readonly wechatLogisticsService?: WechatLogisticsService,
   ) {}
 
   async uploadForOrder(orderId: string): Promise<WechatShippingUploadResult> {
@@ -213,6 +216,9 @@ export class WechatShippingUploadService {
     this.logger.log(
       `Uploaded WeChat shipping info for order ${order.id}, tracking ${order.trackingNumber}`,
     );
+
+    // 同步微信官方「物流消息」订阅（揽件/派送/签收自动推送），失败不影响发货上报结果
+    await this.triggerFollowLogisticsSafely('fresh', order.id);
 
     return {
       success: true,
@@ -356,11 +362,34 @@ export class WechatShippingUploadService {
       `Uploaded WeChat shipping info for supplement order ${order.id}, tracking ${order.trackingNumber}`,
     );
 
+    // 同步微信官方「物流消息」订阅（揽件/派送/签收自动推送），失败不影响发货上报结果
+    await this.triggerFollowLogisticsSafely('supplement', order.id);
+
     return {
       success: true,
       message: '微信发货信息已上传',
       response,
     };
+  }
+
+  private async triggerFollowLogisticsSafely(
+    kind: 'fresh' | 'supplement',
+    orderId: string,
+  ): Promise<void> {
+    if (!this.wechatLogisticsService) return;
+    try {
+      if (kind === 'fresh') {
+        await this.wechatLogisticsService.followForFreshOrder(orderId);
+      } else {
+        await this.wechatLogisticsService.followForSupplementOrder(orderId);
+      }
+    } catch (error) {
+      this.logger.warn(
+        `[WeChatShipping] Failed to follow WeChat logistics for ${kind} order ${orderId}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
   }
 
   /** 补剂单的商品描述：取补剂行的名字，微信那边只当摘要用 */

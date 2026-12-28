@@ -155,6 +155,7 @@ import {
 } from './application/shipping/shipping-template-seed';
 import { ShippingFulfillmentService } from './application/shipping/shipping-fulfillment.service';
 import { WechatShippingUploadService } from './application/shipping/wechat-shipping-upload.service';
+import { WechatLogisticsService } from './application/shipping/wechat-logistics.service';
 import { ShippingNotificationService } from './application/shipping/shipping-notification.service';
 import { OrderShipmentService } from './application/shipping/order-shipment.service';
 import { ShippingAssistantService } from './application/shipping/shipping-assistant.service';
@@ -736,6 +737,7 @@ validatePrismaConfig();
     PackagingConsumptionService,
     // Phase 8.14: Shipping Fulfillment Service
     ShippingFulfillmentService,
+    WechatLogisticsService,
     WechatShippingUploadService,
     ShippingNotificationService,
     OrderShipmentService,

@@ -80,6 +80,31 @@ interface WechatShippingInfoResponse {
   errmsg: string;
 }
 
+export interface WechatWaybillGoodsDetail {
+  goods_name: string;
+  goods_img_url: string;
+  goods_desc?: string;
+}
+
+export interface WechatWaybillPayload {
+  openid: string;
+  sender_phone?: string;
+  receiver_phone: string;
+  delivery_id?: string;
+  waybill_id: string;
+  goods_info: {
+    detail_list: WechatWaybillGoodsDetail[];
+  };
+  trans_id: string;
+  order_detail_path?: string;
+}
+
+export interface WechatWaybillResponse {
+  errcode: number;
+  errmsg: string;
+  waybill_token?: string;
+}
+
 const WECHAT_SHIPPING_INFO_NOT_UPDATED = 10060023;
 const WECHAT_INVALID_TOKEN_ERRCODES = new Set([40001, 40014, 42001]);
 
@@ -639,6 +664,84 @@ export class WechatService {
       throw new Error(
         `WeChat shipping upload failed: ${data.errcode} - ${data.errmsg}`,
       );
+    }
+
+    return data;
+  }
+
+  /**
+   * 微信官方「物流消息」传运单接口（follow_waybill）。
+   * 发货时同步一次，微信会在揽件、派送、签收等关键节点自动推送服务通知。
+   */
+  async followWaybill(
+    payload: WechatWaybillPayload,
+    appId?: string,
+  ): Promise<WechatWaybillResponse> {
+    if (this.isMockMode()) {
+      this.logger.log('===== MOCK MODE - Following WeChat Waybill =====');
+      this.logger.log(JSON.stringify(payload, null, 2));
+      return {
+        errcode: 0,
+        errmsg: 'ok',
+        waybill_token: `mock_follow_${payload.waybill_id}`,
+      };
+    }
+
+    const data = await this.executeWithAccessTokenRetry(
+      appId,
+      'followWaybill',
+      async (accessToken) => {
+        const url = `https://api.weixin.qq.com/cgi-bin/express/delivery/open_msg/follow_waybill?access_token=${accessToken}`;
+        const response = await axios.post<WechatWaybillResponse>(url, payload);
+        return response.data;
+      },
+    );
+
+    if (data.errcode !== 0) {
+      throw new Error(
+        `WeChat follow_waybill failed: ${data.errcode} - ${data.errmsg}`,
+      );
+    }
+
+    return data;
+  }
+
+  /**
+   * 微信官方「物流查询组件」传运单接口（trace_waybill）。
+   * 返回 waybill_token，供小程序端 logisticsPlugin.openWaybillTracking 使用。
+   */
+  async traceWaybill(
+    payload: WechatWaybillPayload,
+    appId?: string,
+  ): Promise<WechatWaybillResponse> {
+    if (this.isMockMode()) {
+      this.logger.log('===== MOCK MODE - Tracing WeChat Waybill =====');
+      this.logger.log(JSON.stringify(payload, null, 2));
+      return {
+        errcode: 0,
+        errmsg: 'ok',
+        waybill_token: `mock_trace_${payload.waybill_id}`,
+      };
+    }
+
+    const data = await this.executeWithAccessTokenRetry(
+      appId,
+      'traceWaybill',
+      async (accessToken) => {
+        const url = `https://api.weixin.qq.com/cgi-bin/express/delivery/open_msg/trace_waybill?access_token=${accessToken}`;
+        const response = await axios.post<WechatWaybillResponse>(url, payload);
+        return response.data;
+      },
+    );
+
+    if (data.errcode !== 0) {
+      throw new Error(
+        `WeChat trace_waybill failed: ${data.errcode} - ${data.errmsg}`,
+      );
+    }
+
+    if (!data.waybill_token) {
+      throw new Error('WeChat trace_waybill did not return waybill_token');
     }
 
     return data;

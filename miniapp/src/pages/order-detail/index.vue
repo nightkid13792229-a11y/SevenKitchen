@@ -1154,7 +1154,6 @@ import {
   bindOrderCustomerAddress as bindExistingOrderAddress,
   createOrderCustomerAddress,
   createWechatPayment,
-  getFreshOrderWechatLogisticsToken,
   getShippingNotificationPreference,
   getAdminOrderDetail,
   getAdminOrderFinancialSummary,
@@ -1183,7 +1182,7 @@ import { buildBuyAgainQueryPairs } from '../../utils/repurchase-config';
 import { confirmWechatReceiptBeforeInternalComplete } from '../../utils/wechat-confirm-receipt';
 import {
   isWechatOnlinePaymentMethod,
-  launchWechatLogisticsFlow,
+  navigateToWechatLogistics,
 } from '../../utils/wechat-logistics';
 import {
   getOrderStatusText,
@@ -3328,12 +3327,14 @@ function copyPackageTracking(tracking: string) {
   uni.setClipboardData({ data: tracking })
 }
 
-async function openWechatLogistics(trackingNumber?: string) {
+function openWechatLogistics(trackingNumber?: string) {
   const currentOrderId = order.value?.id || orderId.value;
   if (!currentOrderId) return;
-  await launchWechatLogisticsFlow(() =>
-    getFreshOrderWechatLogisticsToken(currentOrderId, trackingNumber),
-  );
+  navigateToWechatLogistics({
+    kind: 'fresh',
+    orderId: currentOrderId,
+    trackingNumber,
+  });
 }
 
 function copyTrackingNumber() {

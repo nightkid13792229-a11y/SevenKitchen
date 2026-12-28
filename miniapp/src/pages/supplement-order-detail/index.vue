@@ -188,7 +188,6 @@ import {
   cancelSupplementOrder,
   fetchSupplementAftersales,
   fetchSupplementOrderDetail,
-  getSupplementOrderWechatLogisticsToken,
   saveSupplementPurchaseDraft,
   updateSupplementAddress,
   type SupplementAftersale,
@@ -198,7 +197,7 @@ import { runSupplementPayment } from '../../utils/supplement-payment'
 import { resolveSupplementUsageDisplay } from '../../utils/supplement-plan'
 import {
   isWechatOnlinePaymentMethod,
-  launchWechatLogisticsFlow,
+  navigateToWechatLogistics,
 } from '../../utils/wechat-logistics'
 import { carrierNameOf } from '../../constants/carriers'
 import CustomerServiceInlineButton from '../../components/CustomerServiceInlineButton.vue'
@@ -364,12 +363,14 @@ function copyTrackingNumber() {
   })
 }
 
-async function openWechatLogistics() {
+function openWechatLogistics() {
   const currentId = order.value?.id || orderId.value
   if (!currentId) return
-  await launchWechatLogisticsFlow(() =>
-    getSupplementOrderWechatLogisticsToken(currentId),
-  )
+  navigateToWechatLogistics({
+    kind: 'supplement',
+    orderId: currentId,
+    trackingNumber: order.value?.trackingNumber || undefined,
+  })
 }
 
 async function load() {

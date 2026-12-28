@@ -770,6 +770,23 @@
       ]
     },
     {
+      "root": "pages/logistics-track",
+      "pages": [
+        {
+          "path": "index",
+          "style": {
+            "navigationBarTitleText": "物流轨迹"
+          }
+        }
+      ],
+      "plugins": {
+        "logisticsPlugin": {
+          "version": "2.3.0",
+          "provider": "wx9ad912bf20548d92"
+        }
+      }
+    },
+    {
       "root": "pages/aftersale-apply",
       "pages": [
         {

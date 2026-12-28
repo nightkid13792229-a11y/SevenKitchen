@@ -93,11 +93,10 @@
 import { computed, onMounted, ref } from 'vue';
 import {
   getCustomerShippingNotice,
-  getFreshOrderWechatLogisticsToken,
   type CustomerShippingNotice,
   type CustomerShippingNoticePackage,
 } from '../../api/orders';
-import { launchWechatLogisticsFlow } from '../../utils/wechat-logistics';
+import { navigateToWechatLogistics } from '../../utils/wechat-logistics';
 
 const orderId = ref('');
 const loading = ref(false);
@@ -160,11 +159,13 @@ function copyTrackingNumber(trackingNumber?: string) {
   });
 }
 
-async function openWechatLogistics(trackingNumber?: string) {
+function openWechatLogistics(trackingNumber?: string) {
   if (!orderId.value) return;
-  await launchWechatLogisticsFlow(() =>
-    getFreshOrderWechatLogisticsToken(orderId.value, trackingNumber),
-  );
+  navigateToWechatLogistics({
+    kind: 'fresh',
+    orderId: orderId.value,
+    trackingNumber,
+  });
 }
 </script>
 

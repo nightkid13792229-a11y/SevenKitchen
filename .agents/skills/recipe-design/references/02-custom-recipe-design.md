@@ -49,7 +49,7 @@
    - **食谱命名**：`series-rename <seriesId>`（**≤12 字、不带竖线 `|`**，面向顾客的自然短语）
    - **制作步骤**：`production-steps-set <draftId>`（无具体克重、区分生熟与胶囊剂型）
    - **设计思路**：`presentation-set <draftId>` 中的 `designRationale`（结合犬只档案与配方事实解释搭配逻辑，**严禁药物/治疗/处方等医疗用语**）
-   - **封面图**：由外部 Agent 制作并经 `cover-upload <local-image-path>` 上传，再写入 `presentation-set` 的 `coverImageUrl`
+   - **封面图**：由外部 Agent 按「16:9 真实美食摄影 + 严守忌口 + 视觉可区分」原则制作（多份订单中每份封面须通过独立新子 Agent 分别构思生成，确保同单各份在交付页一眼可区分），目视质检后经 `cover-upload <local-image-path>` 上传，再写入 `presentation-set` 的 `coverImageUrl`
 3. **发布前校验**：按需调用 `nutrition-report-generate <draftId>` 刷新营养报告，并调用 `launch-readiness <draftId>` 检查 blocker/warning（常见阻断项：`PREPARATION_METHOD_REQUIRED`、`INGREDIENT_COST_MISSING`、`SUPPLEMENT_TARGETS_REQUIRED`、`DESIGN_RATIONALE_MISSING`、`COVER_IMAGE_REQUIRED`）。
 4. **停点 4**：向用户展示食谱名、评估摘要、关键营养指标、设计思路、制作步骤、封面预览及 `launch-readiness` 结果（若存在需人工放行的非合规项，明确列出并请用户确认 `reviewNote`）。
 5. 确认后执行入仓/交付：

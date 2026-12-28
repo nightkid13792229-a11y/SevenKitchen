@@ -344,7 +344,9 @@ export class SupplementNotificationService {
     type: SupplementNoticeType,
   ): string {
     if (type === 'DELAY') return templates.delay || '';
-    if (type === 'SHIPPED' || type === 'COMPLETED') return templates.shipped || '';
+    // 老板 2026-12-28 拍板：补剂订单自动完成只发站内信，不再复用发货模板重复推送微信订阅消息
+    if (type === 'COMPLETED') return '';
+    if (type === 'SHIPPED') return templates.shipped || '';
     if (
       type === 'AFTERSALE' ||
       type === 'REFUNDED' ||

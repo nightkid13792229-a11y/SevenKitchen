@@ -542,15 +542,15 @@
         v-if="showShippingNotificationOptIn"
         class="section shipping-notification-section"
       >
-        <view class="section-title">发货提醒</view>
+        <view class="section-title">开启微信发货提醒</view>
         <text class="shipping-notification-copy">
-          发货后自动提醒你快递公司、运单号和食用说明。
+          发货第一时间推送顺丰单号与加热保存说明；即使暂不开启，也会在小程序消息中心收到站内信。
         </text>
         <button
           class="shipping-notification-button"
           @tap="subscribeShippingNotification"
         >
-          开启发货提醒
+          一键开启微信发货提醒
         </button>
       </view>
 
@@ -2460,29 +2460,9 @@ function getShippingNotificationPromptKey() {
 }
 
 async function maybePromptShippingNotificationAfterPayment() {
+  // 2026-12-28：支付前已在结账页点击瞬间同步唤起微信订阅，不再在支付后弹二次确认窗；
+  // 仅刷新订阅状态，未订阅或线下收款单会在页面内展示「一键开启微信发货提醒」卡片供直接点击。
   await fetchShippingNotificationPreference();
-  const preference = shippingNotificationPreference.value;
-  if (!preference?.canPrompt || preference.subscriptionStatus !== 'PENDING') {
-    return;
-  }
-
-  const promptedKey = getShippingNotificationPromptKey();
-  if (uni.getStorageSync(promptedKey)) {
-    return;
-  }
-
-  uni.setStorageSync(promptedKey, true);
-  uni.showModal({
-    title: '订阅发货通知',
-    content: '发货后自动提醒你快递公司、运单号和食用说明。',
-    confirmText: '订阅',
-    cancelText: '暂不',
-    success: async (res) => {
-      if (res.confirm) {
-        await subscribeShippingNotification();
-      }
-    },
-  });
 }
 
 async function subscribeShippingNotification() {

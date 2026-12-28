@@ -9,15 +9,51 @@
         mode="aspectFill"
       />
       <view class="section">
-        <text class="section-title">物流信息</text>
-        <view class="info-row">
-          <text class="info-label">快递公司</text>
-          <text class="info-value">{{ notice.carrierName }}</text>
+        <view class="section-header">
+          <text class="section-title">物流信息</text>
+          <text v-if="notice.orderNo && !notice.isMergedShipment" class="order-badge">
+            订单 {{ notice.orderNo }}
+          </text>
+          <text v-else-if="notice.isMergedShipment" class="order-badge order-badge--merge">
+            合包发出（{{ (notice.mergedOrderNos || []).length }}笔订单）
+          </text>
         </view>
-        <view class="info-row">
-          <text class="info-label">运单号</text>
-          <text class="info-value tracking">{{ notice.trackingNumber }}</text>
-          <button class="copy-btn" @tap="copyTrackingNumber">复制</button>
+
+        <view
+          v-if="notice.isMergedShipment && (notice.mergedOrderNos || []).length > 1"
+          class="shipment-tip"
+        >
+          <text class="shipment-tip-text">
+            本包裹合并包含您的 {{ (notice.mergedOrderNos || []).length }} 笔订单：{{
+              (notice.mergedOrderNos || []).join('、')
+            }}，签收时请一并核对袋数。
+          </text>
+        </view>
+
+        <view v-if="notice.isSplitPackage" class="shipment-tip">
+          <text class="shipment-tip-text">
+            本单已拆分为 {{ displayPackages.length }} 个包裹发出，可能分批送达，请留意全部运单号。
+          </text>
+        </view>
+
+        <view
+          v-for="(pkg, idx) in displayPackages"
+          :key="pkg.trackingNumber || idx"
+          class="package-card"
+        >
+          <view v-if="displayPackages.length > 1" class="package-header">
+            <text class="package-index">包裹 {{ idx + 1 }}/{{ displayPackages.length }}</text>
+            <text v-if="pkg.totalBags > 0" class="package-meta">共 {{ pkg.totalBags }} 袋</text>
+          </view>
+          <view class="info-row">
+            <text class="info-label">快递公司</text>
+            <text class="info-value">{{ pkg.carrierName }}</text>
+          </view>
+          <view class="info-row">
+            <text class="info-label">运单号</text>
+            <text class="info-value tracking">{{ pkg.trackingNumber }}</text>
+            <button class="copy-btn" @tap="copyTrackingNumber(pkg.trackingNumber)">复制</button>
+          </view>
         </view>
       </view>
       <view class="section">
@@ -41,16 +77,34 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import {
   getCustomerShippingNotice,
   type CustomerShippingNotice,
+  type CustomerShippingNoticePackage,
 } from '../../api/orders';
 
 const orderId = ref('');
 const loading = ref(false);
 const errorText = ref('');
 const notice = ref<CustomerShippingNotice | null>(null);
+
+const displayPackages = computed<CustomerShippingNoticePackage[]>(() => {
+  const n = notice.value;
+  if (!n) return [];
+  if (Array.isArray(n.packages) && n.packages.length > 0) {
+    return n.packages;
+  }
+  return [
+    {
+      carrierCode: n.carrierCode || '',
+      carrierName: n.carrierName || '',
+      trackingNumber: n.trackingNumber || '',
+      totalBags: 0,
+      weightG: 0,
+    },
+  ];
+});
 
 onMounted(() => {
   const pages = getCurrentPages();
@@ -80,10 +134,11 @@ async function loadNotice() {
   }
 }
 
-function copyTrackingNumber() {
-  if (!notice.value?.trackingNumber) return;
+function copyTrackingNumber(trackingNumber?: string) {
+  const value = trackingNumber || notice.value?.trackingNumber;
+  if (!value) return;
   uni.setClipboardData({
-    data: notice.value.trackingNumber,
+    data: value,
     success: () => {
       uni.showToast({ title: '运单号已复制', icon: 'success' });
     },
@@ -120,12 +175,83 @@ function copyTrackingNumber() {
   box-shadow: 0 4rpx 16rpx rgba(30, 46, 36, 0.06);
 }
 
+.section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+  margin-bottom: 18rpx;
+}
+
 .section-title {
   display: block;
   margin-bottom: 18rpx;
   color: #26261f;
   font-size: 30rpx;
   font-weight: 700;
+}
+
+.section-header .section-title {
+  margin-bottom: 0;
+}
+
+.order-badge {
+  padding: 6rpx 16rpx;
+  border-radius: 999rpx;
+  background: #eef4f0;
+  color: #1e3a2f;
+  font-size: 22rpx;
+  font-weight: 600;
+}
+
+.order-badge--merge {
+  background: #fff4e6;
+  color: #b45309;
+}
+
+.shipment-tip {
+  margin-bottom: 16rpx;
+  padding: 16rpx 20rpx;
+  border-radius: 12rpx;
+  background: #f3f7f4;
+}
+
+.shipment-tip-text {
+  color: #1e3a2f;
+  font-size: 24rpx;
+  line-height: 1.6;
+}
+
+.package-card {
+  padding: 16rpx 18rpx;
+  border-radius: 14rpx;
+  border: 1rpx solid #edf0ea;
+  background: #fcfdf9;
+  margin-bottom: 14rpx;
+}
+
+.package-card:last-child {
+  margin-bottom: 0;
+}
+
+.package-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10rpx;
+  padding-bottom: 8rpx;
+  border-bottom: 1rpx solid #edf0ea;
+}
+
+.package-index {
+  color: #1e3a2f;
+  font-size: 24rpx;
+  font-weight: 700;
+}
+
+.package-meta {
+  color: #6b6653;
+  font-size: 22rpx;
 }
 
 .info-row {

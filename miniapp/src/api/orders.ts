@@ -220,11 +220,24 @@ export interface ShippingNotificationPreference {
   canPrompt: boolean;
 }
 
-export interface CustomerShippingNotice {
-  orderId: string;
+export interface CustomerShippingNoticePackage {
   carrierCode: string;
   carrierName: string;
   trackingNumber: string;
+  totalBags: number;
+  weightG: number;
+}
+
+export interface CustomerShippingNotice {
+  orderId: string;
+  orderNo?: string;
+  carrierCode: string;
+  carrierName: string;
+  trackingNumber: string;
+  packages?: CustomerShippingNoticePackage[];
+  mergedOrderNos?: string[];
+  isSplitPackage?: boolean;
+  isMergedShipment?: boolean;
   imageUrl: string;
   cookingTips: string;
   storageTips: string;
@@ -272,6 +285,58 @@ export function createWechatPayment(orderId: string) {
   return request<WechatPaymentResult>({
     url: `/orders/${orderId}/wechat-pay`,
     method: 'POST',
+  });
+}
+
+export function getShippingNotificationTemplate() {
+  return request<{ templateId: string | null }>({
+    url: '/orders/shipping-notification/template',
+    method: 'GET',
+    quiet: true,
+    suppressErrorToast: true,
+  });
+}
+
+let cachedFreshShippingTemplateId: string | null = null;
+
+/** 结账页加载时预取鲜食发货订阅模板，保证点「立即支付」时能同步唤起微信订阅窗 */
+export async function prefetchFreshShippingTemplate(): Promise<void> {
+  try {
+    const res = await getShippingNotificationTemplate();
+    if (res.code === 0) {
+      cachedFreshShippingTemplateId = res.data?.templateId?.trim() || null;
+    }
+  } catch {
+    cachedFreshShippingTemplateId = null;
+  }
+}
+
+/**
+ * 在用户直接点击支付按钮时同步唤起微信发货通知订阅授权。
+ * 失败/取消不阻塞支付主流程，返回 'ACCEPTED' | 'REJECTED' | null。
+ */
+export async function requestFreshShippingSubscription(): Promise<
+  'ACCEPTED' | 'REJECTED' | null
+> {
+  const templateId = cachedFreshShippingTemplateId;
+  if (!templateId) return null;
+  const req =
+    (typeof uni !== 'undefined' && (uni as any)?.requestSubscribeMessage) ||
+    (typeof wx !== 'undefined' && (wx as any)?.requestSubscribeMessage);
+  if (!req) return null;
+
+  return new Promise<'ACCEPTED' | 'REJECTED' | null>((resolve) => {
+    try {
+      req({
+        tmplIds: [templateId],
+        success: (res: Record<string, string>) => {
+          resolve(res?.[templateId] === 'accept' ? 'ACCEPTED' : 'REJECTED');
+        },
+        fail: () => resolve(null),
+      });
+    } catch {
+      resolve(null);
+    }
   });
 }
 

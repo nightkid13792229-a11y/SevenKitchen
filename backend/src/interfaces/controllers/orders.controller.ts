@@ -318,6 +318,17 @@ export class OrdersController {
     }
   }
 
+  @Get('shipping-notification/template')
+  @UseGuards(AuthGuard)
+  @ApiOperation({ summary: 'Get shipping notification WeChat template ID for checkout prefetch' })
+  @ApiSecurity('X-Customer-Id')
+  async getShippingNotificationTemplate() {
+    const templateId = this.shippingNotificationService.getTemplateId();
+    return ApiResponseDto.success({
+      templateId: templateId || null,
+    });
+  }
+
   @Get(':orderId/shipping-notification/preference')
   @UseGuards(AuthGuard)
   @ApiOperation({ summary: 'Get customer shipping notification preference' })

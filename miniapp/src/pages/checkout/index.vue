@@ -773,7 +773,12 @@
 import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { onShow } from '@dcloudio/uni-app';
 import { request } from '../../utils/api';
-import { createWechatPayment } from '../../api/orders';
+import {
+  createWechatPayment,
+  prefetchFreshShippingTemplate,
+  recordShippingNotificationSubscription,
+  requestFreshShippingSubscription,
+} from '../../api/orders';
 import { requestWechatOrderPayment } from '../../utils/wechat-payment';
 import {
   quoteMultiRecipeFreshFood,
@@ -2094,6 +2099,7 @@ onMounted(() => {
 
   loadDirectBuyItem(options);
   loadDefaultAddress();
+  void prefetchFreshShippingTemplate();
   hasCheckoutInitialized = true;
   const min = currentMinProductionDate();
   minProductionDateFloor.value = min;
@@ -2519,9 +2525,15 @@ async function submitOrder(hasRefreshedSnapshot = false) {
     return;
   }
 
-  if (!(await ensurePhoneBound('checkout'))) return;
-
   if (!canSubmitOrder.value) return;
+
+  // 在进入任何异步 await 前，趁着用户直接点击「立即支付」的手势同步拉起微信发货通知订阅（与补剂/定制食谱一致）
+  let shippingSubscribeChoice: 'ACCEPTED' | 'REJECTED' | null = null;
+  if (!activeSelfUse.value && !hasRefreshedSnapshot && !pendingCreatedOrderId.value) {
+    shippingSubscribeChoice = await requestFreshShippingSubscription();
+  }
+
+  if (!(await ensurePhoneBound('checkout'))) return;
 
   submitting.value = true;
   let submittedOrderId = pendingCreatedOrderId.value;
@@ -2556,6 +2568,13 @@ async function submitOrder(hasRefreshedSnapshot = false) {
       pendingCreatedOrderId.value = submittedOrderId;
       pendingOrderIsSelfUse.value =
         activeSelfUse.value || Boolean(createRes.data?.isSelfUse);
+
+      if (shippingSubscribeChoice && !pendingOrderIsSelfUse.value) {
+        void recordShippingNotificationSubscription(
+          submittedOrderId,
+          shippingSubscribeChoice,
+        ).catch(() => {});
+      }
 
       // 若本次从鲜食购物车下单，成功建单后清理已结算食谱
       const storedCartCfg = (uni.getStorageSync('direct_buy_order_config') ||

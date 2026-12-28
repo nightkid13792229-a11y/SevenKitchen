@@ -263,6 +263,60 @@ describe('Supplement chain regression fixes (2026-12-24)', () => {
     });
   });
 
+  it('SupplementNotificationService COMPLETED writes in-app message only and skips WeChat shipping template', async () => {
+    const sendSubscriptionMessage = jest.fn();
+    const createMessage = jest.fn().mockResolvedValue({});
+    const prisma: any = {
+      supplementOrder: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'ord-comp-1',
+          orderNo: 'SP20261224-002',
+          userId: 'user-1',
+          packingDate: new Date('2026-12-24T00:00:00.000Z'),
+          trackingNumber: 'SF0207163395714',
+          carrierCode: 'SF',
+          shippedAt: new Date('2026-12-24T12:39:47.000Z'),
+          paymentMethod: 'WECHAT_PAY',
+          adjustedAt: null,
+          adjustmentNote: null,
+          priceDiffRefundAmount: null,
+          priceDiffSubsidyAmount: null,
+          priceDiffRefundStatus: null,
+          items: [],
+        }),
+      },
+      customerMessage: { create: createMessage },
+      supplementShopConfig: {
+        findUnique: jest.fn().mockResolvedValue({
+          wechatTemplateScheduled: 'tpl-sched',
+          wechatTemplateShipped: 'tpl-ship',
+          wechatTemplateDelay: 'tpl-delay',
+          wechatTemplateAftersale: 'tpl-after',
+        }),
+      },
+      user: {
+        findUnique: jest.fn().mockResolvedValue({ wechatOpenid: 'openid-1' }),
+      },
+    };
+
+    const service = new SupplementNotificationService(prisma, {
+      sendSubscriptionMessage,
+    } as any);
+    await service.notify('ord-comp-1', 'COMPLETED');
+
+    expect(createMessage).toHaveBeenCalledTimes(1);
+    expect(createMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          customerId: 'user-1',
+          category: 'SHIPPING',
+          title: '补剂订单已完成',
+        }),
+      }),
+    );
+    expect(sendSubscriptionMessage).not.toHaveBeenCalled();
+  });
+
   it('reconciles ledger delta with next sourceVersion when a PACKED order is adjusted before shipping', async () => {
     const createManyLedger = jest.fn().mockResolvedValue({ count: 2 });
     const tx: any = {

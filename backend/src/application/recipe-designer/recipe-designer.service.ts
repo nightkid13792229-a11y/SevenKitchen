@@ -6164,14 +6164,8 @@ export class RecipeDesignerService {
           },
         },
         designs: {
-          select: {
-            id: true,
-            seriesLifeStage: true,
-            status: true,
-            publishedRecipeId: true,
-            publishedAt: true,
-            _count: { select: { items: true } },
-          },
+          select: DESIGN_RECIPE_SERIES_LIST_SELECT,
+          orderBy: { updatedAt: 'desc' },
         },
       },
     });
@@ -6246,14 +6240,15 @@ export class RecipeDesignerService {
           return this.hasNewerPendingDraftRecipe(stageRecipes);
         },
       );
-      const hasModifiedDesignOnPublishedStage = row.designs.some(
-        (design) =>
-          design.seriesLifeStage &&
-          publicStageSet.has(design.seriesLifeStage) &&
-          design.status !== DesignRecipeStatus.PUBLISHED &&
-          !design.publishedRecipeId &&
-          !design.publishedAt &&
-          (design._count?.items ?? 0) > 0,
+      const hasModifiedDesignOnPublishedStage = Array.from(publicStageSet).some(
+        (lifeStage) => {
+          const stageDesigns = row.designs.filter(
+            (design) => design.seriesLifeStage === lifeStage,
+          ) as unknown as RecipeSeriesWorkbenchRecord['designs'];
+          return this.getSeriesStageEffectiveDesigns(stageDesigns).some(
+            (design) => this.hasDesignRecipeItems(design),
+          );
+        },
       );
       const hasPendingUpdate =
         Boolean(row.releaseDraftUpdatedAt) ||

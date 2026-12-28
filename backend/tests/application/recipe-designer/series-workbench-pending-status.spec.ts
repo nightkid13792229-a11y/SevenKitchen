@@ -243,6 +243,98 @@ describe('RecipeDesignerService · workbench pending status consistency', () => 
     expect(result.summary.hasReleaseDraftCount).toBe(1);
   });
 
+  it('does not count an untouched revision draft on a published stage in summary or card', async () => {
+    const sharedItems = [
+      {
+        id: 'item-1',
+        ingredientId: 'ing-1',
+        nutritionFoodId: 'food-1',
+        weightG: 100,
+        includeInAssessment: true,
+        preparationMethod: '切丁',
+        nutrientTargetKey: null,
+        nutrientTargetValue: null,
+        supplementTargets: null,
+        sortOrder: 0,
+      },
+    ];
+    const untouchedRevisionSeries = makeSeriesRow({
+      designs: [
+        {
+          id: 'draft-rev-untouched',
+          name: '南瓜燕麦兔里脊',
+          seriesId: 'series-1',
+          seriesLifeStage: 'PUPPY_UNDER_14_WEEKS',
+          status: 'DRAFT',
+          reviewStatus: 'PENDING',
+          fediafDogScenario: 'EARLY_GROWTH_REPRODUCTION',
+          nutritionStandard: 'FEDIAF_2025',
+          targetHealthTags: ['tag-1'],
+          applicableLifeStages: ['PUPPY_UNDER_14_WEEKS'],
+          notes: null,
+          publishedRecipeId: null,
+          publishedAt: null,
+          revisionOfDesignRecipeId: 'draft-pub-base',
+          revisionBaseRecipeId: 'recipe-puppy',
+          updatedAt: new Date('2026-12-28T14:10:00.000Z'),
+          _count: { items: 1 },
+          items: sharedItems,
+        },
+        {
+          id: 'draft-pub-base',
+          name: '南瓜燕麦兔里脊',
+          seriesId: 'series-1',
+          seriesLifeStage: 'PUPPY_UNDER_14_WEEKS',
+          status: 'PUBLISHED',
+          reviewStatus: 'APPROVED',
+          fediafDogScenario: 'EARLY_GROWTH_REPRODUCTION',
+          nutritionStandard: 'FEDIAF_2025',
+          targetHealthTags: ['tag-1'],
+          applicableLifeStages: ['PUPPY_UNDER_14_WEEKS'],
+          notes: null,
+          publishedRecipeId: 'recipe-puppy',
+          publishedAt: new Date('2026-12-28T08:00:00.000Z'),
+          revisionOfDesignRecipeId: null,
+          revisionBaseRecipeId: null,
+          updatedAt: new Date('2026-12-28T08:00:00.000Z'),
+          _count: { items: 1 },
+          items: sharedItems,
+        },
+      ],
+      recipes: [
+        {
+          id: 'row-puppy-v2',
+          recipeId: 'recipe-puppy',
+          version: 2,
+          seriesLifeStage: 'PUPPY_UNDER_14_WEEKS',
+          status: 'PUBLIC',
+          updatedAt: new Date('2026-12-28T08:00:00.000Z'),
+        },
+      ],
+    });
+
+    prisma.recipeSeries.findMany
+      .mockResolvedValueOnce([untouchedRevisionSeries])
+      .mockResolvedValueOnce([untouchedRevisionSeries]);
+    prisma.recipeSeries.count.mockResolvedValue(1);
+
+    const result: any = await service.listSeries(ADMIN_ACCESS, {
+      designMode: 'CATALOG',
+      page: 1,
+      pageSize: 20,
+      includeSummary: true,
+    });
+
+    const card = result.items[0];
+    const puppyStage = card.stages.find(
+      (s: any) => s.lifeStage === 'PUPPY_UNDER_14_WEEKS',
+    );
+    expect(puppyStage.status).toBe('PUBLISHED');
+    expect(puppyStage.hasPendingUpdate).toBe(false);
+    expect(card.hasPendingUpdates).toBe(false);
+    expect(result.summary.hasReleaseDraftCount).toBe(0);
+  });
+
   it('keeps SUBMITTED for unpublished stage that only has a DRAFT recipe', async () => {
     const unpublishedSeries = makeSeriesRow({
       businessStatus: 'DRAFT',

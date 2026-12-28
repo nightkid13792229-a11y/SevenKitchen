@@ -144,9 +144,12 @@ export class ShippingNotificationService {
   async getCustomerShippingNotice(
     orderId: string,
     customerId: string,
+    options?: { allowAnyCustomer?: boolean },
   ): Promise<CustomerShippingNotice> {
     const order = await (this.prisma.order as any).findFirst({
-      where: { id: orderId, customerId },
+      where: options?.allowAnyCustomer
+        ? { id: orderId }
+        : { id: orderId, customerId },
       include: {
         items: true,
         shipmentOrder: {
@@ -180,22 +183,24 @@ export class ShippingNotificationService {
       throw new NotFoundException('订单不存在或无权查看');
     }
 
-    const shipment = order.shipmentOrder?.shipment;
+    const ownerCustomerId = order.customerId || customerId;
+    const rawShipment = order.shipmentOrder?.shipment;
+    const shipment = rawShipment && !rawShipment.cancelledAt ? rawShipment : null;
     const sameCustomerShipmentOrders = Array.isArray(shipment?.orders)
       ? shipment.orders
           .map((row: any) => row?.order)
-          .filter(
-            (row: any) => row && row.customerId === customerId,
-          )
+          .filter((row: any) => row && row.customerId === ownerCustomerId)
       : [];
 
-    const mergedOrderNos = Array.from(
-      new Set(
-        sameCustomerShipmentOrders
-          .map((row: any) => this.formatOrderLabel(row))
-          .filter(Boolean),
-      ),
-    ) as string[];
+    const mergedOrderNos = (
+      Array.from(
+        new Set(
+          sameCustomerShipmentOrders
+            .map((row: any) => this.formatOrderLabel(row))
+            .filter(Boolean),
+        ),
+      ) as string[]
+    ).sort();
 
     const isMergedShipment = mergedOrderNos.length > 1;
     const sameCustomerOrderIds = new Set(
@@ -208,15 +213,22 @@ export class ShippingNotificationService {
     let packages: CustomerShippingNoticePackage[] = [];
     if (Array.isArray(shipment?.packages) && shipment.packages.length > 0) {
       packages = shipment.packages
+        .filter((pkg: any) => {
+          if (!Array.isArray(pkg.items) || pkg.items.length === 0) {
+            return true;
+          }
+          return pkg.items.some((it: any) => sameCustomerOrderIds.has(it.orderId));
+        })
         .map((pkg: any) => {
-          const relevantItems = Array.isArray(pkg.items)
+          const hasItems = Array.isArray(pkg.items) && pkg.items.length > 0;
+          const relevantItems = hasItems
             ? pkg.items.filter((it: any) => sameCustomerOrderIds.has(it.orderId))
             : [];
           const totalBags = relevantItems.reduce(
             (sum: number, it: any) => sum + Number(it.bags || 0),
             0,
           );
-          const weightG = relevantItems.reduce(
+          const relevantWeightG = relevantItems.reduce(
             (sum: number, it: any) => sum + Number(it.weightG || 0),
             0,
           );
@@ -225,7 +237,7 @@ export class ShippingNotificationService {
             carrierName: this.getCarrierName(pkg.carrierCode || ''),
             trackingNumber: pkg.trackingNumber || '',
             totalBags,
-            weightG: weightG || Number(pkg.weightG || 0),
+            weightG: hasItems ? relevantWeightG : Number(pkg.weightG || 0),
           };
         })
         .filter((pkg: CustomerShippingNoticePackage) => Boolean(pkg.trackingNumber));
@@ -356,41 +368,50 @@ export class ShippingNotificationService {
       };
 
       const orderLabels = groupOrders.map((o) => this.formatOrderLabel(o));
-      const trackingList = normalizedPkgs
-        .map((p) => p.trackingNumber)
-        .filter(Boolean);
+      const groupOrderIds = groupOrders.map((o) => o.id);
+      const effectivePackages =
+        normalizedPkgs.length > 0
+          ? normalizedPkgs
+          : primaryPkg.trackingNumber
+            ? [primaryPkg]
+            : [];
 
-      // 1) 写 1 条站内信（无论是否订阅微信消息、无论线上还是线下收款，100% 必达）
+      // 1) 写 1 条站内信（幂等防重：同组订单已写过物流站内信则跳过）
       await this.sendInAppShippingMessage({
         customerId,
         primaryOrderId: primaryOrder.id,
-        orderType: primaryOrder.type,
+        checkOrderIds: groupOrderIds,
+        orderTypes: groupOrders.map((o) => o.type),
         orderLabels,
-        carrierCode: primaryPkg.carrierCode,
-        trackingNumbers:
-          trackingList.length > 0
-            ? trackingList
-            : primaryPkg.trackingNumber
-              ? [primaryPkg.trackingNumber]
-              : [],
+        packages: effectivePackages,
       });
 
-      // 2) 合并发送至多 1 条微信订阅消息
-      const groupOrderIds = groupOrders.map((o) => o.id);
+      // 2) 合并发送至多 1 条微信订阅消息（幂等防重：同组任一单已 SENT 则整组跳过，且不再选中 SKIPPED）
       const notifications = await (
         this.prisma as any
       ).orderShippingNotification.findMany({
         where: { orderId: { in: groupOrderIds } },
       });
 
-      const acceptedRows = (Array.isArray(notifications) ? notifications : []).filter(
+      const notificationRows = Array.isArray(notifications) ? notifications : [];
+      if (notificationRows.some((row: any) => row.sendStatus === 'SENT')) {
+        lastResult = {
+          success: true,
+          skipped: true,
+          message: '发货订阅通知此前已发送',
+        };
+        continue;
+      }
+
+      const acceptedRows = notificationRows.filter(
         (row: any) =>
-          row.subscriptionStatus === 'ACCEPTED' && row.sendStatus !== 'SENT',
+          row.subscriptionStatus === 'ACCEPTED' &&
+          (row.sendStatus === 'NOT_SENT' || row.sendStatus === 'FAILED'),
       );
 
       if (acceptedRows.length === 0) {
         lastResult = {
-          success: true,
+          success: false,
           skipped: true,
           message: '站内信已发送，顾客未订阅微信发货通知',
         };
@@ -523,17 +544,22 @@ export class ShippingNotificationService {
       },
     });
 
-    // 无论顾客是否订阅微信消息，先写 1 条站内信兜底（100% 必达）
+    // 无论顾客是否订阅微信消息，先写 1 条站内信兜底（内部做幂等防重）
     if (order && order.trackingNumber && order.carrierCode) {
       const customerId = order.customerId || order.customer?.id;
       if (customerId) {
         await this.sendInAppShippingMessage({
           customerId,
           primaryOrderId: order.id,
-          orderType: (order as any).type,
+          checkOrderIds: [order.id],
+          orderTypes: [(order as any).type],
           orderLabels: [this.formatOrderLabel(order)],
-          carrierCode: order.carrierCode,
-          trackingNumbers: [order.trackingNumber],
+          packages: [
+            {
+              carrierCode: order.carrierCode,
+              trackingNumber: order.trackingNumber,
+            },
+          ],
         });
       }
     }
@@ -635,18 +661,60 @@ export class ShippingNotificationService {
   private async sendInAppShippingMessage(params: {
     customerId: string;
     primaryOrderId: string;
-    orderType?: string | null;
+    checkOrderIds: string[];
+    orderTypes: Array<string | null | undefined>;
     orderLabels: string[];
-    carrierCode: string;
-    trackingNumbers: string[];
+    packages: Array<{ carrierCode: string; trackingNumber: string }>;
   }): Promise<void> {
     if (!this.customerMessageService) return;
-    const carrierName = this.getCarrierName(params.carrierCode);
-    const trackingText = params.trackingNumbers.join('、') || '—';
+
+    // 幂等防重：同批订单已写过物流站内信时不再重复写入
+    try {
+      const existing = await (this.prisma as any).customerMessage?.findFirst?.({
+        where: {
+          customerId: params.customerId,
+          category: 'SHIPPING',
+          linkType: 'SHIPPING',
+          linkId: { in: params.checkOrderIds },
+        },
+        select: { id: true },
+      });
+      if (existing) {
+        return;
+      }
+    } catch {
+      // 查询失败不阻塞主流程，继续尝试写入
+    }
+
+    const validPkgs = params.packages.filter((p) => Boolean(p?.trackingNumber));
+    const uniqueCarriers = Array.from(
+      new Set(validPkgs.map((p) => this.getCarrierName(p.carrierCode || 'SF'))),
+    );
+    const trackingSummary =
+      validPkgs.length === 0
+        ? '单号待更新'
+        : uniqueCarriers.length <= 1
+          ? `${uniqueCarriers[0] || '快递'}，单号 ${validPkgs
+              .map((p) => p.trackingNumber)
+              .join('、')}`
+          : validPkgs
+              .map(
+                (p) =>
+                  `${this.getCarrierName(p.carrierCode || 'SF')} ${p.trackingNumber}`,
+              )
+              .join('、');
+
     const orderCount = params.orderLabels.length;
-    const pkgCount = params.trackingNumbers.length;
-    const isTasting = params.orderType === 'TASTING_PACK';
-    const orderKind = isTasting ? '试吃装订单' : '鲜食订单';
+    const pkgCount = validPkgs.length;
+    const distinctTypes = Array.from(
+      new Set(params.orderTypes.filter((t): t is string => Boolean(t))),
+    );
+    const orderKind =
+      distinctTypes.length > 1
+        ? '订单'
+        : distinctTypes[0] === 'TASTING_PACK'
+          ? '试吃装订单'
+          : '鲜食订单';
 
     let title: string;
     let body: string;
@@ -654,14 +722,14 @@ export class ShippingNotificationService {
       title = `${orderCount}笔${orderKind}已合包发出`;
       body =
         pkgCount > 1
-          ? `您的订单 ${params.orderLabels.join('、')} 已合并分为 ${pkgCount} 个包裹发出（${carrierName}，单号 ${trackingText}）。点击查看全部运单号与加热保存说明。`
-          : `您的订单 ${params.orderLabels.join('、')} 已合包发出（${carrierName}，单号 ${trackingText}）。点击查看物流单号、加热与保存说明。`;
+          ? `您的订单 ${params.orderLabels.join('、')} 已合并分为 ${pkgCount} 个包裹发出（${trackingSummary}）。点击查看全部运单号与加热保存说明。`
+          : `您的订单 ${params.orderLabels.join('、')} 已合包发出（${trackingSummary}）。点击查看物流单号、加热与保存说明。`;
     } else if (pkgCount > 1) {
       title = `${orderKind}已拆包发出（共${pkgCount}个包裹）`;
-      body = `您的${orderKind} ${params.orderLabels[0]} 已分为 ${pkgCount} 个包裹发出（${carrierName}，单号 ${trackingText}）。点击查看全部运单号与加热保存说明。`;
+      body = `您的${orderKind} ${params.orderLabels[0]} 已分为 ${pkgCount} 个包裹发出（${trackingSummary}）。点击查看全部运单号与加热保存说明。`;
     } else {
       title = `${orderKind}已发货`;
-      body = `您的${orderKind} ${params.orderLabels[0]} 已发出（${carrierName}，单号 ${trackingText}）。点击查看物流单号、加热与保存说明。`;
+      body = `您的${orderKind} ${params.orderLabels[0]} 已发出（${trackingSummary}）。点击查看物流单号、加热与保存说明。`;
     }
 
     try {
@@ -711,20 +779,31 @@ export class ShippingNotificationService {
   }
 
   private getCarrierName(carrierCode: string): string {
+    const raw = String(carrierCode || '').trim();
+    if (!raw) return '快递';
     const map: Record<string, string> = {
       SF: '顺丰速运',
+      SHUNFENG: '顺丰速运',
       JD: '京东物流',
       YTO: '圆通速递',
       ZTO: '中通快递',
+      STO: '申通快递',
       YD: '韵达速递',
-      EMS: 'EMS',
+      EMS: '中国邮政EMS',
+      YZPY: '邮政快递包裹',
+      JTSD: '极兔速递',
+      DBKD: '德邦快递',
+      DBL: '德邦快递',
+      HTKY: '百世快递',
+      ZJS: '宅急送',
     };
-    return map[carrierCode] || carrierCode;
+    return map[raw.toUpperCase()] || raw;
   }
 
   /** 微信订阅消息 time 字段统一使用北京时间 YYYY-MM-DD HH:mm:ss */
   private formatWechatTime(date: Date): string {
-    const shifted = new Date(date.getTime() + 8 * 60 * 60 * 1000);
+    const parsed = new Date(date);
+    const shifted = new Date(parsed.getTime() + 8 * 60 * 60 * 1000);
     const pad = (value: number) => String(value).padStart(2, '0');
     return (
       [

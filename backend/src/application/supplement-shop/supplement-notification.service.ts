@@ -398,7 +398,7 @@ export class SupplementNotificationService {
         thing2: { value: content.body.slice(0, 20) },
       };
     }
-    if (type === 'SHIPPED' || type === 'COMPLETED') {
+    if (type === 'SHIPPED') {
       return {
         thing2: { value: 'Setar赛文的食堂补剂单' },
         thing5: { value: resolveCarrierLabel(order.carrierCode).slice(0, 20) },
@@ -406,12 +406,7 @@ export class SupplementNotificationService {
           value: (order.trackingNumber || '待更新').slice(0, 32),
         },
         time4: { value: shippedAtText },
-        thing6: {
-          value:
-            type === 'COMPLETED'
-              ? '订单已完成，可进小程序查看'
-              : '点击查看补剂清单与物流',
-        },
+        thing6: { value: '点击查看补剂清单与物流' },
       };
     }
     return {
@@ -459,10 +454,7 @@ export class SupplementNotificationService {
     const templateId = this.templateForNotice(content, templates, type);
     if (!templateId || !this.wechatService) return;
 
-    if (
-      (type === 'SHIPPED' || type === 'COMPLETED') &&
-      !(order.trackingNumber || '').trim()
-    ) {
+    if (type === 'SHIPPED' && !(order.trackingNumber || '').trim()) {
       return;
     }
 

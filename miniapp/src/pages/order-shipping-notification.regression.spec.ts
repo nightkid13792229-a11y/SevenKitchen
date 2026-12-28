@@ -24,14 +24,16 @@ describe('customer shipping notification subscription flow', () => {
     expect(ordersApiSource).toContain('/orders/${orderId}/shipping-notice');
   });
 
-  it('requests shipping subscription synchronously on checkout submit and provides a direct-tap fallback card on order-detail', () => {
+  it('requests shipping subscription synchronously on checkout submit with retry-safe ref and direct-tap fallback card on order-detail', () => {
     expect(checkoutSource).toContain('prefetchFreshShippingTemplate');
+    expect(checkoutSource).toContain('pendingShippingSubscribeChoice');
     expect(checkoutSource).toContain('requestFreshShippingSubscription');
     expect(checkoutSource).toContain('recordShippingNotificationSubscription');
     expect(orderDetailSource).toContain('requestSubscriptionMessage');
     expect(orderDetailSource).toContain('shippingNotificationPreference');
     expect(orderDetailSource).toContain('一键开启微信发货提醒');
     expect(orderDetailSource).not.toContain("title: '订阅发货通知'");
+    expect(orderDetailSource).not.toContain('getShippingNotificationPromptKey');
   });
 
   it('supports merged orders and split packages on the customer shipping notice page', () => {

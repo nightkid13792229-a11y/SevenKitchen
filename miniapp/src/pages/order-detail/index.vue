@@ -2387,16 +2387,18 @@ async function loadOrderDetail(quiet = false) {
       prefetchShareToken();
       prefetchSharePhotoImage();
       fetchOrderFinancialSummary();
-      fetchShippingNotificationPreference();
 
       if (pendingPostCheckoutPaymentConfirm.value) {
         pendingPostCheckoutPaymentConfirm.value = false;
         if (isPaymentSettled()) {
           await maybePromptShippingNotificationAfterPayment();
         } else {
+          fetchShippingNotificationPreference();
           paymentConfirming.value = true;
           pollPaymentConfirmation(1);
         }
+      } else {
+        fetchShippingNotificationPreference();
       }
     }
   } catch (error) {
@@ -2453,10 +2455,6 @@ async function fetchShippingNotificationPreference() {
     console.warn('[Order Detail] Load shipping notification preference failed:', error);
     shippingNotificationPreference.value = null;
   }
-}
-
-function getShippingNotificationPromptKey() {
-  return `shipping_notice_prompted_${orderId.value}`;
 }
 
 async function maybePromptShippingNotificationAfterPayment() {

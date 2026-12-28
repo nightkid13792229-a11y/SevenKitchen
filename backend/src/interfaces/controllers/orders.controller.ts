@@ -434,10 +434,12 @@ export class OrdersController {
     @CurrentUser() user: RequestUser,
   ) {
     try {
+      const isStaffOrAdmin = user.role === 'ADMIN' || user.role === 'STAFF';
       const notice =
         await this.shippingNotificationService.getCustomerShippingNotice(
           orderId,
           user.customerId,
+          { allowAnyCustomer: isStaffOrAdmin },
         );
       return ApiResponseDto.success(notice);
     } catch (error) {

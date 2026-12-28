@@ -952,6 +952,7 @@ const multiDraftRows = ref<MultiDraftRow[]>([]);
 
 // ========== 制作日期相关 ==========
 const submitting = ref(false);
+const pendingShippingSubscribeChoice = ref<'ACCEPTED' | 'REJECTED' | null>(null);
 const minProductionDateFloor = ref(currentMinProductionDate());
 
 // 顾客最早只能约到这里：
@@ -2125,6 +2126,7 @@ onShow(async () => {
 
   if (hasCheckoutInitialized) {
     loadDefaultAddress();
+    void prefetchFreshShippingTemplate({ onlyIfEmpty: true });
   }
 });
 
@@ -2527,19 +2529,25 @@ async function submitOrder(hasRefreshedSnapshot = false) {
 
   if (!canSubmitOrder.value) return;
 
-  // 在进入任何异步 await 前，趁着用户直接点击「立即支付」的手势同步拉起微信发货通知订阅（与补剂/定制食谱一致）
-  let shippingSubscribeChoice: 'ACCEPTED' | 'REJECTED' | null = null;
-  if (!activeSelfUse.value && !hasRefreshedSnapshot && !pendingCreatedOrderId.value) {
-    shippingSubscribeChoice = await requestFreshShippingSubscription();
-  }
-
-  if (!(await ensurePhoneBound('checkout'))) return;
-
+  // 立即加提交锁防止双击并发建单（同步于首次 await 之前，仍保留微信点击手势上下文）
   submitting.value = true;
   let submittedOrderId = pendingCreatedOrderId.value;
   let confirmedOrder = pendingOrderConfirmed.value;
 
   try {
+    // 趁着用户直接点击「立即支付」的手势同步拉起微信发货通知订阅（快照过期自动重试时复用已选结果）
+    if (
+      !activeSelfUse.value &&
+      !hasRefreshedSnapshot &&
+      !submittedOrderId &&
+      !pendingShippingSubscribeChoice.value
+    ) {
+      pendingShippingSubscribeChoice.value =
+        await requestFreshShippingSubscription();
+    }
+
+    if (!(await ensurePhoneBound('checkout'))) return;
+
     uni.showLoading({ title: '提交中...' });
 
     if (!submittedOrderId) {
@@ -2569,10 +2577,12 @@ async function submitOrder(hasRefreshedSnapshot = false) {
       pendingOrderIsSelfUse.value =
         activeSelfUse.value || Boolean(createRes.data?.isSelfUse);
 
-      if (shippingSubscribeChoice && !pendingOrderIsSelfUse.value) {
+      if (pendingShippingSubscribeChoice.value && !pendingOrderIsSelfUse.value) {
+        const choiceToRecord = pendingShippingSubscribeChoice.value;
+        pendingShippingSubscribeChoice.value = null;
         void recordShippingNotificationSubscription(
           submittedOrderId,
-          shippingSubscribeChoice,
+          choiceToRecord,
         ).catch(() => {});
       }
 

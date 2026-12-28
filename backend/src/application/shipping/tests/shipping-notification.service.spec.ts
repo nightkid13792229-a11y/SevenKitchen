@@ -364,4 +364,197 @@ describe('ShippingNotificationService & WechatService msgid normalization', () =
     expect(notice.cookingTips).toContain('80g/袋');
     expect(notice.cookingTips).toContain('150g/袋');
   });
+
+  it('sendForShipment retry is idempotent: skips duplicate WeChat & in-app messages when already SENT/SKIPPED', async () => {
+    const customerMessageMock = {
+      send: jest.fn().mockResolvedValue(true),
+    } as any;
+    const wechatMock = {
+      sendSubscriptionMessage: jest.fn(),
+    } as any;
+    const prismaMock = {
+      customerMessage: {
+        findFirst: jest.fn().mockResolvedValue({ id: 'existing-msg-1' }),
+      },
+      order: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: 'ord-m1',
+            orderNo: 'SK20261227-001',
+            type: 'FRESH_FOOD',
+            customerId: 'cust-m',
+            trackingNumber: 'SF0204843553008',
+            carrierCode: 'SF',
+            shippedAt: new Date('2026-12-28T12:38:29.000Z'),
+            customer: { id: 'cust-m', wechatOpenid: 'openid-m' },
+            items: [],
+          },
+          {
+            id: 'ord-m2',
+            orderNo: 'SK20261227-002',
+            type: 'FRESH_FOOD',
+            customerId: 'cust-m',
+            trackingNumber: 'SF0204843553008',
+            carrierCode: 'SF',
+            shippedAt: new Date('2026-12-28T12:38:29.000Z'),
+            customer: { id: 'cust-m', wechatOpenid: 'openid-m' },
+            items: [],
+          },
+        ]),
+      },
+      orderShippingNotification: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            orderId: 'ord-m1',
+            subscriptionStatus: 'ACCEPTED',
+            sendStatus: 'SENT',
+            templateId: 'tpl-ship',
+          },
+          {
+            orderId: 'ord-m2',
+            subscriptionStatus: 'ACCEPTED',
+            sendStatus: 'SKIPPED',
+            templateId: 'tpl-ship',
+          },
+        ]),
+        update: jest.fn(),
+      },
+    } as any;
+
+    const service = new ShippingNotificationService(
+      prismaMock,
+      wechatMock,
+      { templateId: 'tpl-ship' },
+      customerMessageMock,
+    );
+
+    const res = await service.sendForShipment(
+      ['ord-m1', 'ord-m2'],
+      [{ carrierCode: 'SF', trackingNumber: 'SF0204843553008' }],
+    );
+
+    expect(res.skipped).toBe(true);
+    expect(customerMessageMock.send).not.toHaveBeenCalled();
+    expect(wechatMock.sendSubscriptionMessage).not.toHaveBeenCalled();
+  });
+
+  it('sendForShipment handles mixed FRESH_FOOD + TASTING_PACK and multi-carrier split packages cleanly', async () => {
+    const customerMessageMock = {
+      send: jest.fn().mockResolvedValue(true),
+    } as any;
+    const prismaMock = {
+      customerMessage: { findFirst: jest.fn().mockResolvedValue(null) },
+      order: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: 'ord-mix-1',
+            orderNo: 'SK20261228-001',
+            type: 'FRESH_FOOD',
+            customerId: 'cust-mix',
+            trackingNumber: 'SF111',
+            carrierCode: 'SF',
+            shippedAt: new Date('2026-12-28T12:38:29.000Z'),
+            customer: { id: 'cust-mix', wechatOpenid: null },
+            items: [],
+          },
+          {
+            id: 'ord-mix-2',
+            orderNo: 'SK20261228-002',
+            type: 'TASTING_PACK',
+            customerId: 'cust-mix',
+            trackingNumber: 'JD222',
+            carrierCode: 'JD',
+            shippedAt: new Date('2026-12-28T12:38:29.000Z'),
+            customer: { id: 'cust-mix', wechatOpenid: null },
+            items: [],
+          },
+        ]),
+      },
+      orderShippingNotification: {
+        findMany: jest.fn().mockResolvedValue([]),
+      },
+    } as any;
+
+    const service = new ShippingNotificationService(
+      prismaMock,
+      { sendSubscriptionMessage: jest.fn() } as any,
+      { templateId: 'tpl-ship' },
+      customerMessageMock,
+    );
+
+    await service.sendForShipment(
+      ['ord-mix-1', 'ord-mix-2'],
+      [
+        { carrierCode: 'SF', trackingNumber: 'SF111' },
+        { carrierCode: 'JD', trackingNumber: 'JD222' },
+      ],
+    );
+
+    expect(customerMessageMock.send).toHaveBeenCalledTimes(1);
+    expect(customerMessageMock.send.mock.calls[0][0].title).toBe('2笔订单已合包发出');
+    expect(customerMessageMock.send.mock.calls[0][0].body).toContain('顺丰速运 SF111、京东物流 JD222');
+  });
+
+  it('getCustomerShippingNotice excludes foreign-customer packages and supports staff preview scoped to owner', async () => {
+    const prismaMock = {
+      order: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: 'ord-own',
+          orderNo: 'SK20261228-010',
+          customerId: 'cust-owner',
+          carrierCode: 'SF',
+          trackingNumber: 'SF-OWN',
+          items: [{ packageSpecG: 100, packageCount: 10, quantityG: 1000 }],
+          shipmentOrder: {
+            shipment: {
+              cancelledAt: null,
+              orders: [
+                {
+                  order: {
+                    id: 'ord-own',
+                    orderNo: 'SK20261228-010',
+                    customerId: 'cust-owner',
+                    items: [{ packageSpecG: 100, packageCount: 10 }],
+                  },
+                },
+                {
+                  order: {
+                    id: 'ord-other',
+                    orderNo: 'SK20261228-999',
+                    customerId: 'cust-foreign',
+                    items: [{ packageSpecG: 200, packageCount: 5 }],
+                  },
+                },
+              ],
+              packages: [
+                {
+                  carrierCode: 'SF',
+                  trackingNumber: 'SF-OWN',
+                  weightG: 1000,
+                  items: [{ orderId: 'ord-own', bags: 10, weightG: 1000 }],
+                },
+                {
+                  carrierCode: 'SF',
+                  trackingNumber: 'SF-FOREIGN',
+                  weightG: 2000,
+                  items: [{ orderId: 'ord-other', bags: 5, weightG: 2000 }],
+                },
+              ],
+            },
+          },
+        }),
+      },
+    } as any;
+
+    const service = new ShippingNotificationService(prismaMock, {} as any);
+    const notice = await service.getCustomerShippingNotice(
+      'ord-own',
+      'staff-user-1',
+      { allowAnyCustomer: true },
+    );
+
+    expect(notice.isMergedShipment).toBe(false);
+    expect(notice.mergedOrderNos).toEqual([]);
+    expect(notice.packages?.map((p) => p.trackingNumber)).toEqual(['SF-OWN']);
+  });
 });

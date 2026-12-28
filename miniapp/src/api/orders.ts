@@ -300,14 +300,17 @@ export function getShippingNotificationTemplate() {
 let cachedFreshShippingTemplateId: string | null = null;
 
 /** 结账页加载时预取鲜食发货订阅模板，保证点「立即支付」时能同步唤起微信订阅窗 */
-export async function prefetchFreshShippingTemplate(): Promise<void> {
+export async function prefetchFreshShippingTemplate(options?: {
+  onlyIfEmpty?: boolean;
+}): Promise<void> {
+  if (options?.onlyIfEmpty && cachedFreshShippingTemplateId) return;
   try {
     const res = await getShippingNotificationTemplate();
     if (res.code === 0) {
       cachedFreshShippingTemplateId = res.data?.templateId?.trim() || null;
     }
   } catch {
-    cachedFreshShippingTemplateId = null;
+    // 临时网络抖动或未登录时不清空已缓存的有效模板 ID
   }
 }
 
@@ -320,20 +323,25 @@ export async function requestFreshShippingSubscription(): Promise<
 > {
   const templateId = cachedFreshShippingTemplateId;
   if (!templateId) return null;
-  const req =
-    (typeof uni !== 'undefined' && (uni as any)?.requestSubscribeMessage) ||
-    (typeof wx !== 'undefined' && (wx as any)?.requestSubscribeMessage);
-  if (!req) return null;
 
   return new Promise<'ACCEPTED' | 'REJECTED' | null>((resolve) => {
+    const options = {
+      tmplIds: [templateId],
+      success: (res: Record<string, string>) => {
+        resolve(res?.[templateId] === 'accept' ? 'ACCEPTED' : 'REJECTED');
+      },
+      fail: () => resolve(null),
+    };
     try {
-      req({
-        tmplIds: [templateId],
-        success: (res: Record<string, string>) => {
-          resolve(res?.[templateId] === 'accept' ? 'ACCEPTED' : 'REJECTED');
-        },
-        fail: () => resolve(null),
-      });
+      if (typeof uni !== 'undefined' && typeof (uni as any).requestSubscribeMessage === 'function') {
+        (uni as any).requestSubscribeMessage(options);
+        return;
+      }
+      if (typeof wx !== 'undefined' && typeof (wx as any).requestSubscribeMessage === 'function') {
+        (wx as any).requestSubscribeMessage(options);
+        return;
+      }
+      resolve(null);
     } catch {
       resolve(null);
     }

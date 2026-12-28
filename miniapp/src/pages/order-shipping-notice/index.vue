@@ -24,7 +24,7 @@
           class="shipment-tip"
         >
           <text class="shipment-tip-text">
-            本包裹合并包含您的 {{ (notice.mergedOrderNos || []).length }} 笔订单：{{
+            {{ notice.isSplitPackage ? '本次发货' : '本包裹' }}合并包含您的 {{ (notice.mergedOrderNos || []).length }} 笔订单：{{
               (notice.mergedOrderNos || []).join('、')
             }}，签收时请一并核对袋数。
           </text>
@@ -32,7 +32,7 @@
 
         <view v-if="notice.isSplitPackage" class="shipment-tip">
           <text class="shipment-tip-text">
-            本单已拆分为 {{ displayPackages.length }} 个包裹发出，可能分批送达，请留意全部运单号。
+            本次发货已拆分为 {{ displayPackages.length }} 个包裹发出，可能分批送达，请留意全部运单号。
           </text>
         </view>
 
@@ -47,12 +47,18 @@
           </view>
           <view class="info-row">
             <text class="info-label">快递公司</text>
-            <text class="info-value">{{ pkg.carrierName }}</text>
+            <text class="info-value">{{ pkg.carrierName || '暂未更新' }}</text>
           </view>
           <view class="info-row">
             <text class="info-label">运单号</text>
-            <text class="info-value tracking">{{ pkg.trackingNumber }}</text>
-            <button class="copy-btn" @tap="copyTrackingNumber(pkg.trackingNumber)">复制</button>
+            <text class="info-value tracking">{{ pkg.trackingNumber || '暂未生成' }}</text>
+            <button
+              v-if="pkg.trackingNumber"
+              class="copy-btn"
+              @tap="copyTrackingNumber(pkg.trackingNumber)"
+            >
+              复制
+            </button>
           </view>
         </view>
       </view>
@@ -275,6 +281,7 @@ function copyTrackingNumber(trackingNumber?: string) {
 
 .tracking {
   font-weight: 700;
+  word-break: break-all;
 }
 
 .copy-btn,

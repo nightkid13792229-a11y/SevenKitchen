@@ -167,11 +167,13 @@ export interface DesignerProductionStep {
 export interface DesignRecipeProductionStepsResult {
   draftId: string
   productionSteps: DesignerProductionStep[]
+  contentRevision?: number
 }
 
 /** PATCH /recipe-designer/drafts/:id/production-steps（整组覆盖，空数组 = 清空） */
 export interface UpdateDesignRecipeProductionStepsPayload {
   steps: DesignerProductionStep[]
+  expectedContentRevision?: number
 }
 
 /** 设计草稿模式：CATALOG = 产品线；ORDER = 订单绑定（本单设计） */
@@ -193,6 +195,7 @@ export interface UpdateDraftPresentationPayload {
   designRationale?: string | null
   detailImages?: string[] | null
   videoUrl?: string | null
+  expectedContentRevision?: number
 }
 
 /** 产品展示 PATCH 的响应：只有展示字段 + 新的内容版本 */
@@ -733,6 +736,7 @@ export interface DesignRecipeDraftDetail {
   /** 订单设计绑定的顾客爱犬（产品线设计为 null） */
   customerDogId?: string | null
   createdBy?: string
+  updatedAt?: string | null
   isCompliant?: boolean
   assessmentSummary?: any
   seriesId?: string
@@ -740,6 +744,7 @@ export interface DesignRecipeDraftDetail {
   series?: {
     id: string
     name: string
+    updatedAt?: string | null
     referenceDogId?: string | null
     /** 系列设计模式；历史系列缺省按产品线处理 */
     designMode?: DesignRecipeDesignMode | null

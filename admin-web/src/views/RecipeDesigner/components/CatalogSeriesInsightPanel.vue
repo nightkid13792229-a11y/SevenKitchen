@@ -9,7 +9,7 @@
           <el-tooltip
             :content="
               effectiveCatalogMode === 'SPECIAL'
-                ? '关联特殊健康需求分类，AI 与评估同步执行加严约束，并写入 C 端营养报告。'
+                ? '关联特殊健康需求分类，营养评估同步执行加严约束，并写入 C 端营养报告。'
                 : '按 FEDIAF 通用营养标准配比；无疾病特异加严约束。'
             "
             placement="top"
@@ -54,7 +54,7 @@
             </el-tag>
           </div>
           <div v-else class="taxonomy-empty-callout">
-            <span>暂未归类（AI 需按分类规划差异化食材）</span>
+            <span>暂未归类（设置分类后便于同货架食材去重与定位）</span>
             <el-button
               size="small"
               type="primary"
@@ -652,12 +652,12 @@
       :initial-node-ids="taxonomyInitialNodeIds"
       :footer-note="
         insight?.series?.businessStatus === 'DRAFT'
-          ? '未上架草稿：保存后直接生效并同步至 AI 设计定位（无需先点发布）'
+          ? '未上架草稿：保存后直接生效（无需先点发布）'
           : undefined
       "
       :success-message="
         insight?.series?.businessStatus === 'DRAFT'
-          ? '分类已直接保存并同步 AI 定位'
+          ? '分类已直接保存生效'
           : undefined
       "
       @saved="handleTaxonomySaved"

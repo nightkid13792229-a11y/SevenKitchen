@@ -151,7 +151,7 @@ export const recipeDesignerApi = {
     api.post("/recipe-designer/series", data),
   renameSeries: (
     seriesId: string,
-    data: { name: string },
+    data: { name: string; expectedUpdatedAt?: string },
   ): Promise<RecipeDesignerSeriesCard> =>
     api.patch(`/recipe-designer/series/${seriesId}`, data),
   deleteSeries: (
@@ -537,6 +537,7 @@ export const recipeDesignerApi = {
       constraints: Array<Partial<AgentPlanConstraint>>;
       nonNutrient: Array<Partial<AgentPlanNonNutrient>>;
       planSource?: "EXTERNAL_AGENT" | "HUMAN" | "INHERITED" | "LEGACY_AGENT";
+      expectedContentRevision?: number;
     },
   ): Promise<{
     clinicalPlan: AgentNutritionPlan;

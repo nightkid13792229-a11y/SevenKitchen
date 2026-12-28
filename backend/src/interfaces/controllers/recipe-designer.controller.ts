@@ -19,9 +19,11 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import {
   IsArray,
   IsBoolean,
+  IsInt,
   IsOptional,
   IsString,
   MaxLength,
+  Min,
 } from 'class-validator';
 import {
   ApiBearerAuth,
@@ -167,6 +169,11 @@ class UpsertDraftClinicalPlanDto {
   @IsOptional()
   @IsString()
   planSource?: 'EXTERNAL_AGENT' | 'HUMAN' | 'INHERITED' | 'LEGACY_AGENT';
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  expectedContentRevision?: number;
 }
 
 class SolveDraftSupplementsDto {

@@ -4531,6 +4531,20 @@ export class RecipeDesignerService {
       throw new NotFoundException(`Recipe series ${seriesId} not found`);
     }
 
+    if (dto.expectedUpdatedAt && series.updatedAt) {
+      const expectedMs = new Date(dto.expectedUpdatedAt).getTime();
+      const actualMs = new Date(series.updatedAt).getTime();
+      if (
+        Number.isFinite(expectedMs) &&
+        Number.isFinite(actualMs) &&
+        actualMs - expectedMs > 1000
+      ) {
+        throw new ConflictException(
+          '系列信息已被外部 Agent 或其他页面修改，请先刷新最新内容后再改名',
+        );
+      }
+    }
+
     /**
      * 2026-11-08：产品线的名称已经纳入发布草稿。
      *
@@ -6940,14 +6954,32 @@ export class RecipeDesignerService {
    * 单独开一个 GET 的原因是 Task 7 的设计器需要轻量刷新步骤区，
    * 不必整份草稿重新拉一遍；权限与草稿详情完全一致（复用 getDraft）。
    */
+  private assertExpectedContentRevision(
+    currentRevision: number | null | undefined,
+    expectedRevision: number | null | undefined,
+    contextLabel: string,
+  ): void {
+    if (expectedRevision === undefined || expectedRevision === null) return;
+    if ((currentRevision ?? 0) !== expectedRevision) {
+      throw new ConflictException(
+        `${contextLabel}已被外部 Agent 或其他页面修改，请先刷新最新内容后再保存`,
+      );
+    }
+  }
+
   async getDraftProductionSteps(
     id: string,
     access: RecipeDesignerAccessInput,
-  ): Promise<{ draftId: string; productionSteps: ProductionStep[] }> {
+  ): Promise<{
+    draftId: string;
+    productionSteps: ProductionStep[];
+    contentRevision: number;
+  }> {
     const draft = await this.getDraft(id, access);
     return {
       draftId: draft.id,
       productionSteps: this.readDraftProductionSteps(draft.productionStepsJson),
+      contentRevision: draft.contentRevision ?? 0,
     };
   }
 
@@ -6961,12 +6993,21 @@ export class RecipeDesignerService {
     id: string,
     dto: UpdateRecipeProductionStepsDto,
     access: RecipeDesignerAccessInput,
-  ): Promise<{ draftId: string; productionSteps: ProductionStep[] }> {
+  ): Promise<{
+    draftId: string;
+    productionSteps: ProductionStep[];
+    contentRevision: number;
+  }> {
     const context = normalizeRecipeDesignerAccessContext(access);
     const draft = await this.assertDraftEditableByUser(id, context);
+    this.assertExpectedContentRevision(
+      (draft as any).contentRevision,
+      dto?.expectedContentRevision,
+      '制作步骤',
+    );
     const productionSteps = this.validateDraftProductionSteps(dto?.steps);
 
-    await this.prisma.designRecipe.update({
+    const updated = await this.prisma.designRecipe.update({
       where: { id: draft.id },
       data: {
         ...(productionSteps.length > 0
@@ -6974,9 +7015,15 @@ export class RecipeDesignerService {
           : { productionStepsJson: Prisma.DbNull }),
         contentRevision: { increment: 1 },
       },
+      select: { contentRevision: true },
     });
 
-    return { draftId: draft.id, productionSteps };
+    return {
+      draftId: draft.id,
+      productionSteps,
+      contentRevision:
+        updated?.contentRevision ?? ((draft as any).contentRevision ?? 0) + 1,
+    };
   }
 
   /**
@@ -7243,6 +7290,11 @@ export class RecipeDesignerService {
     access: RecipeDesignerAccessInput,
   ): Promise<DraftPresentationSnapshot> {
     const draft = await this.getDraft(id, access);
+    this.assertExpectedContentRevision(
+      draft.contentRevision,
+      dto?.expectedContentRevision,
+      '展示文案与封面',
+    );
     this.validateDraftPresentation(dto);
 
     const designMode = String(draft.series?.designMode ?? '').toUpperCase();
@@ -10227,18 +10279,24 @@ export class RecipeDesignerService {
    */
   async upsertDraftClinicalPlan(
     id: string,
-    input: UpsertDraftClinicalPlanInput,
+    input: UpsertDraftClinicalPlanInput & { expectedContentRevision?: number },
     access: RecipeDesignerAccessInput,
   ): Promise<{
     clinicalPlan: AgentNutritionPlan;
     warnings: PlanSafetyWarning[];
     assessment: Awaited<ReturnType<RecipeDesignerService['assessDraft']>>;
+    contentRevision?: number;
   }> {
     const context = normalizeRecipeDesignerAccessContext(access);
     const draft = await this.getDraft(id, context);
     if (this.isPublishedDraft(draft)) {
       throw new BadRequestException('已发布草稿不能修改特殊营养目标');
     }
+    this.assertExpectedContentRevision(
+      draft.contentRevision,
+      input?.expectedContentRevision,
+      '特殊营养目标',
+    );
 
     let normalizedPlan: AgentNutritionPlan;
     try {

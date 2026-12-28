@@ -107,9 +107,9 @@
         <el-input
           v-model="name"
           class="picker-name"
-          maxlength="60"
+          maxlength="12"
           show-word-limit
-          placeholder="可选：本份食谱名称（不填按「狗名定制 · 模板名」生成）"
+          placeholder="可选：纯食材精简名称，≤12 字、不带竖线（不填按默认占位名生成）"
         />
 
         <div class="picker-selected__actions">

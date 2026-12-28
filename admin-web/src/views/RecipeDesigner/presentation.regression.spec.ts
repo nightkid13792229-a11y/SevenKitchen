@@ -70,7 +70,7 @@ describe('产品展示 · 面板（极简自动保存版）', () => {
     expect(field).not.toContain('AI 选图')
     expect(field).not.toContain('showConfigGear')
     expect(field).not.toContain('AI 封面候选')
-    expect(field).not.toContain('建议 16:9 横图')
+    expect(field).toContain('建议 16:9 横图')
   })
 
   it('产品线分支只保留卖点，不再编辑目标健康标签', () => {

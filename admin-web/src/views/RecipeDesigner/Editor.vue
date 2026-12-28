@@ -93,6 +93,14 @@
           :title="isOrderDesign ? '核对并交付当前定制食谱' : '核对各阶段配方并发布产品线'"
           @click="openLaunchReadiness"
         >{{ isOrderDesign ? '收尾与交付' : '产品线发布' }}</el-button>
+        <el-button
+          text
+          :icon="Refresh"
+          :loading="manualRefreshing"
+          :disabled="!draft"
+          title="从服务端重新拉取最新配方、特殊营养目标、步骤与封面"
+          @click="handleManualRefresh"
+        >刷新最新</el-button>
         <span class="save-status" :class="saveStatus" :title="saveError || undefined">
           <el-icon v-if="saveStatus === 'saving'"><Loading /></el-icon>
           <el-icon v-else-if="saveStatus === 'error' || saveStatus === 'conflict'"><WarningFilled /></el-icon>
@@ -113,6 +121,29 @@
             @click="resolveConflictByReload"
           >刷新最新</el-button>
         </span>
+      </div>
+    </div>
+
+    <!--
+      外部 Agent / 跨页更新提示横幅（Option B：顶部醒目提醒，由人确认后点击刷新）
+    -->
+    <div v-if="externalUpdateBannerVisible" class="external-update-banner" data-testid="external-update-banner">
+      <div class="external-update-banner__text">
+        <el-icon class="external-update-banner__icon"><WarningFilled /></el-icon>
+        <span>{{ externalUpdateBannerText }}</span>
+      </div>
+      <div class="external-update-banner__actions">
+        <el-button
+          size="small"
+          type="primary"
+          :loading="manualRefreshing"
+          @click="handleManualRefresh"
+        >立即刷新最新</el-button>
+        <el-button
+          size="small"
+          text
+          @click="externalUpdateBannerVisible = false"
+        >稍后</el-button>
       </div>
     </div>
 
@@ -227,7 +258,7 @@
               <div class="col-cell">原料 / 营养档案</div>
               <div
                 class="col-cell"
-                title="按「部位 / 状态 / 预处理」顺序填写，例如：牛里脊/生/去油"
+                title="极简动作简写，如：去油、打碎 / 水煮、切碎（≤10 字）"
               >预处理方式<span class="col-hint">?</span></div>
               <div class="col-cell col-center">用量</div>
               <div class="col-cell col-right">占比</div>
@@ -503,10 +534,10 @@
         v-model="renameForm.name"
         maxlength="12"
         show-word-limit
-        placeholder="例如：均衡营养|三文鱼南瓜"
+        placeholder="例如：燕麦鳕鱼猪肉"
       />
       <div class="rename-hint">
-        价值点在前、食材在后，最多 12 个字——多了标签印不下。
+        纯食材精简命名、主蛋白放最后、不带竖线「|」，最多 12 个字——多了标签印不下。
       </div>
       <template #footer>
         <el-button @click="renameDialogVisible = false">取消</el-button>
@@ -572,7 +603,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ArrowDown, ArrowLeft, CircleCheck, CircleCheckFilled, Delete, EditPen, Loading, Rank, RefreshLeft, RefreshRight, WarningFilled } from '@element-plus/icons-vue'
+import { ArrowDown, ArrowLeft, CircleCheck, CircleCheckFilled, Delete, EditPen, Loading, Rank, Refresh, RefreshLeft, RefreshRight, WarningFilled } from '@element-plus/icons-vue'
 import draggable from 'vuedraggable'
 import { recipeDesignerApi } from '@/api/recipeDesigner'
 import type { CreateRecipeSeriesStageDraftPayload } from '@/api/recipeDesigner'
@@ -920,9 +951,19 @@ async function confirmRename() {
   }
   renaming.value = true
   try {
-    await recipeDesignerApi.renameSeries(draft.value.seriesId, { name })
+    const updatedSeries = await recipeDesignerApi.renameSeries(draft.value.seriesId, {
+      name,
+      ...(draft.value.series?.updatedAt
+        ? { expectedUpdatedAt: String(draft.value.series.updatedAt) }
+        : {})
+    })
     clearFreshCreatedSeries(draft.value.seriesId)
-    if (draft.value.series) draft.value.series.name = name
+    if (draft.value.series) {
+      draft.value.series.name = name
+      if ((updatedSeries as any)?.updatedAt) {
+        ;(draft.value.series as any).updatedAt = (updatedSeries as any).updatedAt
+      }
+    }
     draft.value.name = name
     renameDialogVisible.value = false
     ElMessage.success('系列名称已更新，旗下所有配方同步生效')
@@ -1440,8 +1481,112 @@ async function reloadExternalItemsAsSnapshot(label: string) {
   await loadInputs(detail.id, detail.fediafDogScenario, nextItems)
 }
 
+const externalUpdateBannerVisible = ref(false)
+const externalUpdateBannerText = ref(
+  '检测到外部 Agent 或其他页面已更新当前草稿，点击「立即刷新最新」查看最新内容。'
+)
+const manualRefreshing = ref(false)
+let lastRemoteCheckAt = 0
+let remoteCheckInFlight = false
+
+function snapshotRemoteVersion(detail: DesignRecipeDraftDetail | null) {
+  return {
+    contentRevision: detail?.contentRevision ?? 0,
+    ingredientsRevision: detail?.ingredientsRevision ?? 0,
+    seriesName: String(detail?.series?.name ?? detail?.name ?? '').trim(),
+    updatedAt: String(detail?.updatedAt ?? '')
+  }
+}
+
+async function checkForExternalDraftUpdates(): Promise<void> {
+  const id = draft.value?.id || currentDraftId.value
+  if (
+    !id ||
+    initialLoading.value ||
+    manualRefreshing.value ||
+    remoteCheckInFlight ||
+    conflictDialogOpen ||
+    saveStatus.value === 'saving'
+  ) {
+    return
+  }
+  const now = Date.now()
+  if (now - lastRemoteCheckAt < 4000) return
+  lastRemoteCheckAt = now
+  remoteCheckInFlight = true
+  try {
+    const latest = await recipeDesignerApi.getDraft(id)
+    if (!draft.value || draft.value.id !== latest.id) return
+    const localSnap = snapshotRemoteVersion(draft.value)
+    const remoteSnap = snapshotRemoteVersion(latest)
+    const hasRemoteChange =
+      remoteSnap.contentRevision > localSnap.contentRevision ||
+      remoteSnap.ingredientsRevision > localSnap.ingredientsRevision ||
+      (remoteSnap.seriesName !== '' && remoteSnap.seriesName !== localSnap.seriesName)
+    if (hasRemoteChange) {
+      const reasons: string[] = []
+      if (remoteSnap.ingredientsRevision > localSnap.ingredientsRevision) {
+        reasons.push('原料配方')
+      }
+      if (remoteSnap.contentRevision > localSnap.contentRevision) {
+        reasons.push('步骤/文案/特殊营养目标')
+      }
+      if (remoteSnap.seriesName !== localSnap.seriesName) {
+        reasons.push(`名称已更新为「${remoteSnap.seriesName}」`)
+      }
+      externalUpdateBannerText.value = `检测到后台已有最新更新（${reasons.join('、') || '草稿内容已变化'}），点击右侧按钮刷新最新内容。`
+      externalUpdateBannerVisible.value = true
+    }
+  } catch {
+    // 静默检查失败不打扰用户
+  } finally {
+    remoteCheckInFlight = false
+  }
+}
+
+function handleVisibilityOrFocus() {
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+  void checkForExternalDraftUpdates()
+}
+
+async function handleManualRefresh() {
+  const id = draft.value?.id || currentDraftId.value
+  if (!id || manualRefreshing.value) return
+  if (hasPending()) {
+    try {
+      await ElMessageBox.confirm(
+        '当前页面还有尚未保存成功的本地修改。刷新最新内容将会以服务端最新数据为准（原本地修改会保留在撤销历史中），是否继续？',
+        '刷新最新内容',
+        {
+          type: 'warning',
+          confirmButtonText: '确认刷新',
+          cancelButtonText: '先不刷新'
+        }
+      )
+    } catch {
+      return
+    }
+  }
+  manualRefreshing.value = true
+  try {
+    discardPending()
+    await loadDraft(id)
+    externalUpdateBannerVisible.value = false
+    if (orderId.value) {
+      void loadOrderDesignWorkspace()
+    }
+    void catalogInsightRef.value?.refresh?.()
+    ElMessage.success('已加载服务端最新内容')
+  } catch {
+    ElMessage.error('刷新失败，请稍后重试')
+  } finally {
+    manualRefreshing.value = false
+  }
+}
+
 async function resolveConflictByReload() {
   try {
+    externalUpdateBannerVisible.value = false
     await reloadExternalItemsAsSnapshot('同步最新服务端配方')
     ElMessage.success('已加载最新配方（之前的本地修改保留在撤销历史中）')
   } catch {
@@ -1454,22 +1599,39 @@ async function handleSyncConflict(info: DraftSyncConflictInfo) {
   conflictDialogOpen = true
   try {
     await ElMessageBox.confirm(
-      `${info.message || '这份配方刚刚被 AI 或其他窗口修改过。'}\n\n「采用最新配方」会把你刚才的本地改动留在「撤销」上一步；「以本地覆盖」会用你当前屏幕上的配方覆盖保存。`,
-      '检测到并发修改',
+      `${info.message || '这份配方刚刚被外部 Agent 或其他窗口修改过。'}\n\n推荐选择「加载最新配方」：系统会加载最新数据，并把你刚才的本地改动保留在「撤销」上一步。\n若确需覆盖后台修改，请点「保留本地页面」后再确认覆盖。`,
+      '检测到后台已有更新',
       {
         type: 'warning',
-        confirmButtonText: '采用最新配方',
-        cancelButtonText: '以本地覆盖',
+        confirmButtonText: '加载最新配方（推荐）',
+        cancelButtonText: '保留本地页面',
         distinguishCancelAndClose: true
       }
     )
     await resolveConflictByReload()
   } catch (action) {
     if (action === 'cancel') {
-      const ok = await flushNow({ forceOverwrite: true })
-      if (ok) {
-        ElMessage.success('已使用当前本地配方覆盖保存')
+      try {
+        await ElMessageBox.confirm(
+          '警告：强制覆盖将会丢弃外部 Agent 或其他页面刚刚保存的配方改动，确认以当前网页内容覆盖保存吗？',
+          '二次确认：强制覆盖后台修改',
+          {
+            type: 'error',
+            confirmButtonText: '确认覆盖后台',
+            cancelButtonText: '取消（先看看最新内容）'
+          }
+        )
+        const ok = await flushNow({ forceOverwrite: true })
+        if (ok) {
+          externalUpdateBannerVisible.value = false
+          ElMessage.success('已使用当前本地配方覆盖保存')
+        }
+      } catch {
+        externalUpdateBannerVisible.value = true
       }
+    } else {
+      // 关闭弹窗（× / ESC）时不卡死在悬空态，弹出顶部刷新提醒条让用户随时恢复
+      externalUpdateBannerVisible.value = true
     }
   } finally {
     conflictDialogOpen = false
@@ -2567,6 +2729,8 @@ onMounted(() => {
   restorePaneWidths()
   registerBeforeUnload()
   window.addEventListener('keydown', handleKeydown)
+  window.addEventListener('focus', handleVisibilityOrFocus)
+  document.addEventListener('visibilitychange', handleVisibilityOrFocus)
   void loadDraft()
   void loadOrderDesignWorkspace()
 })
@@ -2614,6 +2778,8 @@ onBeforeUnmount(() => {
     highlightTimer = null
   }
   window.removeEventListener('keydown', handleKeydown)
+  window.removeEventListener('focus', handleVisibilityOrFocus)
+  document.removeEventListener('visibilitychange', handleVisibilityOrFocus)
   window.removeEventListener('beforeunload', handleBeforeUnload)
   beforeUnloadRegistered = false
   if (hasPending()) {
@@ -2638,6 +2804,33 @@ onBeforeUnmount(() => {
   font-size: 13px;
   color: #909399;
   text-align: center;
+}
+.external-update-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 16px;
+  background: #ecf5ff;
+  border-bottom: 1px solid #b3d8ff;
+  color: #1f4f82;
+  font-size: 13px;
+}
+.external-update-banner__text {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.external-update-banner__icon {
+  color: #409eff;
+  flex-shrink: 0;
+}
+.external-update-banner__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 .editor-header {
   display: flex;

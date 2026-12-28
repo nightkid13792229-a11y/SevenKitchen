@@ -216,6 +216,10 @@ export class CreatePrivateRecipeSnapshotDto {
 export class RenameRecipeSeriesDto {
   @IsString()
   name!: string;
+
+  @IsOptional()
+  @IsString()
+  expectedUpdatedAt?: string;
 }
 
 export class DeleteRecipeSeriesDto {
@@ -469,6 +473,11 @@ export class UpdateRecipeDesignPresentationDto {
   @IsOptional()
   @IsString()
   videoUrl?: string | null;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  expectedContentRevision?: number;
 }
 
 /**
@@ -923,6 +932,11 @@ export class UpdateRecipeProductionStepsDto {
   @ValidateNested({ each: true })
   @Type(() => RecipeProductionStepDto)
   steps!: RecipeProductionStepDto[];
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  expectedContentRevision?: number;
 }
 
 export class PublishRecipeDesignDraftDto {

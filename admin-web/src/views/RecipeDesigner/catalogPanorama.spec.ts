@@ -323,7 +323,7 @@ describe('Task 6: Panorama Matrix, Selection Basket & Dual-View UI', () => {
 
     const ckdTile = wrapper.find('[data-node-id="n-ckd"]')
     await ckdTile.trigger('click')
-    expect(wrapper.text()).toContain('将启用特殊营养约束')
+    expect(wrapper.text()).toContain('特殊健康需求（可设加严约束）')
 
     // Click primary CTA "按这个定位新建通用食谱" -> calls createSeries with taxonomyNodeIds and routes without ?autoOpenAgent=1
     const createBtn = wrapper.find('[data-testid="create-with-taxonomy-btn"]')

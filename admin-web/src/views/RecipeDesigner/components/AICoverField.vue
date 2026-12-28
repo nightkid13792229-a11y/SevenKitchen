@@ -31,6 +31,9 @@
             @click="remove"
           >移除</el-button>
         </div>
+        <div class="ai-cover-field__hint">
+          建议 16:9 横图（750×422），避免 1:1 / 竖图导致小程序卡片上下裁切
+        </div>
       </div>
     </div>
 
@@ -73,6 +76,28 @@ function remove() {
   emit('update:modelValue', '')
 }
 
+function warnIfNonLandscapeCover(file: File): void {
+  if (typeof window === 'undefined' || typeof Image === 'undefined') return
+  const objectUrl = URL.createObjectURL(file)
+  const img = new Image()
+  img.onload = () => {
+    const { naturalWidth, naturalHeight } = img
+    URL.revokeObjectURL(objectUrl)
+    if (naturalWidth > 0 && naturalHeight > 0) {
+      const ratio = naturalWidth / naturalHeight
+      if (ratio < 1.4 || ratio > 2.2) {
+        ElMessage.warning(
+          `当前封面比例约为 ${naturalWidth}×${naturalHeight}，非 16:9 横图（建议 750×422），在小程序卡片展示时可能会被上下裁切`
+        )
+      }
+    }
+  }
+  img.onerror = () => {
+    URL.revokeObjectURL(objectUrl)
+  }
+  img.src = objectUrl
+}
+
 async function handleUpload(file: File) {
   if (!file.type.startsWith('image/')) {
     ElMessage.error('只能上传 JPG / PNG / WebP 图片')
@@ -82,6 +107,7 @@ async function handleUpload(file: File) {
     ElMessage.error('图片不能超过 5MB')
     return false
   }
+  warnIfNonLandscapeCover(file)
   uploading.value = true
   try {
     const result = await recipeApi.uploadImage(file)

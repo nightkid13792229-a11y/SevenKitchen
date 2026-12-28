@@ -245,6 +245,7 @@
             >
               <span class="sr-link sr-cover__change">更换封面</span>
             </el-upload>
+            <div class="sr-hint">建议 16:9 横图（750×422）</div>
           </div>
           <div class="sr-look__info">
             <div class="sr-look__name">{{ effectiveName }}</div>
@@ -314,7 +315,7 @@
               <div class="sr-name-row">
                 <el-input
                   v-model="nameDraft"
-                  placeholder="例如：均衡营养｜三文鱼南瓜"
+                  placeholder="例如：燕麦鳕鱼猪肉"
                   clearable
                   @blur="commitNameDraft"
                   @keyup.enter="commitNameDraft"
@@ -326,7 +327,7 @@
               <div v-if="isNameOverLimit" class="sr-name-over-tip">
                 超过 {{ RECIPE_NAME_MAX_LENGTH }} 个字，保存不了——标签是一行不换行的，多一个字印不下。
               </div>
-              <div class="sr-hint">价值点在前、食材在后，最多 12 个字——多了标签印不下。</div>
+              <div class="sr-hint">纯食材精简命名、主蛋白放最后、不带竖线「|」，最多 12 个字——多了标签印不下。</div>
             </div>
           </div>
 
@@ -349,10 +350,10 @@
               <el-input
                 v-model="sellingDraft"
                 type="textarea"
-                :rows="2"
+                :rows="3"
                 :maxlength="RECIPE_PRESENTATION_LIMITS.sellingPoint"
                 show-word-limit
-                placeholder="例如：含鲜鸭肉与红薯，适合成犬日常维持，符合 FEDIAF 2025"
+                placeholder="建议 45–70 字（约两句话）：第一句讲核心食材搭配与客观营养结构，第二句讲适合的日常喂养场景"
                 @change="saveSellingPoint"
               />
             </div>
@@ -370,7 +371,7 @@
                 collapse-tags
                 collapse-tags-tooltip
                 :loading="healthTagsLoading"
-                placeholder="从合规词表选择（最多 2 个）"
+                placeholder="从合规词表选择差异化标签（最多 2 个）"
                 class="sr-select"
                 @change="saveBadges"
               >
@@ -381,7 +382,7 @@
                   :value="tag.id"
                 />
               </el-select>
-              <div class="sr-hint">不选就不显示；封面左下角会空着。</div>
+              <div class="sr-hint">只选能拉开差异的特征标签（勿放 FEDIAF、鲜肉现制等全店通用背书）；不选则封面左下角留空。</div>
             </div>
           </div>
         </div>
@@ -1131,6 +1132,24 @@ const handleCoverUpload: UploadProps['beforeUpload'] = async (file) => {
   if (validation) {
     ElMessage.error(validation)
     return false
+  }
+  if (typeof window !== 'undefined' && typeof Image !== 'undefined') {
+    const objectUrl = URL.createObjectURL(file)
+    const img = new Image()
+    img.onload = () => {
+      const { naturalWidth, naturalHeight } = img
+      URL.revokeObjectURL(objectUrl)
+      if (naturalWidth > 0 && naturalHeight > 0) {
+        const ratio = naturalWidth / naturalHeight
+        if (ratio < 1.4 || ratio > 2.2) {
+          ElMessage.warning(
+            `当前封面比例约为 ${naturalWidth}×${naturalHeight}，非 16:9 横图（建议 750×422），在小程序卡片展示时可能会被上下裁切`
+          )
+        }
+      }
+    }
+    img.onerror = () => URL.revokeObjectURL(objectUrl)
+    img.src = objectUrl
   }
   uploading.value = true
   try {

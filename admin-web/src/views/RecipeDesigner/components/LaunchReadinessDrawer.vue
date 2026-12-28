@@ -289,8 +289,8 @@
                 v-model="nameDraft"
                 :placeholder="
                   isOrderMode
-                    ? '例如：牛肉小米南瓜、低脂鸡肉红薯'
-                    : '例如：均衡营养｜三文鱼南瓜'
+                    ? '例如：燕麦鳕鱼猪肉、南瓜鸡胸红薯（纯食材、主蛋白放最后、≤12 字）'
+                    : '例如：燕麦鳕鱼猪肉（纯食材、主蛋白放最后、≤12 字）'
                 "
                 clearable
                 @blur="saveOrderNameDraft"
@@ -311,6 +311,7 @@
             :draft-id="draftId"
             :design-mode="readiness.designMode"
             :is-admin="isAdmin"
+            :content-revision="latestContentRevision"
             @saved="handlePresentationSaved"
             @dirty-change="(value: boolean) => (presentationDirty = value)"
             @saving-change="(value: boolean) => (presentationSaving = value)"
@@ -323,6 +324,7 @@
           <ProductionStepsEditor
             ref="stepsEditorRef"
             :draft-id="draftId"
+            :content-revision="latestContentRevision"
             @saved="handleStepsSaved"
             @dirty-change="(value: boolean) => (stepsDirty = value)"
             @saving-change="(value: boolean) => (stepsSaving = value)"
@@ -795,12 +797,26 @@ function handlePresentationStateChange(state: {
   presentationState.hasRationale = state.hasRationale
 }
 
-async function handleStepsSaved(): Promise<void> {
+const latestContentRevision = ref<number | null>(null)
+
+async function handleStepsSaved(
+  _steps?: unknown,
+  contentRevision?: number | null
+): Promise<void> {
+  if (typeof contentRevision === 'number') {
+    latestContentRevision.value = contentRevision
+  }
   stepsDirty.value = false
   await loadReadiness()
 }
 
-async function handlePresentationSaved(): Promise<void> {
+async function handlePresentationSaved(payload?: {
+  draftId: string
+  contentRevision: number | null
+}): Promise<void> {
+  if (typeof payload?.contentRevision === 'number') {
+    latestContentRevision.value = payload.contentRevision
+  }
   presentationDirty.value = false
   await loadReadiness()
 }
@@ -819,6 +835,9 @@ async function loadReadiness(): Promise<void> {
     const result = await recipeDesignerApi.getDraftLaunchReadiness(props.draftId)
     if (seq !== requestSeq) return
     readiness.value = result
+    if (typeof (result as any)?.contentRevision === 'number') {
+      latestContentRevision.value = (result as any).contentRevision
+    }
   } catch {
     if (seq !== requestSeq) return
     readiness.value = null

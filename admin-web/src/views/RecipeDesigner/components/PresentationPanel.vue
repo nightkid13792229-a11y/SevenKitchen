@@ -29,7 +29,7 @@
         />
       </div>
 
-      <!-- 产品线：一句话卖点 -->
+      <!-- 产品线：一句话卖点（45-70 字精简版设计思路） -->
       <div v-if="isCatalog" class="presentation-field">
         <div class="presentation-field__head">
           <label class="presentation-field__label">
@@ -38,9 +38,11 @@
         </div>
         <el-input
           v-model="form.sellingPoint"
+          type="textarea"
+          :rows="3"
           :maxlength="RECIPE_PRESENTATION_LIMITS.sellingPoint"
           show-word-limit
-          placeholder="例如：鲜肉低敏，日常维持"
+          placeholder="建议 45–70 字（约两句话）：第一句讲核心食材搭配与客观营养结构，第二句讲适合的日常喂养场景"
           @blur="flushAutoSave"
         />
       </div>
@@ -107,6 +109,7 @@ const props = defineProps<{
   draftId: string
   designMode?: DesignRecipeDesignMode | null
   isAdmin?: boolean
+  contentRevision?: number | null
 }>()
 
 const emit = defineEmits<{
@@ -293,18 +296,24 @@ async function savePresentation(silent = false): Promise<boolean> {
     return true
   }
 
+  const expectedContentRevision =
+    props.contentRevision ?? draft.value.contentRevision ?? undefined
   const submitted = clonePresentationForm(form)
   saving.value = true
   try {
     const presentationSnapshot =
-      await recipeDesignerApi.updateDraftPresentation(
-        props.draftId,
-        presentationPatch
-      )
+      await recipeDesignerApi.updateDraftPresentation(props.draftId, {
+        ...presentationPatch,
+        ...(expectedContentRevision !== undefined
+          ? { expectedContentRevision }
+          : {})
+      })
 
     baseline.value = submitted
     draft.value = {
       ...draft.value,
+      contentRevision:
+        presentationSnapshot?.contentRevision ?? draft.value.contentRevision,
       coverImageUrl: submitted.coverImageUrl || null,
       description: submitted.description || null,
       sellingPoint: submitted.sellingPoint || null,

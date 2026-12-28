@@ -46,7 +46,7 @@
           type="warning"
           effect="light"
         >
-          将启用特殊营养约束
+          特殊健康需求（可设加严约束）
         </el-tag>
       </div>
       <div class="basket-actions">

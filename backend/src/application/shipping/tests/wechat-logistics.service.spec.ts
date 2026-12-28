@@ -1,5 +1,6 @@
 import { NotFoundException } from '@nestjs/common';
 import { WechatLogisticsService } from '../wechat-logistics.service';
+import { WechatShippingUploadService } from '../wechat-shipping-upload.service';
 
 describe('WechatLogisticsService', () => {
   const createMocks = () => {
@@ -13,8 +14,11 @@ describe('WechatLogisticsService', () => {
       orderShipmentPackage: {
         findMany: jest.fn().mockResolvedValue([]),
       },
+      orderStatusHistory: {
+        create: jest.fn().mockResolvedValue({}),
+      },
       paymentConfig: {
-        upsert: jest.fn().mockResolvedValue({ appId: 'wx92924e25093f8f18' }),
+        findUnique: jest.fn().mockResolvedValue({ appId: 'wx92924e25093f8f18' }),
       },
       userWechatIdentity: {
         findFirst: jest.fn().mockResolvedValue({ openid: 'openid_payer_1' }),
@@ -36,12 +40,14 @@ describe('WechatLogisticsService', () => {
     return { prisma, wechatService, service };
   };
 
-  it('syncs follow_waybill for every split package of a WeChat-paid fresh order', async () => {
+  it('syncs follow_waybill for every active split package and writes audit history', async () => {
     const { prisma, wechatService, service } = createMocks();
     prisma.order.findUnique.mockResolvedValue({
       id: 'order-fresh-1',
+      status: 'SHIPPED',
       customerId: 'cust-1',
       paymentMethod: 'WECHAT_PAY',
+      paymentStatus: 'SUCCESS',
       transactionId: '4200001234567890',
       trackingNumber: 'SF001',
       carrierCode: '顺丰速运',
@@ -66,6 +72,15 @@ describe('WechatLogisticsService', () => {
 
     expect(result.success).toBe(true);
     expect(result.packages).toHaveLength(2);
+    expect(prisma.orderShipmentPackage.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          shipment: expect.objectContaining({
+            cancelledAt: null,
+          }),
+        }),
+      }),
+    );
     expect(wechatService.followWaybill).toHaveBeenCalledTimes(2);
     expect(wechatService.followWaybill).toHaveBeenNthCalledWith(
       1,
@@ -88,22 +103,27 @@ describe('WechatLogisticsService', () => {
       }),
       'wx92924e25093f8f18',
     );
-    expect(wechatService.followWaybill).toHaveBeenNthCalledWith(
-      2,
+    expect(prisma.orderStatusHistory.create).toHaveBeenCalledWith(
       expect.objectContaining({
-        waybill_id: 'SF002',
-        delivery_id: 'SF',
+        data: expect.objectContaining({
+          orderId: 'order-fresh-1',
+          metadata: expect.objectContaining({
+            event: 'WECHAT_LOGISTICS_FOLLOW',
+            success: true,
+          }),
+        }),
       }),
-      'wx92924e25093f8f18',
     );
   });
 
-  it('skips follow_waybill for offline fresh orders', async () => {
+  it('skips follow_waybill for offline or non-SUCCESS fresh orders', async () => {
     const { prisma, wechatService, service } = createMocks();
-    prisma.order.findUnique.mockResolvedValue({
+    prisma.order.findUnique.mockResolvedValueOnce({
       id: 'order-offline-1',
+      status: 'SHIPPED',
       customerId: 'cust-1',
       paymentMethod: 'OFFLINE_WECHAT',
+      paymentStatus: 'SUCCESS',
       transactionId: null,
       trackingNumber: 'SF001',
       carrierCode: 'SF',
@@ -112,9 +132,27 @@ describe('WechatLogisticsService', () => {
       items: [],
     });
 
-    const result = await service.followForFreshOrder('order-offline-1');
-    expect(result.success).toBe(true);
-    expect(result.skipped).toBe(true);
+    const offlineRes = await service.followForFreshOrder('order-offline-1');
+    expect(offlineRes.success).toBe(true);
+    expect(offlineRes.skipped).toBe(true);
+
+    prisma.order.findUnique.mockResolvedValueOnce({
+      id: 'order-pending-1',
+      status: 'SHIPPED',
+      customerId: 'cust-1',
+      paymentMethod: 'WECHAT_PAY',
+      paymentStatus: 'PENDING',
+      transactionId: '420000111',
+      trackingNumber: 'SF001',
+      carrierCode: 'SF',
+      customer: { id: 'cust-1', wechatOpenid: 'openid_1' },
+      address: { phone: '13912345678' },
+      items: [],
+    });
+
+    const pendingRes = await service.followForFreshOrder('order-pending-1');
+    expect(pendingRes.success).toBe(true);
+    expect(pendingRes.skipped).toBe(true);
     expect(wechatService.followWaybill).not.toHaveBeenCalled();
   });
 
@@ -148,7 +186,7 @@ describe('WechatLogisticsService', () => {
     );
   });
 
-  it('fetches and caches trace_waybill token for a specific split package', async () => {
+  it('fetches, caches, deduplicates, and force-refreshes trace_waybill token', async () => {
     const { prisma, wechatService, service } = createMocks();
     prisma.order.findUnique.mockResolvedValue({
       id: 'order-fresh-2',
@@ -166,12 +204,15 @@ describe('WechatLogisticsService', () => {
       { carrierCode: 'SF', trackingNumber: 'SF102' },
     ]);
 
-    const first = await service.getTraceTokenForFreshOrder(
-      'order-fresh-2',
-      'cust-2',
-      'SF102',
-    );
-    const second = await service.getTraceTokenForFreshOrder(
+    wechatService.traceWaybill
+      .mockResolvedValueOnce({ errcode: 0, errmsg: 'ok', waybill_token: 'trace_token_1' })
+      .mockResolvedValueOnce({ errcode: 0, errmsg: 'ok', waybill_token: 'trace_token_2' });
+
+    const [first, concurrent] = await Promise.all([
+      service.getTraceTokenForFreshOrder('order-fresh-2', 'cust-2', 'SF102'),
+      service.getTraceTokenForFreshOrder('order-fresh-2', 'cust-2', 'SF102'),
+    ]);
+    const cached = await service.getTraceTokenForFreshOrder(
       'order-fresh-2',
       'cust-2',
       'SF102',
@@ -183,19 +224,49 @@ describe('WechatLogisticsService', () => {
       trackingNumber: 'SF102',
       carrierCode: 'SF',
     });
-    expect(second).toEqual(first);
+    expect(concurrent).toEqual(first);
+    expect(cached).toEqual(first);
     expect(wechatService.traceWaybill).toHaveBeenCalledTimes(1);
-    expect(wechatService.traceWaybill).toHaveBeenCalledWith(
-      expect.objectContaining({
-        waybill_id: 'SF102',
-      }),
-      'wx92924e25093f8f18',
+
+    const refreshed = await service.getTraceTokenForFreshOrder(
+      'order-fresh-2',
+      'cust-2',
+      'SF102',
+      { forceRefresh: true },
     );
+    expect(refreshed.waybillToken).toBe('trace_token_2');
+    expect(wechatService.traceWaybill).toHaveBeenCalledTimes(2);
   });
 
-  it('returns supported=false cleanly when non-owner requests trace token', async () => {
+  it('fetches trace token for supplement order and handles trace_waybill failure gracefully', async () => {
     const { prisma, wechatService, service } = createMocks();
-    prisma.order.findUnique.mockResolvedValue({
+    prisma.supplementOrder.findUnique.mockResolvedValue({
+      id: 'supp-2',
+      userId: 'user-2',
+      paymentMethod: 'WECHAT_PAY',
+      transactionId: '4200008888777766',
+      trackingNumber: 'SF888',
+      carrierCode: 'SF',
+      shippingAddressSnapshot: { receiverPhone: '13600001111' },
+      user: { id: 'user-2' },
+      items: [{ name: '藻油', bags: 7 }],
+    });
+    wechatService.traceWaybill.mockRejectedValueOnce(new Error('timeout'));
+
+    const res = await service.getTraceTokenForSupplementOrder('supp-2', 'user-2');
+    expect(res.supported).toBe(false);
+    expect(res.trackingNumber).toBe('SF888');
+    expect(res.reason).toContain('复制运单号');
+  });
+
+  it('throws uniform NotFoundException for both missing and non-owner orders', async () => {
+    const { prisma, wechatService, service } = createMocks();
+    prisma.order.findUnique.mockResolvedValueOnce(null);
+    await expect(
+      service.getTraceTokenForFreshOrder('missing-id', 'cust-1'),
+    ).rejects.toThrow(NotFoundException);
+
+    prisma.order.findUnique.mockResolvedValueOnce({
       id: 'order-fresh-3',
       customerId: 'cust-real',
       paymentMethod: 'WECHAT_PAY',
@@ -206,30 +277,48 @@ describe('WechatLogisticsService', () => {
       address: { phone: '13811112222' },
       items: [],
     });
+    await expect(
+      service.getTraceTokenForFreshOrder('order-fresh-3', 'other-user'),
+    ).rejects.toThrow(NotFoundException);
 
-    const result = await service.getTraceTokenForFreshOrder(
-      'order-fresh-3',
-      'other-user',
-    );
-    expect(result.supported).toBe(false);
-    expect(result.reason).toContain('仅下单本人微信');
+    prisma.supplementOrder.findUnique.mockResolvedValueOnce({
+      id: 'supp-3',
+      userId: 'user-real',
+      paymentMethod: 'WECHAT_PAY',
+      transactionId: '4200002222333344',
+      trackingNumber: 'SF101',
+      carrierCode: 'SF',
+      shippingAddressSnapshot: { phone: '13811112222' },
+      user: { id: 'user-real' },
+      items: [],
+    });
+    await expect(
+      service.getTraceTokenForSupplementOrder('supp-3', 'other-user'),
+    ).rejects.toThrow(NotFoundException);
+
     expect(wechatService.traceWaybill).not.toHaveBeenCalled();
   });
 
-  it('throws NotFoundException when order does not exist', async () => {
-    const { prisma, service } = createMocks();
-    prisma.order.findUnique.mockResolvedValue(null);
-
-    await expect(
-      service.getTraceTokenForFreshOrder('missing-id', 'cust-1'),
-    ).rejects.toThrow(NotFoundException);
+  it('normalizes known carriers and omits unknown/unverified carrier names', () => {
+    const { service } = createMocks();
+    expect(service.normalizeExpressCompany('顺丰速运')).toBe('SF');
+    expect(service.normalizeExpressCompany('SF EXPRESS')).toBe('SF');
+    expect(service.normalizeExpressCompany('京东物流')).toBe('JD');
+    expect(service.normalizeExpressCompany('邮政特快')).toBe('EMS');
+    expect(service.normalizeExpressCompany('极兔速递')).toBe('JTSD');
+    expect(service.normalizeExpressCompany('POSTB')).toBeUndefined();
+    expect(service.normalizeExpressCompany('邮政包裹')).toBeUndefined();
+    expect(service.normalizeExpressCompany('德邦快递')).toBeUndefined();
   });
 
-  it('falls back to default public HTTPS image when cover URL has port or localhost', () => {
+  it('enforces HTTPS without custom ports for goods_img_url', () => {
     const { service } = createMocks();
     expect(service.normalizeGoodsImgUrl('http://localhost:3011/a.png')).toBe(
       'https://img.sevenkitchen.cloud/share/share-default.png',
     );
+    expect(
+      service.normalizeGoodsImgUrl('http://third-party.example.com/a.jpg'),
+    ).toBe('https://img.sevenkitchen.cloud/share/share-default.png');
     expect(
       service.normalizeGoodsImgUrl('https://example.com:8443/a.png'),
     ).toBe('https://img.sevenkitchen.cloud/share/share-default.png');
@@ -239,5 +328,48 @@ describe('WechatLogisticsService', () => {
     expect(service.normalizeGoodsImgUrl('/uploads/x.png')).toBe(
       'https://api.sevenkitchen.cloud/uploads/x.png',
     );
+  });
+
+  it('keeps WechatShippingUploadService succeeding even when follow_waybill throws', async () => {
+    const prisma: any = {
+      order: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'order-upload-1',
+          customerId: 'cust-1',
+          paymentMethod: 'WECHAT_PAY',
+          transactionId: '4200001234',
+          trackingNumber: 'SF777',
+          carrierCode: 'SF',
+          customer: { wechatOpenid: 'openid_1' },
+          address: { phone: '13800001111' },
+          items: [],
+        }),
+      },
+      paymentConfig: {
+        upsert: jest.fn().mockResolvedValue({ appId: 'wx123', mchId: 'mch123' }),
+      },
+      userWechatIdentity: {
+        findFirst: jest.fn().mockResolvedValue({ openid: 'openid_1' }),
+      },
+      orderShipmentPackage: {
+        findMany: jest.fn().mockResolvedValue([]),
+      },
+    };
+    const wechatService: any = {
+      uploadShippingInfo: jest.fn().mockResolvedValue({ errcode: 0, errmsg: 'ok' }),
+    };
+    const logisticsService: any = {
+      followForFreshOrder: jest.fn().mockRejectedValue(new Error('network error')),
+    };
+
+    const uploadService = new WechatShippingUploadService(
+      prisma,
+      wechatService,
+      logisticsService,
+    );
+    const result = await uploadService.uploadForOrder('order-upload-1');
+
+    expect(result.success).toBe(true);
+    expect(logisticsService.followForFreshOrder).toHaveBeenCalledWith('order-upload-1');
   });
 });

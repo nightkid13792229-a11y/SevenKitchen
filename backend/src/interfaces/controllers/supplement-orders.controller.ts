@@ -10,6 +10,7 @@ import {
   Get,
   HttpCode,
   HttpStatus,
+  NotFoundException,
   Optional,
   Param,
   Patch,
@@ -234,6 +235,7 @@ export class SupplementOrdersController {
   async getWechatLogisticsToken(
     @CurrentUser() user: RequestUser,
     @Param('id') id: string,
+    @Query('refresh') refresh?: string,
   ) {
     if (!this.wechatLogisticsService) {
       return ApiResponseDto.success({
@@ -241,12 +243,21 @@ export class SupplementOrdersController {
         reason: '微信物流查询服务暂未启用，请复制运单号查询',
       });
     }
-    return ApiResponseDto.success(
-      await this.wechatLogisticsService.getTraceTokenForSupplementOrder(
-        id,
-        user.userId,
-      ),
-    );
+    try {
+      const forceRefresh = refresh === '1' || refresh === 'true';
+      return ApiResponseDto.success(
+        await this.wechatLogisticsService.getTraceTokenForSupplementOrder(
+          id,
+          user.userId,
+          { forceRefresh },
+        ),
+      );
+    } catch (error) {
+      if (error instanceof NotFoundException) {
+        return ApiResponseDto.error(404, error.message);
+      }
+      throw error;
+    }
   }
 
   @Get(':id')

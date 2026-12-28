@@ -28,11 +28,13 @@ export interface ShippingNotificationPreference {
 }
 
 export interface CustomerShippingNoticePackage {
+  orderId?: string;
   carrierCode: string;
   carrierName: string;
   trackingNumber: string;
   totalBags: number;
   weightG: number;
+  canUseWechatLogistics?: boolean;
 }
 
 export interface CustomerShippingNotice {
@@ -167,6 +169,8 @@ export class ShippingNotificationService {
                         id: true,
                         orderNo: true,
                         customerId: true,
+                        paymentMethod: true,
+                        transactionId: true,
                         items: true,
                       },
                     },
@@ -184,6 +188,14 @@ export class ShippingNotificationService {
     }
 
     const ownerCustomerId = order.customerId || customerId;
+    const isViewerOrderOwner =
+      !options?.allowAnyCustomer ||
+      (Boolean(customerId) && order.customerId === customerId);
+    const isWechatOnlinePaid = (row: any) =>
+      ['WECHAT_PAY', 'WECHAT'].includes(
+        String(row?.paymentMethod || '').trim().toUpperCase(),
+      ) && Boolean(String(row?.transactionId || '').trim());
+
     const rawShipment = order.shipmentOrder?.shipment;
     const shipment = rawShipment && !rawShipment.cancelledAt ? rawShipment : null;
     const sameCustomerShipmentOrders = Array.isArray(shipment?.orders)
@@ -191,6 +203,12 @@ export class ShippingNotificationService {
           .map((row: any) => row?.order)
           .filter((row: any) => row && row.customerId === ownerCustomerId)
       : [];
+
+    const sameCustomerOrderById = new Map<string, any>();
+    sameCustomerOrderById.set(order.id, order);
+    for (const row of sameCustomerShipmentOrders) {
+      if (row?.id) sameCustomerOrderById.set(row.id, row);
+    }
 
     const mergedOrderNos = (
       Array.from(
@@ -232,12 +250,32 @@ export class ShippingNotificationService {
             (sum: number, it: any) => sum + Number(it.weightG || 0),
             0,
           );
+          const candidateOrderIds: string[] = Array.from(
+            new Set<string>(
+              relevantItems
+                .map((it: any) => it.orderId)
+                .filter((id: any): id is string => typeof id === 'string' && Boolean(id)),
+            ),
+          );
+          const preferredWechatOrderId = candidateOrderIds.find((id) =>
+            isWechatOnlinePaid(sameCustomerOrderById.get(id)),
+          );
+          const owningOrderId =
+            preferredWechatOrderId ||
+            (candidateOrderIds.includes(order.id) ? order.id : candidateOrderIds[0]) ||
+            order.id;
+          const owningOrder = sameCustomerOrderById.get(owningOrderId) || order;
           return {
+            orderId: owningOrderId,
             carrierCode: pkg.carrierCode || '',
             carrierName: this.getCarrierName(pkg.carrierCode || ''),
             trackingNumber: pkg.trackingNumber || '',
             totalBags,
             weightG: hasItems ? relevantWeightG : Number(pkg.weightG || 0),
+            canUseWechatLogistics:
+              isViewerOrderOwner &&
+              Boolean(pkg.trackingNumber) &&
+              isWechatOnlinePaid(owningOrder),
           };
         })
         .filter((pkg: CustomerShippingNoticePackage) => Boolean(pkg.trackingNumber));
@@ -246,6 +284,7 @@ export class ShippingNotificationService {
     if (packages.length === 0 && order.trackingNumber) {
       packages = [
         {
+          orderId: order.id,
           carrierCode: order.carrierCode || '',
           carrierName: this.getCarrierName(order.carrierCode || ''),
           trackingNumber: order.trackingNumber || '',
@@ -257,6 +296,8 @@ export class ShippingNotificationService {
             (sum: number, it: any) => sum + Math.round(Number(it.quantityG || 0)),
             0,
           ),
+          canUseWechatLogistics:
+            isViewerOrderOwner && isWechatOnlinePaid(order),
         },
       ];
     }

@@ -408,7 +408,10 @@ export class OrdersController {
 
       const packages = await this.prisma.orderShipmentPackage.findMany({
         where: {
-          shipment: { orders: { some: { orderId } } },
+          shipment: {
+            cancelledAt: null,
+            orders: { some: { orderId } },
+          },
           items: { some: { orderId } },
         },
         orderBy: { sortOrder: 'asc' },
@@ -436,6 +439,7 @@ export class OrdersController {
   async getWechatLogisticsToken(
     @Param('orderId') orderId: string,
     @Query('trackingNumber') trackingNumber: string | undefined,
+    @Query('refresh') refresh: string | undefined,
     @CurrentUser() user: RequestUser,
   ) {
     if (!this.wechatLogisticsService) {
@@ -445,10 +449,12 @@ export class OrdersController {
       });
     }
     try {
+      const forceRefresh = refresh === '1' || refresh === 'true';
       const result = await this.wechatLogisticsService.getTraceTokenForFreshOrder(
         orderId,
         user.customerId,
         trackingNumber,
+        { forceRefresh },
       );
       return ApiResponseDto.success(result);
     } catch (error) {

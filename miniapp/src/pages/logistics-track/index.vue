@@ -13,14 +13,16 @@
         <button
           v-if="waybillToken"
           class="track-btn track-btn--primary"
+          :disabled="opening"
           @tap="openOfficialTracking"
         >
-          查看官方物流
+          {{ opening ? '正在打开...' : '查看官方物流' }}
         </button>
         <button
           v-else-if="!unsupported"
           class="track-btn track-btn--primary"
-          @tap="loadAndOpen"
+          :disabled="loading"
+          @tap="retryLoadAndOpen"
         >
           重试
         </button>
@@ -44,23 +46,45 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { onLoad, onShow } from '@dcloudio/uni-app';
+import { onHide, onLoad, onShow, onUnload } from '@dcloudio/uni-app';
 import { getFreshOrderWechatLogisticsToken } from '../../api/orders';
 import { getSupplementOrderWechatLogisticsToken } from '../../api/supplements';
 
 declare function requirePlugin(name: string): any;
 
+const PLUGIN_OPEN_TIMEOUT_MS = 2500;
+
 const kind = ref<'fresh' | 'supplement'>('fresh');
 const orderId = ref('');
 const trackingNumber = ref('');
 const loading = ref(true);
+const opening = ref(false);
 const unsupported = ref(false);
 const errorText = ref('');
 const waybillToken = ref('');
-const launchedOnce = ref(false);
+const pendingPluginLaunch = ref(false);
 const waitingReturnFromPlugin = ref(false);
+let pluginLaunchTimer: ReturnType<typeof setTimeout> | null = null;
+
+function safeDecodeParam(raw: unknown): string {
+  const str = String(raw || '').trim();
+  if (!str) return '';
+  try {
+    return decodeURIComponent(str).trim();
+  } catch {
+    return str;
+  }
+}
+
+function clearPluginLaunchTimer() {
+  if (pluginLaunchTimer) {
+    clearTimeout(pluginLaunchTimer);
+    pluginLaunchTimer = null;
+  }
+}
 
 const statusTitle = computed(() => {
+  if (unsupported.value) return '当前订单暂不支持官方物流查询';
   if (errorText.value) return '暂时无法打开微信官方物流';
   if (waybillToken.value) return '微信官方物流查询';
   return '物流查询';
@@ -68,11 +92,19 @@ const statusTitle = computed(() => {
 
 onLoad((options: any) => {
   kind.value = options?.kind === 'supplement' ? 'supplement' : 'fresh';
-  orderId.value = decodeURIComponent(String(options?.orderId || '')).trim();
-  trackingNumber.value = decodeURIComponent(
-    String(options?.trackingNumber || ''),
-  ).trim();
-  void loadAndOpen();
+  orderId.value = safeDecodeParam(options?.orderId);
+  trackingNumber.value = safeDecodeParam(options?.trackingNumber);
+  void loadAndOpen(false);
+});
+
+onHide(() => {
+  if (pendingPluginLaunch.value) {
+    pendingPluginLaunch.value = false;
+    waitingReturnFromPlugin.value = true;
+    clearPluginLaunchTimer();
+    opening.value = false;
+    loading.value = false;
+  }
 });
 
 onShow(() => {
@@ -80,13 +112,23 @@ onShow(() => {
     waitingReturnFromPlugin.value = false;
     uni.navigateBack({
       fail: () => {
-        // 用户通过卡片直达本页时保留兜底卡片，不报错
+        // 用户直达本页且无上一页时留在当前兜底卡，不报错
       },
     });
   }
 });
 
-async function loadAndOpen() {
+onUnload(() => {
+  clearPluginLaunchTimer();
+  pendingPluginLaunch.value = false;
+  waitingReturnFromPlugin.value = false;
+});
+
+function retryLoadAndOpen() {
+  void loadAndOpen(true);
+}
+
+async function loadAndOpen(forceRefresh: boolean) {
   if (!orderId.value) {
     loading.value = false;
     unsupported.value = true;
@@ -102,14 +144,17 @@ async function loadAndOpen() {
   try {
     const response =
       kind.value === 'supplement'
-        ? await getSupplementOrderWechatLogisticsToken(orderId.value)
+        ? await getSupplementOrderWechatLogisticsToken(orderId.value, {
+            refresh: forceRefresh,
+          })
         : await getFreshOrderWechatLogisticsToken(
             orderId.value,
             trackingNumber.value || undefined,
+            { refresh: forceRefresh },
           );
 
-    if (response.code !== 0 || !response.data) {
-      errorText.value = response.message || '暂时无法获取物流信息，请复制运单号查询';
+    if (!response?.data) {
+      errorText.value = response?.message || '暂时无法获取物流信息，请复制运单号查询';
       return;
     }
 
@@ -127,8 +172,21 @@ async function loadAndOpen() {
     waybillToken.value = response.data.waybillToken;
     await openOfficialTracking();
   } catch (error: any) {
-    errorText.value =
-      error?.message || '暂时无法打开微信官方物流，请复制运单号查询';
+    const rawMsg = String(error?.message || '').trim();
+    const statusCode = Number(error?.statusCode || error?.code || 0);
+    if (
+      statusCode === 401 ||
+      rawMsg.toLowerCase().includes('authentication required')
+    ) {
+      unsupported.value = true;
+      errorText.value = '请先登录下单本人微信账号后再查看官方物流';
+    } else if (statusCode === 404 || rawMsg.includes('不存在') || rawMsg.includes('无权')) {
+      unsupported.value = true;
+      errorText.value = '未找到对应订单，仅下单本人微信号可查看官方物流';
+    } else {
+      errorText.value =
+        rawMsg || '暂时无法打开微信官方物流，请复制运单号查询';
+    }
   } finally {
     loading.value = false;
   }
@@ -136,47 +194,70 @@ async function loadAndOpen() {
 
 function openOfficialTracking(): Promise<void> {
   const token = waybillToken.value.trim();
-  if (!token) {
+  if (!token || opening.value) {
     return Promise.resolve();
   }
 
   // #ifdef MP-WEIXIN
+  opening.value = true;
+  errorText.value = '';
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearPluginLaunchTimer();
+      opening.value = false;
+      resolve();
+    };
+
     try {
       const plugin = requirePlugin('logisticsPlugin');
       if (!plugin || typeof plugin.openWaybillTracking !== 'function') {
         errorText.value = '当前微信版本暂不支持官方物流查询，请复制运单号查询';
-        resolve();
+        finish();
         return;
       }
 
-      launchedOnce.value = true;
-      waitingReturnFromPlugin.value = true;
+      pendingPluginLaunch.value = true;
+      pluginLaunchTimer = setTimeout(() => {
+        if (pendingPluginLaunch.value) {
+          pendingPluginLaunch.value = false;
+          if (!waitingReturnFromPlugin.value && !errorText.value) {
+            errorText.value = '如果未自动弹出官方物流页，可点击下方按钮重试或复制运单号查询';
+          }
+        }
+        finish();
+      }, PLUGIN_OPEN_TIMEOUT_MS);
+
       plugin.openWaybillTracking({
         waybillToken: token,
         success: () => {
-          resolve();
+          finish();
         },
         fail: (err: any) => {
+          pendingPluginLaunch.value = false;
           waitingReturnFromPlugin.value = false;
           const msg = String(err?.errMsg || '').trim();
           errorText.value =
             msg && !msg.includes('openWaybillTracking:fail')
               ? msg
               : '暂时无法打开微信官方物流，请复制运单号查询';
-          resolve();
+          finish();
         },
       });
     } catch (error: any) {
+      pendingPluginLaunch.value = false;
       waitingReturnFromPlugin.value = false;
       errorText.value =
         error?.message || '暂时无法打开微信官方物流，请复制运单号查询';
-      resolve();
+      finish();
     }
   });
   // #endif
 
   // #ifndef MP-WEIXIN
+  unsupported.value = true;
   errorText.value = '请在微信小程序内查看官方物流轨迹';
   return Promise.resolve();
   // #endif

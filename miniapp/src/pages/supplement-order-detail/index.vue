@@ -114,7 +114,9 @@
             <text class="logistics-title">{{
               carrierNameOf(order.carrierCode, '快递单号')
             }}</text>
-            <text class="logistics-status">已发出</text>
+            <text class="logistics-status">{{
+              order.status === 'COMPLETED' ? '已完成' : order.status === 'AFTERSALE' ? '售后中' : '已发出'
+            }}</text>
           </view>
           <view class="logistics-row">
             <text class="logistics-no">{{ order.trackingNumber }}</text>
@@ -223,7 +225,8 @@ const canCancel = computed(() =>
 )
 const canUseWechatLogistics = computed(() =>
   Boolean(order.value?.trackingNumber) &&
-  isWechatOnlinePaymentMethod(order.value?.paymentMethod),
+  isWechatOnlinePaymentMethod(order.value?.paymentMethod) &&
+  order.value?.hasTransactionId !== false,
 )
 /** 钱已原路退回：订单履约状态可能仍是「已发货」，但顾客侧必须显示已退款 */
 const isRefunded = computed(
@@ -548,7 +551,7 @@ onUnload(() => uni.$off('address-selected', onAddressSelected))
 .logistics-title { font-size: 24rpx; font-weight: 700; color: #2f4f3d; }
 .logistics-status { font-size: 20rpx; color: #7a8a6a; }
 .logistics-row { display: flex; align-items: center; justify-content: space-between; gap: 14rpx; margin-top: 10rpx; }
-.logistics-no { flex: 1; font-size: 24rpx; color: #26261f; letter-spacing: 0.4rpx; word-break: break-all; }
+.logistics-no { flex: 1; min-width: 0; font-size: 24rpx; color: #26261f; letter-spacing: 0.4rpx; word-break: break-all; }
 .logistics-actions { flex-shrink: 0; display: flex; align-items: center; gap: 10rpx; }
 .btn-track-logistics { flex-shrink: 0; margin: 0; padding: 4rpx 16rpx; border-radius: 8rpx; border: 1rpx solid #2f4f3d; background: #2f4f3d; color: #ffffff; font-size: 20rpx; line-height: 1.5; }
 .btn-track-logistics::after { border: none; }

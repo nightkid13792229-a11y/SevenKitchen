@@ -237,6 +237,7 @@ export interface SupplementOrderView {
   totalDays: number | null;
   remark: string | null;
   paymentMethod: string | null;
+  hasTransactionId?: boolean;
   payerAccount?: string | null;
   paymentStatus: string | null;
   paidAt: string | null;
@@ -3837,6 +3838,7 @@ export class SupplementOrderService {
     totalDays: number | null;
     remark: string | null;
     paymentMethod: string | null;
+    transactionId?: string | null;
     payerAccount?: string | null;
     paymentStatus: string | null;
     paidAt: Date | null;
@@ -3948,6 +3950,7 @@ export class SupplementOrderService {
       totalDays: row.totalDays ?? null,
       remark: row.remark,
       paymentMethod: row.paymentMethod,
+      hasTransactionId: Boolean(String(row.transactionId || '').trim()),
       payerAccount: redact ? null : (row.payerAccount ?? null),
       paymentStatus: row.paymentStatus,
       isRefundProcessing: ['PENDING', 'PROCESSING'].includes(

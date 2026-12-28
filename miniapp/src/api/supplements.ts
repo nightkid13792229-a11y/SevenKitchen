@@ -159,6 +159,7 @@ export interface SupplementOrder {
   totalDays?: number | null
   remark: string | null
   paymentMethod?: string | null
+  hasTransactionId?: boolean
   paymentStatus: string | null
   paidAt: string | null
   /** 分装日（预计发货日）；null = 待排期 */
@@ -575,10 +576,14 @@ export interface SupplementWechatLogisticsTokenResult {
 }
 
 /** 获取补剂订单微信官方物流查询组件 waybill_token */
-export function getSupplementOrderWechatLogisticsToken(orderId: string) {
+export function getSupplementOrderWechatLogisticsToken(
+  orderId: string,
+  options?: { refresh?: boolean },
+) {
   return request<SupplementWechatLogisticsTokenResult>({
     url: `/supplement-orders/${encodeURIComponent(orderId)}/wechat-logistics-token`,
     method: 'GET',
+    data: options?.refresh ? { refresh: '1' } : undefined,
     quiet: true,
     suppressErrorToast: true,
   })

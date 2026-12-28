@@ -631,8 +631,11 @@ export class OrderShipmentService {
       }
     });
 
-    // 运单号改了，微信那边的物流卡片也得跟着更新（失败不影响本地数据）
-    if (trackingNumber !== pkg.trackingNumber) {
+    // 运单号或快递公司改了，微信那边的物流卡片和物流消息也得跟着更新（失败不影响本地数据）
+    if (
+      trackingNumber !== pkg.trackingNumber ||
+      carrierCode !== pkg.carrierCode
+    ) {
       for (const orderId of orderIds) {
         await this.uploadWechatSafely(orderId);
       }

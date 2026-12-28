@@ -221,11 +221,13 @@ export interface ShippingNotificationPreference {
 }
 
 export interface CustomerShippingNoticePackage {
+  orderId?: string;
   carrierCode: string;
   carrierName: string;
   trackingNumber: string;
   totalBags: number;
   weightG: number;
+  canUseWechatLogistics?: boolean;
 }
 
 export interface CustomerShippingNotice {
@@ -895,15 +897,19 @@ export interface WechatLogisticsTokenResult {
   reason?: string;
 }
 
-/** 获取鲜食订单微信官方物流查询组件 waybill_token（拆包时可传指定运单号） */
+/** 获取鲜食订单微信官方物流查询组件 waybill_token（拆包时可传指定运单号，重试时可传 refresh） */
 export function getFreshOrderWechatLogisticsToken(
   orderId: string,
   trackingNumber?: string,
+  options?: { refresh?: boolean },
 ) {
+  const data: Record<string, string> = {};
+  if (trackingNumber) data.trackingNumber = trackingNumber;
+  if (options?.refresh) data.refresh = '1';
   return request<WechatLogisticsTokenResult>({
     url: `/orders/${encodeURIComponent(orderId)}/wechat-logistics-token`,
     method: 'GET',
-    data: trackingNumber ? { trackingNumber } : undefined,
+    data: Object.keys(data).length > 0 ? data : undefined,
     quiet: true,
     suppressErrorToast: true,
   });

@@ -460,14 +460,14 @@
           <text class="value">免费补发（不收费）</text>
         </view>
 
-        <!-- 拆成多个包裹时逐个列单号（2026-11-07）；正常一单仍是一行 -->
+        <!-- 拆成多个包裹时逐个列单号（2026-11-07）；正常一单仍是一行；已发货/已完成/售后中均保留物流入口 -->
         <view
-          v-if="(order.status === 'SHIPPED' || order.status === 'COMPLETED') && customerPackages.length > 1"
+          v-if="!order.noShippingRequired && ['SHIPPED', 'COMPLETED', 'AFTERSALE'].includes(order.status) && customerPackages.length > 1"
           class="logistics-inline"
         >
           <view class="logistics-head">
             <text class="logistics-title">分了 {{ customerPackages.length }} 个包裹</text>
-            <text class="logistics-status">{{ order.status === 'COMPLETED' ? '已完成' : '已发出' }}</text>
+            <text class="logistics-status">{{ order.status === 'COMPLETED' ? '已完成' : order.status === 'AFTERSALE' ? '售后中' : '已发出' }}</text>
           </view>
           <view
             v-for="pkg in customerPackages"
@@ -497,14 +497,14 @@
         </view>
 
         <view
-          v-else-if="(order.status === 'SHIPPED' || order.status === 'COMPLETED') && order.trackingNumber"
+          v-else-if="!order.noShippingRequired && ['SHIPPED', 'COMPLETED', 'AFTERSALE'].includes(order.status) && order.trackingNumber"
           class="logistics-inline"
         >
           <view class="logistics-head">
             <text class="logistics-title">{{
               getCarrierName(order.carrierCode)
             }}</text>
-            <text class="logistics-status">{{ order.status === 'COMPLETED' ? '已完成' : '已发出' }}</text>
+            <text class="logistics-status">{{ order.status === 'COMPLETED' ? '已完成' : order.status === 'AFTERSALE' ? '售后中' : '已发出' }}</text>
           </view>
           <view class="logistics-row">
             <text class="logistics-no">{{ order.trackingNumber }}</text>
@@ -5523,6 +5523,7 @@ async function applyRefund() {
 .logistics-row {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 14rpx;
   margin-top: 10rpx;
 }
@@ -5868,7 +5869,7 @@ async function applyRefund() {
 }
 
 /* 拆包后的多包裹列表（2026-11-07） */
-.logistics-pkg { display: flex; flex-direction: column; }
+.logistics-pkg { display: flex; flex-direction: column; flex: 1; min-width: 0; }
 .logistics-pkg-label { font-size: 22rpx; color: #909399; }
 /* 试吃装 16:9 菜品勾选复购 / 去定制 */
 .tasting-dishes-card {

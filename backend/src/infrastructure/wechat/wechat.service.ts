@@ -107,6 +107,14 @@ export interface WechatWaybillResponse {
 
 const WECHAT_SHIPPING_INFO_NOT_UPDATED = 10060023;
 const WECHAT_INVALID_TOKEN_ERRCODES = new Set([40001, 40014, 42001]);
+const WECHAT_LOGISTICS_HTTP_TIMEOUT_MS = 8000;
+
+function maskSensitiveLogValue(raw?: string | null): string | undefined {
+  const value = String(raw || '').trim();
+  if (!value) return undefined;
+  if (value.length <= 6) return '***';
+  return `${value.slice(0, 3)}***${value.slice(-3)}`;
+}
 
 export type WechatShippingOrderQuery =
   | {
@@ -652,6 +660,7 @@ export class WechatService {
         const response = await axios.post<WechatShippingInfoResponse>(
           url,
           payload,
+          { timeout: WECHAT_LOGISTICS_HTTP_TIMEOUT_MS },
         );
         return response.data;
       },
@@ -679,7 +688,15 @@ export class WechatService {
   ): Promise<WechatWaybillResponse> {
     if (this.isMockMode()) {
       this.logger.log('===== MOCK MODE - Following WeChat Waybill =====');
-      this.logger.log(JSON.stringify(payload, null, 2));
+      this.logger.log(
+        JSON.stringify({
+          ...payload,
+          openid: maskSensitiveLogValue(payload.openid),
+          receiver_phone: maskSensitiveLogValue(payload.receiver_phone),
+          sender_phone: maskSensitiveLogValue(payload.sender_phone),
+          trans_id: maskSensitiveLogValue(payload.trans_id),
+        }),
+      );
       return {
         errcode: 0,
         errmsg: 'ok',
@@ -692,7 +709,9 @@ export class WechatService {
       'followWaybill',
       async (accessToken) => {
         const url = `https://api.weixin.qq.com/cgi-bin/express/delivery/open_msg/follow_waybill?access_token=${accessToken}`;
-        const response = await axios.post<WechatWaybillResponse>(url, payload);
+        const response = await axios.post<WechatWaybillResponse>(url, payload, {
+          timeout: WECHAT_LOGISTICS_HTTP_TIMEOUT_MS,
+        });
         return response.data;
       },
     );
@@ -716,7 +735,15 @@ export class WechatService {
   ): Promise<WechatWaybillResponse> {
     if (this.isMockMode()) {
       this.logger.log('===== MOCK MODE - Tracing WeChat Waybill =====');
-      this.logger.log(JSON.stringify(payload, null, 2));
+      this.logger.log(
+        JSON.stringify({
+          ...payload,
+          openid: maskSensitiveLogValue(payload.openid),
+          receiver_phone: maskSensitiveLogValue(payload.receiver_phone),
+          sender_phone: maskSensitiveLogValue(payload.sender_phone),
+          trans_id: maskSensitiveLogValue(payload.trans_id),
+        }),
+      );
       return {
         errcode: 0,
         errmsg: 'ok',
@@ -729,7 +756,9 @@ export class WechatService {
       'traceWaybill',
       async (accessToken) => {
         const url = `https://api.weixin.qq.com/cgi-bin/express/delivery/open_msg/trace_waybill?access_token=${accessToken}`;
-        const response = await axios.post<WechatWaybillResponse>(url, payload);
+        const response = await axios.post<WechatWaybillResponse>(url, payload, {
+          timeout: WECHAT_LOGISTICS_HTTP_TIMEOUT_MS,
+        });
         return response.data;
       },
     );

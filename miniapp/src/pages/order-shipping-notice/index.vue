@@ -55,8 +55,9 @@
           </view>
           <view v-if="pkg.trackingNumber" class="package-actions">
             <button
+              v-if="pkg.canUseWechatLogistics"
               class="track-btn"
-              @tap="openWechatLogistics(pkg.trackingNumber)"
+              @tap="openWechatLogistics(pkg.trackingNumber, pkg.orderId)"
             >
               查看物流
             </button>
@@ -159,11 +160,12 @@ function copyTrackingNumber(trackingNumber?: string) {
   });
 }
 
-function openWechatLogistics(trackingNumber?: string) {
-  if (!orderId.value) return;
+function openWechatLogistics(trackingNumber?: string, packageOrderId?: string) {
+  const targetOrderId = packageOrderId || orderId.value;
+  if (!targetOrderId) return;
   navigateToWechatLogistics({
     kind: 'fresh',
-    orderId: orderId.value,
+    orderId: targetOrderId,
     trackingNumber,
   });
 }

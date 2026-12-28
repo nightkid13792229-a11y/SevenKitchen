@@ -111,6 +111,7 @@ import {
 } from '../recipe/preparation-method-text.util';
 import { buildProductionRecipeSnapshot } from '../recipe/production-recipe-snapshot';
 import { ShippingNotificationService } from '../shipping/shipping-notification.service';
+import { WechatShippingUploadService } from '../shipping/wechat-shipping-upload.service';
 import { TastingPackService } from '../tasting-pack/tasting-pack.service';
 import { TastingPackStockService } from '../tasting-pack/tasting-pack-stock.service';
 import {
@@ -471,6 +472,8 @@ export class OrderService {
     private readonly orderOfflineRefundService?: OrderOfflineRefundService,
     @Optional()
     private readonly packagingConsumption?: PackagingConsumptionService,
+    @Optional()
+    private readonly wechatShippingUploadService?: WechatShippingUploadService,
   ) {}
 
   /**
@@ -6004,8 +6007,54 @@ export class OrderService {
     }
 
     await this.sendShippingNotificationSafely(savedOrder.id);
+    await this.uploadWechatShippingSafely(savedOrder.id, actorId);
 
     return savedOrder;
+  }
+
+  private async uploadWechatShippingSafely(
+    orderId: string,
+    actorId?: string | null,
+  ): Promise<void> {
+    if (!this.wechatShippingUploadService) return;
+    let result: { success: boolean; skipped?: boolean; message: string };
+    try {
+      result = await this.wechatShippingUploadService.uploadForOrder(orderId);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      result = {
+        success: false,
+        skipped: false,
+        message,
+      };
+      this.logger.error(
+        `[OrderService] 微信发货信息上传失败 order=${orderId}: ${message}`,
+      );
+    }
+
+    try {
+      await this.statusHistoryRepository.append(
+        orderId,
+        OrderStatus.SHIPPED,
+        OrderStatus.SHIPPED,
+        'admin',
+        actorId ?? null,
+        {
+          event: 'WECHAT_SHIPPING_UPLOAD',
+          success: result.success,
+          skipped: Boolean(result.skipped),
+          message: result.message,
+        },
+      );
+    } catch (historyError) {
+      this.logger.warn(
+        `[OrderService] 记录微信发货上传历史失败 order=${orderId}: ${
+          historyError instanceof Error
+            ? historyError.message
+            : String(historyError)
+        }`,
+      );
+    }
   }
 
   /**

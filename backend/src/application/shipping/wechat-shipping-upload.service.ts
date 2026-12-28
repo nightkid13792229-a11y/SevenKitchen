@@ -43,7 +43,9 @@ const WECHAT_ONLINE_PAYMENT_METHODS = ['WECHAT_PAY', 'WECHAT'];
 function isWechatOnlinePaymentMethod(
   paymentMethod?: string | null,
 ): boolean {
-  return WECHAT_ONLINE_PAYMENT_METHODS.includes(paymentMethod || '');
+  return WECHAT_ONLINE_PAYMENT_METHODS.includes(
+    String(paymentMethod || '').trim().toUpperCase(),
+  );
 }
 
 export interface WechatShippingUploadCandidate {
@@ -160,7 +162,10 @@ export class WechatShippingUploadService {
     // 不能把整票的单号都塞给它，否则顾客会看到没装他东西的包裹。
     const shipmentPackages = await this.prisma.orderShipmentPackage.findMany({
       where: {
-        shipment: { orders: { some: { orderId: order.id } } },
+        shipment: {
+          cancelledAt: null,
+          orders: { some: { orderId: order.id } },
+        },
         items: { some: { orderId: order.id } },
       },
       orderBy: { sortOrder: 'asc' },

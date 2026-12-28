@@ -1,23 +1,36 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { randomUUID } from 'crypto';
 import { PrismaService } from '../../infrastructure/prisma.service';
 import {
   WechatService,
   type WechatWaybillGoodsDetail,
   type WechatWaybillPayload,
 } from '../../infrastructure/wechat/wechat.service';
+import { toCarrierCode } from './carrier-catalog';
 
 const WECHAT_ONLINE_PAYMENT_METHODS = ['WECHAT_PAY', 'WECHAT'];
 const DEFAULT_GOODS_IMAGE_URL =
   'https://img.sevenkitchen.cloud/share/share-default.png';
-const WAYBILL_TOKEN_CACHE_TTL_MS = 2 * 60 * 60 * 1000;
+const WAYBILL_TOKEN_CACHE_TTL_MS = 30 * 60 * 1000;
+const MAX_TRACE_TOKEN_CACHE_ENTRIES = 2000;
 const MAX_GOODS_ITEMS = 5;
+
+const VERIFIED_WECHAT_DELIVERY_IDS = new Set([
+  'SF',
+  'JD',
+  'YTO',
+  'ZTO',
+  'STO',
+  'YD',
+  'EMS',
+  'JTSD',
+]);
 
 export interface WechatLogisticsFollowPackageResult {
   trackingNumber: string;
   carrierCode: string;
   success: boolean;
   message: string;
-  waybillToken?: string;
 }
 
 export interface WechatLogisticsFollowResult {
@@ -41,12 +54,16 @@ interface CachedWaybillToken {
   expiresAt: number;
 }
 
-function isWechatOnlinePaymentMethod(
+export function isWechatOnlinePaymentMethod(
   paymentMethod?: string | null,
 ): boolean {
   return WECHAT_ONLINE_PAYMENT_METHODS.includes(
     String(paymentMethod || '').trim().toUpperCase(),
   );
+}
+
+function truncateCodePoints(input: string, maxLen: number): string {
+  return Array.from(input).slice(0, maxLen).join('');
 }
 
 /**
@@ -104,6 +121,15 @@ export class WechatLogisticsService {
       };
     }
 
+    if (order.paymentStatus && order.paymentStatus !== 'SUCCESS') {
+      return {
+        success: true,
+        skipped: true,
+        message: '订单不是支付成功状态，跳过微信物流消息同步',
+        packages: [],
+      };
+    }
+
     const transId = String(order.transactionId || '').trim();
     if (!transId) {
       return {
@@ -150,7 +176,7 @@ export class WechatLogisticsService {
     }
 
     const goodsList = this.buildFreshGoodsDetailList(order.items);
-    const orderDetailPath = `pages/order-detail/index?id=${order.id}`;
+    const orderDetailPath = `pages/order-detail/index?id=${encodeURIComponent(order.id)}`;
     const senderPhone = this.getOptionalSenderPhone();
 
     const results: WechatLogisticsFollowPackageResult[] = [];
@@ -167,7 +193,7 @@ export class WechatLogisticsService {
       });
 
       try {
-        const res = await this.wechatService.followWaybill(payload, appId);
+        await this.wechatService.followWaybill(payload, appId);
         this.logger.log(
           `[WechatLogistics] follow_waybill succeeded for fresh order ${order.id}, tracking ${pkg.trackingNumber}`,
         );
@@ -176,7 +202,6 @@ export class WechatLogisticsService {
           carrierCode: pkg.carrierCode,
           success: true,
           message: '微信物流消息已同步',
-          waybillToken: res.waybill_token,
         });
       } catch (error) {
         const message =
@@ -194,7 +219,7 @@ export class WechatLogisticsService {
     }
 
     const successCount = results.filter((r) => r.success).length;
-    return {
+    const summary: WechatLogisticsFollowResult = {
       success: successCount === results.length,
       message:
         successCount === results.length
@@ -202,6 +227,9 @@ export class WechatLogisticsService {
           : `微信物流消息同步完成（成功 ${successCount}/${results.length}）`,
       packages: results,
     };
+
+    await this.recordFreshFollowHistorySafely(order.id, order.status, summary);
+    return summary;
   }
 
   /**
@@ -299,11 +327,11 @@ export class WechatLogisticsService {
       trackingNumber,
       carrierCode,
       goodsList: this.buildSupplementGoodsDetailList(order.items),
-      orderDetailPath: `pages/supplement-order-detail/index?orderId=${order.id}`,
+      orderDetailPath: `pages/supplement-order-detail/index?orderId=${encodeURIComponent(order.id)}`,
     });
 
     try {
-      const res = await this.wechatService.followWaybill(payload, appId);
+      await this.wechatService.followWaybill(payload, appId);
       this.logger.log(
         `[WechatLogistics] follow_waybill succeeded for supplement order ${order.id}, tracking ${trackingNumber}`,
       );
@@ -316,7 +344,6 @@ export class WechatLogisticsService {
             carrierCode,
             success: true,
             message: '微信物流消息已同步',
-            waybillToken: res.waybill_token,
           },
         ],
       };
@@ -341,12 +368,13 @@ export class WechatLogisticsService {
   }
 
   /**
-   * 顾客端获取鲜食订单「微信物流查询组件」waybill_token（支持拆包指定 trackingNumber）。
+   * 顾客端获取鲜食订单「微信物流查询组件」waybill_token（支持拆包指定 trackingNumber 与强制刷新）。
    */
   async getTraceTokenForFreshOrder(
     orderId: string,
     customerId: string,
     requestedTrackingNumber?: string,
+    options?: { forceRefresh?: boolean },
   ): Promise<WechatLogisticsTokenResult> {
     const order = await this.prisma.order.findUnique({
       where: { id: orderId },
@@ -357,15 +385,8 @@ export class WechatLogisticsService {
       },
     });
 
-    if (!order) {
-      throw new NotFoundException('订单不存在');
-    }
-
-    if (order.customerId !== customerId) {
-      return {
-        supported: false,
-        reason: '仅下单本人微信可查看官方物流轨迹，请复制运单号查询',
-      };
+    if (!order || order.customerId !== customerId) {
+      throw new NotFoundException('订单不存在或无权查看');
     }
 
     if (!isWechatOnlinePaymentMethod(order.paymentMethod)) {
@@ -423,21 +444,27 @@ export class WechatLogisticsService {
       };
     }
 
-    const cacheKey = `fresh:${order.id}:${target.trackingNumber}`;
-    return this.getOrFetchTraceToken(cacheKey, target.trackingNumber, target.carrierCode, () =>
-      this.wechatService.traceWaybill(
-        this.buildWaybillPayload({
-          openid,
-          transId,
-          receiverPhone,
-          senderPhone: this.getOptionalSenderPhone(),
-          trackingNumber: target.trackingNumber,
-          carrierCode: target.carrierCode,
-          goodsList: this.buildFreshGoodsDetailList(order.items),
-          orderDetailPath: `pages/order-detail/index?id=${order.id}`,
-        }),
-        appId,
-      ),
+    const deliveryId = this.normalizeExpressCompany(target.carrierCode) || '';
+    const cacheKey = `fresh:${order.id}:${target.trackingNumber}:${deliveryId}:${receiverPhone.slice(-4)}`;
+    return this.getOrFetchTraceToken(
+      cacheKey,
+      target.trackingNumber,
+      target.carrierCode,
+      Boolean(options?.forceRefresh),
+      () =>
+        this.wechatService.traceWaybill(
+          this.buildWaybillPayload({
+            openid,
+            transId,
+            receiverPhone,
+            senderPhone: this.getOptionalSenderPhone(),
+            trackingNumber: target.trackingNumber,
+            carrierCode: target.carrierCode,
+            goodsList: this.buildFreshGoodsDetailList(order.items),
+            orderDetailPath: `pages/order-detail/index?id=${encodeURIComponent(order.id)}`,
+          }),
+          appId,
+        ),
     );
   }
 
@@ -447,6 +474,7 @@ export class WechatLogisticsService {
   async getTraceTokenForSupplementOrder(
     orderId: string,
     userId: string,
+    options?: { forceRefresh?: boolean },
   ): Promise<WechatLogisticsTokenResult> {
     const order = await this.prisma.supplementOrder.findUnique({
       where: { id: orderId },
@@ -456,15 +484,8 @@ export class WechatLogisticsService {
       },
     });
 
-    if (!order) {
-      throw new NotFoundException('补剂订单不存在');
-    }
-
-    if (order.userId !== userId) {
-      return {
-        supported: false,
-        reason: '仅下单本人微信可查看官方物流轨迹，请复制运单号查询',
-      };
+    if (!order || order.userId !== userId) {
+      throw new NotFoundException('订单不存在或无权查看');
     }
 
     if (!isWechatOnlinePaymentMethod(order.paymentMethod)) {
@@ -516,21 +537,27 @@ export class WechatLogisticsService {
       };
     }
 
-    const cacheKey = `supplement:${order.id}:${trackingNumber}`;
-    return this.getOrFetchTraceToken(cacheKey, trackingNumber, carrierCode, () =>
-      this.wechatService.traceWaybill(
-        this.buildWaybillPayload({
-          openid,
-          transId,
-          receiverPhone,
-          senderPhone: this.getOptionalSenderPhone(),
-          trackingNumber,
-          carrierCode,
-          goodsList: this.buildSupplementGoodsDetailList(order.items),
-          orderDetailPath: `pages/supplement-order-detail/index?orderId=${order.id}`,
-        }),
-        appId,
-      ),
+    const deliveryId = this.normalizeExpressCompany(carrierCode) || '';
+    const cacheKey = `supplement:${order.id}:${trackingNumber}:${deliveryId}:${receiverPhone.slice(-4)}`;
+    return this.getOrFetchTraceToken(
+      cacheKey,
+      trackingNumber,
+      carrierCode,
+      Boolean(options?.forceRefresh),
+      () =>
+        this.wechatService.traceWaybill(
+          this.buildWaybillPayload({
+            openid,
+            transId,
+            receiverPhone,
+            senderPhone: this.getOptionalSenderPhone(),
+            trackingNumber,
+            carrierCode,
+            goodsList: this.buildSupplementGoodsDetailList(order.items),
+            orderDetailPath: `pages/supplement-order-detail/index?orderId=${encodeURIComponent(order.id)}`,
+          }),
+          appId,
+        ),
     );
   }
 
@@ -538,31 +565,40 @@ export class WechatLogisticsService {
     cacheKey: string,
     trackingNumber: string,
     carrierCode: string,
+    forceRefresh: boolean,
     fetcher: () => Promise<{ waybill_token?: string }>,
   ): Promise<WechatLogisticsTokenResult> {
-    const cached = this.traceTokenCache.get(cacheKey);
-    if (cached && cached.expiresAt > Date.now()) {
-      return {
-        supported: true,
-        waybillToken: cached.waybillToken,
-        trackingNumber,
-        carrierCode: cached.carrierCode,
-      };
+    if (forceRefresh) {
+      this.traceTokenCache.delete(cacheKey);
+    } else {
+      const cached = this.traceTokenCache.get(cacheKey);
+      if (cached) {
+        if (cached.expiresAt > Date.now()) {
+          return {
+            supported: true,
+            waybillToken: cached.waybillToken,
+            trackingNumber,
+            carrierCode: cached.carrierCode,
+          };
+        }
+        this.traceTokenCache.delete(cacheKey);
+      }
     }
 
     const inFlight = this.inFlightTraceRequests.get(cacheKey);
-    if (inFlight) {
+    if (inFlight && !forceRefresh) {
       return inFlight;
     }
 
-    const promise = (async (): Promise<WechatLogisticsTokenResult> => {
+    let promise!: Promise<WechatLogisticsTokenResult>;
+    promise = (async (): Promise<WechatLogisticsTokenResult> => {
       try {
         const res = await fetcher();
         const waybillToken = String(res?.waybill_token || '').trim();
         if (!waybillToken) {
           throw new Error('微信未返回物流查询凭证');
         }
-        this.traceTokenCache.set(cacheKey, {
+        this.setCachedTraceToken(cacheKey, {
           waybillToken,
           carrierCode,
           expiresAt: Date.now() + WAYBILL_TOKEN_CACHE_TTL_MS,
@@ -586,12 +622,63 @@ export class WechatLogisticsService {
           reason: '暂时无法加载微信官方物流轨迹，请复制运单号查询',
         };
       } finally {
-        this.inFlightTraceRequests.delete(cacheKey);
+        if (this.inFlightTraceRequests.get(cacheKey) === promise) {
+          this.inFlightTraceRequests.delete(cacheKey);
+        }
       }
     })();
 
     this.inFlightTraceRequests.set(cacheKey, promise);
     return promise;
+  }
+
+  private setCachedTraceToken(key: string, value: CachedWaybillToken): void {
+    const now = Date.now();
+    if (this.traceTokenCache.size >= MAX_TRACE_TOKEN_CACHE_ENTRIES) {
+      for (const [entryKey, entry] of this.traceTokenCache.entries()) {
+        if (entry.expiresAt <= now) {
+          this.traceTokenCache.delete(entryKey);
+        }
+      }
+      while (this.traceTokenCache.size >= MAX_TRACE_TOKEN_CACHE_ENTRIES) {
+        const oldestKey = this.traceTokenCache.keys().next().value;
+        if (!oldestKey) break;
+        this.traceTokenCache.delete(oldestKey);
+      }
+    }
+    this.traceTokenCache.set(key, value);
+  }
+
+  private async recordFreshFollowHistorySafely(
+    orderId: string,
+    status: string,
+    summary: WechatLogisticsFollowResult,
+  ): Promise<void> {
+    try {
+      await this.prisma.orderStatusHistory?.create?.({
+        data: {
+          id: randomUUID(),
+          orderId,
+          fromStatus: status as any,
+          toStatus: status as any,
+          actor: 'system',
+          actorId: null,
+          metadata: {
+            event: 'WECHAT_LOGISTICS_FOLLOW',
+            success: summary.success,
+            skipped: Boolean(summary.skipped),
+            message: summary.message,
+            packages: summary.packages,
+          } as any,
+        },
+      });
+    } catch (error) {
+      this.logger.warn(
+        `[WechatLogistics] Failed to append follow history for order ${orderId}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
   }
 
   private async resolveFreshOrderPackages(order: {
@@ -601,7 +688,10 @@ export class WechatLogisticsService {
   }): Promise<Array<{ trackingNumber: string; carrierCode: string }>> {
     const shipmentPackages = await this.prisma.orderShipmentPackage.findMany({
       where: {
-        shipment: { orders: { some: { orderId: order.id } } },
+        shipment: {
+          cancelledAt: null,
+          orders: { some: { orderId: order.id } },
+        },
         items: { some: { orderId: order.id } },
       },
       orderBy: { sortOrder: 'asc' },
@@ -635,13 +725,11 @@ export class WechatLogisticsService {
   }
 
   private async resolvePaymentAppId(): Promise<string | undefined> {
-    const paymentConfig = await this.prisma.paymentConfig.upsert({
+    const paymentConfig = await this.prisma.paymentConfig?.findUnique?.({
       where: { id: 'singleton' },
-      create: {},
-      update: {},
       select: { appId: true },
     });
-    return paymentConfig.appId?.trim() || undefined;
+    return paymentConfig?.appId?.trim() || undefined;
   }
 
   private async resolvePayerOpenid(
@@ -657,6 +745,11 @@ export class WechatLogisticsService {
       });
       if (identity?.openid) {
         return identity.openid;
+      }
+      if (legacyOpenid?.trim()) {
+        this.logger.warn(
+          `[WechatLogistics] Falling back to legacy wechatOpenid for user ${userId} (payment appId=${appId})`,
+        );
       }
     }
     return legacyOpenid?.trim() || null;
@@ -763,7 +856,10 @@ export class WechatLogisticsService {
         nestedRecipe.coverImageUrl,
       ].find((v) => typeof v === 'string' && v.trim());
 
-      const goodsName = String(nameCandidate || '赛文的食堂鲜食').trim().slice(0, 40);
+      const goodsName = truncateCodePoints(
+        String(nameCandidate || '赛文的食堂鲜食').trim(),
+        40,
+      );
       const count = Number(item.packageCount || 0);
       details.push({
         goods_name: goodsName,
@@ -790,7 +886,7 @@ export class WechatLogisticsService {
     const details: WechatWaybillGoodsDetail[] = [];
 
     for (const item of items.slice(0, MAX_GOODS_ITEMS)) {
-      const goodsName = String(item.name || '').trim().slice(0, 40);
+      const goodsName = truncateCodePoints(String(item.name || '').trim(), 40);
       if (!goodsName) continue;
       const bags = Number(item.bags || 0);
       details.push({
@@ -826,7 +922,7 @@ export class WechatLogisticsService {
 
     try {
       const parsed = new URL(candidate);
-      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      if (parsed.protocol !== 'https:') {
         return DEFAULT_GOODS_IMAGE_URL;
       }
       if (
@@ -842,36 +938,31 @@ export class WechatLogisticsService {
     }
   }
 
+  /**
+   * 复用统一承运商词典转为微信官方运力 ID；
+   * 未知承运商（含 POSTB/邮政包裹 等在不同微信接口中编码不一致的运力）返回 undefined，
+   * 让微信根据运单号自动识别，避免传原中文名称导致接口报错。
+   */
   normalizeExpressCompany(carrierCode?: string | null): string | undefined {
     const normalized = String(carrierCode || '').trim();
     if (!normalized) return undefined;
-    const upper = normalized.toUpperCase();
-    const map: Record<string, string> = {
-      顺丰: 'SF',
-      顺丰速运: 'SF',
-      顺丰冷运: 'SF',
-      京东: 'JD',
-      京东物流: 'JD',
-      中通: 'ZTO',
-      中通快递: 'ZTO',
-      圆通: 'YTO',
-      圆通速递: 'YTO',
-      韵达: 'YD',
-      韵达速递: 'YD',
-      申通: 'STO',
-      申通快递: 'STO',
-      极兔: 'JTSD',
-      极兔速递: 'JTSD',
-      EMS: 'EMS',
-      SF: 'SF',
-      JD: 'JD',
-      ZTO: 'ZTO',
-      YTO: 'YTO',
-      YD: 'YD',
-      STO: 'STO',
-      JT: 'JTSD',
-      JTSD: 'JTSD',
-    };
-    return map[normalized] || map[upper] || upper;
+
+    const canonical = toCarrierCode(normalized);
+    if (canonical) {
+      return VERIFIED_WECHAT_DELIVERY_IDS.has(canonical)
+        ? canonical
+        : undefined;
+    }
+
+    const upper = normalized.replace(/\s+/g, '').toUpperCase();
+    if (
+      normalized.startsWith('极兔') ||
+      upper === 'JT' ||
+      upper === 'JTSD'
+    ) {
+      return 'JTSD';
+    }
+
+    return VERIFIED_WECHAT_DELIVERY_IDS.has(upper) ? upper : undefined;
   }
 }

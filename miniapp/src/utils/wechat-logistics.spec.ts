@@ -1,7 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { isWechatOnlinePaymentMethod } from './wechat-logistics';
+import {
+  isWechatOnlinePaymentMethod,
+  navigateToWechatLogistics,
+} from './wechat-logistics';
 
 describe('wechat official logistics integration contract', () => {
   it('declares official logisticsPlugin 2.3.0 inside dedicated subPackage (not main package)', () => {
@@ -26,15 +29,50 @@ describe('wechat official logistics integration contract', () => {
   it('recognizes WeChat online payment methods', () => {
     expect(isWechatOnlinePaymentMethod('WECHAT_PAY')).toBe(true);
     expect(isWechatOnlinePaymentMethod('WECHAT')).toBe(true);
+    expect(isWechatOnlinePaymentMethod(' wechat_pay ')).toBe(true);
     expect(isWechatOnlinePaymentMethod('OFFLINE_WECHAT')).toBe(false);
     expect(isWechatOnlinePaymentMethod(null)).toBe(false);
   });
 
-  it('wires logistics-track subpackage and 查看物流 entry on all order detail pages', () => {
+  it('navigates to logistics-track subpackage with properly encoded query params', () => {
+    const navigateTo = vi.fn();
+    (globalThis as any).uni = { navigateTo };
+
+    navigateToWechatLogistics({
+      kind: 'fresh',
+      orderId: 'ord-123',
+      trackingNumber: 'SF 001',
+    });
+    expect(navigateTo).toHaveBeenCalledWith({
+      url: '/pages/logistics-track/index?kind=fresh&orderId=ord-123&trackingNumber=SF%20001',
+    });
+
+    navigateTo.mockClear();
+    navigateToWechatLogistics({
+      kind: 'supplement',
+      orderId: 'supp-456',
+    });
+    expect(navigateTo).toHaveBeenCalledWith({
+      url: '/pages/logistics-track/index?kind=supplement&orderId=supp-456',
+    });
+  });
+
+  it('hardens logistics-track lifecycle (onHide return arming, timeout, safe decode, refresh retry)', () => {
     const trackPage = readFileSync(
       resolve(process.cwd(), 'src/pages/logistics-track/index.vue'),
       'utf-8',
     );
+
+    expect(trackPage).toContain("requirePlugin('logisticsPlugin')");
+    expect(trackPage).toContain('openWaybillTracking');
+    expect(trackPage).toContain('onHide(() =>');
+    expect(trackPage).toContain('PLUGIN_OPEN_TIMEOUT_MS');
+    expect(trackPage).toContain('safeDecodeParam');
+    expect(trackPage).toContain('refresh: forceRefresh');
+    expect(trackPage).not.toContain('launchedOnce');
+  });
+
+  it('wires 查看物流 safely on order-detail (incl. AFTERSALE + flex wrap), shipping-notice (per-pkg guard), and supplement-detail', () => {
     const orderDetail = readFileSync(
       resolve(process.cwd(), 'src/pages/order-detail/index.vue'),
       'utf-8',
@@ -48,22 +86,16 @@ describe('wechat official logistics integration contract', () => {
       'utf-8',
     );
 
-    expect(trackPage).toContain("requirePlugin('logisticsPlugin')");
-    expect(trackPage).toContain('openWaybillTracking');
-    expect(trackPage).toContain('getFreshOrderWechatLogisticsToken');
-    expect(trackPage).toContain('getSupplementOrderWechatLogisticsToken');
-
+    expect(orderDetail).toContain("['SHIPPED', 'COMPLETED', 'AFTERSALE'].includes(order.status)");
+    expect(orderDetail).toContain('.logistics-pkg { display: flex; flex-direction: column; flex: 1; min-width: 0; }');
     expect(orderDetail).toContain('navigateToWechatLogistics');
     expect(orderDetail).toContain('openWechatLogistics(pkg.trackingNumber)');
     expect(orderDetail).toContain('openWechatLogistics(order.trackingNumber)');
-    expect(orderDetail).toContain('查看物流');
 
-    expect(shippingNotice).toContain('navigateToWechatLogistics');
-    expect(shippingNotice).toContain('openWechatLogistics(pkg.trackingNumber)');
-    expect(shippingNotice).toContain('查看物流');
+    expect(shippingNotice).toContain('v-if="pkg.canUseWechatLogistics"');
+    expect(shippingNotice).toContain('openWechatLogistics(pkg.trackingNumber, pkg.orderId)');
 
+    expect(supplementDetail).toContain('order.value?.hasTransactionId !== false');
     expect(supplementDetail).toContain('navigateToWechatLogistics');
-    expect(supplementDetail).toContain('openWechatLogistics');
-    expect(supplementDetail).toContain('查看物流');
   });
 });

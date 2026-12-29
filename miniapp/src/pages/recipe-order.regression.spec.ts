@@ -176,10 +176,18 @@ describe('recipe-order v4 redesign regression contract', () => {
     expect(templateSource).toContain('去购物车 ›')
     expect(templateSource).not.toContain('bottom-cart-shortcut')
     expect(templateSource).not.toContain('btn-add-cart')
-    expect(source).toContain('width: 176rpx;')
+    const buyNowCss = source.match(/\.btn-buy-now\s*\{[\s\S]*?\}/)?.[0] || ''
+    expect(buyNowCss).toContain('width: 176rpx;')
+    expect(buyNowCss).toContain('overflow: hidden;')
     const bottomPriceCss = source.match(/\.bottom-price\s*\{[\s\S]*?\}/)?.[0] || ''
     expect(bottomPriceCss).toContain('overflow: hidden;')
     expect(bottomPriceCss).toContain('align-items: flex-end;')
+
+    // 质量审查加固：多行自定义分装底栏精简摘要、弱网加载完成前拦截加购、离页自动收起浮条
+    expect(scriptSource).toContain('种规格 共')
+    expect(scriptSource).toContain('!recipe.value?.id')
+    expect(scriptSource).toContain('onHide(() => {')
+    expect(scriptSource).toContain('cartActionBannerVisible.value = false')
 
     // 收藏页顶栏与空购物车页统一使用纯购物车图标（无加号）
     const favSource = readFileSync(
@@ -190,8 +198,8 @@ describe('recipe-order v4 redesign regression contract', () => {
       resolve(process.cwd(), 'src/pages/fresh-cart/index.vue'),
       'utf-8',
     )
-    expect(favSource).toContain('class="header-cart-icon" src="/static/me-icons/menu-cart.png"')
-    expect(freshCartSource).toContain('class="empty-cart-icon" src="/static/me-icons/menu-cart.png"')
+    expect(favSource).toMatch(/header-cart-icon[^>]*\/static\/me-icons\/menu-cart\.png/)
+    expect(freshCartSource).toMatch(/empty-cart-icon[^>]*\/static\/me-icons\/menu-cart\.png/)
 
     // 切去快速分装或取消编辑时不能清空已记住的自定义分装
     const tapFn = scriptSource.match(/function onCycleCardTap[\s\S]*?\n}\n/)?.[0] || ''

@@ -733,7 +733,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue'
-import { onShow } from '@dcloudio/uni-app'
+import { onHide, onShow } from '@dcloudio/uni-app'
 import { getToken, request } from '../../utils/api'
 import {
   addFreshCartItem,
@@ -1344,9 +1344,11 @@ function formatCompactPackageSpec(items: PackagePlanItem[]): string {
     (row) => Number(row.packageSpecG) > 0 && Number(row.packageCount) > 0,
   )
   if (valid.length === 0) return ''
-  return valid
-    .map((row) => `${Math.round(row.packageSpecG)}g*${Math.round(row.packageCount)}袋`)
-    .join('+')
+  if (valid.length === 1) {
+    return `${Math.round(valid[0].packageSpecG)}g*${Math.round(valid[0].packageCount)}袋`
+  }
+  const totalBags = valid.reduce((sum, row) => sum + Math.round(row.packageCount), 0)
+  return `${valid.length}种规格 共${totalBags}袋`
 }
 
 const bottomReadySpecBrief = computed(() => {
@@ -2571,6 +2573,9 @@ onMounted(async () => {
   void loadProductExplanationMediaConfig()
 
   recipeId.value = currentPage.options?.recipeId || ''
+  if (recipeId.value) {
+    refreshOrderCartCount()
+  }
   shareToken.value = currentPage.options?.shareToken || ''
   selectedLifeStage.value = currentPage.options?.lifeStage || ''
   manualLifeStage.value = currentPage.options?.lifeStage || ''
@@ -2672,7 +2677,10 @@ function goToFreshCartFromOrder() {
 }
 
 function handleAddCurrentToFreshCart() {
-  if (!recipeId.value) return
+  if (!recipeId.value || !recipe.value?.id) {
+    uni.showToast({ title: '食谱信息加载中，请稍候', icon: 'none' })
+    return
+  }
   if (customState.value === 'editing') {
     uni.showToast({ title: '请先点击「确认规格」保存自定义分装', icon: 'none' })
     return
@@ -2775,6 +2783,11 @@ onShow(() => {
     }
     void loadSelectedDogAllergenProfile(selectedDogId.value)
   }
+})
+
+onHide(() => {
+  clearCartActionBannerTimer()
+  cartActionBannerVisible.value = false
 })
 
 onUnmounted(() => {
@@ -4342,6 +4355,7 @@ onUnmounted(() => {
   position: fixed;
   left: 24rpx;
   right: 24rpx;
+  bottom: calc(134rpx + constant(safe-area-inset-bottom));
   bottom: calc(134rpx + env(safe-area-inset-bottom));
   z-index: 45;
   background: rgba(24, 42, 34, 0.94);
@@ -4387,6 +4401,7 @@ onUnmounted(() => {
   background: #fbfcf7;
   border-top: 1rpx solid #e5e8d4;
   box-shadow: 0 -8rpx 28rpx rgba(30, 46, 36, 0.08);
+  padding: 18rpx 24rpx calc(18rpx + constant(safe-area-inset-bottom));
   padding: 18rpx 24rpx calc(18rpx + env(safe-area-inset-bottom));
   display: flex;
   align-items: center;
@@ -4416,7 +4431,8 @@ onUnmounted(() => {
   background: transparent;
   border: none;
   border-radius: 16rpx;
-  padding: 0;
+  padding: 0 0 16rpx;
+  box-sizing: border-box;
   margin: 0;
 }
 
@@ -4504,6 +4520,7 @@ onUnmounted(() => {
   height: 80rpx;
   padding: 0 12rpx;
   box-sizing: border-box;
+  overflow: hidden;
   border-radius: 40rpx;
   background: #1e3a2f;
   color: #f3eddd;

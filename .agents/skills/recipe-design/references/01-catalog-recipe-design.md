@@ -29,6 +29,7 @@
 ## 阶段 ③ · 原料框架与选材去重（停点 3）
 
 1. 使用 `ingredient-options` 检索库内可用食材与补剂，拿到准确的 `nutritionFoodId` / `ingredientId`。
+   - **选材原则（不考虑实时库存）**：通用/橱窗食谱属于长期上架的标准产品线，**设计时不需要考虑仓库当前实时库存**（即使某项食材或补剂当前库存为 0 或偏低，只要处于生产采购启用目录 `procurementEnabled = true`，仍应以营养契合度、产品线定位与去重为核心标准正常选用，切勿因临时缺货而放弃更优原料）。
 2. 调用 `series-catalog-insight <seriesId> --draft-id <draftId>` 与 `ingredient-stats --series-id <seriesId>`，检查与在架系列在主蛋白、内脏/水产、碳水、蔬果等维度上的重叠情况。
 3. 给出原料框架与建议初始配比（包括预处理方式 `preparationMethod` 与补剂候选列表）。
 4. **停点 3**：向用户汇报原料清单、占比思路、与在架食谱的去重对比，确认后继续。

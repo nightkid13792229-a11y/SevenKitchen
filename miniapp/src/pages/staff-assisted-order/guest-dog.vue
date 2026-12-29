@@ -66,6 +66,15 @@
           <view class="picker-box">{{ activityLabels[activityIndex] }}</view>
         </picker>
       </view>
+
+      <view class="field-group">
+        <text class="field-label">过敏食物（选填）</text>
+        <input
+          class="field-input"
+          v-model="form.allergyFoods"
+          placeholder="例如：鸡肉、牛肉（无过敏可留空）"
+        />
+      </view>
     </view>
 
     <text class="field-hint">
@@ -119,6 +128,7 @@ const form = reactive({
   name: '',
   birthday: '',
   currentWeightKg: '',
+  allergyFoods: '',
 })
 
 const today = computed(() => {
@@ -205,6 +215,9 @@ async function submit() {
       activityLevel: activityValues[activityIndex.value],
       lifeStageOverride: lifeStageValues[lifeStageIndex.value],
       mealsPerDay: 2,
+      ...(form.allergyFoods.trim()
+        ? { allergyFoods: form.allergyFoods.trim() }
+        : {}),
     })
     const dogId = (response.data as any)?.dogId
     uni.showToast({ title: '狗狗已创建', icon: 'success' })

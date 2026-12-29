@@ -374,6 +374,11 @@ export class FavoritesController {
           description: true,
           energyDensityKcalPerKg: true,
           applicableLifeStages: true,
+          items: {
+            select: {
+              ingredient: { select: { name: true } },
+            },
+          },
           series: {
             select: {
               status: true,
@@ -444,6 +449,13 @@ export class FavoritesController {
                 description: recipe.description,
                 energyDensityKcalPerKg: recipe.energyDensityKcalPerKg,
                 applicableLifeStages: recipe.applicableLifeStages,
+                ingredientNames: Array.from(
+                  new Set(
+                    ((recipe as any).items || [])
+                      .map((it: any) => String(it?.ingredient?.name || '').trim())
+                      .filter(Boolean),
+                  ),
+                ),
                 isUnpublished,
               }
             : null,

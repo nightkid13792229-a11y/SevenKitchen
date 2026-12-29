@@ -257,6 +257,11 @@
         </view>
         <text class="sf-active-clear" @tap="resetShelfAll()">清空</text>
       </view>
+      <view v-if="antiEmptyValveApplied" class="sf-valve-notice">
+        <text class="sf-valve-notice__text">
+          已保留主肉安全、制作时将自动换用安全补剂的食谱
+        </text>
+      </view>
     </view>
 
         <!-- 食谱列表信息流 -->
@@ -301,7 +306,22 @@
             <view class="recipe-name-wrap">
               <text class="recipe-name">{{ recipe.name || '未命名食谱' }}</text>
             </view>
+            <text
+              v-if="recipe.autoSwitchedSupplementNames && recipe.autoSwitchedSupplementNames.length > 0"
+              class="recipe-allergy-pill recipe-allergy-pill--switch"
+            >自动换安全补剂</text>
+            <text
+              v-else-if="getHomeRecipeAllergyBadge(recipe)"
+              class="recipe-allergy-pill recipe-allergy-pill--hit"
+            >含过敏食材</text>
           </view>
+          <text
+            v-if="
+              !(recipe.autoSwitchedSupplementNames && recipe.autoSwitchedSupplementNames.length > 0) &&
+              getHomeRecipeAllergyBadge(recipe)
+            "
+            class="recipe-allergy-sub"
+          >{{ getHomeRecipeAllergyBadge(recipe) }}</text>
 
           <!-- 主要原料 (前6名，命中搜索/肉类水产时高亮并补展示前6外的命中食材) -->
           <view v-if="recipe.items && recipe.items.length > 0" class="ingredients">
@@ -501,6 +521,14 @@
               <text class="sf-dog-box-tip">仅自动勾过敏，挑食下方参考</text>
             </view>
             <view class="sf-dog-pills">
+              <view
+                v-if="dogAllergyCards.length > 1"
+                :class="['sf-dog-pill', { 'is-on': shelfDraft.draftDogId === ALL_ALLERGIC_DOGS_ID }]"
+                @tap="toggleDraftAllDogsAllergy()"
+              >
+                <text>全部过敏狗狗</text>
+                <text v-if="shelfDraft.draftDogId === ALL_ALLERGIC_DOGS_ID" class="sf-dog-pill-check"> ✓</text>
+              </view>
               <view
                 v-for="dogCard in dogAllergyCards"
                 :key="dogCard.dogId"
@@ -743,7 +771,9 @@ import { fetchVaccineReminderSummaryWithFeatureCheck } from '../../utils/vaccine
 import type { DogVaccineReminderSummary } from '../../domain/vaccine/types'
 import { getLifeStageLabel } from '../../utils/label-mapping'
 import {
+  confirmAllergyModal,
   matchAllergenAvoidTagIds,
+  matchRecipeAllergens,
   normalizeDogAllergenProfile,
   type DogAllergenProfile,
 } from '../../utils/dog-allergy-match'
@@ -783,6 +813,10 @@ interface Recipe {
   targetHealthTags: string[]
   applicableLifeStages: string[]
   items: RecipeItem[]
+  /** 全部原料名称（含食材与补剂），用于卡片过敏提示与加购核查 */
+  ingredientNames?: string[]
+  /** 防空白保护生效时，制作环节将自动替换为安全替代品的补剂名称 */
+  autoSwitchedSupplementNames?: string[]
   /** 命中搜索词或肉类/水产筛选的具体食物原料名 */
   matchedIngredients?: string[]
   /** 参考价缓存值（按价格排序或命中缓存时直出） */
@@ -923,11 +957,58 @@ function closeQuickCartSheet() {
   setCurrentTabBarHidden(false)
 }
 
-function handleHomeCardCartTap(recipe: Recipe) {
+function getHomeRecipeAllergyConflicts(recipe: Recipe): Array<{ dogName: string; ingredients: string[] }> {
+  if (!dogAllergyCards.value.length) return []
+  const names =
+    Array.isArray(recipe.ingredientNames) && recipe.ingredientNames.length > 0
+      ? recipe.ingredientNames
+      : (recipe.items || []).map((item) => item.name).filter(Boolean)
+  if (!names.length) return []
+  const autoSwitchedSet = new Set(
+    (recipe.autoSwitchedSupplementNames || []).map((s) => String(s || '').trim()).filter(Boolean),
+  )
+  const conflicts: Array<{ dogName: string; ingredients: string[] }> = []
+  for (const card of dogAllergyCards.value) {
+    const res = matchRecipeAllergens(card.profile, names)
+    const remaining = res.matchedIngredients.filter((ing) => !autoSwitchedSet.has(ing))
+    if (remaining.length > 0) {
+      conflicts.push({
+        dogName: card.dogName,
+        ingredients: remaining,
+      })
+    }
+  }
+  return conflicts
+}
+
+function getHomeRecipeAllergyBadge(recipe: Recipe): string {
+  const conflicts = getHomeRecipeAllergyConflicts(recipe)
+  if (!conflicts.length) return ''
+  const dogNames = conflicts.map((c) => c.dogName).slice(0, 2).join('、')
+  const suffix = conflicts.length > 2 ? '等' : ''
+  const allIngs = Array.from(new Set(conflicts.flatMap((c) => c.ingredients))).slice(0, 3)
+  return `可能不适合${dogNames}${suffix}（含${allIngs.join('、')}）`
+}
+
+async function handleHomeCardCartTap(recipe: Recipe) {
   // 已加购时再次点击唤起底部购物车快速清单，不做静默删菜，防手滑误删
   if (isRecipeInFreshCart(recipe.id, (recipe as any).seriesId)) {
     openQuickCartSheet()
     return
+  }
+  const conflicts = getHomeRecipeAllergyConflicts(recipe)
+  if (conflicts.length > 0) {
+    const summary = conflicts
+      .slice(0, 2)
+      .map((c) => `${c.dogName}对${c.ingredients.slice(0, 3).join('、')}过敏`)
+      .join('；')
+    const confirmed = await confirmAllergyModal({
+      title: '含过敏食材提醒',
+      content: `「${recipe.name}」含有档案记录的过敏食材（${summary}）。如果是给其它狗狗购买或已确认可食，仍可继续加购。`,
+      confirmText: '确认加购',
+      cancelText: '先不加',
+    })
+    if (!confirmed) return
   }
   const result = addFreshCartItem({
     recipeId: recipe.id,
@@ -1187,6 +1268,8 @@ const shelfOptionsError = ref(false)
 const avoidSheetSearch = ref('')
 const expandedAvoidGroupIds = ref<Set<string>>(new Set())
 const expandedMeatCuts = ref(false)
+const ALL_ALLERGIC_DOGS_ID = '__ALL__'
+const antiEmptyValveApplied = ref(false)
 const dogAllergyCards = ref<DogAllergyCard[]>([])
 let shelfPreviewTimer: ReturnType<typeof setTimeout> | null = null
 let shelfPreviewSeq = 0
@@ -1461,6 +1544,23 @@ const activeFilterChips = computed<ActiveFilterChip[]>(() => {
         value: name,
       })
     }
+    if (
+      shelfSelected.draftDogId &&
+      Object.keys(shelfSelected.draftAvoidSources).length === 0 &&
+      resolveDogExcludeIngredientNames(shelfSelected.draftDogId).length > 0
+    ) {
+      const targetName =
+        shelfSelected.draftDogId === ALL_ALLERGIC_DOGS_ID
+          ? '全部过敏狗狗'
+          : dogAllergyCards.value.find((d) => d.dogId === shelfSelected.draftDogId)?.dogName || '狗狗'
+      chips.push({
+        key: 'dog-allergen-only',
+        label: `避开${targetName}过敏项`,
+        kind: 'avoid',
+        type: 'pendingAllergen',
+        value: shelfSelected.draftDogId,
+      })
+    }
   }
   return chips
 })
@@ -1473,7 +1573,16 @@ function shelfSelectionCount(key: ShelfSheetKey): number {
   }
   if (key === 'needs') return shelfSelected.needTagIds.length
   if (key === 'avoid') {
-    return shelfSelected.avoidTagIds.length + getExcludedIngredientNames().length
+    const baseCount =
+      shelfSelected.avoidTagIds.length + getExcludedIngredientNames().length
+    if (
+      baseCount === 0 &&
+      shelfSelected.draftDogId &&
+      resolveDogExcludeIngredientNames(shelfSelected.draftDogId).length > 0
+    ) {
+      return 1
+    }
+    return baseCount
   }
   return sortBy.value !== 'newest' ? 1 : 0
 }
@@ -1482,12 +1591,26 @@ function shelfHasSelection(key: ShelfSheetKey): boolean {
   return shelfSelectionCount(key) > 0
 }
 
+function resolveDogExcludeIngredientNames(targetDogId: string | null): string[] {
+  if (!targetDogId) return []
+  if (targetDogId === ALL_ALLERGIC_DOGS_ID) {
+    return Array.from(
+      new Set(
+        dogAllergyCards.value.flatMap((card) => card.matchedIngredientNames || []),
+      ),
+    )
+  }
+  const card = dogAllergyCards.value.find((d) => d.dogId === targetDogId)
+  return card ? Array.from(new Set(card.matchedIngredientNames || [])) : []
+}
+
 function buildShelfParams(
   filters: Pick<
     ShelfFilterState,
     'proteinKeys' | 'mainProteinNodeIds' | 'needTagIds' | 'avoidTagIds'
   >,
   excludedIngredientIds: string[] = filterState.value.excludedIngredients,
+  targetDogId: string | null = shelfSelected.draftDogId,
 ): Record<string, string> {
   const params: Record<string, string> = {}
   if (filters.proteinKeys.length) {
@@ -1504,6 +1627,11 @@ function buildShelfParams(
   }
   if (excludedIngredientIds.length) {
     params.excludeIngredients = excludedIngredientIds.join(',')
+  }
+  const dogExcludeNames = resolveDogExcludeIngredientNames(targetDogId)
+  if (dogExcludeNames.length > 0) {
+    params.excludeIngredientNames = dogExcludeNames.join(',')
+    params.autoAvoidFallback = '1'
   }
   if (filterState.value.selectedLifeStages.length) {
     params.lifeStages = filterState.value.selectedLifeStages.join(',')
@@ -1528,11 +1656,18 @@ function shelfSnapshot(): ShelfFilters {
 
 function persistAvoidOnly(): void {
   try {
-    const names = getExcludedIngredientNames()
-    persistedExcludedIngredientNames.value = names
+    // 仅持久化用户手动选择的避开项，不把狗狗过敏档案动态带入的避开项固化到本地缓存，
+    // 防止用户删除狗狗过敏后残留旧筛选条件。
+    const manualTagIds = shelfSelected.avoidTagIds.filter(
+      (id) => !shelfSelected.draftAvoidSources[`tag:${id}`],
+    )
+    const manualNames = getExcludedIngredientNames().filter(
+      (name) => !shelfSelected.draftAvoidSources[`food:${name}`],
+    )
+    persistedExcludedIngredientNames.value = manualNames
     uni.setStorageSync(SHELF_AVOID_STORAGE_KEY, {
-      avoidTagIds: [...shelfSelected.avoidTagIds],
-      excludedIngredientNames: names,
+      avoidTagIds: manualTagIds,
+      excludedIngredientNames: manualNames,
     })
   } catch {
     // 存储失败不影响筛选
@@ -1762,6 +1897,58 @@ function removeDraftAvoidChip(chip: DraftAvoidChip): void {
   scheduleShelfPreview()
 }
 
+function toggleDraftAllDogsAllergy(): void {
+  const prevSources = shelfDraft.draftAvoidSources
+  shelfDraft.avoidTagIds = shelfDraft.avoidTagIds.filter(
+    (id) => !prevSources[`tag:${id}`],
+  )
+  for (const key of Object.keys(prevSources)) {
+    if (key.startsWith('food:')) {
+      removeDraftExcludedIngredient(key.slice(5))
+    }
+  }
+  shelfDraft.draftAvoidSources = {}
+
+  if (shelfDraft.draftDogId === ALL_ALLERGIC_DOGS_ID) {
+    shelfDraft.draftDogId = null
+    scheduleShelfPreview()
+    uni.showToast({ title: '已取消按狗狗过敏避开', icon: 'none' })
+    return
+  }
+
+  shelfDraft.draftDogId = ALL_ALLERGIC_DOGS_ID
+  for (const dogCard of dogAllergyCards.value) {
+    for (const tagId of dogCard.matchedTagIds) {
+      if (!shelfDraft.avoidTagIds.includes(tagId)) {
+        shelfDraft.avoidTagIds.push(tagId)
+      }
+      if (!shelfDraft.draftAvoidSources[`tag:${tagId}`]) {
+        shelfDraft.draftAvoidSources[`tag:${tagId}`] = { dogName: dogCard.dogName }
+      }
+    }
+    for (const foodName of dogCard.matchedIngredientNames) {
+      const ids = ingredientNameToIds.value[foodName] || []
+      if (ids.length === 0) continue
+      const foodObj = findAvoidFoodByName(foodName)
+      if (
+        foodObj &&
+        findCoveringAvoidReason(foodObj, shelfDraft.avoidTagIds, shelfOptions.avoidGroups)
+      ) {
+        continue
+      }
+      draftFilterState.value.excludedIngredients = Array.from(
+        new Set([...draftFilterState.value.excludedIngredients, ...ids]),
+      )
+      if (!shelfDraft.draftAvoidSources[`food:${foodName}`]) {
+        shelfDraft.draftAvoidSources[`food:${foodName}`] = { dogName: dogCard.dogName }
+      }
+    }
+  }
+  excludedFilterTouchedByUser.value = true
+  scheduleShelfPreview()
+  uni.showToast({ title: '已勾选全部狗狗过敏项', icon: 'none' })
+}
+
 function toggleDraftDogAllergy(dogCard: DogAllergyCard): void {
   // 先清除上一只狗带入的过敏项（保留顾客自己手动选的避开项）
   const prevSources = shelfDraft.draftAvoidSources
@@ -1957,6 +2144,11 @@ function removeActiveFilterChip(chip: ActiveFilterChip): void {
     excludedFilterTouchedByUser.value = true
     shelfSelected.avoidTagIds = shelfSelected.avoidTagIds.filter((id) => id !== chip.value)
     delete shelfSelected.draftAvoidSources[`tag:${chip.value}`]
+    if (Object.keys(shelfSelected.draftAvoidSources).length === 0) {
+      shelfSelected.draftDogId = null
+      shelfDraft.draftDogId = null
+      antiEmptyValveApplied.value = false
+    }
     persistAvoidOnly()
     newFilters.value = shelfSnapshot()
     refreshRecipesWithFilters()
@@ -1967,6 +2159,11 @@ function removeActiveFilterChip(chip: ActiveFilterChip): void {
     removeExcludedIngredient(chip.value)
     draftFilterState.value.excludedIngredients = [...filterState.value.excludedIngredients]
     delete shelfSelected.draftAvoidSources[`food:${chip.value}`]
+    if (Object.keys(shelfSelected.draftAvoidSources).length === 0) {
+      shelfSelected.draftDogId = null
+      shelfDraft.draftDogId = null
+      antiEmptyValveApplied.value = false
+    }
     persistAvoidOnly()
     refreshRecipesWithFilters()
   }
@@ -2018,7 +2215,11 @@ async function fetchShelfPreview(): Promise<void> {
       url: '/recipes',
       method: 'GET',
       data: {
-        ...buildShelfParams(shelfDraft, draftFilterState.value.excludedIngredients),
+        ...buildShelfParams(
+          shelfDraft,
+          draftFilterState.value.excludedIngredients,
+          shelfDraft.draftDogId,
+        ),
         page: 1,
         pageSize: 1
       },
@@ -2033,6 +2234,7 @@ async function fetchShelfPreview(): Promise<void> {
 }
 
 function applyShelfDraft(): void {
+  const prevDogId = shelfSelected.draftDogId
   const prevExcluded = filterState.value.excludedIngredients.join(',')
   const nextExcluded = draftFilterState.value.excludedIngredients.join(',')
   if (shelfOpenSheet.value === 'avoid') {
@@ -2053,7 +2255,7 @@ function applyShelfDraft(): void {
   const shelfChanged = JSON.stringify(nextFilters) !== JSON.stringify(newFilters.value)
   if (shelfChanged) {
     onShelfApply(nextFilters)
-  } else if (prevExcluded !== nextExcluded) {
+  } else if (prevExcluded !== nextExcluded || prevDogId !== shelfSelected.draftDogId) {
     refreshRecipesWithFilters()
   }
   closeShelfSheet()
@@ -2079,6 +2281,7 @@ function resetShelfAll(): void {
   shelfSelected.avoidTagIds = []
   shelfSelected.draftDogId = null
   shelfSelected.draftAvoidSources = {}
+  antiEmptyValveApplied.value = false
   persistAvoidOnly()
   newFilters.value = shelfSnapshot()
   closeShelfSheet()
@@ -2116,6 +2319,7 @@ function clearAllergenExclusion(): void {
   }
   shelfSelected.draftDogId = null
   shelfSelected.draftAvoidSources = {}
+  antiEmptyValveApplied.value = false
   persistAvoidOnly()
   newFilters.value = shelfSnapshot()
   refreshRecipesWithFilters()
@@ -2363,6 +2567,7 @@ function handleAuthExpired() {
   allergenSuggestionSeq += 1
   allergenSuggestion.value = null
   dogAllergyCards.value = []
+  antiEmptyValveApplied.value = false
   urgentVaccineBanner.value = null
   refreshCurrentTabBar()
 }
@@ -2910,6 +3115,41 @@ async function loadAllergenSuggestion(): Promise<void> {
       }
     : null
 
+  // 若先前套用了狗狗过敏筛选，但用户已删掉该狗过敏或修改了档案，自动同步清理残留避开项
+  if (shelfSelected.draftDogId) {
+    const activeCards =
+      shelfSelected.draftDogId === ALL_ALLERGIC_DOGS_ID
+        ? cards
+        : cards.filter((c) => c.dogId === shelfSelected.draftDogId)
+    if (activeCards.length === 0) {
+      const prevSources = shelfSelected.draftAvoidSources
+      let cleared = false
+      if (Object.keys(prevSources).length > 0) {
+        shelfSelected.avoidTagIds = shelfSelected.avoidTagIds.filter(
+          (id) => !prevSources[`tag:${id}`],
+        )
+        shelfDraft.avoidTagIds = [...shelfSelected.avoidTagIds]
+        for (const key of Object.keys(prevSources)) {
+          if (key.startsWith('food:')) {
+            removeExcludedIngredient(key.slice(5))
+          }
+        }
+        draftFilterState.value.excludedIngredients = [...filterState.value.excludedIngredients]
+        cleared = true
+      }
+      shelfSelected.draftDogId = null
+      shelfDraft.draftDogId = null
+      shelfSelected.draftAvoidSources = {}
+      shelfDraft.draftAvoidSources = {}
+      antiEmptyValveApplied.value = false
+      newFilters.value = shelfSnapshot()
+      if (cleared || hasMountedHome.value) {
+        refreshRecipesWithFilters()
+      }
+      return
+    }
+  }
+
   // 只有一只狗、有过敏档案且顾客未手动改过避开时，自动套用结构化过敏（不套挑食）
   if (dogs.value.length === 1 && first && !excludedFilterTouchedByUser.value) {
     applyDogAllergyCardAutomatically(first, hasMountedHome.value)
@@ -2957,8 +3197,9 @@ function applyDogAllergyCardAutomatically(card: DogAllergyCard, refresh = true) 
     draftFilterState.value.excludedIngredients = [...mergedIds]
   }
 
+  const prevDogId = shelfSelected.draftDogId
   shelfSelected.draftDogId = card.dogId
-  if (changed) {
+  if (changed || prevDogId !== card.dogId) {
     persistAvoidOnly()
     newFilters.value = shelfSnapshot()
     if (refresh) {
@@ -3012,6 +3253,11 @@ function loadRecipes(isRefresh = false) {
   if (filterState.value.excludedIngredients.length > 0) {
     params.excludeIngredients = filterState.value.excludedIngredients.join(',')
   }
+  const dogExcludeNames = resolveDogExcludeIngredientNames(shelfSelected.draftDogId)
+  if (dogExcludeNames.length > 0) {
+    params.excludeIngredientNames = dogExcludeNames.join(',')
+    params.autoAvoidFallback = '1'
+  }
   if (filterState.value.selectedLifeStages.length > 0) {
     params.lifeStages = filterState.value.selectedLifeStages.join(',')
   }
@@ -3061,9 +3307,12 @@ function loadRecipes(isRefresh = false) {
       // 拉取尚未有参考价的食谱（已有缓存价的会被 loadReferencePrices 自动跳过）
       loadReferencePrices(newRecipes.map((recipe: Recipe) => recipe.id))
 
-      // 更新分页状态
+      // 更新分页状态与防空白保护状态
       totalCount.value = res.data.total || 0
       hasMore.value = res.data.hasMore !== undefined ? res.data.hasMore : false
+      if (isRefresh || requestPage === 1) {
+        antiEmptyValveApplied.value = Boolean(res.data.antiEmptyValveApplied)
+      }
 
       if (hasMore.value) {
         currentPage.value++
@@ -5809,6 +6058,49 @@ defineOptions({
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+.sf-valve-notice {
+  margin-top: 10rpx;
+  padding: 10rpx 16rpx;
+  border-radius: 12rpx;
+  background: #f5f2e8;
+  border: 1rpx solid #e3dac0;
+}
+
+.sf-valve-notice__text {
+  font-size: 22rpx;
+  color: #7c6228;
+  line-height: 1.45;
+}
+
+.recipe-allergy-pill {
+  flex-shrink: 0;
+  font-size: 20rpx;
+  font-weight: 600;
+  padding: 4rpx 12rpx;
+  border-radius: 999rpx;
+  margin-left: 10rpx;
+}
+
+.recipe-allergy-pill--hit {
+  background: #fbeceb;
+  color: #a63d33;
+  border: 1rpx solid #e6b7b0;
+}
+
+.recipe-allergy-pill--switch {
+  background: #f5f2e8;
+  color: #8c6a24;
+  border: 1rpx solid #e3d6b2;
+}
+
+.recipe-allergy-sub {
+  display: block;
+  margin-top: 4rpx;
+  font-size: 21rpx;
+  color: #9c4531;
+  line-height: 1.4;
 }
 
 </style>

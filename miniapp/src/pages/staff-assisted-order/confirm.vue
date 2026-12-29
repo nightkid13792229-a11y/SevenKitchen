@@ -5,6 +5,12 @@
       <text class="sub">{{ dogSummary }} · {{ recipeName }} · 线下收款</text>
     </view>
 
+    <!-- P1-5：代客下单过敏/冲突醒目提醒 -->
+    <view v-if="allergyConflictMessage" class="allergy-conflict-card">
+      <text class="allergy-conflict-card__title">过敏原冲突提醒</text>
+      <text class="allergy-conflict-card__body">{{ allergyConflictMessage }}</text>
+    </view>
+
     <view v-if="portionLoading" class="state">正在按体重算饭量…</view>
     <view v-else-if="portionError" class="state error">{{ portionError }}</view>
 
@@ -157,6 +163,13 @@
 import { computed, ref } from 'vue'
 import { onLoad, onShow } from '@dcloudio/uni-app'
 import { dogApi } from '../../api/dogs'
+import { request } from '../../utils/api'
+import {
+  confirmAllergyModal,
+  isPlaceholderAllergen,
+  matchRecipeAllergens,
+  normalizeDogAllergenProfile,
+} from '../../utils/dog-allergy-match'
 import QuickCyclePackagePlan from '../../components/package-plan/QuickCyclePackagePlan.vue'
 import { usePackagePlan } from '../../composables/usePackagePlan'
 import {
@@ -191,6 +204,11 @@ const dogId = ref('')
 const recipeId = ref('')
 const recipeName = ref('')
 const ownershipKind = ref('')
+const incomingFitWarn = ref('')
+const dynamicAllergyWarn = ref('')
+const allergyConflictMessage = computed(
+  () => dynamicAllergyWarn.value || incomingFitWarn.value,
+)
 
 const dogInfo = ref<any>(null)
 const dogSummary = computed(() => {
@@ -314,11 +332,15 @@ onLoad((options: any) => {
   recipeId.value = String(options?.recipeId || '')
   recipeName.value = decodeURIComponent(String(options?.recipeName || '食谱'))
   ownershipKind.value = String(options?.ownership || '')
+  incomingFitWarn.value = options?.fitWarn
+    ? decodeURIComponent(String(options.fitWarn))
+    : ''
   if (!customerId.value || !dogId.value || !recipeId.value) {
     portionError.value = '缺少顾客、狗狗或食谱信息，请返回重选。'
     return
   }
   void loadDogInfo()
+  void loadAllergyConflictCheck()
   void loadPortion()
 })
 
@@ -352,6 +374,65 @@ async function loadDogInfo() {
     dogInfo.value = (response as any).data || null
   } catch (error) {
     // 拿不到狗信息不影响下单，顶部就只显示"狗狗"
+  }
+}
+
+async function loadAllergyConflictCheck() {
+  try {
+    const [overviewRes, recipeRes] = await Promise.all([
+      request<any>({
+        url: `/admin/dogs/${encodeURIComponent(dogId.value)}/health-overview`,
+        method: 'GET',
+        data: { includeAnalysis: '0' },
+        quiet: true,
+        suppressErrorToast: true,
+      }),
+      request<any>({
+        url: `/recipes/${encodeURIComponent(recipeId.value)}`,
+        method: 'GET',
+        quiet: true,
+        suppressErrorToast: true,
+      }),
+    ])
+    const records = Array.isArray(overviewRes?.data?.allergies)
+      ? overviewRes.data.allergies
+      : []
+    const rawFoods = String(overviewRes?.data?.dog?.allergyFoods || '').trim()
+    const entries = records
+      .filter((r: any) => String(r?.certainty || '').toUpperCase() !== 'RULED_OUT')
+      .map((r: any) => ({
+        allergen: String(r?.allergen || '').trim(),
+        certainty: String(r?.certainty || 'SUSPECTED').toUpperCase(),
+      }))
+      .filter((r: any) => Boolean(r.allergen) && !isPlaceholderAllergen(r.allergen))
+    if (rawFoods) {
+      for (const part of rawFoods.split(/[,，、;；\n\r]+/)) {
+        const clean = part.trim()
+        if (clean && !isPlaceholderAllergen(clean)) {
+          entries.push({ allergen: clean, certainty: 'SUSPECTED' })
+        }
+      }
+    }
+    const profile = normalizeDogAllergenProfile({
+      allergens: entries,
+      avoidedIngredientNames: [],
+      confirmedIngredientNames: [],
+      hasAnyAllergen: entries.length > 0,
+    })
+    const rawItems = Array.isArray(recipeRes?.data?.items)
+      ? recipeRes.data.items
+      : []
+    const ingredientNames = rawItems
+      .map((it: any) =>
+        String(it?.ingredient?.name || it?.ingredientName || it?.name || '').trim(),
+      )
+      .filter(Boolean)
+    const match = matchRecipeAllergens(ingredientNames, profile)
+    if (match.hasMatch) {
+      dynamicAllergyWarn.value = `「${recipeName.value}」含该犬过敏食材：${match.matchedIngredients.join('、')}`
+    }
+  } catch {
+    // 核查失败不阻断代客下单
   }
 }
 
@@ -548,6 +629,17 @@ async function submit() {
     return
   }
 
+  // P1-5：代客下单存在过敏/忌口冲突时，提交前弹出二次确认弹窗
+  if (allergyConflictMessage.value) {
+    const ok = await confirmAllergyModal({
+      title: '过敏原确认',
+      content: `${allergyConflictMessage.value}。请确认已与顾客沟通无误，继续创建订单吗？`,
+      confirmText: '确认创建',
+      cancelText: '返回调整',
+    })
+    if (!ok) return
+  }
+
   submitting.value = true
   try {
     const response = await createAssistedOrder({
@@ -631,4 +723,7 @@ async function submit() {
 .channel-chip.active { border-color: #1e3a2f; background: #e8f1ec; color: #1e3a2f; font-weight: 700; }
 
 .primary-btn { position: fixed; left: 0; right: 0; bottom: 0; margin: 0; height: 100rpx; line-height: 100rpx; border-radius: 0; background: linear-gradient(150deg, #2b5040 0%, #1e3a2f 100%); color: #f3eddd; font-size: 30rpx; font-weight: 800; }
+.allergy-conflict-card { margin-bottom: 18rpx; padding: 18rpx 20rpx; border-radius: 12rpx; background: #fbf4f1; border: 1rpx solid #e7cfc6; display: flex; flex-direction: column; gap: 6rpx; }
+.allergy-conflict-card__title { font-size: 25rpx; font-weight: 700; color: #9c4531; }
+.allergy-conflict-card__body { font-size: 23rpx; color: #6b6653; line-height: 1.5; }
 </style>

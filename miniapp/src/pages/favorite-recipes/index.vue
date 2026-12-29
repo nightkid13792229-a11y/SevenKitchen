@@ -59,7 +59,15 @@
           <view class="recipe-name-row">
             <text class="recipe-name">{{ item.recipe?.name || '未知食谱' }}</text>
             <text v-if="isItemUnpublished(item)" class="unpublished-pill">已下架</text>
+            <text
+              v-else-if="getFavoriteAllergyBadge(item)"
+              class="allergy-pill"
+            >含过敏食材</text>
           </view>
+          <text
+            v-if="!isItemUnpublished(item) && getFavoriteAllergyBadge(item)"
+            class="allergy-detail-text"
+          >{{ getFavoriteAllergyBadge(item) }}</text>
           <text v-if="item.recipe?.description" class="recipe-desc">
             {{ item.recipe.description }}
           </text>
@@ -142,6 +150,13 @@ import {
   getFreshCart,
   type FreshCartItem,
 } from '../../utils/fresh-cart'
+import { dogApi } from '../../api/dogs'
+import {
+  confirmAllergyModal,
+  matchRecipeAllergens,
+  normalizeDogAllergenProfile,
+  type DogAllergenProfile,
+} from '../../utils/dog-allergy-match'
 
 interface FavoriteItem {
   id: string
@@ -156,6 +171,7 @@ interface FavoriteItem {
     description?: string
     energyDensityKcalPerKg: number
     targetHealthTags?: string[]
+    ingredientNames?: string[]
     isUnpublished?: boolean
   } | null
   createdAt: string
@@ -172,6 +188,50 @@ const hasMore = ref(false)
 const referencePriceMap = ref<Record<string, number>>({})
 const freshCartItems = ref<FreshCartItem[]>([])
 const freshCartCount = ref(0)
+const dogAllergenProfiles = ref<Array<{ name: string; profile: DogAllergenProfile }>>([])
+
+async function loadDogAllergenProfiles() {
+  try {
+    const res: any = await dogApi.list()
+    const list: any[] = res?.code === 0 && Array.isArray(res?.data) ? res.data : []
+    const loaded = await Promise.all(
+      list.map(async (dog) => {
+        try {
+          const pRes: any = await dogApi.allergenProfile(dog.id)
+          const normalized =
+            pRes?.code === 0 ? normalizeDogAllergenProfile(pRes.data) : null
+          return normalized && normalized.hasAnyAllergen
+            ? { name: String(dog.name || '狗狗'), profile: normalized }
+            : null
+        } catch {
+          return null
+        }
+      }),
+    )
+    dogAllergenProfiles.value = loaded.filter(
+      (x): x is { name: string; profile: DogAllergenProfile } => Boolean(x),
+    )
+  } catch {
+    // 过敏读取失败不阻塞收藏浏览
+  }
+}
+
+function getFavoriteAllergyBadge(item: FavoriteItem): string {
+  const names = item.recipe?.ingredientNames || []
+  if (names.length === 0 || dogAllergenProfiles.value.length === 0) return ''
+  const parts: string[] = []
+  for (const dog of dogAllergenProfiles.value) {
+    const match = matchRecipeAllergens(names, dog.profile)
+    if (match.hasMatch) {
+      parts.push(
+        dogAllergenProfiles.value.length > 1
+          ? `${dog.name}含${match.matchedIngredients.slice(0, 2).join('、')}`
+          : `含${match.matchedIngredients.slice(0, 2).join('、')}`,
+      )
+    }
+  }
+  return parts.join('；')
+}
 
 function syncFavoriteCartState() {
   freshCartItems.value = getFreshCart()
@@ -189,13 +249,23 @@ function isFavoriteInCart(item: FavoriteItem): boolean {
   )
 }
 
-function handleFavoriteAddToCart(item: FavoriteItem) {
+async function handleFavoriteAddToCart(item: FavoriteItem) {
   const recipe = item.recipe
   const targetId = recipe?.recipeId || recipe?.id || item.recipeId
   if (!targetId || isItemUnpublished(item)) return
   if (isFavoriteInCart(item)) {
     goToFreshCart()
     return
+  }
+  const badge = getFavoriteAllergyBadge(item)
+  if (badge) {
+    const ok = await confirmAllergyModal({
+      title: '过敏原提醒',
+      content: `「${recipe?.name || '该食谱'}」含有狗狗过敏的食材（${badge}）。确认还要加入购物车吗？`,
+      confirmText: '确认加购',
+      cancelText: '先不加',
+    })
+    if (!ok) return
   }
   const res = addFreshCartItem({
     recipeId: targetId,
@@ -327,6 +397,7 @@ async function loadFavorites(reset = true): Promise<void> {
       referencePriceRequestSeq += 1
       referencePriceMap.value = {}
       void loadReferencePrices(incomingList)
+      void loadDogAllergenProfiles()
     } else {
       const existingIds = new Set(favorites.value.map((item) => item.id))
       const appended = incomingList.filter((item) => !existingIds.has(item.id))
@@ -802,5 +873,24 @@ onShareTimeline(() => {
 .fav-cart-icon-img {
   width: 30rpx;
   height: 30rpx;
+}
+.allergy-pill {
+  flex-shrink: 0;
+  font-size: 20rpx;
+  font-weight: 600;
+  padding: 4rpx 12rpx;
+  border-radius: 999rpx;
+  background: #fbeceb;
+  color: #a63d33;
+  border: 1rpx solid #e6b7b0;
+  margin-left: 10rpx;
+}
+
+.allergy-detail-text {
+  display: block;
+  margin-top: 4rpx;
+  font-size: 22rpx;
+  color: #9c4531;
+  line-height: 1.4;
 }
 </style>

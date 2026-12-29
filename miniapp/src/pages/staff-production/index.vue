@@ -134,6 +134,7 @@
                   </text>
                   <text v-if="hasAllergyNote(task)" class="note-badge allergy-badge">过敏</text>
                   <text v-else-if="hasAnyNote(task)" class="note-badge">有备注</text>
+                  <text v-if="hasSupplementSwitches(task)" class="note-badge switch-badge">已换补剂</text>
                 </view>
                 <text class="pot-info">第 {{ task.currentPotNumber }} 锅 / 共 {{ task.totalPots }} 锅</text>
               </view>
@@ -340,7 +341,13 @@ const isCarryoverTask = (task: any) => {
 const hasAnyNote = (task: any) =>
   (task?.orderItems || []).some((item: any) => Boolean(item?.customerNote));
 const hasAllergyNote = (task: any) =>
-  (task?.orderItems || []).some((item: any) => hasAllergyText(item?.customerNote));
+  (task?.orderItems || []).some(
+    (item: any) =>
+      hasAllergyText(item?.customerNote) ||
+      (Array.isArray(item?.dogAllergens) && item.dogAllergens.length > 0),
+  );
+const hasSupplementSwitches = (task: any) =>
+  Array.isArray(task?.supplementSwitches) && task.supplementSwitches.length > 0;
 const hasSousVideOrder = (task: any) =>
   (task?.orderItems || []).some((item: any) => Boolean(item?.requiresSousVide));
 
@@ -1060,6 +1067,12 @@ const handleDelete = async (task: any) => {
 .allergy-badge {
   color: #b4453a;
   background-color: #fdecea;
+  font-weight: 600;
+}
+
+.switch-badge {
+  color: #9a6311;
+  background-color: #fef6e4;
   font-weight: 600;
 }
 

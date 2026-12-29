@@ -3,11 +3,13 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { AllergyTestMethod } from '@prisma/client';
 import { PrismaService } from '../../infrastructure/prisma.service';
 import { TencentCosService } from '../../infrastructure/services/tencent-cos.service';
 import { AllergenVocabularyService } from './allergen-vocabulary.service';
+import { HealthService } from './health.service';
 
 /**
  * 过敏检测报告（2026-10-04，过敏重构第二期）
@@ -127,6 +129,8 @@ export class AllergyReportService {
     private readonly prisma: PrismaService,
     private readonly allergenVocabulary: AllergenVocabularyService,
     private readonly cosService: TencentCosService,
+    @Optional()
+    private readonly healthService?: HealthService,
   ) {}
 
   /** 报告列表（含每份报告的结论条数），按检测日期倒序 */
@@ -473,11 +477,22 @@ export class AllergyReportService {
     };
   }
 
-  /** 删除报告附件对应的 COS 文件（best-effort） */
+  /** 删除报告附件对应的 COS 文件（P1-6：先校验是否仍被检查/病历/其它报告共用，防误删裂图） */
   private async deleteAttachmentObjects(urls: string[]) {
     for (const url of urls) {
       const value = String(url || '').trim();
       if (!value) continue;
+      if (
+        this.healthService &&
+        typeof this.healthService.isAttachmentStillReferenced === 'function'
+      ) {
+        const stillReferenced = await this.healthService
+          .isAttachmentStillReferenced(value)
+          .catch(() => false);
+        if (stillReferenced) {
+          continue;
+        }
+      }
       await this.cosService.deleteImageByUrl(value).catch((error: any) => {
         console.error(
           '[AllergyReport] 删除 COS 附件失败:',

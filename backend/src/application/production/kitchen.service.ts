@@ -61,6 +61,8 @@ import {
   calculateProductionUsage,
 } from './production-ingredient-usage';
 import { ProductionSupplementResolverService } from './production-supplement-resolver.service';
+import { PrismaService } from '../../infrastructure/prisma.service';
+import { collectAllergyKeywords } from '../../domain/dog/allergy-keywords';
 
 export type InventoryDeductionStatus = 'DEDUCTED' | 'SKIPPED_OFF' | 'FAILED';
 export interface InventoryDeductionResult {
@@ -97,6 +99,8 @@ export class StaffProductionService {
     private readonly tastingPackConfigService?: TastingPackConfigService,
     @Optional()
     private readonly supplementResolver?: ProductionSupplementResolverService,
+    @Optional()
+    private readonly prisma?: PrismaService,
   ) {}
 
   /**
@@ -566,6 +570,17 @@ export class StaffProductionService {
           ingredientsUsageSnapshot: unit.ingredientsUsageSnapshot,
           plannedIngredientsUsage: plannedUsageItems,
           plannedFoodInputWeightG: plannedUsage.foodInputWeightG,
+          supplementSwitches: Array.isArray(
+            (productionRecipeSnapshot as any)?._productionSupplementSwitches,
+          )
+            ? (productionRecipeSnapshot as any)._productionSupplementSwitches.map(
+                (sw: any) => ({
+                  fromName: String(sw?.fromName || ''),
+                  toName: String(sw?.toName || ''),
+                  ...(sw?.reason ? { reason: String(sw.reason) } : {}),
+                }),
+              )
+            : undefined,
           recipeSnapshot: productionRecipeSnapshot, // 添加完整的食谱快照（包含原料列表和生产/采购SKU）
         } as PackagingUnitDetailDto;
       }),
@@ -621,9 +636,48 @@ export class StaffProductionService {
     // Flatten the array of arrays
     const orders = allOrders.flat();
 
+    // P1-5：批量读取关联狗狗档案的有效过敏原（过滤 RULED_OUT 与占位词），让厨房看板不依赖备注也能亮过敏红标
+    const dogAllergensByDogId = new Map<string, string[]>();
+    const targetDogIds = Array.from(
+      new Set(
+        orders
+          .filter((o) => o.items.some((it) => requestedOrderItemIds.has(it.id)))
+          .map((o) => o.dogId)
+          .filter((id): id is string => Boolean(id)),
+      ),
+    );
+    if (
+      targetDogIds.length > 0 &&
+      typeof this.prisma?.dog?.findMany === 'function'
+    ) {
+      const dogRows = await this.prisma.dog.findMany({
+        where: { id: { in: targetDogIds } },
+        select: {
+          id: true,
+          allergyFoods: true,
+          allergyRecords: {
+            where: { certainty: { not: 'RULED_OUT' } },
+            select: { allergen: true },
+          },
+        },
+      });
+      for (const dog of dogRows) {
+        const terms = collectAllergyKeywords({
+          allergyFoods: dog.allergyFoods,
+          allergens: (dog.allergyRecords || []).map((r) => r.allergen),
+        });
+        if (terms.length > 0) {
+          dogAllergensByDogId.set(dog.id, terms);
+        }
+      }
+    }
+
     const infoByOrderItemId = new Map<string, OrderPackagingInfoDto>();
 
     for (const order of orders) {
+      const dogAllergens = order.dogId
+        ? dogAllergensByDogId.get(order.dogId)
+        : undefined;
       for (const item of order.items) {
         if (requestedOrderItemIds.has(item.id)) {
           // 🔧 修复：从order.dog和order.address获取真实数据
@@ -645,6 +699,9 @@ export class StaffProductionService {
               : undefined,
             isSelfUse: Boolean(order.isSelfUse),
             requiresSousVide: Boolean(order.requiresSousVide),
+            ...(dogAllergens && dogAllergens.length > 0
+              ? { dogAllergens }
+              : {}),
           });
         }
       }

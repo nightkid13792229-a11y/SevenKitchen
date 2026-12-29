@@ -226,7 +226,7 @@ export class HealthUploadController {
         const res =
           await this.healthService.cleanupUnreferencedHealthAttachments(
             [dto.key],
-            ['allergy-records/', 'vaccine-books/'],
+            ['allergy-records/', 'vaccine-books/', 'custom-recipe-attachments/'],
           );
         return ApiResponseDto.success(res, '删除成功');
       }

@@ -7,6 +7,12 @@
       </view>
     </view>
 
+    <!-- P1-5：代客选菜页展示当前狗狗过敏原档案 -->
+    <view v-if="dogAllergenLabels.length > 0" class="dog-allergy-strip">
+      <text class="dog-allergy-strip__label">该犬过敏原：</text>
+      <text class="dog-allergy-strip__value">{{ dogAllergenLabels.join('、') }}</text>
+    </view>
+
     <scroll-view class="filter-row" scroll-x>
       <view
         v-for="filter in filters"
@@ -37,7 +43,7 @@
       v-for="item in visibleItems"
       :key="`${item.id}-${item.version}`"
       class="recipe-card"
-      :class="{ on: selectedKey === `${item.id}-${item.version}` }"
+      :class="{ on: selectedKey === `${item.id}-${item.version}`, 'is-warn': item.fit.level === 'WARN' }"
       @tap="select(item)"
     >
       <view class="recipe-top">
@@ -80,6 +86,8 @@ import {
   listAssistedRecipeOptions,
   type AssistedRecipeOption,
 } from '../../api/staffAssistedOrder'
+import { request } from '../../utils/api'
+import { isPlaceholderAllergen } from '../../utils/dog-allergy-match'
 
 const filters = [
   { label: '全部', value: '' },
@@ -99,6 +107,42 @@ const pageSize = 20
 const loading = ref(false)
 const selectedKey = ref('')
 const selected = ref<AssistedRecipeOption | null>(null)
+const dogAllergenLabels = ref<string[]>([])
+
+async function loadDogAllergens() {
+  if (!dogId.value) return
+  try {
+    const res: any = await request({
+      url: `/admin/dogs/${encodeURIComponent(dogId.value)}/health-overview`,
+      method: 'GET',
+      data: { includeAnalysis: '0' },
+      quiet: true,
+      suppressErrorToast: true,
+    })
+    if (res?.code !== 0 || !res?.data) return
+    const list: string[] = []
+    const records = Array.isArray(res.data.allergies) ? res.data.allergies : []
+    for (const r of records) {
+      if (String(r?.certainty || '').toUpperCase() === 'RULED_OUT') continue
+      const name = String(r?.allergen || '').trim()
+      if (name && !isPlaceholderAllergen(name) && !list.includes(name)) {
+        list.push(name)
+      }
+    }
+    const rawFoods = String(res.data?.dog?.allergyFoods || '').trim()
+    if (rawFoods) {
+      for (const part of rawFoods.split(/[,，、;；\n\r]+/)) {
+        const clean = part.trim()
+        if (clean && !isPlaceholderAllergen(clean) && !list.includes(clean)) {
+          list.push(clean)
+        }
+      }
+    }
+    dogAllergenLabels.value = list
+  } catch {
+    // 读取失败不阻断选菜
+  }
+}
 
 type FilterCounts = {
   all: number
@@ -130,6 +174,7 @@ onLoad((options: any) => {
     uni.showToast({ title: '缺少顾客或狗狗信息', icon: 'none' })
     return
   }
+  void loadDogAllergens()
   void reload()
 })
 
@@ -225,6 +270,10 @@ function goConfirm() {
     uni.showToast({ title: '请先选一条食谱', icon: 'none' })
     return
   }
+  const fitWarn =
+    selected.value.fit?.level === 'WARN' && Array.isArray(selected.value.fit.reasons)
+      ? selected.value.fit.reasons.join('；')
+      : ''
   uni.navigateTo({
     url: `/pages/staff-assisted-order/confirm?customerId=${encodeURIComponent(
       customerId.value,
@@ -232,7 +281,7 @@ function goConfirm() {
       selected.value.id,
     )}&recipeName=${encodeURIComponent(selected.value.name)}&ownership=${encodeURIComponent(
       selected.value.ownership.kind,
-    )}`,
+    )}${fitWarn ? `&fitWarn=${encodeURIComponent(fitWarn)}` : ''}`,
   })
 }
 </script>
@@ -254,7 +303,11 @@ function goConfirm() {
 .state { padding: 80rpx 24rpx; text-align: center; color: #6b6653; font-size: 26rpx; }
 
 .recipe-card { background: #fff; border: 1rpx solid #e5e8d4; border-radius: 12rpx; padding: 20rpx; margin-bottom: 16rpx; }
+.recipe-card.is-warn { border-color: #e6b7b0; background: #fdf8f6; }
 .recipe-card.on { border-color: #1e3a2f; box-shadow: 0 0 0 1rpx #1e3a2f inset; }
+.dog-allergy-strip { margin-bottom: 14rpx; padding: 14rpx 18rpx; border-radius: 10rpx; background: #fbf4f1; border: 1rpx solid #e7cfc6; display: flex; flex-wrap: wrap; align-items: baseline; }
+.dog-allergy-strip__label { font-size: 23rpx; font-weight: 700; color: #9c4531; }
+.dog-allergy-strip__value { font-size: 23rpx; color: #6b6653; }
 .recipe-top { display: flex; gap: 16rpx; align-items: flex-start; }
 .recipe-cover { width: 120rpx; height: 120rpx; border-radius: 10rpx; background: #dfe6dc; flex: none; }
 .recipe-cover-empty { display: flex; align-items: center; justify-content: center; font-size: 40rpx; }

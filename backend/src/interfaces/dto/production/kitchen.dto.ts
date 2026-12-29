@@ -69,6 +69,10 @@ export class OrderPackagingInfoDto {
   @IsOptional()
   @IsBoolean()
   requiresSousVide?: boolean;
+
+  /** P1-5：狗狗档案中的有效过敏原列表（已过滤 RULED_OUT 与占位词），用于厨房看板亮红标 */
+  @IsOptional()
+  dogAllergens?: string[];
 }
 
 /**
@@ -122,6 +126,14 @@ export class PackagingUnitDetailDto {
   @IsOptional()
   @IsNumber()
   shortageG?: number;
+
+  /** P1-5：排产阶段触发的补剂自动换款摘要（如鸡蛋壳粉→碳酸钙粉） */
+  @IsOptional()
+  supplementSwitches?: Array<{
+    fromName: string;
+    toName: string;
+    reason?: string;
+  }>;
 
   @IsOptional()
   resultPhotoUrls?: string[];

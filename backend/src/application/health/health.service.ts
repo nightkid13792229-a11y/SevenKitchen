@@ -141,7 +141,7 @@ export class HealthService {
    *   · 其它狗的记录（同一张图理论上可能被重复挂）
    *   · **未撤销的分享快照**（永久链接，删了图医生那边就裂了）
    */
-  private async isAttachmentStillReferenced(url: string): Promise<boolean> {
+  async isAttachmentStillReferenced(url: string): Promise<boolean> {
     const key = this.toCosKey(url);
     const candidates = Array.from(new Set([url, key].filter(Boolean)));
     const shareCountPromise =
@@ -215,10 +215,12 @@ export class HealthService {
               where: { attachments: { hasSome: candidates } },
             })
           : Promise.resolve(0),
-        (this.prisma as any).customRecipeOrder?.count
-          ? (this.prisma as any).customRecipeOrder.count({
-              where: { attachmentUrls: { hasSome: candidates } },
-            })
+        (this.prisma as any).customRecipeAttachment?.count
+          ? (this.prisma as any).customRecipeAttachment
+              .count({
+                where: { fileUrl: { in: candidates } },
+              })
+              .catch(() => 0)
           : Promise.resolve(0),
         shareCountPromise,
       ]);

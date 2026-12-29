@@ -63,6 +63,15 @@
         </view>
       </view>
 
+      <!-- P1-2：预分装补剂过敏原提醒条 -->
+      <view v-if="selectedSupplementAllergyMatch.hasMatch" class="section supp-allergy-alert">
+        <view class="supp-allergy-alert__head">
+          <text class="supp-allergy-alert__badge">!</text>
+          <text class="supp-allergy-alert__title">补剂过敏提醒</text>
+        </view>
+        <text class="supp-allergy-alert__body">{{ supplementAllergyAlertText }}</text>
+      </view>
+
       <!-- 两步配置卡：1. 每次做饭的量（7/15/30天 + 自定义规格 + 4kg 可忽略轻提醒） + 2. 这次买几套 -->
       <view class="section plan-section">
         <view class="section-title section-title-col">
@@ -197,6 +206,7 @@
           <view class="line-main">
             <view class="line-name-row">
               <text class="line-name">{{ line.name }}</text>
+              <text v-if="isLineAllergyHit(line.name)" class="line-allergy-badge">含过敏原</text>
               <text v-if="isLineSubstituted(line)" class="line-switched-badge">已换在售款 · 已重新换算用量</text>
             </view>
             <text v-if="line.specText" class="line-extra">{{ line.specText }}</text>
@@ -424,7 +434,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { dogApi } from '../../api/dogs'
+import {
+  confirmAllergyModal,
+  matchRecipeAllergens,
+  normalizeDogAllergenProfile,
+  type DogAllergenProfile,
+} from '../../utils/dog-allergy-match'
 import { onLoad, onShow, onUnload } from '@dcloudio/uni-app'
 import { request } from '../../utils/api'
 import {
@@ -472,6 +489,37 @@ interface Address {
 }
 
 const draft = ref<SupplementPurchaseDraft | null>(null)
+const dogAllergenProfile = ref<DogAllergenProfile | null>(null)
+let suppAllergenPromise: Promise<void> | null = null
+
+async function loadSupplementDogAllergenProfile(dogId?: string) {
+  dogAllergenProfile.value = null
+  if (!dogId) {
+    suppAllergenPromise = null
+    return
+  }
+  const task = (async () => {
+    try {
+      const res: any = await dogApi.allergenProfile(dogId)
+      if (draft.value?.dogId !== dogId) return
+      dogAllergenProfile.value =
+        res?.code === 0 ? normalizeDogAllergenProfile(res.data) : null
+    } catch {
+      dogAllergenProfile.value = null
+    }
+  })()
+  suppAllergenPromise = task
+  await task
+  if (suppAllergenPromise === task) suppAllergenPromise = null
+}
+
+watch(
+  () => draft.value?.dogId,
+  (id) => {
+    void loadSupplementDogAllergenProfile(id || undefined)
+  },
+  { immediate: true },
+)
 /** 预分装计划（只用于「换一款」的选项，不参与价格计算） */
 const supplementPlan = ref<SupplementPlanResponse | null>(null)
 const addresses = ref<Address[]>([])
@@ -850,6 +898,33 @@ const productionOnlyCount = computed(() => {
   return Math.max(planItems.length - lines.value.length, 0)
 })
 
+const selectedSupplementAllergyMatch = computed(() =>
+  matchRecipeAllergens(
+    selectedLines.value.map((line) => line.name),
+    dogAllergenProfile.value,
+  ),
+)
+
+const allLineAllergyHitSet = computed(() => {
+  const match = matchRecipeAllergens(
+    lines.value.map((line) => line.name),
+    dogAllergenProfile.value,
+  )
+  return new Set(match.matchedIngredients.map((n) => n.trim().toLowerCase()))
+})
+
+function isLineAllergyHit(name?: string | null): boolean {
+  const key = String(name || '').trim().toLowerCase()
+  return Boolean(key) && allLineAllergyHitSet.value.has(key)
+}
+
+const supplementAllergyAlertText = computed(() => {
+  if (!selectedSupplementAllergyMatch.value.hasMatch) return ''
+  const dogLabel = draft.value?.dogName ? `「${draft.value.dogName}」` : '当前狗狗'
+  const hits = selectedSupplementAllergyMatch.value.matchedIngredients.join('、')
+  return `当前已选补剂中含有${dogLabel}过敏的成分（${hits}），建议点「换一款」更换或取消勾选后再购买。`
+})
+
 function switchLineProduct(line: any) {
   const options = lineRepackOptions(line)
   if (options.length <= 1) return
@@ -1075,12 +1150,27 @@ function formatRegion(region?: { province?: string; city?: string; district?: st
   return [region.province, region.city, region.district].filter(Boolean).join(' ')
 }
 
-/** 打开确认弹层：先重新取一次价，确保顾客看到的就是最终金额 */
+/** 打开确认弹层：先核对过敏原并重新取一次价，确保顾客看到的就是最终金额 */
 async function openConfirmSheet() {
   if (submitting.value || !quoteCanSubmit.value) return
   if (!selectedAddress.value) {
     uni.showToast({ title: '请先选择收货地址', icon: 'none' })
     return
+  }
+
+  if (suppAllergenPromise) {
+    await suppAllergenPromise
+  }
+  if (selectedSupplementAllergyMatch.value.hasMatch) {
+    const dogLabel = draft.value?.dogName ? `「${draft.value.dogName}」` : '当前狗狗'
+    const hits = selectedSupplementAllergyMatch.value.matchedIngredients.join('、')
+    const okAllergy = await confirmAllergyModal({
+      title: '补剂过敏提醒',
+      content: `您勾选的预分装补剂含有${dogLabel}过敏的成分：${hits}。确认还要继续购买吗？`,
+      confirmText: '确认继续',
+      cancelText: '返回调整',
+    })
+    if (!okAllergy) return
   }
 
   const before = Number(summary.value?.total ?? 0)
@@ -2172,5 +2262,56 @@ function readErrorMessage(error: unknown): string {
   font-size: 22rpx;
   color: #9aa0a6;
   line-height: 1.6;
+}
+
+.supp-allergy-alert {
+  background: #fbf4f1 !important;
+  border: 1rpx solid #e7cfc6 !important;
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+}
+
+.supp-allergy-alert__head {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+}
+
+.supp-allergy-alert__badge {
+  width: 30rpx;
+  height: 30rpx;
+  border-radius: 50%;
+  background: #b4553f;
+  color: #fbfcf7;
+  font-size: 20rpx;
+  font-weight: 700;
+  line-height: 30rpx;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.supp-allergy-alert__title {
+  font-size: 25rpx;
+  font-weight: 700;
+  color: #9c4531;
+}
+
+.supp-allergy-alert__body {
+  padding-left: 40rpx;
+  font-size: 23rpx;
+  color: #6b6653;
+  line-height: 1.5;
+}
+
+.line-allergy-badge {
+  font-size: 20rpx;
+  font-weight: 600;
+  padding: 2rpx 10rpx;
+  border-radius: 999rpx;
+  background: #fbeceb;
+  color: #a63d33;
+  border: 1rpx solid #e6b7b0;
+  margin-left: 8rpx;
 }
 </style>

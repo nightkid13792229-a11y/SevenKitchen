@@ -57,6 +57,22 @@
         </view>
       </view>
 
+      <!-- P1-5：排产补剂自动换款摘要 -->
+      <view
+        v-if="taskDetail.supplementSwitches && taskDetail.supplementSwitches.length > 0"
+        class="section supplement-switch-banner"
+      >
+        <view class="section-title supplement-switch-title">本锅补剂已自动替换</view>
+        <view
+          v-for="(sw, sIdx) in taskDetail.supplementSwitches"
+          :key="sIdx"
+          class="supplement-switch-row"
+        >
+          <text class="supplement-switch-main">{{ sw.fromName }} → {{ sw.toName }}</text>
+          <text v-if="sw.reason" class="supplement-switch-reason">{{ sw.reason }}</text>
+        </view>
+      </view>
+
       <!-- 试吃装批量备货：不绑定单客/狗狗，展示统一 100g 装袋计划 -->
       <view v-if="isTastingPackTask" class="section tasting-portion-card">
         <view class="section-title">试吃装分装计划</view>
@@ -77,6 +93,14 @@
           <view class="order-header">
             <text class="order-id">订单 {{ order.orderNo || formatShortOrderId(order.orderId) }}</text>
             <text v-if="order.requiresSousVide" class="sous-vide-tag">★ 低温慢煮</text>
+          </view>
+          <!-- P1-5：狗狗档案结构化过敏原醒目提醒（不依赖顾客备注） -->
+          <view
+            v-if="order.dogAllergens && order.dogAllergens.length > 0"
+            class="customer-note is-allergy"
+          >
+            <text class="customer-note-label">档案过敏</text>
+            <text class="customer-note-text">{{ order.dogAllergens.join('、') }}</text>
           </view>
           <!-- 过敏 / 分装要求放到订单块最上面，不能让它在最后一行被忽略 -->
           <view
@@ -3159,4 +3183,31 @@ function printLabel() {
   color: #7a8a80;
 }
 
+.supplement-switch-banner {
+  background: #fefaf0 !important;
+  border: 1rpx solid #eed9a8 !important;
+}
+
+.supplement-switch-title {
+  color: #9a6311 !important;
+}
+
+.supplement-switch-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+  padding: 8rpx 0;
+}
+
+.supplement-switch-main {
+  font-size: 26rpx;
+  font-weight: 700;
+  color: #7c4f0c;
+}
+
+.supplement-switch-reason {
+  font-size: 22rpx;
+  color: #6b6653;
+  line-height: 1.45;
+}
 </style>

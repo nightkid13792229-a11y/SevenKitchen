@@ -144,16 +144,28 @@ export interface FindRecipesOptions {
   search?: string;
   /** 排序方式：默认 newest */
   sortBy?: ShowcaseSortBy;
+  /** 要避开的原料名称（统一来自狗狗过敏档案 avoidedIngredientNames，覆盖食材与补剂） */
+  excludeIngredientNames?: string[];
+  /** 补丁 2 防空白保护阀：自动避雷后整店剩余不足 2 道时，保留主肉安全且仅含可自动替换补剂的食谱 */
+  autoAvoidFallback?: boolean;
   page?: number;
   pageSize?: number;
 }
 
 export interface PaginatedRecipes {
-  data: Array<Recipe & { coverBadges?: string[]; matchedIngredients?: string[] }>;
+  data: Array<
+    Recipe & {
+      coverBadges?: string[];
+      matchedIngredients?: string[];
+      autoSwitchedSupplementNames?: string[];
+    }
+  >;
   total: number;
   page: number;
   pageSize: number;
   hasMore: boolean;
+  /** 是否触发了补丁 2 防空白保护阀 */
+  antiEmptyValveApplied?: boolean;
 }
 
 export interface FilterOptions {

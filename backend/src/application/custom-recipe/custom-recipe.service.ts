@@ -63,11 +63,15 @@ import {
   AllergyAnswerStatus,
 } from '@prisma/client';
 import {
+  canonicalizeAllergen,
   isNegativeLevel,
   mapLevelToCertainty,
+  mergeCertainty,
   normalizeResults,
   normalizeTestMethod,
 } from '../health/allergy-report.service';
+import { AllergenVocabularyService } from '../health/allergen-vocabulary.service';
+import { extractCleanAllergenTerm } from '../../domain/dog/allergy-keywords';
 import {
   addWorkDays,
   isPublicHoliday,
@@ -195,6 +199,8 @@ export class CustomRecipeService implements ICustomRecipeRepository {
      */
     @Optional()
     private readonly wechatService?: WechatService,
+    @Optional()
+    private readonly allergenVocabulary?: AllergenVocabularyService,
   ) {}
 
   /**
@@ -3700,6 +3706,10 @@ export class CustomRecipeService implements ICustomRecipeRepository {
     }
 
     try {
+      const vocabulary = this.allergenVocabulary
+        ? await this.allergenVocabulary.getVocabulary().catch(() => null)
+        : null;
+
       await this.prisma.$transaction(async (tx) => {
         const drafts = Array.isArray(order.allergyReportDrafts)
           ? (order.allergyReportDrafts as any[])
@@ -3766,15 +3776,24 @@ export class CustomRecipeService implements ICustomRecipeRepository {
           for (const result of results) {
             if (isNegativeLevel(result.level)) continue;
 
-            const allergen = String(result.allergen || '').trim().slice(0, 40);
-            if (!allergen) continue;
+            const rawAllergen = String(result.allergen || '').trim().slice(0, 40);
+            if (!rawAllergen) continue;
 
             if (
               confirmedOrderText &&
-              !confirmedOrderTextLower.includes(allergen.toLowerCase())
+              !confirmedOrderTextLower.includes(rawAllergen.toLowerCase())
             ) {
               continue;
             }
+
+            // P1-4 升级：复用词表标准名归并（如“鸡胸肉”→“鸡肉”）与 mergeCertainty（只升不降、不复活已排除）
+            const cleanedAllergen =
+              extractCleanAllergenTerm(rawAllergen) || rawAllergen;
+            const allergen = (
+              vocabulary
+                ? canonicalizeAllergen(cleanedAllergen, vocabulary)
+                : rawAllergen
+            ).slice(0, 40);
 
             const existing = await tx.allergyRecord.findUnique({
               where: {
@@ -3786,7 +3805,7 @@ export class CustomRecipeService implements ICustomRecipeRepository {
               await tx.allergyRecord.update({
                 where: { id: existing.id },
                 data: {
-                  certainty: mapLevelToCertainty(result.level),
+                  certainty: mergeCertainty(existing.certainty, result.level),
                   reportId: existing.reportId ?? report.id,
                   source: existing.source === 'OWNER' ? 'REPORT' : existing.source,
                 },
@@ -3816,10 +3835,16 @@ export class CustomRecipeService implements ICustomRecipeRepository {
             preferredIngredients: order.preferredIngredients || [],
             dislikedIngredients: order.dislikedIngredients || [],
           },
+          vocabulary,
         );
         // 2026-10-21：不再把订单文本写进旧字段 dog.allergyFoods；
         // 自由文本里能明确判断为单一过敏原的词，补进结构化 allergy_record。
-        await this.syncSimpleAllergyTextTx(tx, order.dogId, order.allergyText);
+        await this.syncSimpleAllergyTextTx(
+          tx,
+          order.dogId,
+          order.allergyText,
+          vocabulary,
+        );
 
         await tx.customRecipeOrder.updateMany({
           where: { id: order.id, healthInfoSyncedAt: null },
@@ -3874,22 +3899,18 @@ export class CustomRecipeService implements ICustomRecipeRepository {
       preferredIngredients?: string[];
       dislikedIngredients?: string[];
     } = {},
+    vocabulary?: {
+      termToCode: ReadonlyMap<string, string>;
+      entryByCode: ReadonlyMap<string, { name: string }>;
+    } | null,
   ): Promise<void> {
-    /**
-     * 同步过敏史 → 结构化过敏记录。
-     *
-     * ⚠️ 这里曾经写坏了：`AllergyRecord` 只有 `allergen` / `notes` 两个业务字段
-     * （没有严重程度、过敏类型、发现日期、确认方），而代码却写入了那 4 个
-     * 不存在的列 —— Prisma 直接抛 `Unknown argument`，**整个下单事务回滚**。
-     *
-     * 而小程序端的 `syncToHealthProfile` 恒为 true，等于：
-     * **顾客只要填了一个过敏原，就永远提交不了定制单**（已实测复现 500）。
-     *
-     * 现在只写真实存在的字段，并把来源记进 notes 留痕；
-     * 同时不再替顾客臆断"中度过敏 / 食物型 / 主人确认"这类医学判断 ——
-     * 数据模型里本来也没有地方承载它们。
-     */
-    for (const allergen of allergies) {
+    for (const rawAllergen of allergies) {
+      const cleaned =
+        extractCleanAllergenTerm(rawAllergen) || String(rawAllergen || '').trim();
+      if (!cleaned) continue;
+      const allergen = (
+        vocabulary ? canonicalizeAllergen(cleaned, vocabulary) : cleaned
+      ).slice(0, 40);
       const existing = await tx.allergyRecord.findFirst({
         where: { dogId, allergen },
       });
@@ -3948,12 +3969,26 @@ export class CustomRecipeService implements ICustomRecipeRepository {
     tx: any,
     dogId: string,
     allergyText?: string | null,
+    vocabulary?: {
+      termToCode: ReadonlyMap<string, string>;
+      entryByCode: ReadonlyMap<string, { name: string }>;
+    } | null,
   ): Promise<void> {
     const tokens = extractSimpleAllergyTokens(allergyText);
     if (tokens.length === 0) return;
 
     const syncDate = TimezoneUtil.toShanghaiDateString(new Date());
-    for (const allergen of tokens) {
+    const seenCanonical = new Set<string>();
+    for (const rawToken of tokens) {
+      const cleaned = extractCleanAllergenTerm(rawToken) || rawToken;
+      const allergen = (
+        vocabulary ? canonicalizeAllergen(cleaned, vocabulary) : cleaned
+      ).slice(0, 40);
+      if (!allergen) continue;
+      const canonicalKey = allergen.toLowerCase();
+      if (seenCanonical.has(canonicalKey)) continue;
+      seenCanonical.add(canonicalKey);
+
       const existing = await tx.allergyRecord.findFirst({
         where: { dogId, allergen },
         select: { id: true },

@@ -313,11 +313,18 @@ export class PrismaRecipeRepository implements RecipeRepository {
 
   async findPublicRecipesPaginated(options?: FindRecipesOptions): Promise<{
     /** coverBadges：系列级封面角标（合规词表词名），随领域对象一并带出 */
-    data: Array<Recipe & { coverBadges?: string[] }>;
+    data: Array<
+      Recipe & {
+        coverBadges?: string[];
+        matchedIngredients?: string[];
+        autoSwitchedSupplementNames?: string[];
+      }
+    >;
     total: number;
     page: number;
     pageSize: number;
     hasMore: boolean;
+    antiEmptyValveApplied?: boolean;
   }> {
     // Build where clause
     const where = this.buildPublicRecipeWhere();
@@ -632,6 +639,85 @@ export class PrismaRecipeRepository implements RecipeRepository {
       );
     }
 
+    // P1-3 + 补丁 2：按统一忌口原料名（含食材与补剂，如鸡胸/鸡蛋壳粉/鱼油）过滤，
+    // 并在自动避雷导致整店剩余 < 2 道时启动防空白保护阀（保留主肉安全、仅补剂可自动替换的食谱）。
+    let antiEmptyValveApplied = false;
+    const autoSwitchedSupplementsByRecipeId = new Map<string, string[]>();
+    const normalizedExcludeNames = Array.from(
+      new Set(
+        (options?.excludeIngredientNames ?? [])
+          .map((n) => String(n || '').replace(/[\u3000\s]+/g, '').trim().toLowerCase())
+          .filter(Boolean),
+      ),
+    );
+    if (normalizedExcludeNames.length > 0) {
+      const excludeNameSet = new Set(normalizedExcludeNames);
+      const isItemHit = (item: any): boolean => {
+        const nameKey = String(item?.ingredient?.name || '')
+          .replace(/[\u3000\s]+/g, '')
+          .trim()
+          .toLowerCase();
+        return Boolean(nameKey) && excludeNameSet.has(nameKey);
+      };
+      const isReplaceableSupplement = (item: any): boolean => {
+        if (String(item?.ingredient?.type || '').toUpperCase() !== 'SUPPLEMENT') {
+          return false;
+        }
+        if (item?.ingredient?.equivalenceGroupId) return true;
+        const name = String(item?.ingredient?.name || '');
+        return /蛋壳|鸡蛋壳|鱼油|鱼肝油|深海鱼/.test(name);
+      };
+
+      const affectedSeriesStrict = new Set<string>();
+      for (const recipe of filteredRecipes) {
+        if (recipe.seriesId && (recipe.items ?? []).some(isItemHit)) {
+          affectedSeriesStrict.add(recipe.seriesId);
+        }
+      }
+      const strictFiltered = filteredRecipes.filter((recipe) => {
+        if (recipe.seriesId && affectedSeriesStrict.has(recipe.seriesId)) {
+          return false;
+        }
+        return !(recipe.items ?? []).some(isItemHit);
+      });
+
+      const seriesAggregatesPreview = this.buildPublicSeriesAggregateMap(allRecipes);
+      const strictUniqueCount = this.groupPublicRecipeRepresentatives(
+        strictFiltered,
+        hasLifeStageFilter,
+        seriesAggregatesPreview,
+      ).length;
+
+      if (options?.autoAvoidFallback && strictUniqueCount < 2) {
+        const rescuedRecipes: typeof filteredRecipes = [];
+        for (const recipe of filteredRecipes) {
+          const hitItems = (recipe.items ?? []).filter(isItemHit);
+          if (hitItems.length === 0) {
+            rescuedRecipes.push(recipe);
+            continue;
+          }
+          if (hitItems.every(isReplaceableSupplement)) {
+            rescuedRecipes.push(recipe);
+            const names = Array.from(
+              new Set(
+                hitItems
+                  .map((it: any) => String(it?.ingredient?.name || '').trim())
+                  .filter(Boolean),
+              ),
+            );
+            autoSwitchedSupplementsByRecipeId.set(recipe.id, names);
+          }
+        }
+        if (rescuedRecipes.length > strictFiltered.length) {
+          antiEmptyValveApplied = true;
+          filteredRecipes = rescuedRecipes;
+        } else {
+          filteredRecipes = strictFiltered;
+        }
+      } else {
+        filteredRecipes = strictFiltered;
+      }
+    }
     const seriesAggregates = this.buildPublicSeriesAggregateMap(allRecipes);
 
     const uniqueRecipes = this.groupPublicRecipeRepresentatives(
@@ -681,6 +767,7 @@ export class PrismaRecipeRepository implements RecipeRepository {
         const matchedList = Array.from(
           matchedIngredientsBySeries.get(seriesKey) ?? [],
         );
+        const switchedSupps = autoSwitchedSupplementsByRecipeId.get(r.id);
         return {
           ...this.mapToDomain(r),
           ...(aggregate
@@ -696,12 +783,16 @@ export class PrismaRecipeRepository implements RecipeRepository {
             ),
           ),
           ...(matchedList.length > 0 ? { matchedIngredients: matchedList } : {}),
+          ...(switchedSupps && switchedSupps.length > 0
+            ? { autoSwitchedSupplementNames: switchedSupps }
+            : {}),
         };
       }),
       total,
       page,
       pageSize,
       hasMore,
+      antiEmptyValveApplied,
     };
   }
 

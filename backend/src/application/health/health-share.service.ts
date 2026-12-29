@@ -1216,7 +1216,13 @@ export function buildSnapshot(input: {
   const summaryOut: Record<string, unknown> = {};
 
   if (contentMode !== 'FILES') {
-    if (picked.has('allergies')) summaryOut.allergies = summary.allergies ?? [];
+    if (picked.has('allergies')) {
+      summaryOut.allergies = (
+        Array.isArray(summary.allergies) ? summary.allergies : []
+      ).filter(
+        (item: any) => String(item?.certainty || '').toUpperCase() !== 'RULED_OUT',
+      );
+    }
     if (picked.has('ongoing'))
       summaryOut.ongoingConditions = summary.ongoingConditions ?? [];
     if (picked.has('visits'))

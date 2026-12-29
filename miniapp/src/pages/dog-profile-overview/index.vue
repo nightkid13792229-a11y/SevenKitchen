@@ -647,6 +647,7 @@ import { onLoad, onShow } from '@dcloudio/uni-app'
 import { todayDateText } from '../../utils/date'
 import DogAvatarCropper from '../../components/dog-profile/DogAvatarCropper.vue'
 import { dogApi } from '../../api/dogs'
+import { isPlaceholderAllergen } from '../../utils/dog-allergy-match'
 import { addDogToCache } from '../../utils/dog-cache'
 import { trackDogProfileEvent } from '../../utils/dog-profile-analytics'
 import {
@@ -914,18 +915,21 @@ const basicFacts = computed(() => buildDogOverviewBasicFacts(
 ))
 const feedingFacts = computed(() => buildDogOverviewFeedingFacts(form, calcResult.value))
 const healthFacts = computed(() => buildDogOverviewHealthFacts(form))
-const healthAllergyFoodsPreview = computed(() => String(form.allergyFoods || '').trim())
+const healthAllergyFoodsPreview = computed(() => {
+  const text = String(form.allergyFoods || '').trim()
+  return isPlaceholderAllergen(text) ? '' : text
+})
 const healthPickyPreview = computed(() => String(form.pickyFoods || '').trim())
 /**
- * 过敏原明细。
- *
- * 只读态过去只显示"过敏 N 条"，顾客看不到到底对什么过敏 ——
- * 而唯一能看到明细的编辑态保存是坏的（点了不入库），等于这条信息拿不到。
- * 这里把过敏原名字直接列出来（数据本来就已经在 form 里，不用额外请求）。
+ * 过敏原明细（P1-4：过滤 RULED_OUT 已排除记录与无效占位词）。
  */
 const allergyItems = computed(() =>
   (form.allergyRecords || [])
-    .filter((record: any) => String(record?.allergen || '').trim().length > 0)
+    .filter((record: any) => {
+      const name = String(record?.allergen || '').trim()
+      const certainty = String(record?.certainty || '').toUpperCase()
+      return Boolean(name) && certainty !== 'RULED_OUT' && !isPlaceholderAllergen(name)
+    })
     .map((record: any) => ({
       id: String(record?.id || ''),
       allergen: String(record?.allergen || '').trim(),

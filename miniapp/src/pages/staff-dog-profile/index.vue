@@ -31,16 +31,50 @@
         </view>
       </view>
 
-      <!-- 过敏 -->
+      <!-- 过敏（P1-5：展示确认等级、老版过敏备注与历史过敏检测报告） -->
       <view class="card">
-        <text class="card-title">过敏</text>
-        <view v-if="allergies.length === 0" class="empty">没有登记过敏</view>
+        <view class="card-head">
+          <text class="card-title">过敏与忌口</text>
+          <text v-if="allergies.length > 0" class="card-note">共 {{ allergies.length }} 条</text>
+        </view>
+        <view v-if="allergies.length === 0 && !legacyAllergyFoods && allergyReports.length === 0" class="empty">没有登记过敏</view>
         <view v-for="(item, index) in allergies" :key="index" class="record">
           <view class="record-head">
-            <text class="record-title">{{ item.allergen || '未写明' }}</text>
+            <view class="record-title-row">
+              <text class="record-title">{{ item.allergen || '未写明' }}</text>
+              <text
+                class="certainty-pill"
+                :class="certaintyClass(item.certainty)"
+              >{{ certaintyLabel(item.certainty) }}</text>
+            </view>
             <text class="record-date">{{ item.date || '' }}</text>
           </view>
           <text v-if="item.notes" class="record-body">{{ item.notes }}</text>
+        </view>
+
+        <view v-if="legacyAllergyFoods" class="legacy-allergy-box">
+          <text class="legacy-allergy-label">设计备注忌口：</text>
+          <text class="legacy-allergy-text">{{ legacyAllergyFoods }}</text>
+        </view>
+
+        <view v-if="allergyReports.length > 0" class="allergy-reports-box">
+          <text class="allergy-reports-title">历史过敏检测报告（{{ allergyReports.length }} 份）</text>
+          <view v-for="report in allergyReports" :key="report.id" class="report-row">
+            <view class="report-head">
+              <text class="report-name">{{ report.institution || report.summary || '过敏检测报告' }}</text>
+              <text class="record-date">{{ report.testDate || '' }}</text>
+            </view>
+            <view v-if="report.attachments && report.attachments.length > 0" class="report-thumbs">
+              <image
+                v-for="(url, uIdx) in report.attachments"
+                :key="uIdx"
+                class="report-thumb"
+                :src="url"
+                mode="aspectFill"
+                @tap="previewReportImages(report.attachments, uIdx)"
+              />
+            </view>
+          </view>
         </view>
       </view>
 
@@ -107,6 +141,7 @@
 import { computed, ref } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import { request } from '../../utils/api'
+import { isPlaceholderAllergen } from '../../utils/dog-allergy-match'
 
 const dogId = ref('')
 const loading = ref(true)
@@ -118,6 +153,35 @@ const counts = computed(() => overview.value?.counts || {})
 const allergies = computed<any[]>(() =>
   Array.isArray(overview.value?.allergies) ? overview.value.allergies : [],
 )
+const legacyAllergyFoods = computed(() => {
+  const text = String(dog.value?.allergyFoods || '').trim()
+  return text && !isPlaceholderAllergen(text) ? text : ''
+})
+const allergyReports = computed<any[]>(() =>
+  Array.isArray(overview.value?.allergyReports) ? overview.value.allergyReports : [],
+)
+
+function certaintyLabel(certainty?: string | null) {
+  const key = String(certainty || '').toUpperCase()
+  if (key === 'CONFIRMED') return '明确过敏'
+  if (key === 'RULED_OUT') return '已排除'
+  return '疑似待观察'
+}
+
+function certaintyClass(certainty?: string | null) {
+  const key = String(certainty || '').toUpperCase()
+  if (key === 'CONFIRMED') return 'is-confirmed'
+  if (key === 'RULED_OUT') return 'is-ruled-out'
+  return 'is-suspected'
+}
+
+function previewReportImages(urls: string[], index: number) {
+  if (!Array.isArray(urls) || urls.length === 0) return
+  uni.previewImage({
+    urls,
+    current: urls[index] || urls[0],
+  })
+}
 const recentVisits = computed<any[]>(() =>
   Array.isArray(overview.value?.recentVisits) ? overview.value.recentVisits : [],
 )
@@ -227,4 +291,18 @@ onLoad((options: any) => {
 .empty { padding: 28rpx 0; color: #909399; font-size: 24rpx; }
 .foot { padding: 16rpx 0 0; text-align: center; }
 .foot-text { color: #b8bcc4; font-size: 21rpx; }
+.record-title-row { display: flex; align-items: center; gap: 10rpx; flex: 1; }
+.certainty-pill { padding: 2rpx 12rpx; border-radius: 999rpx; font-size: 20rpx; font-weight: 600; }
+.certainty-pill.is-confirmed { background: #fbeceb; color: #a63d33; }
+.certainty-pill.is-suspected { background: #fdf6ec; color: #b88230; }
+.certainty-pill.is-ruled-out { background: #f2f3f5; color: #909399; }
+.legacy-allergy-box { margin-top: 14rpx; padding: 12rpx 14rpx; border-radius: 10rpx; background: #fbf8f1; font-size: 22rpx; color: #6b6653; }
+.legacy-allergy-label { font-weight: 600; color: #8c6a24; }
+.allergy-reports-box { margin-top: 16rpx; padding-top: 16rpx; border-top: 1rpx dashed #ebeef5; }
+.allergy-reports-title { display: block; font-size: 23rpx; font-weight: 600; color: #1e3a2f; margin-bottom: 10rpx; }
+.report-row { margin-bottom: 14rpx; }
+.report-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8rpx; }
+.report-name { font-size: 23rpx; color: #303133; }
+.report-thumbs { display: flex; flex-wrap: wrap; gap: 10rpx; }
+.report-thumb { width: 120rpx; height: 120rpx; border-radius: 10rpx; background: #f2f3f5; }
 </style>

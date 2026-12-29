@@ -158,6 +158,15 @@
             @select="switchLifeStageVersion"
           />
 
+          <!-- 过敏原提醒条（P1-2：命中当前狗狗过敏原时温和提示） -->
+          <view v-if="diyAllergyMatch.hasMatch" class="diy-allergy-alert">
+            <view class="diy-allergy-alert__head">
+              <text class="diy-allergy-alert__badge">!</text>
+              <text class="diy-allergy-alert__title">过敏原提醒</text>
+            </view>
+            <text class="diy-allergy-alert__body">{{ diyAllergyAlertText }}</text>
+          </view>
+
           <!-- 饭量计算失败：给出原因与重试，避免按钮永久灰着 -->
           <view v-if="dogCalcFailed" class="dog-calc-error" @tap="retryDogCalc">
             <text class="dog-calc-error-text">
@@ -275,7 +284,15 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
+import { dogApi } from '../../api/dogs'
+import {
+  buildAllergyAlertMessage,
+  confirmAllergyModal,
+  matchRecipeAllergens,
+  normalizeDogAllergenProfile,
+  type DogAllergenProfile,
+} from '../../utils/dog-allergy-match'
 import { onLoad, onShow } from '@dcloudio/uni-app'
 import { request } from '../../utils/api'
 import { normalizeImageUrl, getRecipeShareImageUrl } from '../../utils/config'
@@ -403,6 +420,62 @@ const {
   setDogs,
   select: selectDogState,
 } = useDogSelection<Dog>()
+
+const selectedDogAllergenProfile = ref<DogAllergenProfile | null>(null)
+let diyAllergenSeq = 0
+let diyAllergenPromise: Promise<void> | null = null
+
+async function loadDiyDogAllergenProfile(dogId: string) {
+  const seq = ++diyAllergenSeq
+  selectedDogAllergenProfile.value = null
+  if (!dogId) {
+    diyAllergenPromise = null
+    return
+  }
+  const task = (async () => {
+    try {
+      const res: any = await dogApi.allergenProfile(dogId)
+      if (seq !== diyAllergenSeq || dogId !== selectedDogId.value) return
+      selectedDogAllergenProfile.value =
+        res?.code === 0 ? normalizeDogAllergenProfile(res.data) : null
+    } catch {
+      if (seq === diyAllergenSeq) selectedDogAllergenProfile.value = null
+    }
+  })()
+  diyAllergenPromise = task
+  await task
+  if (diyAllergenPromise === task) diyAllergenPromise = null
+}
+
+watch(
+  selectedDogId,
+  (id) => {
+    void loadDiyDogAllergenProfile(id || '')
+  },
+  { immediate: true },
+)
+
+const diyRecipeIngredientNames = computed<string[]>(() => {
+  const rawItems = Array.isArray((recipe.value as any)?.items)
+    ? (recipe.value as any).items
+    : []
+  return rawItems
+    .map((it: any) =>
+      String(it?.ingredient?.name || it?.ingredientName || it?.name || '').trim(),
+    )
+    .filter(Boolean)
+})
+
+const diyAllergyMatch = computed(() =>
+  matchRecipeAllergens(
+    diyRecipeIngredientNames.value,
+    selectedDogAllergenProfile.value,
+  ),
+)
+
+const diyAllergyAlertText = computed(() =>
+  buildAllergyAlertMessage(selectedDog.value?.name || '', diyAllergyMatch.value),
+)
 
 // 列表加载失败与「没有档案」是两件事：失败时若显示"暂无档案"会诱导重复建档
 const dogsLoadFailed = ref(false)
@@ -1138,6 +1211,22 @@ async function generateSheet() {
     return
   }
 
+  // P1-2：生成 DIY 制作单前核对当前狗狗过敏原，命中时弹出二次确认弹窗
+  if (diyAllergenPromise) {
+    await diyAllergenPromise
+  }
+  if (diyAllergyMatch.value.hasMatch) {
+    const dogLabel = selectedDog.value?.name ? `「${selectedDog.value.name}」` : '当前狗狗'
+    const hitsText = diyAllergyMatch.value.matchedIngredients.join('、')
+    const okAllergy = await confirmAllergyModal({
+      title: '过敏原提醒',
+      content: `这道食谱含有${dogLabel}过敏的食材：${hitsText}。确认还要生成制作单吗？`,
+      confirmText: '确认继续',
+      cancelText: '返回调整',
+    })
+    if (!okAllergy) return
+  }
+
   // 2026-11-02：只有高风险（幼犬/繁殖期选错）才在生成前确认一次，并留痕。
   if (lifeStageRisk.value === 'HIGH' && !acknowledgedForSheet.value) {
     const confirmed = await confirmLifeStageMismatch({
@@ -1649,6 +1738,49 @@ function getHealthTagLabel(tagOrUuid: string): string {
   display: flex;
   align-items: center;
   gap: 12rpx;
+}
+
+.diy-allergy-alert {
+  margin-top: 16rpx;
+  padding: 18rpx 20rpx;
+  border-radius: 16rpx;
+  background: #fbf4f1;
+  border: 1rpx solid #e7cfc6;
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+}
+
+.diy-allergy-alert__head {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+}
+
+.diy-allergy-alert__badge {
+  width: 30rpx;
+  height: 30rpx;
+  border-radius: 50%;
+  background: #b4553f;
+  color: #fbfcf7;
+  font-size: 20rpx;
+  font-weight: 700;
+  line-height: 30rpx;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.diy-allergy-alert__title {
+  font-size: 25rpx;
+  font-weight: 700;
+  color: #9c4531;
+}
+
+.diy-allergy-alert__body {
+  padding-left: 40rpx;
+  font-size: 23rpx;
+  color: #6b6653;
+  line-height: 1.5;
 }
 
 </style>

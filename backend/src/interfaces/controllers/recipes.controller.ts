@@ -1096,6 +1096,8 @@ export class RecipesController {
     @Query('avoidTagIds') avoidTagIds?: string,
     @Query('search') search?: string,
     @Query('sortBy') sortBy?: string,
+    @Query('excludeIngredientNames') excludeIngredientNames?: string,
+    @Query('autoAvoidFallback') autoAvoidFallback?: string,
     @Query('page') page?: string,
     @Query('pageSize') pageSize?: string,
   ): Promise<ApiResponseDto<any>> {
@@ -1130,6 +1132,14 @@ export class RecipesController {
       : 'newest';
     const isPriceSort =
       normalizedSortBy === 'price_asc' || normalizedSortBy === 'price_desc';
+    const excludeIngredientNameArray = excludeIngredientNames
+      ? excludeIngredientNames
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [];
+    const enableAutoAvoidFallback =
+      autoAvoidFallback === 'true' || autoAvoidFallback === '1';
 
     // Get paginated recipes (when sorting by price, fetch all matched series first, then sort via cached reference prices)
     const paginatedResult =
@@ -1144,6 +1154,8 @@ export class RecipesController {
         avoidTagIds: avoidTagIdArray,
         search: normalizedSearch || undefined,
         sortBy: normalizedSortBy,
+        excludeIngredientNames: excludeIngredientNameArray,
+        autoAvoidFallback: enableAutoAvoidFallback,
         page: isPriceSort ? 1 : parsedPage,
         pageSize: isPriceSort ? 500 : parsedPageSize,
       });
@@ -1214,6 +1226,14 @@ export class RecipesController {
           ratio: item.ratioPercent || 0,
         }));
 
+      const allIngredientNames: string[] = Array.from(
+        new Set<string>(
+          (recipe.items || [])
+            .map((item: any) => String(item?.ingredient?.name || '').trim())
+            .filter(Boolean),
+        ),
+      );
+
       const cachedPrice = resolvedPriceMap.get(recipe.id);
 
       return {
@@ -1224,11 +1244,18 @@ export class RecipesController {
         energyDensityKcalPerKg: recipe.energyDensityKcalPerKg,
         coverImageUrl: recipe.coverImageUrl?.replace('http://', 'https://'),
         coverTitle: recipe.coverTitle || undefined,
+        // 系列级封面角标（合规词表引用，已上移到系列层级）。
+        // 小程序优先用它，为空时才回退到 coverTitle，保证迁移期间不会出现角标消失。
         coverBadges: recipe.coverBadges || [],
         seriesId: recipe.seriesId || undefined,
         targetHealthTags: targetHealthTags,
         applicableLifeStages: applicableLifeStages,
         items: topIngredients,
+        ingredientNames: allIngredientNames,
+        ...(Array.isArray(recipe.autoSwitchedSupplementNames) &&
+        recipe.autoSwitchedSupplementNames.length > 0
+          ? { autoSwitchedSupplementNames: recipe.autoSwitchedSupplementNames }
+          : {}),
         viewCount: recipe.viewCount ?? 0,
         favoriteCount: recipe.favoriteCount ?? 0,
         diyGenCount: recipe.diyGenCount ?? 0,
@@ -1247,6 +1274,7 @@ export class RecipesController {
       page: parsedPage,
       pageSize: parsedPageSize,
       hasMore,
+      antiEmptyValveApplied: Boolean(paginatedResult.antiEmptyValveApplied),
     });
   }
 

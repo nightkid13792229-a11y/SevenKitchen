@@ -93,6 +93,18 @@ export class RecipeSummaryDto {
     ratio: number;
   }>;
 
+  @ApiPropertyOptional({
+    type: [String],
+    description: 'All ingredient names (food + supplements) in the recipe for allergen matching',
+  })
+  ingredientNames?: string[];
+
+  @ApiPropertyOptional({
+    type: [String],
+    description: 'Supplement names that will be automatically substituted under anti-empty-shelf valve',
+  })
+  autoSwitchedSupplementNames?: string[];
+
   @ApiPropertyOptional({ example: 128 })
   viewCount?: number;
 

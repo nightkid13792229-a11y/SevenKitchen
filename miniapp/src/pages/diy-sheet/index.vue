@@ -116,6 +116,15 @@
           </view>
         </view>
 
+        <!-- P1-2：制作单过敏原提醒条 -->
+        <view v-if="sheetAllergyMatch.hasMatch" class="sheet-allergy-banner">
+          <view class="sheet-allergy-banner__head">
+            <text class="sheet-allergy-banner__badge">!</text>
+            <text class="sheet-allergy-banner__title">过敏原提醒</text>
+          </view>
+          <text class="sheet-allergy-banner__body">{{ sheetAllergyAlertText }}</text>
+        </view>
+
         <!-- 食材 -->
         <view v-if="foodItemsDetailed.length > 0" class="ingredient-group">
           <view class="ingredient-category-title">食材</view>
@@ -126,8 +135,16 @@
               <text class="header-item method-col">部位 / 状态 / 预处理</text>
               <text class="header-item actual-col">净重</text>
             </view>
-            <view v-for="(item, idx) in foodItemsDetailed" :key="'food-' + idx" class="table-row food-table">
-              <text class="row-item name-col">{{ item.ingredientName }}</text>
+            <view
+              v-for="(item, idx) in foodItemsDetailed"
+              :key="'food-' + idx"
+              class="table-row food-table"
+              :class="{ 'table-row--allergy-hit': isSheetIngredientAllergyHit(item.ingredientName) }"
+            >
+              <text class="row-item name-col">
+                {{ item.ingredientName }}
+                <text v-if="isSheetIngredientAllergyHit(item.ingredientName)" class="row-allergy-tag">过敏</text>
+              </text>
               <view
                 v-if="item.selectedProductDisplayText !== '-' && item.hasSpecDetail"
                 class="row-item recommend-col recommend-choice"
@@ -180,12 +197,23 @@
               <text class="header-item timing-col">建议添加时机</text>
               <text class="header-item dosage-col">制作单总量</text>
             </view>
-            <view v-for="(item, idx) in supplementItemsDetailed" :key="'supp-' + idx" class="table-row supplement-table">
+            <view
+              v-for="(item, idx) in supplementItemsDetailed"
+              :key="'supp-' + idx"
+              class="table-row supplement-table"
+              :class="{ 'table-row--allergy-hit': isSheetIngredientAllergyHit(item.selectedProductDisplayText || item.name) }"
+            >
               <view
                 class="row-item product-col nutrient-cell-clickable"
                 @tap.stop="showNutritionInfoModal(item)"
               >
-                <text class="nutrient-main-label">{{ item.displayMainName || item.name }}</text>
+                <text class="nutrient-main-label">
+                  {{ item.displayMainName || item.name }}
+                  <text
+                    v-if="isSheetIngredientAllergyHit(item.selectedProductDisplayText || item.name)"
+                    class="row-allergy-tag"
+                  >过敏</text>
+                </text>
                 <text v-if="item.displaySubName" class="nutrient-sub-label">{{ item.displaySubName }}</text>
               </view>
               <view
@@ -680,6 +708,13 @@
 import { ref, computed, onMounted, nextTick } from 'vue'
 import { onShareAppMessage, onShareTimeline } from '@dcloudio/uni-app'
 import { request } from '../../utils/api'
+import { dogApi } from '../../api/dogs'
+import {
+  buildAllergyAlertMessage,
+  matchRecipeAllergens,
+  normalizeDogAllergenProfile,
+  type DogAllergenProfile,
+} from '../../utils/dog-allergy-match'
 import { fetchDiySheetById } from '../../api/diy-sheets'
 import {
   fetchSupplementShopStatus,
@@ -771,6 +806,41 @@ const healthTagUuidLabelMap = ref<Record<string, string>>({})
 
 // 数据
 const dog = ref<any>(null)  // 狗狗信息
+const dogAllergenProfile = ref<DogAllergenProfile | null>(null)
+
+const sheetAllIngredientNames = computed<string[]>(() => {
+  const foods = (foodItemsDetailed.value || [])
+    .map((it: any) => String(it?.ingredientName || '').trim())
+    .filter(Boolean)
+  const supps = (supplementItemsDetailed.value || [])
+    .flatMap((it: any) => [
+      String(it?.selectedProductDisplayText || '').trim(),
+      String(it?.name || '').trim(),
+      String(it?.ingredientName || '').trim(),
+    ])
+    .filter(Boolean)
+  return Array.from(new Set([...foods, ...supps]))
+})
+
+const sheetAllergyMatch = computed(() =>
+  matchRecipeAllergens(sheetAllIngredientNames.value, dogAllergenProfile.value),
+)
+
+const sheetAllergyHitSet = computed(
+  () =>
+    new Set(
+      sheetAllergyMatch.value.matchedIngredients.map((n) => n.trim().toLowerCase()),
+    ),
+)
+
+function isSheetIngredientAllergyHit(name?: string | null): boolean {
+  const key = String(name || '').trim().toLowerCase()
+  return Boolean(key) && sheetAllergyHitSet.value.has(key)
+}
+
+const sheetAllergyAlertText = computed(() =>
+  buildAllergyAlertMessage(dog.value?.name || '', sheetAllergyMatch.value),
+)
 const recipe = ref<any>({
   id: '',
   name: '',
@@ -1907,6 +1977,11 @@ async function loadDog() {
       console.log('[DIYSheet] 狗狗字段检查:', res.data.profile)
     } else {
       console.error('[DIYSheet] API返回错误:', res)
+    }
+    if (dogId.value) {
+      const pRes: any = await dogApi.allergenProfile(dogId.value).catch(() => null)
+      dogAllergenProfile.value =
+        pRes?.code === 0 ? normalizeDogAllergenProfile(pRes.data) : null
     }
   } catch (error) {
     console.error('[DIYSheet] Load dog error:', error)
@@ -4484,5 +4559,63 @@ onShareTimeline(() => {
   font-size: 22rpx;
   font-weight: 600;
   color: #3f3222;
+}
+
+.sheet-allergy-banner {
+  margin-bottom: 18rpx;
+  padding: 18rpx 20rpx;
+  border-radius: 16rpx;
+  background: #fbf4f1;
+  border: 1rpx solid #e7cfc6;
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+}
+
+.sheet-allergy-banner__head {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+}
+
+.sheet-allergy-banner__badge {
+  width: 30rpx;
+  height: 30rpx;
+  border-radius: 50%;
+  background: #b4553f;
+  color: #fbfcf7;
+  font-size: 20rpx;
+  font-weight: 700;
+  line-height: 30rpx;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.sheet-allergy-banner__title {
+  font-size: 25rpx;
+  font-weight: 700;
+  color: #9c4531;
+}
+
+.sheet-allergy-banner__body {
+  padding-left: 40rpx;
+  font-size: 23rpx;
+  color: #6b6653;
+  line-height: 1.5;
+}
+
+.table-row--allergy-hit {
+  background: #fdf6f4 !important;
+}
+
+.row-allergy-tag {
+  display: inline-block;
+  margin-left: 6rpx;
+  padding: 1rpx 8rpx;
+  border-radius: 999rpx;
+  background: #fbeceb;
+  color: #a63d33;
+  font-size: 18rpx;
+  font-weight: 700;
 }
 </style>

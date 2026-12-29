@@ -951,6 +951,9 @@ async function reloadSingleStageReadiness(stage: SeriesReleaseStageReadiness): P
     stageDraftReadinessMap[stage.stageCode] = dr
   } catch {
     // 忽略局部刷新失败
+  } finally {
+    // 内联制作步骤已保存，通知编辑器同步当前阶段步骤数与顶部状态胶囊
+    emit('saved')
   }
 }
 
@@ -1346,27 +1349,41 @@ async function handleUnpublish(): Promise<void> {
   }
 }
 
+let closingDrawer = false
+
 async function handleBeforeClose(done: () => void): Promise<void> {
-  // 草稿是实时保存的，关闭不需要拦截；但排队中的保存要等它落地再关
+  if (closingDrawer) return
+  closingDrawer = true
+  // 草稿是实时保存的，关闭不需要拦截；但排队中的保存和内联制作步骤要等它落地再关
   try {
-    await flushDraftSaves()
-  } catch {
-    // 保存失败：明确告诉管理员关闭会丢哪一次修改，由他决定
     try {
-      await ElMessageBox.confirm(
-        '有草稿没保存成功，关闭会丢失这次的修改。建议先重试保存；确定要关闭吗？',
-        '草稿还没保存成功',
-        {
-          type: 'warning',
-          confirmButtonText: '放弃修改并关闭',
-          cancelButtonText: '继续编辑'
+      await flushDraftSaves()
+      if (expandedStepsStageCode.value) {
+        const stepsOk = await flushInlineStepsEditor()
+        if (!stepsOk) {
+          throw new Error('inline steps save failed')
         }
-      )
+      }
     } catch {
-      return
+      // 保存失败：明确告诉管理员关闭会丢哪一次修改，由他决定
+      try {
+        await ElMessageBox.confirm(
+          '有草稿或制作步骤没保存成功，关闭会丢失这次的修改。建议先重试保存；确定要关闭吗？',
+          '修改还没保存成功',
+          {
+            type: 'warning',
+            confirmButtonText: '放弃修改并关闭',
+            cancelButtonText: '继续编辑'
+          }
+        )
+      } catch {
+        return
+      }
     }
+    done()
+  } finally {
+    closingDrawer = false
   }
-  done()
 }
 
 watch(

@@ -762,6 +762,15 @@ export interface DesignRecipeDraftDetail {
     /** 订单设计上下文（产品线系列为 null） */
     orderId?: string | null
     orderQuantity?: number | null
+    /** 产品线系列已发布展示资料 */
+    coverImageUrl?: string | null
+    sellingPoint?: string | null
+    /** 产品线未发布的展示资料草稿覆盖（与后端 parseSeriesReleaseDraft 口径一致） */
+    releaseDraft?: {
+      coverImageUrl?: string | null
+      sellingPoint?: string | null
+      touched?: string[] | null
+    } | null
   } | null
   items: DesignerItem[]
   /** 可选烹饪方式（后端真实列表） */

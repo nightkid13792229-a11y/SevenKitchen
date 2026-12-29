@@ -181,33 +181,71 @@ describe('RecipeDesigner Pass 2 QA Completions', () => {
     expect(releaseDrawerSource).toContain('CatalogStageCompareDialog')
   })
 
-  it('Phase 4.2: EditorWrapupPreviewCard renders cover, summary, and step count cleanly (including popover embedded mode)', () => {
-    const wrapper = mount(EditorWrapupPreviewCard, {
+  it('Phase 4.2: EditorWrapupPreviewCard renders ORDER, CATALOG, readOnly, and empty states cleanly and emits open', async () => {
+    const stubs = {
+      'el-button': { template: '<button class="stub-btn" @click="$emit(\'click\')"><slot /></button>' },
+      'el-tag': { props: ['type'], template: '<span class="stub-tag" :data-type="type"><slot /></span>' },
+    }
+
+    // 1. ORDER mode with complete data
+    const orderWrapper = mount(EditorWrapupPreviewCard, {
       props: {
         isOrderDesign: true,
         coverUrl: 'https://example.com/cover.jpg',
         summaryText: '适合低脂维持',
         stepCount: 4,
-        embedded: true,
       },
-      global: {
-        stubs: {
-          'el-button': { template: '<button><slot /></button>' },
-          'el-tag': { template: '<span><slot /></span>' },
-        },
-      },
+      global: { stubs },
     })
-    expect(wrapper.find('.wrapup-preview-card').classes()).toContain('is-embedded')
-    expect(wrapper.text()).toContain('设计思路')
-    expect(wrapper.text()).toContain('适合低脂维持')
-    expect(wrapper.text()).toContain('已写 4 步')
+    expect(orderWrapper.text()).toContain('设计思路')
+    expect(orderWrapper.text()).toContain('适合低脂维持')
+    expect(orderWrapper.text()).toContain('已写 4 步')
+    expect(orderWrapper.text()).toContain('去核对与交付 →')
+    await orderWrapper.find('.wrapup-preview-thumb').trigger('click')
+    expect(orderWrapper.emitted('open')?.length).toBe(1)
+    await orderWrapper.find('.wrapup-preview-thumb').trigger('keydown.enter')
+    expect(orderWrapper.emitted('open')?.length).toBe(2)
+    await orderWrapper.find('.wrapup-preview-thumb').trigger('keydown.space')
+    expect(orderWrapper.emitted('open')?.length).toBe(3)
 
-    // Confirm Editor.vue hosts the wrapup preview in the top status capsule popover, not below the ingredient list
+    // 2. CATALOG mode with empty data
+    const catalogWrapper = mount(EditorWrapupPreviewCard, {
+      props: {
+        isOrderDesign: false,
+        coverUrl: '',
+        summaryText: '',
+        stepCount: 0,
+      },
+      global: { stubs },
+    })
+    expect(catalogWrapper.text()).toContain('一句话卖点')
+    expect(catalogWrapper.text()).toContain('未上传封面')
+    expect(catalogWrapper.text()).toContain('暂未填写')
+    expect(catalogWrapper.text()).toContain('待填写')
+    expect(catalogWrapper.text()).toContain('去核对与发布 →')
+    expect(catalogWrapper.find('.stub-tag').attributes('data-type')).toBe('warning')
+
+    // 3. Read-only archive mode uses neutral step tag & archive CTA
+    const readonlyWrapper = mount(EditorWrapupPreviewCard, {
+      props: {
+        isOrderDesign: true,
+        readOnly: true,
+        coverUrl: '',
+        summaryText: '',
+        stepCount: 0,
+      },
+      global: { stubs },
+    })
+    expect(readonlyWrapper.text()).toContain('查看收尾档案 →')
+    expect(readonlyWrapper.text()).toContain('未填写')
+    expect(readonlyWrapper.find('.stub-tag').attributes('data-type')).toBe('info')
+
+    // 4. Confirm Editor.vue hosts the wrapup preview in the top status capsule popover, not inside pane-items
     expect(editorSource).toContain('data-testid="wrapup-status-capsule"')
-    const itemListStart = editorSource.indexOf('<div v-loading="initialLoading" class="item-list">')
-    const nextPaneAfterItems = editorSource.indexOf('data-testid="pane-assessment"', itemListStart)
-    expect(itemListStart).toBeGreaterThan(-1)
-    expect(nextPaneAfterItems).toBeGreaterThan(itemListStart)
-    expect(editorSource.slice(itemListStart, nextPaneAfterItems)).not.toContain('EditorWrapupPreviewCard')
+    const paneItemsStart = editorSource.indexOf('data-testid="pane-items"')
+    const nextPaneAfterItems = editorSource.indexOf('data-testid="pane-assessment"', paneItemsStart)
+    expect(paneItemsStart).toBeGreaterThan(-1)
+    expect(nextPaneAfterItems).toBeGreaterThan(paneItemsStart)
+    expect(editorSource.slice(paneItemsStart, nextPaneAfterItems)).not.toContain('EditorWrapupPreviewCard')
   })
 })

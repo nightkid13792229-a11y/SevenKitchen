@@ -332,6 +332,11 @@ const DESIGN_RECIPE_INCLUDE = {
       designMode: true,
       orderId: true,
       orderQuantity: true,
+      // 产品线展示资料存储在系列层级（含未发布的 releaseDraft 覆盖），
+      // 供编辑页顶部状态胶囊与悬停速览准确展示当前封面与卖点。
+      coverImageUrl: true,
+      sellingPoint: true,
+      releaseDraft: true,
     },
   },
   items: {
@@ -767,6 +772,9 @@ type DesignRecipeWithItems = {
     /** 订单设计上下文（产品线设计为 null） */
     orderId?: string | null;
     orderQuantity?: number | null;
+    coverImageUrl?: string | null;
+    sellingPoint?: string | null;
+    releaseDraft?: unknown;
   } | null;
   isCompliant: boolean;
   reviewStatus: string;

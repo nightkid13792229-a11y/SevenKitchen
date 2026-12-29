@@ -67,7 +67,7 @@
 
     <!-- 空购物车状态 -->
     <view v-if="!loadingRecipes && recipeRows.length === 0" class="section empty-cart-card">
-      <image class="empty-cart-icon" src="/static/ui-icons/cart-add.png" mode="aspectFit" />
+      <image class="empty-cart-icon" src="/static/me-icons/menu-cart.png" mode="aspectFit" />
       <text class="empty-cart-title">鲜食购物车还是空的</text>
       <text class="empty-cart-desc">在首页食谱橱窗或预定页点击购物车图标，即可多道鲜食合箱一起买</text>
       <view class="empty-cart-btn" @tap="goBrowseRecipes">去逛逛食谱</view>

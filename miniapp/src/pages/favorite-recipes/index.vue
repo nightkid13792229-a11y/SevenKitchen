@@ -30,7 +30,7 @@
       <view class="list-header">
         <text class="list-summary">共收藏 {{ total || favorites.length }} 道食谱</text>
         <view class="header-cart-link" @tap="goToFreshCart">
-          <image class="header-cart-icon" src="/static/ui-icons/cart-add.png" mode="aspectFit" />
+          <image class="header-cart-icon" src="/static/me-icons/menu-cart.png" mode="aspectFit" />
           <text class="header-cart-text">
             鲜食购物车{{ freshCartCount > 0 ? ` (${freshCartCount})` : '' }}
           </text>

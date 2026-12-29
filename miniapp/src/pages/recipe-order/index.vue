@@ -633,25 +633,39 @@
         @select="switchLifeStageVersion"
       />
 
-      <!-- 7. 底部固定操作栏（左侧图标+「客服」两字；价格含简略分装规格与每袋单价/包邮；主按钮确认订单/建档后下单） -->
-      <view class="bottom-bar">
-        <CustomerServiceInlineButton
-          class="customer-service-bottom-action"
-          bar-icon
-          source-type="PRODUCT"
-          :product-id="recipeId"
-          :product-name="recipe.name"
-          :image-url="getRecipeShareImageUrl(recipe.coverImageUrl || '')"
-          :title="`【成品下单咨询】${recipe.name || '食谱'}${selectedCycleDays ? ` · ${selectedCycleDays}天周期` : ''}`"
-        />
+      <!-- 加购反馈轻提示条（带「去购物车 ›」直达入口） -->
+      <view v-if="cartActionBannerVisible" class="cart-action-banner">
+        <text class="cart-action-banner__text">{{ cartActionBannerText }}</text>
+        <view class="cart-action-banner__cta" @tap="goToFreshCartFromOrder">
+          <text class="cart-action-banner__cta-text">去购物车 ›</text>
+        </view>
+      </view>
 
-        <!-- 购物车图标与角标入口 -->
-        <view class="bottom-cart-shortcut" @tap="goToFreshCartFromOrder">
-          <image class="bottom-cart-shortcut__icon" src="/static/ui-icons/cart-add.png" mode="aspectFit" />
-          <text v-if="freshCartCount > 0" class="bottom-cart-shortcut__badge">
-            {{ freshCartCount > 99 ? '99+' : freshCartCount }}
-          </text>
-          <text class="bottom-cart-shortcut__label">购物车</text>
+      <!-- 7. 底部固定操作栏（左侧客服+轻盈无框加购图标；中间靠右价格与规格紧贴主按钮；主按钮确认订单/立即预定/建档后下单） -->
+      <view class="bottom-bar">
+        <view class="bottom-left-actions">
+          <CustomerServiceInlineButton
+            class="customer-service-bottom-action"
+            bar-icon
+            source-type="PRODUCT"
+            :product-id="recipeId"
+            :product-name="recipe.name"
+            :image-url="getRecipeShareImageUrl(recipe.coverImageUrl || '')"
+            :title="`【成品下单咨询】${recipe.name || '食谱'}${selectedCycleDays ? ` · ${selectedCycleDays}天周期` : ''}`"
+          />
+
+          <!-- 轻盈无圆框加购图标（与全站首页/收藏页加购图标统一） -->
+          <button
+            class="bottom-add-cart-icon button-reset"
+            aria-label="加入鲜食购物车"
+            @tap="handleAddCurrentToFreshCart"
+          >
+            <image
+              class="bottom-add-cart-icon__img"
+              :src="isCurrentRecipeInCart ? '/static/ui-icons/cart-checked.png' : '/static/ui-icons/cart-add.png'"
+              mode="aspectFit"
+            />
+          </button>
         </view>
 
         <view class="bottom-price">
@@ -696,31 +710,22 @@
           </block>
         </view>
 
-        <view class="bottom-action-group">
-          <button
-            class="btn-add-cart button-reset"
-            @tap="handleAddCurrentToFreshCart"
-          >
-            加入购物车
-          </button>
-
-          <button
-            v-if="dogPanelState === 'empty'"
-            class="btn-buy-now button-reset"
-            @tap="goToCreateDog"
-          >
-            建档后下单
-          </button>
-          <button
-            v-else
-            class="btn-buy-now button-reset"
-            :class="{ 'btn-buy-now--disabled': !canBuyNow }"
-            :disabled="!canBuyNow"
-            @tap="buyNow"
-          >
-            {{ !minimumOrderMet && displayDailyIntakeG > 0 ? '未满 1000g' : '立即预定' }}
-          </button>
-        </view>
+        <button
+          v-if="dogPanelState === 'empty'"
+          class="btn-buy-now button-reset"
+          @tap="goToCreateDog"
+        >
+          建档后下单
+        </button>
+        <button
+          v-else
+          class="btn-buy-now button-reset"
+          :class="{ 'btn-buy-now--disabled': !canBuyNow }"
+          :disabled="!canBuyNow"
+          @tap="buyNow"
+        >
+          {{ !minimumOrderMet && displayDailyIntakeG > 0 ? '未满 1000g' : '立即预定' }}
+        </button>
       </view>
     </block>
   </view>
@@ -733,6 +738,7 @@ import { getToken, request } from '../../utils/api'
 import {
   addFreshCartItem,
   getFreshCartCount,
+  isInFreshCart,
   setSelectedCartDogId,
 } from '../../utils/fresh-cart'
 import {
@@ -1841,6 +1847,7 @@ async function loadRecipeDetail() {
       if (res.data.selectedRecipeId || res.data.id) {
         recipeId.value = res.data.selectedRecipeId || res.data.id
       }
+      refreshOrderCartCount()
       trackFunnelEvent({
         eventName: 'life_stage_bar_shown',
         step: 'order_page',
@@ -2624,12 +2631,40 @@ onMounted(async () => {
 })
 
 const freshCartCount = ref(0)
+const isCurrentRecipeInCart = ref(false)
+const cartActionBannerVisible = ref(false)
+const cartActionBannerText = ref('')
+let cartActionBannerTimer: ReturnType<typeof setTimeout> | null = null
+
+function clearCartActionBannerTimer() {
+  if (cartActionBannerTimer) {
+    clearTimeout(cartActionBannerTimer)
+    cartActionBannerTimer = null
+  }
+}
+
+function showCartActionBanner(text: string) {
+  clearCartActionBannerTimer()
+  cartActionBannerText.value = text
+  cartActionBannerVisible.value = true
+  cartActionBannerTimer = setTimeout(() => {
+    cartActionBannerVisible.value = false
+    cartActionBannerTimer = null
+  }, 3800)
+}
 
 function refreshOrderCartCount() {
   freshCartCount.value = getFreshCartCount()
+  isCurrentRecipeInCart.value = isInFreshCart(
+    recipeId.value,
+    String((recipe.value as any)?.recipeId || recipeId.value),
+    (recipe.value as any)?.seriesId || null,
+  )
 }
 
 function goToFreshCartFromOrder() {
+  clearCartActionBannerTimer()
+  cartActionBannerVisible.value = false
   if (selectedDogId.value) {
     setSelectedCartDogId(selectedDogId.value)
   }
@@ -2691,10 +2726,12 @@ function handleAddCurrentToFreshCart() {
     setSelectedCartDogId(selectedDogId.value)
   }
   refreshOrderCartCount()
-  uni.showToast({
-    title: res.updated ? '已更新购物车规格' : '已加入鲜食购物车',
-    icon: 'none',
-  })
+  const countSuffix = freshCartCount.value > 0 ? `（共 ${freshCartCount.value} 道）` : ''
+  showCartActionBanner(
+    res.updated
+      ? `已更新购物车规格${countSuffix}`
+      : `已加入鲜食购物车${countSuffix}`,
+  )
 }
 
 onShow(() => {
@@ -2742,6 +2779,7 @@ onShow(() => {
 
 onUnmounted(() => {
   clearPricePreviewDebounce()
+  clearCartActionBannerTimer()
   if (confirmSettleTimer) {
     clearTimeout(confirmSettleTimer)
     confirmSettleTimer = null
@@ -4299,7 +4337,47 @@ onUnmounted(() => {
   padding: 0 4rpx;
 }
 
-/* 7. 底部固定操作栏 */
+/* 7. 底部固定操作栏（单行：左侧客服+轻盈无框加购图标；中间靠右价格规格紧贴主按钮；右侧紧凑 176rpx 立即预定） */
+.cart-action-banner {
+  position: fixed;
+  left: 24rpx;
+  right: 24rpx;
+  bottom: calc(134rpx + env(safe-area-inset-bottom));
+  z-index: 45;
+  background: rgba(24, 42, 34, 0.94);
+  border-radius: 999rpx;
+  padding: 16rpx 18rpx 16rpx 28rpx;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+  box-shadow: 0 12rpx 28rpx rgba(22, 51, 40, 0.24);
+}
+
+.cart-action-banner__text {
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #fbfcf7;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cart-action-banner__cta {
+  flex-shrink: 0;
+  padding: 8rpx 20rpx;
+  border-radius: 999rpx;
+  background: #f3eddd;
+}
+
+.cart-action-banner__cta-text {
+  font-size: 22rpx;
+  font-weight: 700;
+  color: #1e3a2f;
+  white-space: nowrap;
+}
+
 .bottom-bar {
   position: fixed;
   left: 0;
@@ -4309,16 +4387,53 @@ onUnmounted(() => {
   background: #fbfcf7;
   border-top: 1rpx solid #e5e8d4;
   box-shadow: 0 -8rpx 28rpx rgba(30, 46, 36, 0.08);
-  padding: 18rpx 26rpx calc(18rpx + env(safe-area-inset-bottom));
+  padding: 18rpx 24rpx calc(18rpx + env(safe-area-inset-bottom));
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 18rpx;
+  gap: 16rpx;
+  box-sizing: border-box;
+}
+
+.bottom-left-actions {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  flex-shrink: 0;
+}
+
+.customer-service-bottom-action {
+  flex: 0 0 auto;
+}
+
+.bottom-add-cart-icon {
+  width: 76rpx;
+  height: 84rpx;
+  flex: 0 0 76rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  border-radius: 16rpx;
+  padding: 0;
+  margin: 0;
+}
+
+.bottom-add-cart-icon:active {
+  background: rgba(30, 58, 47, 0.06);
+}
+
+.bottom-add-cart-icon__img {
+  width: 44rpx;
+  height: 44rpx;
+  display: block;
 }
 
 .bottom-price {
   flex: 1;
   min-width: 0;
+  overflow: hidden;
   margin-left: auto;
   display: flex;
   flex-direction: column;
@@ -4328,10 +4443,11 @@ onUnmounted(() => {
 }
 
 .bottom-price-top {
+  max-width: 100%;
   display: flex;
   align-items: baseline;
   justify-content: flex-end;
-  gap: 10rpx;
+  gap: 8rpx;
 }
 
 .bottom-total {
@@ -4339,6 +4455,7 @@ onUnmounted(() => {
   font-weight: 800;
   color: #b4553f;
   line-height: 1.1;
+  white-space: nowrap;
 }
 
 .bottom-estimate-prefix {
@@ -4349,12 +4466,14 @@ onUnmounted(() => {
 }
 
 .bottom-price-subline {
+  max-width: 100%;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: flex-end;
   gap: 6rpx;
   line-height: 1.3;
+  overflow: hidden;
 }
 
 .bottom-spec-brief {
@@ -4362,26 +4481,33 @@ onUnmounted(() => {
   font-weight: 600;
   color: #3f4738;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .bottom-subline-sep {
   font-size: 20rpx;
   color: #a6a08c;
+  flex-shrink: 0;
 }
 
 .bottom-price-per-package {
+  min-width: 0;
   font-size: 21rpx;
   color: #6b6653;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .btn-buy-now {
-  width: 240rpx;
+  width: 176rpx;
   height: 80rpx;
+  padding: 0 12rpx;
+  box-sizing: border-box;
   border-radius: 40rpx;
   background: #1e3a2f;
   color: #f3eddd;
-  font-size: 28rpx;
+  font-size: 26rpx;
   font-weight: 700;
   display: flex;
   align-items: center;
@@ -4395,67 +4521,5 @@ onUnmounted(() => {
   background: #eef2e4;
   color: #968f6d;
   box-shadow: none;
-}
-
-.bottom-cart-shortcut {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  min-width: 74rpx;
-  padding: 0 6rpx;
-  flex-shrink: 0;
-}
-
-.bottom-cart-shortcut__icon {
-  width: 40rpx;
-  height: 40rpx;
-}
-
-.bottom-cart-shortcut__label {
-  font-size: 20rpx;
-  color: #374151;
-  margin-top: 2rpx;
-}
-
-.bottom-cart-shortcut__badge {
-  position: absolute;
-  top: -6rpx;
-  right: 2rpx;
-  min-width: 28rpx;
-  height: 28rpx;
-  padding: 0 6rpx;
-  border-radius: 999rpx;
-  background: #d97706;
-  color: #ffffff;
-  font-size: 18rpx;
-  font-weight: 700;
-  line-height: 28rpx;
-  text-align: center;
-  box-sizing: border-box;
-}
-
-.bottom-action-group {
-  display: flex;
-  align-items: center;
-  gap: 12rpx;
-  flex-shrink: 0;
-}
-
-.btn-add-cart {
-  height: 80rpx;
-  padding: 0 24rpx;
-  border-radius: 999rpx;
-  background: #eef6f1;
-  border: 2rpx solid #2d6a4f;
-  color: #1e3a2f;
-  font-size: 25rpx;
-  font-weight: 700;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  white-space: nowrap;
-  flex-shrink: 0;
 }
 </style>

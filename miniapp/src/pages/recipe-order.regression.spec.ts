@@ -167,6 +167,32 @@ describe('recipe-order v4 redesign regression contract', () => {
     expect(scriptSource).toContain('formatCompactPackageSpec')
     expect(scriptSource).toContain('savedCustomPackagePlan')
 
+    // 2026-12-30 底栏重构：左侧客服 + 轻盈无框加购图标（统一全站原版图标），中间靠右价格规格防溢出紧贴 176rpx 立即预定，移除重复购物车入口
+    expect(templateSource).toContain('class="bottom-left-actions"')
+    expect(templateSource).toContain('class="bottom-add-cart-icon button-reset"')
+    expect(templateSource).toContain('/static/ui-icons/cart-add.png')
+    expect(templateSource).toContain('/static/ui-icons/cart-checked.png')
+    expect(templateSource).toContain('class="cart-action-banner"')
+    expect(templateSource).toContain('去购物车 ›')
+    expect(templateSource).not.toContain('bottom-cart-shortcut')
+    expect(templateSource).not.toContain('btn-add-cart')
+    expect(source).toContain('width: 176rpx;')
+    const bottomPriceCss = source.match(/\.bottom-price\s*\{[\s\S]*?\}/)?.[0] || ''
+    expect(bottomPriceCss).toContain('overflow: hidden;')
+    expect(bottomPriceCss).toContain('align-items: flex-end;')
+
+    // 收藏页顶栏与空购物车页统一使用纯购物车图标（无加号）
+    const favSource = readFileSync(
+      resolve(process.cwd(), 'src/pages/favorite-recipes/index.vue'),
+      'utf-8',
+    )
+    const freshCartSource = readFileSync(
+      resolve(process.cwd(), 'src/pages/fresh-cart/index.vue'),
+      'utf-8',
+    )
+    expect(favSource).toContain('class="header-cart-icon" src="/static/me-icons/menu-cart.png"')
+    expect(freshCartSource).toContain('class="empty-cart-icon" src="/static/me-icons/menu-cart.png"')
+
     // 切去快速分装或取消编辑时不能清空已记住的自定义分装
     const tapFn = scriptSource.match(/function onCycleCardTap[\s\S]*?\n}\n/)?.[0] || ''
     const cancelFn = scriptSource.match(/function cancelCustomPackageEdit[\s\S]*?\n}\n/)?.[0] || ''

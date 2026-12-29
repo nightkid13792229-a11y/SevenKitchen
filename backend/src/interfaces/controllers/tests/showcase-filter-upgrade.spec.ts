@@ -1,0 +1,475 @@
+/**
+ * 食谱橱窗筛选升级 · 回归与契约测试（2026-12-30）
+ */
+
+import { RecipesController } from '../recipes.controller';
+import { PrismaRecipeRepository } from '../../../infrastructure/repositories/prisma-recipe.repository';
+
+const TAG_MEAT = 'tag-meat';
+const TAG_BEEF = 'tag-beef';
+const TAG_DUCK = 'tag-duck';
+const TAG_PORK = 'tag-pork';
+const TAG_ORGAN = 'tag-organ';
+const TAG_SEAFOOD = 'tag-seafood';
+const TAG_FISH = 'tag-fish';
+const TAG_SHELLFISH = 'tag-shellfish';
+const TAG_TUBER = 'tag-tuber';
+const TAG_SUPP_VIT = 'tag-supp-vit';
+
+const NEED_DIGEST = 'need-digest';
+const NEED_PALATABLE = 'need-palatable';
+const NEED_LOWFAT = 'need-lowfat';
+const NEED_PICKY = 'need-picky';
+const NEED_SINGLE = 'need-single';
+
+const ALL_INGREDIENT_TAGS = [
+  { id: TAG_MEAT, name: '肉类', parentId: null },
+  { id: TAG_BEEF, name: '牛肉', parentId: TAG_MEAT },
+  { id: TAG_DUCK, name: '鸭肉', parentId: TAG_MEAT },
+  { id: TAG_PORK, name: '猪肉', parentId: TAG_MEAT },
+  { id: TAG_ORGAN, name: '内脏', parentId: null },
+  { id: TAG_SEAFOOD, name: '水产', parentId: null },
+  { id: TAG_FISH, name: '鱼', parentId: TAG_SEAFOOD },
+  { id: TAG_SHELLFISH, name: '贝甲', parentId: TAG_SEAFOOD },
+  { id: TAG_TUBER, name: '薯类', parentId: null },
+  { id: TAG_SUPP_VIT, name: '维生素', parentId: null },
+];
+
+const ALL_HEALTH_TAGS = [
+  { id: NEED_DIGEST, name: '易消化', parentId: null },
+  { id: NEED_PALATABLE, name: '适口性优先', parentId: null },
+  { id: NEED_LOWFAT, name: '低脂', parentId: null },
+  { id: NEED_PICKY, name: '挑食友好', parentId: null },
+  { id: NEED_SINGLE, name: '单一动物蛋白', parentId: null },
+];
+
+function makeFoodItem(
+  ingredientId: string,
+  name: string,
+  tagIds: string[],
+  ratioPercent = 20,
+) {
+  return {
+    id: `item-${ingredientId}`,
+    ingredientId,
+    ratioPercent,
+    sortOrder: 1,
+    ingredient: {
+      id: ingredientId,
+      name,
+      type: 'FOOD',
+      properties: {},
+      tags: tagIds.map((tagId) => ({ tagId })),
+    },
+  };
+}
+
+function makeSuppItem(ingredientId: string, name: string, tagIds: string[]) {
+  return {
+    id: `item-${ingredientId}`,
+    ingredientId,
+    ratioPercent: 1,
+    sortOrder: 99,
+    ingredient: {
+      id: ingredientId,
+      name,
+      type: 'SUPPLEMENT',
+      properties: {},
+      tags: tagIds.map((tagId) => ({ tagId })),
+    },
+  };
+}
+
+function buildMockDataset() {
+  // Series 1: 小米山药猪肉 (2 stages: adult + puppy, adult has 山药 + 猪里脊 + 维生素补剂)
+  const s1Adult = {
+    id: 'row-s1-adult',
+    recipeId: 'r-s1-adult',
+    version: 1,
+    name: '小米山药猪肉',
+    status: 'PUBLIC',
+    isCustomRecipe: false,
+    energyDensityKcalPerKg: 1200,
+    productionLossRate: 1.07,
+    applicableLifeStages: ['HIGH_ACTIVITY_ADULT'],
+    seriesId: 'series-1',
+    seriesLifeStage: 'HIGH_ACTIVITY_ADULT',
+    createdAt: new Date('2026-10-01T00:00:00Z'),
+    viewCount: 300,
+    favoriteCount: 25,
+    diyGenCount: 5,
+    sellingPoint: '温和好吸收',
+    series: {
+      createdAt: new Date('2026-10-01T00:00:00Z'),
+      coverBadges: [{ healthTag: { name: '低脂' } }],
+    },
+    healthTagAssignments: [
+      { healthTagId: NEED_LOWFAT, healthTag: { id: NEED_LOWFAT, name: '低脂' } },
+      { healthTagId: NEED_DIGEST, healthTag: { id: NEED_DIGEST, name: '易消化' } },
+    ],
+    items: [
+      makeFoodItem('ing-pork', '猪里脊', [TAG_PORK], 50),
+      makeFoodItem('ing-yam', '山药', [TAG_TUBER], 20),
+      makeFoodItem('ing-oyster', '生蚝', [TAG_SHELLFISH], 5),
+      makeSuppItem('ing-vit-e', '维生素E', [TAG_SUPP_VIT]),
+    ],
+  };
+
+  const s1Puppy = {
+    ...s1Adult,
+    id: 'row-s1-puppy',
+    recipeId: 'r-s1-puppy',
+    applicableLifeStages: ['PUPPY_UNDER_14_WEEKS'],
+    seriesLifeStage: 'PUPPY_UNDER_14_WEEKS',
+    viewCount: 100,
+    favoriteCount: 5,
+    items: [
+      makeFoodItem('ing-pork', '猪里脊', [TAG_PORK], 55),
+      makeFoodItem('ing-oyster', '生蚝', [TAG_SHELLFISH], 5),
+      makeSuppItem('ing-vit-e', '维生素E', [TAG_SUPP_VIT]),
+    ],
+  };
+
+  // Series 2: 燕麦牛肝牛肉 (has 牛霖 + 牛肝 + 牛心 + 三文鱼)
+  const s2Adult = {
+    id: 'row-s2-adult',
+    recipeId: 'r-s2-adult',
+    version: 1,
+    name: '燕麦芦笋牛肉',
+    status: 'PUBLIC',
+    isCustomRecipe: false,
+    energyDensityKcalPerKg: 1350,
+    productionLossRate: 1.07,
+    applicableLifeStages: ['HIGH_ACTIVITY_ADULT'],
+    seriesId: 'series-2',
+    seriesLifeStage: 'HIGH_ACTIVITY_ADULT',
+    createdAt: new Date('2026-10-05T00:00:00Z'),
+    viewCount: 800,
+    favoriteCount: 10,
+    diyGenCount: 2,
+    sellingPoint: '鲜香浓郁',
+    series: {
+      createdAt: new Date('2026-10-05T00:00:00Z'),
+      coverBadges: [{ healthTag: { name: '挑食友好' } }],
+    },
+    healthTagAssignments: [
+      { healthTagId: NEED_PICKY, healthTag: { id: NEED_PICKY, name: '挑食友好' } },
+      {
+        healthTagId: NEED_PALATABLE,
+        healthTag: { id: NEED_PALATABLE, name: '适口性优先' },
+      },
+    ],
+    items: [
+      makeFoodItem('ing-beef', '牛霖', [TAG_BEEF], 45),
+      makeFoodItem('ing-beef-liver', '牛肝', [TAG_BEEF, TAG_ORGAN], 8),
+      makeFoodItem('ing-beef-heart', '牛心', [TAG_BEEF, TAG_ORGAN], 8),
+      makeFoodItem('ing-salmon', '三文鱼', [TAG_FISH], 10),
+    ],
+  };
+
+  // Series 3: 猪肉辅鸭胸 (main protein = 猪肉, secondary muscle = 鸭胸, organ = 鸭肝)
+  const s3Adult = {
+    id: 'row-s3-adult',
+    recipeId: 'r-s3-adult',
+    version: 1,
+    name: '萝卜绿豆猪里脊',
+    status: 'PUBLIC',
+    isCustomRecipe: false,
+    energyDensityKcalPerKg: 1280,
+    productionLossRate: 1.07,
+    applicableLifeStages: ['HIGH_ACTIVITY_ADULT'],
+    seriesId: 'series-3',
+    seriesLifeStage: 'HIGH_ACTIVITY_ADULT',
+    createdAt: new Date('2026-10-10T00:00:00Z'),
+    viewCount: 500,
+    favoriteCount: 40,
+    diyGenCount: 8,
+    sellingPoint: '双肉适口',
+    series: {
+      createdAt: new Date('2026-10-10T00:00:00Z'),
+      coverBadges: [{ healthTag: { name: '单一动物蛋白' } }],
+    },
+    healthTagAssignments: [
+      {
+        healthTagId: NEED_SINGLE,
+        healthTag: { id: NEED_SINGLE, name: '单一动物蛋白' },
+      },
+    ],
+    items: [
+      makeFoodItem('ing-pork', '猪里脊', [TAG_PORK], 40),
+      makeFoodItem('ing-duck-breast', '鸭胸', [TAG_DUCK], 20),
+      makeFoodItem('ing-duck-liver', '鸭肝', [TAG_DUCK, TAG_ORGAN], 5),
+      makeFoodItem('ing-blueberry', '蓝莓', [], 2),
+    ],
+  };
+
+  // Series 4: 只有鸭肝没有鸭胸（验证 positive meat:鸭肉 不会误把只含鸭肝的菜算成含鸭肉）
+  const s4Adult = {
+    id: 'row-s4-adult',
+    recipeId: 'r-s4-adult',
+    version: 1,
+    name: '南瓜红薯牛肉',
+    status: 'PUBLIC',
+    isCustomRecipe: false,
+    energyDensityKcalPerKg: 1220,
+    productionLossRate: 1.07,
+    applicableLifeStages: ['HIGH_ACTIVITY_ADULT'],
+    seriesId: 'series-4',
+    seriesLifeStage: 'HIGH_ACTIVITY_ADULT',
+    createdAt: new Date('2026-10-12T00:00:00Z'),
+    viewCount: 200,
+    favoriteCount: 15,
+    diyGenCount: 1,
+    sellingPoint: null,
+    series: {
+      createdAt: new Date('2026-10-12T00:00:00Z'),
+      coverBadges: [],
+    },
+    healthTagAssignments: [],
+    items: [
+      makeFoodItem('ing-beef', '牛霖', [TAG_BEEF], 50),
+      makeFoodItem('ing-duck-liver', '鸭肝', [TAG_DUCK, TAG_ORGAN], 6),
+    ],
+  };
+
+  return [s1Adult, s1Puppy, s2Adult, s3Adult, s4Adult];
+}
+
+function createHarness() {
+  const dataset = buildMockDataset();
+  const prisma: any = {
+    recipe: {
+      findMany: jest.fn().mockImplementation(async ({ where }: any = {}) => {
+        if (where?.seriesId && typeof where.seriesId === 'string') {
+          return dataset.filter((r) => r.seriesId === where.seriesId);
+        }
+        if (Array.isArray(where?.OR)) {
+          const targetIds = where.OR.flatMap((c: any) => [
+            c.seriesId,
+            c.recipeId,
+          ]).filter(Boolean);
+          if (targetIds.length > 0) {
+            return dataset.filter(
+              (r) =>
+                targetIds.includes(r.seriesId) ||
+                targetIds.includes(r.recipeId),
+            );
+          }
+        }
+        return dataset;
+      }),
+      findFirst: jest.fn().mockImplementation(async ({ where }: any) => {
+        const hit = dataset.find((r) => r.recipeId === where?.recipeId);
+        return hit ? { seriesId: hit.seriesId } : null;
+      }),
+    },
+    recipeHealthTag: {
+      findMany: jest.fn().mockResolvedValue(ALL_HEALTH_TAGS),
+    },
+    ingredientTag: {
+      findMany: jest.fn().mockResolvedValue(ALL_INGREDIENT_TAGS),
+    },
+    ingredient: {
+      findMany: jest.fn().mockResolvedValue([]),
+    },
+    recipeTaxonomyKind: {
+      findUnique: jest.fn().mockResolvedValue({ id: 'kind-main-protein' }),
+    },
+    recipeSeriesTaxonomy: {
+      findMany: jest.fn().mockResolvedValue([
+        { seriesId: 'series-1', node: { id: 'node-pork', name: '猪', status: 'ACTIVE' } },
+        { seriesId: 'series-2', node: { id: 'node-beef', name: '牛', status: 'ACTIVE' } },
+        { seriesId: 'series-3', node: { id: 'node-pork', name: '猪', status: 'ACTIVE' } },
+        { seriesId: 'series-4', node: { id: 'node-beef', name: '牛', status: 'ACTIVE' } },
+      ]),
+    },
+  };
+
+  const priceByRecipeId: Record<string, number> = {
+    'r-s1-adult': 13.14,
+    'r-s1-puppy': 14.0,
+    'r-s2-adult': 18.57,
+    'r-s3-adult': 14.8,
+    'r-s4-adult': 11.2,
+  };
+  const orderService: any = {
+    computeRecipeReferencePrice: jest.fn().mockImplementation(async (recipeId: string) => ({
+      pricePer100g: priceByRecipeId[recipeId] ?? 15.0,
+    })),
+  };
+
+  const repo = new PrismaRecipeRepository(prisma);
+  const controller = new RecipesController(
+    repo,
+    {} as any,
+    prisma,
+    { verifyToken: jest.fn() } as any,
+    orderService,
+    {} as any,
+    {} as any,
+    {} as any,
+    {} as any,
+  );
+
+  return { repo, controller, prisma, orderService };
+}
+
+describe('食谱橱窗筛选升级 · 后端契约测试', () => {
+  it('getFilterOptions: 剔除补剂标签、按真实系列数返回 total、补齐 5 个特性、返回肉类/水产与双层避开树', async () => {
+    const { repo } = createHarness();
+    const options = await repo.getFilterOptions();
+
+    // 4 个系列（不是 5 行 stage）
+    expect(options.total).toBe(4);
+
+    // 补剂标签「维生素」不再泄漏进 avoid / avoidGroups
+    expect(options.avoid.some((t) => t.label === '维生素')).toBe(false);
+    expect(options.avoidGroups.some((g) => g.rawLabel === '维生素')).toBe(false);
+
+    // 全部 5 个合规特性齐全
+    expect(options.needs.map((n) => n.label)).toEqual([
+      '低脂',
+      '易消化',
+      '适口性优先',
+      '挑食友好',
+      '单一蛋白',
+    ]);
+
+    // 肉类/水产：鸭肉=1（只算含鸭胸的 series-3，不误算只含鸭肝的 series-4），含水产三文鱼/生蚝
+    const duckOpt = options.proteinOptions.find((p) => p.value === 'meat:鸭肉');
+    expect(duckOpt?.count).toBe(1);
+    const salmonOpt = options.proteinOptions.find((p) => p.value === 'seafood:三文鱼');
+    expect(salmonOpt?.count).toBe(1);
+    const shellOpt = options.proteinOptions.find((p) => p.value === 'seafood:shellfish');
+    expect(shellOpt?.count).toBe(1);
+
+    // 双层避开树：肉类含「牛肉(含内脏)」；内脏单列牛肝/牛心/鸭肝，且牛肝带牛肉 tagId 便于前端识别覆盖态
+    const meatGroup = options.avoidGroups.find((g) => g.rawLabel === '肉类');
+    expect(meatGroup?.disabled).toBe(true); // 4/4 全含肉类 -> 防排空生效！
+    expect(meatGroup?.species.find((s) => s.rawLabel === '牛肉')?.label).toBe('牛肉(含内脏)');
+    expect(meatGroup?.items.some((i) => i.name === '牛肝')).toBe(false);
+
+    const organGroup = options.avoidGroups.find((g) => g.rawLabel === '内脏');
+    const beefLiver = organGroup?.items.find((i) => i.name === '牛肝');
+    expect(beefLiver?.count).toBe(1);
+    expect(beefLiver?.tagIds).toContain(TAG_BEEF);
+    expect(beefLiver?.tagIds).toContain(TAG_ORGAN);
+  });
+
+  it('findPublicRecipesPaginated: 单品避开（excludeIngredients）按系列全阶段安全排除，指定生命阶段时仅核验目标阶段', async () => {
+    const { repo } = createHarness();
+
+    // 未指定生命阶段：series-1 成犬含山药，幼犬不含山药 -> 整道 series-1 必须被排除
+    const allStageRes = await repo.findPublicRecipesPaginated({
+      excludeIngredients: ['ing-yam'],
+      page: 1,
+      pageSize: 10,
+    });
+    expect(allStageRes.data.map((r) => r.seriesId)).not.toContain('series-1');
+
+    // 指定幼犬阶段：series-1 幼犬版确实不含山药 -> 允许展示
+    const puppyRes = await repo.findPublicRecipesPaginated({
+      lifeStages: ['PUPPY_UNDER_14_WEEKS'],
+      excludeIngredients: ['ing-yam'],
+      page: 1,
+      pageSize: 10,
+    });
+    expect(puppyRes.data.map((r) => r.seriesId)).toContain('series-1');
+  });
+
+  it('findPublicRecipesPaginated: proteinKeys 含鸭肉只命中鸭胸、不误命中鸭肝；search 命中蓝莓并返回 matchedIngredients', async () => {
+    const { repo } = createHarness();
+
+    const duckRes = await repo.findPublicRecipesPaginated({
+      proteinKeys: ['meat:鸭肉'],
+      page: 1,
+      pageSize: 10,
+    });
+    expect(duckRes.data.map((r) => r.seriesId)).toEqual(['series-3']);
+    expect(duckRes.data[0].matchedIngredients).toContain('鸭胸');
+
+    const searchRes = await repo.findPublicRecipesPaginated({
+      search: '蓝莓',
+      page: 1,
+      pageSize: 10,
+    });
+    expect(searchRes.data.map((r) => r.seriesId)).toEqual(['series-3']);
+    expect(searchRes.data[0].matchedIngredients).toContain('蓝莓');
+  });
+
+  it('findPublicRecipesPaginated: views 与 favs 按系列全阶段汇总热度排序', async () => {
+    const { repo } = createHarness();
+
+    const byViews = await repo.findPublicRecipesPaginated({ sortBy: 'views' });
+    // s2(800) > s3(500) > s1(300+100=400) > s4(200)
+    expect(byViews.data.map((r) => r.seriesId)).toEqual([
+      'series-2',
+      'series-3',
+      'series-1',
+      'series-4',
+    ]);
+
+    const byFavs = await repo.findPublicRecipesPaginated({ sortBy: 'favs' });
+    // s3(40) > s1(25+5=30) > s4(15) > s2(10)
+    expect(byFavs.data.map((r) => r.seriesId)).toEqual([
+      'series-3',
+      'series-1',
+      'series-4',
+      'series-2',
+    ]);
+  });
+
+  it('RecipesController.listRecipes: price_asc / price_desc 排序准确且复用 5 分钟参考价短缓存', async () => {
+    const { controller, orderService } = createHarness();
+
+    const asc = await controller.listRecipes(
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      'price_asc',
+      '1',
+      '10',
+    );
+    expect(asc.data.data.map((r: any) => r.id)).toEqual([
+      'r-s4-adult', // 11.2
+      'r-s1-adult', // 13.14
+      'r-s3-adult', // 14.8
+      'r-s2-adult', // 18.57
+    ]);
+    expect(asc.data.data[0].referencePricePer100g).toBe(11.2);
+
+    const callsAfterFirstSort = orderService.computeRecipeReferencePrice.mock.calls.length;
+    expect(callsAfterFirstSort).toBeGreaterThan(0);
+
+    // 紧接着按 price_desc 排序：应全部命中内存短缓存，不再触发新的参考价计算
+    const desc = await controller.listRecipes(
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      'price_desc',
+      '1',
+      '10',
+    );
+    expect(desc.data.data.map((r: any) => r.id)).toEqual([
+      'r-s2-adult',
+      'r-s3-adult',
+      'r-s1-adult',
+      'r-s4-adult',
+    ]);
+    expect(orderService.computeRecipeReferencePrice.mock.calls.length).toBe(
+      callsAfterFirstSort,
+    );
+  });
+});

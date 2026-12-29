@@ -38,6 +38,7 @@ import {
 import type {
   Recipe,
   RecipeRepository,
+  ShowcaseSortBy,
 } from '../../domain/recipe/recipe.repository';
 import {
   RecipeSummaryDto,
@@ -115,10 +116,53 @@ type ResolvedSeriesLifeStageRequest = {
   dogName?: string;
 };
 
+const REFERENCE_PRICE_CACHE_TTL_MS = 5 * 60 * 1000;
+const ALLOWED_SHOWCASE_SORTS = new Set<ShowcaseSortBy>([
+  'newest',
+  'views',
+  'favs',
+  'price_asc',
+  'price_desc',
+]);
+
+type CachedReferencePriceEntry = {
+  recipeId: string;
+  minPricePer100g: number | null;
+  lifeStagePrices: Array<{
+    recipeId: string;
+    lifeStage: string | null;
+    pricePer100g: number;
+  }>;
+  cachedAt: number;
+};
+
 @ApiTags('Recipes')
 @Controller('api/v1/recipes')
 @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
 export class RecipesController {
+  private referencePriceCache?: Map<string, CachedReferencePriceEntry>;
+  private referencePriceInflight?: Map<
+    string,
+    Promise<CachedReferencePriceEntry | null>
+  >;
+
+  private getReferencePriceCache(): Map<string, CachedReferencePriceEntry> {
+    if (!this.referencePriceCache) {
+      this.referencePriceCache = new Map();
+    }
+    return this.referencePriceCache;
+  }
+
+  private getReferencePriceInflight(): Map<
+    string,
+    Promise<CachedReferencePriceEntry | null>
+  > {
+    if (!this.referencePriceInflight) {
+      this.referencePriceInflight = new Map();
+    }
+    return this.referencePriceInflight;
+  }
+
   constructor(
     @Inject(RECIPE_REPOSITORY_TOKEN)
     private readonly recipeRepository: RecipeRepository,
@@ -1047,8 +1091,11 @@ export class RecipesController {
     @Query('excludeTags') excludeTags?: string,
     @Query('excludeIngredients') excludeIngredients?: string,
     @Query('mainProteinNodeIds') mainProteinNodeIds?: string,
+    @Query('proteinKeys') proteinKeys?: string,
     @Query('needTagIds') needTagIds?: string,
     @Query('avoidTagIds') avoidTagIds?: string,
+    @Query('search') search?: string,
+    @Query('sortBy') sortBy?: string,
     @Query('page') page?: string,
     @Query('pageSize') pageSize?: string,
   ): Promise<ApiResponseDto<any>> {
@@ -1057,14 +1104,17 @@ export class RecipesController {
     const parsedPageSize = pageSize ? parseInt(pageSize, 10) : 10;
 
     // Parse filter parameters
-    const lifeStageArray = lifeStages ? lifeStages.split(',') : [];
-    const healthTagArray = healthTags ? healthTags.split(',') : [];
-    const excludeTagArray = excludeTags ? excludeTags.split(',') : [];
+    const lifeStageArray = lifeStages ? lifeStages.split(',').filter(Boolean) : [];
+    const healthTagArray = healthTags ? healthTags.split(',').filter(Boolean) : [];
+    const excludeTagArray = excludeTags ? excludeTags.split(',').filter(Boolean) : [];
     const excludeIngredientArray = excludeIngredients
-      ? excludeIngredients.split(',')
+      ? excludeIngredients.split(',').filter(Boolean)
       : [];
     const mainProteinNodeIdArray = mainProteinNodeIds
       ? mainProteinNodeIds.split(',').filter(Boolean)
+      : [];
+    const proteinKeyArray = proteinKeys
+      ? proteinKeys.split(',').filter(Boolean)
       : [];
     const needTagIdArray = needTagIds
       ? needTagIds.split(',').filter(Boolean)
@@ -1072,8 +1122,16 @@ export class RecipesController {
     const avoidTagIdArray = avoidTagIds
       ? avoidTagIds.split(',').filter(Boolean)
       : [];
+    const normalizedSearch = (search || '').trim();
+    const normalizedSortBy: ShowcaseSortBy = ALLOWED_SHOWCASE_SORTS.has(
+      sortBy as ShowcaseSortBy,
+    )
+      ? (sortBy as ShowcaseSortBy)
+      : 'newest';
+    const isPriceSort =
+      normalizedSortBy === 'price_asc' || normalizedSortBy === 'price_desc';
 
-    // Get paginated recipes
+    // Get paginated recipes (when sorting by price, fetch all matched series first, then sort via cached reference prices)
     const paginatedResult =
       await this.recipeRepository.findPublicRecipesPaginated({
         lifeStages: lifeStageArray,
@@ -1081,79 +1139,114 @@ export class RecipesController {
         excludeTags: excludeTagArray,
         excludeIngredients: excludeIngredientArray,
         mainProteinNodeIds: mainProteinNodeIdArray,
+        proteinKeys: proteinKeyArray,
         needTagIds: needTagIdArray,
         avoidTagIds: avoidTagIdArray,
-        page: parsedPage,
-        pageSize: parsedPageSize,
+        search: normalizedSearch || undefined,
+        sortBy: normalizedSortBy,
+        page: isPriceSort ? 1 : parsedPage,
+        pageSize: isPriceSort ? 500 : parsedPageSize,
       });
 
-    // DEBUG: Log recipe count (development only)
-    if (
-      process.env.NODE_ENV === 'development' ||
-      process.env.DEBUG === 'true'
-    ) {
-      console.log(
-        `[RecipesController] GET /recipes: page ${parsedPage}, pageSize ${parsedPageSize}, lifeStages: [${lifeStageArray.join(',') || 'all'}], healthTags: [${healthTagArray.join(',') || 'all'}], excludeTags: [${excludeTagArray.join(',') || 'none'}], excludeIngredients: [${excludeIngredientArray.join(',') || 'none'}], found ${paginatedResult.data.length} PUBLIC recipe(s) (total: ${paginatedResult.total})`,
+    let workingData = paginatedResult.data;
+    const resolvedPriceMap = new Map<string, number>();
+
+    if (isPriceSort && workingData.length > 0) {
+      const priceEntries = await this.getCachedReferencePricesForIds(
+        workingData.map((r) => r.id),
       );
-      if (paginatedResult.data.length === 0) {
-        console.warn(
-          `[RecipesController] WARNING: No PUBLIC recipes found for page ${parsedPage}. Check seeding logic.`,
+      for (const entry of priceEntries) {
+        const matched = entry.lifeStagePrices.find(
+          (p) => p.recipeId === entry.recipeId,
         );
+        const price = matched?.pricePer100g ?? entry.minPricePer100g;
+        if (typeof price === 'number' && Number.isFinite(price) && price > 0) {
+          resolvedPriceMap.set(entry.recipeId, price);
+        }
+      }
+      workingData = [...workingData].sort((a, b) => {
+        const pa = resolvedPriceMap.get(a.id);
+        const pb = resolvedPriceMap.get(b.id);
+        if (pa == null && pb == null) return 0;
+        if (pa == null) return 1;
+        if (pb == null) return -1;
+        return normalizedSortBy === 'price_asc' ? pa - pb : pb - pa;
+      });
+      const skip = (parsedPage - 1) * parsedPageSize;
+      workingData = workingData.slice(skip, skip + parsedPageSize);
+    } else {
+      // 非价格排序时，如果缓存里已经有价也顺带带上，减少前端二次闪烁
+      const now = Date.now();
+      const cache = this.getReferencePriceCache();
+      for (const r of workingData) {
+        const cached = cache.get(r.id);
+        if (cached && now - cached.cachedAt < REFERENCE_PRICE_CACHE_TTL_MS) {
+          const matched = cached.lifeStagePrices.find((p) => p.recipeId === r.id);
+          const price = matched?.pricePer100g ?? cached.minPricePer100g;
+          if (typeof price === 'number' && Number.isFinite(price) && price > 0) {
+            resolvedPriceMap.set(r.id, price);
+          }
+        }
       }
     }
 
-    const summaries: RecipeSummaryDto[] = paginatedResult.data.map(
-      (recipe: any) => {
-        // Parse JSON fields
-        const applicableLifeStages = recipe.applicableLifeStages || [];
-        const targetHealthTags = recipe.targetHealthTags || [];
+    const total = paginatedResult.total;
+    const hasMore = isPriceSort
+      ? (parsedPage - 1) * parsedPageSize + parsedPageSize < total
+      : paginatedResult.hasMore;
 
-        // Get top 6 ingredients by ratio (only FOOD type)
-        const topIngredients = (recipe.items || [])
-          .filter(
-            (item: any) =>
-              item.ingredient?.type === 'FOOD' && item.ratioPercent != null,
-          )
-          .sort(
-            (a: any, b: any) => (b.ratioPercent || 0) - (a.ratioPercent || 0),
-          )
-          .slice(0, 6)
-          .map((item: any) => ({
-            ingredientId: item.ingredientId,
-            name: item.ingredient?.name || item.ingredient?.nameEn || 'Unknown',
-            nameEn: item.ingredient?.nameEn,
-            ratio: item.ratioPercent || 0,
-          }));
+    const summaries: RecipeSummaryDto[] = workingData.map((recipe: any) => {
+      const applicableLifeStages = recipe.applicableLifeStages || [];
+      const targetHealthTags = recipe.targetHealthTags || [];
 
-        return {
-          id: recipe.id,
-          version: recipe.version,
-          name: recipe.name,
-          status: recipe.status as RecipeStatus,
-          energyDensityKcalPerKg: recipe.energyDensityKcalPerKg,
-          coverImageUrl: recipe.coverImageUrl?.replace('http://', 'https://'),
-          coverTitle: recipe.coverTitle || undefined,
-          // 系列级封面角标（合规词表引用，已上移到系列层级）。
-          // 小程序优先用它，为空时才回退到 coverTitle，保证迁移期间不会出现角标消失。
-          coverBadges: recipe.coverBadges || [],
-          seriesId: recipe.seriesId || undefined,
-          targetHealthTags: targetHealthTags,
-          applicableLifeStages: applicableLifeStages,
-          items: topIngredients,
-          viewCount: recipe.viewCount ?? 0,
-          favoriteCount: recipe.favoriteCount ?? 0,
-          diyGenCount: recipe.diyGenCount ?? 0,
-        };
-      },
-    );
+      // Get top 6 ingredients by ratio (only FOOD type)
+      const topIngredients = (recipe.items || [])
+        .filter(
+          (item: any) =>
+            item.ingredient?.type === 'FOOD' && item.ratioPercent != null,
+        )
+        .sort((a: any, b: any) => (b.ratioPercent || 0) - (a.ratioPercent || 0))
+        .slice(0, 6)
+        .map((item: any) => ({
+          ingredientId: item.ingredientId,
+          name: item.ingredient?.name || item.ingredient?.nameEn || 'Unknown',
+          nameEn: item.ingredient?.nameEn,
+          ratio: item.ratioPercent || 0,
+        }));
+
+      const cachedPrice = resolvedPriceMap.get(recipe.id);
+
+      return {
+        id: recipe.id,
+        version: recipe.version,
+        name: recipe.name,
+        status: recipe.status as RecipeStatus,
+        energyDensityKcalPerKg: recipe.energyDensityKcalPerKg,
+        coverImageUrl: recipe.coverImageUrl?.replace('http://', 'https://'),
+        coverTitle: recipe.coverTitle || undefined,
+        coverBadges: recipe.coverBadges || [],
+        seriesId: recipe.seriesId || undefined,
+        targetHealthTags: targetHealthTags,
+        applicableLifeStages: applicableLifeStages,
+        items: topIngredients,
+        viewCount: recipe.viewCount ?? 0,
+        favoriteCount: recipe.favoriteCount ?? 0,
+        diyGenCount: recipe.diyGenCount ?? 0,
+        ...(Array.isArray(recipe.matchedIngredients) &&
+        recipe.matchedIngredients.length > 0
+          ? { matchedIngredients: recipe.matchedIngredients }
+          : {}),
+        ...(cachedPrice != null ? { referencePricePer100g: cachedPrice } : {}),
+      };
+    });
 
     // Return paginated result
     return ApiResponseDto.success({
       data: summaries,
-      total: paginatedResult.total,
-      page: paginatedResult.page,
-      pageSize: paginatedResult.pageSize,
-      hasMore: paginatedResult.hasMore,
+      total,
+      page: parsedPage,
+      pageSize: parsedPageSize,
+      hasMore,
     });
   }
 
@@ -1999,6 +2092,88 @@ export class RecipesController {
     return [{ recipeId: id, version: null, lifeStage: null }];
   }
 
+  private async computeAndCacheReferencePrice(
+    id: string,
+  ): Promise<CachedReferencePriceEntry | null> {
+    const cache = this.getReferencePriceCache();
+    const inflight = this.getReferencePriceInflight();
+    const now = Date.now();
+    const cached = cache.get(id);
+    if (cached && now - cached.cachedAt < REFERENCE_PRICE_CACHE_TTL_MS) {
+      return cached;
+    }
+
+    const existingPromise = inflight.get(id);
+    if (existingPromise) {
+      return existingPromise;
+    }
+
+    const promise = (async (): Promise<CachedReferencePriceEntry | null> => {
+      try {
+        const versions = await this.resolveReferencePriceLifeStageVersions(id);
+        const lifeStagePrices = await Promise.all(
+          versions.map(async (version) => {
+            const price = await this.orderService.computeRecipeReferencePrice(
+              version.recipeId,
+              version.version ?? undefined,
+            );
+            return {
+              recipeId: version.recipeId,
+              lifeStage: version.lifeStage,
+              pricePer100g: price.pricePer100g,
+            };
+          }),
+        );
+
+        const prices = lifeStagePrices.map((item) => item.pricePer100g);
+        const minPricePer100g = prices.length > 0 ? Math.min(...prices) : null;
+        const entry: CachedReferencePriceEntry = {
+          recipeId: id,
+          minPricePer100g,
+          lifeStagePrices,
+          cachedAt: Date.now(),
+        };
+        cache.set(id, entry);
+        return entry;
+      } catch (error) {
+        console.warn(
+          `[Recipes] Skip reference price for recipe ${id}:`,
+          (error as Error)?.message,
+        );
+        return null;
+      } finally {
+        inflight.delete(id);
+      }
+    })();
+
+    inflight.set(id, promise);
+    return promise;
+  }
+
+  /**
+   * 批量读取/回填参考价短缓存（TTL 5 分钟），并限制并发批量为 6，
+   * 既让「按价格排序」与首页卡片参考价秒级返回，又不会在冷启动时打满数据库连接池。
+   */
+  private async getCachedReferencePricesForIds(
+    ids: readonly string[],
+  ): Promise<CachedReferencePriceEntry[]> {
+    const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
+    const results: CachedReferencePriceEntry[] = [];
+    const CONCURRENCY = 6;
+
+    for (let i = 0; i < uniqueIds.length; i += CONCURRENCY) {
+      const batch = uniqueIds.slice(i, i + CONCURRENCY);
+      const batchResults = await Promise.all(
+        batch.map((id) => this.computeAndCacheReferencePrice(id)),
+      );
+      for (const item of batchResults) {
+        if (item) results.push(item);
+      }
+    }
+
+    return results;
+  }
+
   @Get('reference-prices')
   @ApiOperation({
     summary: 'Get reference prices (per 100g, shipping included) for recipes',
@@ -2022,47 +2197,12 @@ export class RecipesController {
       ),
     ].slice(0, 30);
 
-    /**
-     * 并行算：首页一次要 10 张卡片、约 24 个生命阶段，串行在生产实测 1.3 秒+。
-     * 每个版本之间互不依赖，Promise.all 之后耗时主要看最慢的一次。
-     */
-    const results = await Promise.all(
-      idList.map(async (id) => {
-        try {
-          const versions = await this.resolveReferencePriceLifeStageVersions(id);
-          const lifeStagePrices = await Promise.all(
-            versions.map(async (version) => {
-              const price = await this.orderService.computeRecipeReferencePrice(
-                version.recipeId,
-                version.version ?? undefined,
-              );
-              return {
-                recipeId: version.recipeId,
-                lifeStage: version.lifeStage,
-                pricePer100g: price.pricePer100g,
-              };
-            }),
-          );
-
-          const prices = lifeStagePrices.map((item) => item.pricePer100g);
-          const minPricePer100g =
-            prices.length > 0 ? Math.min(...prices) : null;
-
-          return { recipeId: id, minPricePer100g, lifeStagePrices };
-        } catch (error) {
-          // 无法计算参考价（缺系统配置/原料等）时跳过，前端静默不展示
-          console.warn(
-            `[Recipes] Skip reference price for recipe ${id}:`,
-            (error as Error)?.message,
-          );
-          return null;
-        }
-      }),
-    );
-
-    const items = results.filter(
-      (item): item is NonNullable<typeof item> => item !== null,
-    );
+    const entries = await this.getCachedReferencePricesForIds(idList);
+    const items = entries.map((entry) => ({
+      recipeId: entry.recipeId,
+      minPricePer100g: entry.minPricePer100g,
+      lifeStagePrices: entry.lifeStagePrices,
+    }));
 
     return ApiResponseDto.success({ items });
   }

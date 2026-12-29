@@ -135,57 +135,127 @@
       <text class="recipe-count">共 {{ totalCount }} 道食谱</text>
     </view>
 
-    <!-- 三筛选：肉类 / 特性 / 避开 -->
+    <!-- 吸顶单行筛选栏：肉类/水产 · 特性 · 避开 + 随栏吸顶 🔍 与 排序 ⇅ -->
     <view class="filter-bar">
       <view class="sf-bar">
-        <view
-          :class="['sf-pill', { 'is-active': shelfHasSelection('main'), 'is-open': shelfOpenSheet === 'main' }]"
-          @tap="openShelfSheet('main')"
-        >
-          <text class="sf-pill-text">{{ mainProteinPillText }}</text>
-          <text class="sf-pill-car">▼</text>
+        <scroll-view scroll-x class="sf-pills-scroll" :show-scrollbar="false">
+          <view class="sf-pills-row">
+            <view
+              :class="['sf-pill', { 'is-active': shelfHasSelection('protein'), 'is-open': shelfOpenSheet === 'protein' }]"
+              @tap="openShelfSheet('protein')"
+            >
+              <text class="sf-pill-text">{{ proteinPillText }}</text>
+              <text class="sf-pill-car">▼</text>
+            </view>
+            <view
+              :class="['sf-pill', { 'is-active': shelfHasSelection('needs'), 'is-open': shelfOpenSheet === 'needs' }]"
+              @tap="openShelfSheet('needs')"
+            >
+              <text class="sf-pill-text">{{ needsPillText }}</text>
+              <text class="sf-pill-car">▼</text>
+            </view>
+            <view
+              :class="['sf-pill', { 'is-avoid-active': shelfHasSelection('avoid'), 'is-open': shelfOpenSheet === 'avoid' }]"
+              @tap="openShelfSheet('avoid')"
+            >
+              <text class="sf-pill-text">避开</text>
+              <text class="sf-pill-car">▼</text>
+              <text v-if="shelfSelectionCount('avoid')" class="sf-pill-count sf-pill-count--avoid">{{ shelfSelectionCount('avoid') }}</text>
+            </view>
+          </view>
+        </scroll-view>
+
+        <!-- 右侧常驻工具：小 🔍 + 排序 ⇅ -->
+        <view class="sf-tools">
+          <view
+            :class="['sf-tool-btn', 'sf-tool-btn--icon', { 'is-lit': searchExpanded || Boolean(searchQuery.trim()) }]"
+            @tap="toggleSearchExpand"
+          >
+            <text class="sf-tool-search-icon">🔍</text>
+            <view v-if="searchQuery.trim() && !searchExpanded" class="sf-tool-dot"></view>
+          </view>
+          <view
+            :class="['sf-tool-btn', 'sf-tool-btn--sort', { 'is-lit': sortBy !== 'newest' }]"
+            @tap="openShelfSheet('sort')"
+          >
+            <text class="sf-tool-sort-text">{{ currentSortOption.short }}</text>
+            <text class="sf-tool-sort-arrow">⇅</text>
+          </view>
         </view>
-        <view
-          :class="['sf-pill', { 'is-active': shelfHasSelection('needs'), 'is-open': shelfOpenSheet === 'needs' }]"
-          @tap="openShelfSheet('needs')"
-        >
-          <text class="sf-pill-text">{{ needsPillText }}</text>
-          <text class="sf-pill-car">▼</text>
-        </view>
-        <view
-          :class="['sf-pill', { 'is-active': shelfHasSelection('avoid'), 'is-open': shelfOpenSheet === 'avoid' }]"
-          @tap="openShelfSheet('avoid')"
-        >
-          <text class="sf-pill-text">避开</text>
-          <text class="sf-pill-car">▼</text>
-          <text v-if="shelfSelectionCount('avoid')" class="sf-pill-count">{{ shelfSelectionCount('avoid') }}</text>
-        </view>
-        <text
-          v-if="hasShelfFilters && !hasActiveStripTags"
-          class="sf-active-clear sf-active-clear--inline"
-          @tap="resetShelfAll()"
-        >清除筛选</text>
       </view>
-      <view v-if="hasActiveStripTags" class="sf-active-strip">
+
+      <!-- 吸顶区内可展开搜索栏（平时收起 0 占位，滚到列表中间也能随手点开） -->
+      <view v-if="searchExpanded" class="sf-search-wrap">
+        <view class="sf-search-row">
+          <view class="sf-search-box">
+            <text class="sf-search-icon">🔍</text>
+            <input
+              class="sf-search-input"
+              type="text"
+              :value="searchInputText"
+              placeholder="搜菜名或具体食材，如 南瓜、山药、蓝莓…"
+              placeholder-class="sf-search-placeholder"
+              confirm-type="search"
+              :focus="searchExpanded"
+              @input="onSearchInput"
+              @confirm="onSearchConfirm"
+            />
+            <view v-if="searchInputText" class="sf-search-clear" @tap="clearHomeSearch">
+              <text>×</text>
+            </view>
+          </view>
+          <text class="sf-search-collapse" @tap="collapseHomeSearch">收起</text>
+        </view>
+
+        <!-- 智能搜索辅助区：空态给热词；输食材名时支持一键「转为避开」 -->
+        <view v-if="!searchInputText.trim()" class="sf-search-assist">
+          <text class="sf-search-assist-tip">搜菜名或具体食材（点词即搜，也可一键转避开）：</text>
+          <view class="sf-search-hot-row">
+            <view
+              v-for="term in hotSearchTerms"
+              :key="term"
+              class="sf-hot-chip"
+              @tap="applyHotSearchTerm(term)"
+            >
+              <text>{{ term }}</text>
+            </view>
+          </view>
+        </view>
+        <view v-else-if="quickAvoidSearchCandidates.length > 0" class="sf-search-assist">
+          <view class="sf-search-assist-head">
+            <text class="sf-search-assist-tip">不想吃「{{ searchInputText.trim() }}」？一键加入避开清单</text>
+          </view>
+          <view class="sf-search-hot-row">
+            <view
+              v-for="cand in quickAvoidSearchCandidates"
+              :key="cand.name"
+              :class="['sf-quick-avoid-btn', { 'is-done': isFoodAlreadyAvoided(cand.name) }]"
+              @tap="convertSearchFoodToAvoid(cand)"
+            >
+              <text>{{ isFoodAlreadyAvoided(cand.name) ? `✓ 已避开「${cand.name}」` : `🚫 避开「${cand.name}」` }}</text>
+            </view>
+          </view>
+        </view>
+      </view>
+
+      <!-- 已选条件条（空时自动隐藏；完整兼容外部页带入的生命阶段/过敏原标签） -->
+      <view v-if="activeFilterChips.length > 0" class="sf-active-strip">
         <view class="sf-active-tags">
           <view
-            v-if="activeLifeStageFilterLabel"
-            class="sf-active-tag"
-            @tap="clearLifeStageFilter"
+            v-for="chip in activeFilterChips"
+            :key="chip.key"
+            :class="[
+              'sf-active-tag',
+              chip.kind === 'avoid' ? 'sf-active-tag--allergy' : '',
+              chip.kind === 'stage' ? 'sf-active-tag--stage' : ''
+            ]"
+            @tap="removeActiveFilterChip(chip)"
           >
-            <text class="sf-active-tag-text">适用：{{ activeLifeStageFilterLabel }}</text>
-            <text class="sf-active-tag-close">×</text>
-          </view>
-          <view
-            v-if="allergenExcludedSummaryText"
-            class="sf-active-tag sf-active-tag--allergy"
-            @tap="clearAllergenExclusion"
-          >
-            <text class="sf-active-tag-text">避开过敏：{{ allergenExcludedSummaryText }}</text>
+            <text class="sf-active-tag-text">{{ chip.label }}</text>
             <text class="sf-active-tag-close">×</text>
           </view>
         </view>
-        <text class="sf-active-clear" @tap="resetShelfAll()">清除筛选</text>
+        <text class="sf-active-clear" @tap="resetShelfAll()">清空</text>
       </view>
     </view>
 
@@ -233,12 +303,21 @@
             </view>
           </view>
 
-          <!-- 主要原料 (前6名) -->
+          <!-- 主要原料 (前6名，命中搜索/肉类水产时高亮并补展示前6外的命中食材) -->
           <view v-if="recipe.items && recipe.items.length > 0" class="ingredients">
             <text class="ingredients-label">主要原料：</text>
-            <text class="ingredients-list">
-              {{ recipe.items.map((item: RecipeItem) => item.name).join('、') }}
-            </text>
+            <template v-for="(seg, sIdx) in getCardIngredientsView(recipe).topSegments" :key="seg.name + '-' + sIdx">
+              <text v-if="sIdx > 0" class="ingredients-list">、</text>
+              <text :class="seg.hit ? 'ing-hit' : 'ingredients-list'">{{ seg.name }}</text>
+            </template>
+            <template v-if="getCardIngredientsView(recipe).extraMatched.length > 0">
+              <text class="ing-extra-sep"> · 含 </text>
+              <text
+                v-for="(extraName, eIdx) in getCardIngredientsView(recipe).extraMatched"
+                :key="extraName + '-' + eIdx"
+                class="ing-hit"
+              >{{ extraName }}</text>
+            </template>
           </view>
 
           <!-- 成品参考价与收藏合一胶囊/加购操作行（不随参考价异步加载闪烁隐藏） -->
@@ -296,9 +375,12 @@
         <view class="empty-ornament" aria-hidden="true">
           <view class="empty-ornament-inner"></view>
         </view>
-        <view class="empty-title">暂无食谱</view>
-        <view class="empty-subtitle">当前筛选条件下没有找到食谱</view>
-        <button class="btn-reset" @tap="resetFilters">重置筛选</button>
+        <view class="empty-title">当前组合下没有匹配的食谱</view>
+        <view class="empty-subtitle">可能是筛选与「避开」条件叠加较严，可点上方标签单独取消，或重置后重新挑选</view>
+        <view class="empty-actions">
+          <button class="btn-reset" @tap="resetFilters">一键清空筛选</button>
+          <button class="btn-reset btn-reset--secondary" @tap="goToCustomRecipe">去定制专属食谱</button>
+        </view>
       </view>
       <!-- 空车不占位；有菜时为底部悬浮配餐栏预留安全间距 -->
       <view v-if="freshCartItems.length > 0" class="home-cart-safe-spacer" />
@@ -371,47 +453,167 @@
       </view>
     </view>
 
-    <!-- 食谱橱窗筛选弹层：必须用 v-if 挂载。
-         v-show 在小程序里编译成 hidden，而 .sf-mask 自己设了 display:flex，
-         会盖掉 hidden 的 display:none，导致弹层一进首页就常驻、关不掉。 -->
+    <!-- 食谱橱窗筛选/排序弹层（v-if 挂载，弹起时隐藏底部 tabBar 避免遮挡操作按钮） -->
     <view v-if="shelfOpenSheet" class="sf-mask" @tap="closeShelfSheet">
       <view class="sf-sheet" @tap.stop>
         <view class="sf-handle"></view>
         <view class="sf-head">
-          <text class="sf-title">{{ shelfSheetTitle }}</text>
+          <view class="sf-head-copy">
+            <text class="sf-title">{{ shelfSheetTitle }}</text>
+            <text v-if="shelfSheetSubtitle" class="sf-subtitle">{{ shelfSheetSubtitle }}</text>
+          </view>
           <text class="sf-close" @tap="closeShelfSheet">×</text>
         </view>
 
+        <!-- 避开抽屉顶部固定区：抽屉内搜食材 + 已避开汇总 + 狗狗过敏一键避开（挑食仅备注+可选快捷勾选） -->
+        <view v-if="shelfOpenSheet === 'avoid'" class="sf-avoid-sticky">
+          <view class="sf-drawer-search">
+            <text class="sf-drawer-search-icon">🔍</text>
+            <input
+              class="sf-drawer-search-input"
+              type="text"
+              :value="avoidSheetSearch"
+              placeholder="输入具体食材秒找，如 山药、牛肝、牛心…"
+              placeholder-class="sf-search-placeholder"
+              @input="onAvoidSheetSearchInput"
+            />
+            <view v-if="avoidSheetSearch" class="sf-search-clear" @tap="clearAvoidSheetSearch">
+              <text>×</text>
+            </view>
+          </view>
+
+          <view v-if="draftSelectedAvoidChips.length > 0" class="sf-draft-selected">
+            <text class="sf-draft-selected-label">已避开({{ draftSelectedAvoidChips.length }})：</text>
+            <view
+              v-for="chip in draftSelectedAvoidChips"
+              :key="chip.key"
+              class="sf-draft-chip"
+              @tap="removeDraftAvoidChip(chip)"
+            >
+              <text>{{ chip.label }}</text>
+              <text class="sf-draft-chip-x">×</text>
+            </view>
+          </view>
+
+          <view v-if="dogAllergyCards.length > 0 && !avoidSheetSearch.trim()" class="sf-dog-box">
+            <view class="sf-dog-box-head">
+              <text class="sf-dog-box-title">按狗狗过敏档案一键避开</text>
+              <text class="sf-dog-box-tip">仅自动勾过敏，挑食下方参考</text>
+            </view>
+            <view class="sf-dog-pills">
+              <view
+                v-for="dogCard in dogAllergyCards"
+                :key="dogCard.dogId"
+                :class="['sf-dog-pill', { 'is-on': shelfDraft.draftDogId === dogCard.dogId }]"
+                @tap="toggleDraftDogAllergy(dogCard)"
+              >
+                <text>{{ dogCard.dogName }}过敏：{{ dogCard.allergenLabels.join('、') || '已记录' }}</text>
+                <text v-if="shelfDraft.draftDogId === dogCard.dogId" class="sf-dog-pill-check"> ✓</text>
+              </view>
+            </view>
+            <view v-if="activeDraftDogAllergy && activeDraftDogAllergy.pickyNote" class="sf-dog-picky">
+              <text class="sf-dog-picky-note">{{ activeDraftDogAllergy.dogName }}挑食备注：“{{ activeDraftDogAllergy.pickyNote }}”</text>
+              <view v-if="activeDraftDogAllergy.pickyMatchedFoods.length > 0" class="sf-dog-picky-chips">
+                <view
+                  v-for="foodName in activeDraftDogAllergy.pickyMatchedFoods"
+                  :key="foodName"
+                  :class="['sf-picky-quick', { 'is-on': isDraftFoodAvoided(foodName) }]"
+                  @tap="toggleDraftPickyQuickFood(foodName)"
+                >
+                  <text>{{ isDraftFoodAvoided(foodName) ? `✓ 已避开「${foodName}」` : `+ 顺手避开「${foodName}」` }}</text>
+                </view>
+              </view>
+            </view>
+          </view>
+        </view>
+
+        <!-- 排序抽屉：直接点选生效，不需要底部重置/确定栏 -->
+        <view v-if="shelfOpenSheet === 'sort'" class="sf-body sf-body--auto sf-sort-body">
+          <view
+            v-for="opt in sortOptions"
+            :key="opt.key"
+            :class="['sf-row', 'sf-row--desc', { 'is-on': sortBy === opt.key }]"
+            @tap="selectSortOption(opt.key)"
+          >
+            <view class="sf-row-copy">
+              <text class="sf-row-label">{{ opt.label }}</text>
+              <text class="sf-row-desc">{{ opt.desc }}</text>
+            </view>
+            <view class="sf-check">
+              <text v-if="sortBy === opt.key">✓</text>
+            </view>
+          </view>
+        </view>
+
         <scroll-view
+          v-else
           scroll-y
           :class="['sf-body', shelfOpenSheet === 'avoid' ? 'sf-body--tall' : 'sf-body--auto']"
         >
-          <!-- 肉类：可多选，命中所选任一肉种即可 -->
-          <view v-if="shelfOpenSheet === 'main'" class="sf-chips">
-            <view
-              v-for="opt in shelfOptions.mainProtein"
-              :key="opt.value"
-              :class="['sf-chip', { 'is-on': shelfDraft.mainProteinNodeIds.includes(opt.value) }]"
-              @tap="toggleShelfMain(opt.value)"
-            >
-              <text>{{ opt.label }}</text>
-              <text class="sf-chip-n">{{ opt.count }}</text>
-            </view>
+          <!-- 肉类 / 水产：多选（含该肉/鱼贝即算） -->
+          <view v-if="shelfOpenSheet === 'protein'" class="sf-protein-wrap">
             <view v-if="shelfOptionsLoading" class="sf-empty">加载中…</view>
             <view v-else-if="shelfOptionsError" class="sf-empty" @tap="loadShelfOptions">加载失败，点此重试</view>
-            <view v-else-if="!shelfOptions.mainProtein.length" class="sf-empty">暂无可选</view>
+            <template v-else-if="meatProteinOptions.length > 0 || seafoodProteinOptions.length > 0">
+              <view v-if="meatProteinOptions.length > 0" class="sf-section-block">
+                <text class="sf-section-label">畜禽肉类</text>
+                <view class="sf-chips">
+                  <view
+                    v-for="opt in meatProteinOptions"
+                    :key="opt.value"
+                    :class="['sf-chip', { 'is-on': shelfDraft.proteinKeys.includes(opt.value) }]"
+                    @tap="toggleShelfProtein(opt.value)"
+                  >
+                    <text>{{ opt.label }}</text>
+                    <text class="sf-chip-n">{{ opt.count }}</text>
+                  </view>
+                </view>
+              </view>
+              <view v-if="seafoodProteinOptions.length > 0" class="sf-section-block sf-section-block--sep">
+                <text class="sf-section-label">鱼贝水产</text>
+                <view class="sf-chips">
+                  <view
+                    v-for="opt in seafoodProteinOptions"
+                    :key="opt.value"
+                    :class="['sf-chip', { 'is-on': shelfDraft.proteinKeys.includes(opt.value) }]"
+                    @tap="toggleShelfProtein(opt.value)"
+                  >
+                    <text>{{ opt.label }}</text>
+                    <text class="sf-chip-n">{{ opt.count }}</text>
+                  </view>
+                </view>
+              </view>
+            </template>
+            <!-- 兜底：若后端尚未返回新版 proteinOptions，平滑退回 mainProtein -->
+            <view v-else-if="shelfOptions.mainProtein.length > 0" class="sf-chips">
+              <view
+                v-for="opt in shelfOptions.mainProtein"
+                :key="opt.value"
+                :class="['sf-chip', { 'is-on': shelfDraft.mainProteinNodeIds.includes(opt.value) }]"
+                @tap="toggleShelfMain(opt.value)"
+              >
+                <text>{{ opt.label }}</text>
+                <text class="sf-chip-n">{{ opt.count }}</text>
+              </view>
+            </view>
+            <view v-else class="sf-empty">暂无可选</view>
           </view>
 
-          <!-- 特性：可多选，同时满足 -->
+          <!-- 特性：5 个合规标签（同时满足） -->
           <view v-else-if="shelfOpenSheet === 'needs'" class="sf-rows">
             <view
               v-for="opt in shelfOptions.needs"
               :key="opt.value"
-              :class="['sf-row', { 'is-on': shelfDraft.needTagIds.includes(opt.value) }]"
+              :class="['sf-row', 'sf-row--desc', { 'is-on': shelfDraft.needTagIds.includes(opt.value) }]"
               @tap="toggleShelfNeed(opt.value)"
             >
-              <text class="sf-row-label">{{ opt.label }}</text>
-              <text class="sf-row-count">{{ opt.count }} 道</text>
+              <view class="sf-row-copy">
+                <view class="sf-row-title-line">
+                  <text class="sf-row-label">{{ opt.label }}</text>
+                  <text class="sf-row-count">{{ opt.count }} 道</text>
+                </view>
+                <text v-if="getNeedDescription(opt.label)" class="sf-row-desc">{{ getNeedDescription(opt.label) }}</text>
+              </view>
               <view class="sf-check">
                 <text v-if="shelfDraft.needTagIds.includes(opt.value)">✓</text>
               </view>
@@ -421,194 +623,91 @@
             <view v-else-if="!shelfOptions.needs.length" class="sf-empty">暂无可选</view>
           </view>
 
-          <!-- 避开：原料标签树 -->
+          <!-- 双层避开：大类/动物全源整避 + 具体食物精准单选 -->
           <view v-else class="sf-avoid">
-            <view v-if="allergenSuggestion" class="allergen-hint">
-              <text class="allergen-hint__title">
-                「{{ allergenSuggestion.dogName }}」的健康档案里记了过敏
-              </text>
-              <text class="allergen-hint__list">
-                {{ allergenSuggestion.allergenNames.join('、') || '（已记录）' }}
-              </text>
-              <view class="allergen-hint__action" @tap="applyShelfAllergenSuggestion()">
-                一键避开这些食材
-              </view>
-            </view>
             <view v-if="shelfOptionsLoading" class="sf-empty">加载中…</view>
             <view v-else-if="shelfOptionsError" class="sf-empty" @tap="loadShelfOptions">加载失败，点此重试</view>
-            <view v-for="group in shelfAvoidGroups" :key="group.value" class="sf-group">
-                <view
-                  :class="[
-                    'sf-group-head',
-                    {
-                      'is-on': shelfDraft.avoidTagIds.includes(group.value),
-                      'is-off': group.disabled
-                    }
-                  ]"
-                  @tap="onShelfGroupTap(group)"
-                >
-                  <text class="sf-group-name">{{ group.displayLabel }}</text>
-                  <text class="sf-group-count">{{ group.count }} 道</text>
-                  <text v-if="group.disabled" class="sf-group-warn">会避开全部食谱</text>
-                  <view v-else class="sf-check">
-                    <text v-if="shelfDraft.avoidTagIds.includes(group.value)">✓</text>
-                  </view>
+            <view v-else-if="filteredAvoidGroups.length === 0" class="sf-empty">没找到包含该关键词的食材</view>
+            <view v-for="group in filteredAvoidGroups" :key="group.tagId" class="sf-group">
+              <view class="sf-group-bar">
+                <view class="sf-group-toggle" @tap="toggleAvoidGroupExpand(group.tagId)">
+                  <text class="sf-group-arrow">{{ isAvoidGroupExpanded(group.tagId) ? '▼' : '▶' }}</text>
+                  <text class="sf-group-name">{{ group.label }}</text>
+                  <text class="sf-group-count">{{ group.count }}道</text>
+                  <text v-if="countDraftAvoidInGroup(group) > 0" class="sf-group-chosen">已避{{ countDraftAvoidInGroup(group) }}项</text>
                 </view>
-                <text v-if="group.examples.length" class="sf-group-examples">
-                  如：{{ group.examples.join('、') }}
-                </text>
-                <view v-if="group.children.length" class="sf-chips sf-chips--sub">
+                <text v-if="group.disabled" class="sf-group-warn">整类会排空，请下选单品</text>
+                <view
+                  v-else
+                  :class="['sf-group-all-btn', { 'is-on': shelfDraft.avoidTagIds.includes(group.tagId) }]"
+                  @tap.stop="onShelfGroupTap(group)"
+                >
+                  <text>{{ shelfDraft.avoidTagIds.includes(group.tagId) ? '✓ 已避整类' : '避开整类' }}</text>
+                </view>
+              </view>
+
+              <template v-if="isAvoidGroupExpanded(group.tagId)">
+                <text v-if="group.rawLabel === '肉类'" class="sf-group-hint">按动物来源整避会连带对应内脏，保护真过敏；也可展开单选具体肉块</text>
+                <text v-else-if="group.rawLabel === '内脏'" class="sf-group-hint">可直接单选牛肝、牛心等，不再一刀切排空全店</text>
+
+                <!-- 动物全源/鱼贝大类芯片 -->
+                <view v-if="group.filteredSpecies.length > 0" class="sf-chips sf-chips--sub">
                   <view
-                    v-for="child in group.children"
-                    :key="child.value"
+                    v-for="sp in group.filteredSpecies"
+                    :key="sp.tagId"
                     :class="[
                       'sf-chip',
                       'sf-chip--sm',
-                      { 'is-on': shelfDraft.avoidTagIds.includes(child.value) }
+                      shelfDraft.avoidTagIds.includes(sp.tagId)
+                        ? 'is-avoid'
+                        : (shelfDraft.avoidTagIds.includes(group.tagId) ? 'is-covered' : '')
                     ]"
-                    @tap="toggleShelfAvoid(child.value)"
+                    @tap="toggleShelfAvoidTag(sp.tagId, group.tagId)"
                   >
-                    <text>{{ child.label }}</text>
-                    <text class="sf-chip-n">{{ child.count }}</text>
+                    <text>{{ sp.label }}</text>
+                    <text class="sf-chip-n">{{ sp.count }}</text>
                   </view>
                 </view>
-                <text v-if="group.disabled && group.children.length" class="sf-group-warn2">
-                  整类选会排除全部 {{ shelfOptions.total }} 道食谱
-                </text>
-              </view>
-          </view>
-        </scroll-view>
 
-        <view class="sf-actions">
-          <view class="sf-btn sf-btn--ghost" @tap="resetShelfDraft">重置</view>
-          <view class="sf-btn sf-btn--primary" @tap="applyShelfDraft">{{ shelfPrimaryText }}</view>
-        </view>
-      </view>
-    </view>
-
-    <view v-if="showLifeStageDrawer" class="drawer-mask" @tap="cancelLifeStageDrawer">
-      <view class="drawer-content" @tap.stop>
-        <view class="drawer-header">
-          <text class="drawer-title">生命阶段</text>
-          <text class="close-btn" @tap="cancelLifeStageDrawer">×</text>
-        </view>
-        <view class="drawer-desc">可多选，筛选适用所选生命阶段的食谱</view>
-        <scroll-view class="drawer-body" scroll-y>
-          <view class="tag-grid">
-            <view
-              v-for="stage in filterOptions.lifeStages"
-              :key="stage.value"
-              class="tag-item"
-              :class="{ active: stage.value ? draftFilterState.selectedLifeStages.includes(stage.value) : draftFilterState.selectedLifeStages.length === 0 }"
-              @tap="toggleLifeStage(stage.value)"
-            >
-              {{ stage.label }}
-            </view>
-          </view>
-        </scroll-view>
-        <view class="drawer-actions">
-          <view class="drawer-action drawer-action-secondary" @tap="resetLifeStageDraft">重置</view>
-          <view class="drawer-action drawer-action-primary" @tap="applyLifeStagesFilter">查看结果</view>
-        </view>
-      </view>
-    </view>
-
-    <!-- 健康类型筛选抽屉（字典合规化完成前不对顾客展示） -->
-    <view v-if="HEALTH_TAG_FILTER_ENABLED && showHealthTagsDrawer" class="drawer-mask" @tap="cancelHealthTagsDrawer">
-      <view class="drawer-content" @tap.stop>
-        <view class="drawer-header">
-          <text class="drawer-title">疾病/功能</text>
-          <text class="close-btn" @tap="cancelHealthTagsDrawer">×</text>
-        </view>
-        <view class="drawer-desc">可多选，筛选具有所选健康标签的食谱</view>
-        <scroll-view class="drawer-body" scroll-y>
-          <view class="tag-grid">
-            <view
-              v-for="tag in filterOptions.healthTags"
-              :key="tag.value"
-              class="tag-item"
-              :class="{ active: tag.value ? draftFilterState.selectedHealthTags.includes(tag.value) : draftFilterState.selectedHealthTags.length === 0 }"
-              @tap="toggleHealthTag(tag.value)"
-            >
-              {{ tag.label }}
-            </view>
-          </view>
-        </scroll-view>
-        <view class="drawer-actions">
-          <view class="drawer-action drawer-action-secondary" @tap="resetHealthTagsDraft">重置</view>
-          <view class="drawer-action drawer-action-primary" @tap="applyHealthTagsFilter">查看结果</view>
-        </view>
-      </view>
-    </view>
-
-    <!-- 不吃这些筛选抽屉 -->
-    <view v-if="showExcludedTagsDrawer" class="drawer-mask" @tap="cancelExcludedTagsDrawer">
-      <view class="drawer-content" @tap.stop>
-        <view class="drawer-header">
-          <text class="drawer-title">挑食/过敏</text>
-          <text class="close-btn" @tap="cancelExcludedTagsDrawer">×</text>
-        </view>
-        <scroll-view class="drawer-body" scroll-y>
-          <view class="drawer-desc">选择要排除的食材，包含该食材的食谱将不会显示</view>
-
-          <!-- 档案里记的过敏（2026-10-04，第一期）。
-               改造前这里完全不读档案 —— 顾客在健康管理里点了"鸡肉过敏"，
-               到这里还得自己再挑一遍。现在把结论直接摆出来，
-               让他看得见"系统记住了"，也随时能取消。 -->
-          <view v-if="allergenSuggestion" class="allergen-hint">
-            <text class="allergen-hint__title">
-              「{{ allergenSuggestion.dogName }}」的健康档案里记了过敏
-            </text>
-            <text class="allergen-hint__list">
-              {{ allergenSuggestion.allergenNames.join('、') || '（已记录）' }}
-            </text>
-            <view class="allergen-hint__action" @tap="applyAllergenSuggestion()">
-              一键避开这些食材
-            </view>
-          </view>
-
-          <!-- 已选排除食材标签 -->
-          <view v-if="getDraftExcludedIngredientNames().length > 0" class="excluded-tags">
-            <text class="excluded-label">已排除：</text>
-            <view
-              v-for="name in getDraftExcludedIngredientNames()"
-              :key="name"
-              class="excluded-tag"
-              @tap="removeDraftExcludedIngredient(name)"
-            >
-              {{ name }} x
-            </view>
-          </view>
-
-          <!-- 按 CFCT 分类展示食材 -->
-          <view
-            v-for="group in filterOptions.ingredientGroups"
-            :key="group.category"
-            class="ingredient-group"
-          >
-            <view class="group-header" @tap="toggleGroup(group.category)">
-              <text class="group-arrow">{{ expandedGroups.has(group.category) ? '▼' : '▶' }}</text>
-              <text class="group-name">{{ group.category }}</text>
-              <text class="group-count">({{ group.ingredients.length }})</text>
-            </view>
-            <view v-if="expandedGroups.has(group.category)" class="group-body">
-              <view class="tag-grid">
-                <view
-                  v-for="ing in group.ingredients"
-                  :key="ing.name"
-                  class="tag-item"
-                  :class="{ excluded: isDraftIngredientExcluded(ing.name) }"
-                  @tap="toggleExcludedIngredient(ing.name)"
-                >
-                  {{ ing.name }}
+                <!-- 肉类下的具体肉块默认折叠，搜索时自动展开 -->
+                <template v-if="group.rawLabel === '肉类' && !avoidSheetSearch.trim()">
+                  <view class="sf-meat-cuts-toggle" @tap="toggleExpandedMeatCuts">
+                    <text>{{ expandedMeatCuts ? '收起具体肉块 ▴' : '只想避开具体肉块（如单避鸡胸/牛霖）▾' }}</text>
+                  </view>
+                  <view v-if="expandedMeatCuts && group.filteredItems.length > 0" class="sf-chips sf-chips--sub">
+                    <view
+                      v-for="food in group.filteredItems"
+                      :key="food.name"
+                      :class="['sf-chip', 'sf-chip--sm', getFoodAvoidChipClass(food)]"
+                      @tap="onAvoidFoodChipTap(food)"
+                    >
+                      <text>{{ food.name }}</text>
+                      <text class="sf-chip-n">{{ shelfOptions.total > 0 && food.count >= shelfOptions.total ? '全含' : food.count }}</text>
+                    </view>
+                  </view>
+                </template>
+                <view v-else-if="group.filteredItems.length > 0" class="sf-chips sf-chips--sub">
+                  <view
+                    v-for="food in group.filteredItems"
+                    :key="food.name"
+                    :class="['sf-chip', 'sf-chip--sm', getFoodAvoidChipClass(food)]"
+                    @tap="onAvoidFoodChipTap(food)"
+                  >
+                    <text>{{ food.name }}</text>
+                    <text class="sf-chip-n">{{ shelfOptions.total > 0 && food.count >= shelfOptions.total ? '全含' : food.count }}</text>
+                  </view>
                 </view>
-              </view>
+              </template>
+              <text v-else-if="group.items.length > 0" class="sf-group-examples">
+                含：{{ group.items.slice(0, 6).map((i) => i.name).join('、') }}{{ group.items.length > 6 ? ` 等 ${group.items.length} 种` : '' }}
+              </text>
             </view>
           </view>
         </scroll-view>
-        <view class="drawer-actions">
-          <view class="drawer-action drawer-action-secondary" @tap="resetExcludedTagsDraft">重置</view>
-          <view class="drawer-action drawer-action-primary" @tap="applyExcludedTagsFilter">查看结果</view>
+
+        <view v-if="shelfOpenSheet !== 'sort'" class="sf-actions">
+          <view class="sf-btn sf-btn--ghost" @tap="resetShelfDraft">{{ shelfResetBtnText }}</view>
+          <view :class="['sf-btn', 'sf-btn--primary', { 'sf-btn--warn': shelfPreviewEmpty }]" @tap="applyShelfDraft">{{ shelfPrimaryText }}</view>
         </view>
       </view>
     </view>
@@ -648,6 +747,20 @@ import {
   normalizeDogAllergenProfile,
   type DogAllergenProfile,
 } from '../../utils/dog-allergy-match'
+import {
+  SHOWCASE_HOT_SEARCH_TERMS,
+  SHOWCASE_NEED_DESCRIPTIONS,
+  SHOWCASE_SORT_OPTIONS,
+  buildCardIngredientSegments,
+  extractPickyMatchedFoods,
+  findCoveringAvoidReason,
+  normalizePersistedShowcaseAvoid,
+  resolveQuickAvoidSearchCandidates,
+  type AvoidFoodItemOption,
+  type AvoidGroupOption,
+  type ProteinFilterOption,
+  type ShowcaseSortKey,
+} from '../../utils/showcase-filter'
 import { CURRENT_SHARE_CONFIG } from '@/config/share.config'
 
 interface RecipeItem {
@@ -670,6 +783,10 @@ interface Recipe {
   targetHealthTags: string[]
   applicableLifeStages: string[]
   items: RecipeItem[]
+  /** 命中搜索词或肉类/水产筛选的具体食物原料名 */
+  matchedIngredients?: string[]
+  /** 参考价缓存值（按价格排序或命中缓存时直出） */
+  referencePricePer100g?: number
   viewCount?: number
   favoriteCount?: number
   diyGenCount?: number
@@ -903,9 +1020,6 @@ let staleRecipeCoverRevealTimer: ReturnType<typeof setTimeout> | null = null
 let customerServiceRouteHandled = false
 
 // 筛选相关
-const showLifeStageDrawer = ref(false)
-const showHealthTagsDrawer = ref(false)
-const showExcludedTagsDrawer = ref(false)
 const filterOptions = ref<FilterOptions>({
   lifeStages: [],
   healthTags: [],
@@ -918,78 +1032,75 @@ const filterState = ref<FilterState>({
   excludedIngredientTags: [],
   excludedIngredients: []
 })
-const SHELF_FILTER_STORAGE_KEY = 'home_shelf_filters_v1'
+// 2026-12-30：重进小程序只持久化「避开」清单，临时搜索/排序/肉类/特性每次重进自动复位
+const LEGACY_SHELF_FILTER_STORAGE_KEY = 'home_shelf_filters_v1'
+const SHELF_AVOID_STORAGE_KEY = 'home_shelf_avoid_v2'
 const HOME_PENDING_LIFE_STAGE_FILTER_KEY = 'home_pending_life_stage_filter'
 const HOME_PENDING_AVOID_ALLERGEN_KEY = 'home_pending_avoid_allergen_filter'
 
 interface ShelfFilters {
+  proteinKeys: string[]
   mainProteinNodeIds: string[]
   needTagIds: string[]
   avoidTagIds: string[]
 }
 
-function readShelfFilters(): ShelfFilters {
+const persistedExcludedIngredientNames = ref<string[]>([])
+
+function readPersistedAvoid(): { avoidTagIds: string[]; excludedIngredientNames: string[] } {
   try {
-    const saved = uni.getStorageSync(SHELF_FILTER_STORAGE_KEY)
-    if (!saved || typeof saved !== 'object') {
-      return { mainProteinNodeIds: [], needTagIds: [], avoidTagIds: [] }
+    const savedV2 = uni.getStorageSync(SHELF_AVOID_STORAGE_KEY)
+    if (savedV2 && typeof savedV2 === 'object') {
+      return normalizePersistedShowcaseAvoid(savedV2)
     }
-    return {
-      mainProteinNodeIds: Array.isArray(saved.mainProteinNodeIds) ? saved.mainProteinNodeIds : [],
-      needTagIds: Array.isArray(saved.needTagIds) ? saved.needTagIds : [],
-      avoidTagIds: Array.isArray(saved.avoidTagIds) ? saved.avoidTagIds : []
+    // 兼容迁移旧版：仅迁移 avoidTagIds，丢弃旧版残留的正向筛选，避免误伤老用户
+    const legacy = uni.getStorageSync(LEGACY_SHELF_FILTER_STORAGE_KEY)
+    if (legacy && typeof legacy === 'object') {
+      return normalizePersistedShowcaseAvoid({ avoidTagIds: legacy.avoidTagIds })
     }
+    return { avoidTagIds: [], excludedIngredientNames: [] }
   } catch {
-    return { mainProteinNodeIds: [], needTagIds: [], avoidTagIds: [] }
+    return { avoidTagIds: [], excludedIngredientNames: [] }
   }
 }
 
-const newFilters = ref<ShelfFilters>(readShelfFilters())
+const initialAvoid = readPersistedAvoid()
+persistedExcludedIngredientNames.value = initialAvoid.excludedIngredientNames
+
+const newFilters = ref<ShelfFilters>({
+  proteinKeys: [],
+  mainProteinNodeIds: [],
+  needTagIds: [],
+  avoidTagIds: [...initialAvoid.avoidTagIds],
+})
+const searchExpanded = ref(false)
+const searchInputText = ref('')
+const searchQuery = ref('')
+const sortBy = ref<ShowcaseSortKey>('newest')
+const sortOptions = SHOWCASE_SORT_OPTIONS
+const hotSearchTerms = SHOWCASE_HOT_SEARCH_TERMS
+let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null
+
 const pendingLifeStageLabel = ref('')
 const pendingAvoidAllergenLabel = ref('')
 const pendingAvoidAllergenTerms = ref<string[]>([])
 const pendingAvoidAddedTagIds = ref<string[]>([])
+
 const activeLifeStageFilterLabel = computed(() => {
   const stage = filterState.value.selectedLifeStages[0]
   if (!stage) return ''
   return pendingLifeStageLabel.value || getLifeStageLabel(stage)
 })
-const allergenExcludedSummaryText = computed(() => {
-  const names = getExcludedIngredientNames()
-  const matchedAvoidTagIds = allergenSuggestion.value && shelfOptions.avoid.length > 0
-    ? matchAllergenAvoidTagIds(
-        allergenSuggestion.value.profile,
-        shelfOptions.avoid,
-        shelfOptions.total,
-      ).matchedTagIds.filter((id) => newFilters.value.avoidTagIds.includes(id))
-    : []
-  if (names.length === 0 && matchedAvoidTagIds.length === 0 && !pendingAvoidAllergenLabel.value) {
-    return ''
-  }
-  if (pendingAvoidAllergenLabel.value && (names.length > 0 || newFilters.value.avoidTagIds.length > 0)) {
-    return pendingAvoidAllergenLabel.value
-  }
-  if (allergenSuggestion.value && allergenSuggestion.value.allergenNames.length > 0) {
-    return allergenSuggestion.value.allergenNames.join('、')
-  }
-  return names.slice(0, 3).join('、') + (names.length > 3 ? ` 等${names.length}项` : '')
-})
-const hasActiveStripTags = computed(
-  () => Boolean(activeLifeStageFilterLabel.value || allergenExcludedSummaryText.value)
+
+const currentSortOption = computed(
+  () => sortOptions.find((o) => o.key === sortBy.value) || sortOptions[0],
 )
-const hasShelfFilters = computed(
-  () =>
-    newFilters.value.mainProteinNodeIds.length > 0 ||
-    newFilters.value.needTagIds.length > 0 ||
-    newFilters.value.avoidTagIds.length > 0 ||
-    filterState.value.selectedLifeStages.length > 0 ||
-    filterState.value.excludedIngredients.length > 0
-)
+
 let pendingShelfRefresh = false
 let recipeRequestSeq = 0
 let allergenSuggestionSeq = 0
 
-type ShelfSheetKey = 'main' | 'needs' | 'avoid'
+type ShelfSheetKey = 'protein' | 'needs' | 'avoid' | 'sort'
 
 interface ShelfFilterOption {
   value: string
@@ -1000,143 +1111,371 @@ interface ShelfFilterOption {
 
 interface ShelfFilterOptions {
   mainProtein: ShelfFilterOption[]
+  proteinOptions: ProteinFilterOption[]
   needs: ShelfFilterOption[]
   avoid: ShelfFilterOption[]
+  avoidGroups: AvoidGroupOption[]
   total: number
 }
 
 interface ShelfFilterState {
+  proteinKeys: string[]
   mainProteinNodeIds: string[]
   needTagIds: string[]
   avoidTagIds: string[]
+  draftDogId: string | null
+  draftAvoidSources: Record<string, { dogName: string }>
 }
 
-interface AvoidGroup extends ShelfFilterOption {
-  children: ShelfFilterOption[]
-  disabled: boolean
-  /** 顾客端显示名（「调味」在顾客端叫「香料」） */
-  displayLabel: string
-  /** 没有子标签、展不开的分类，给几个常见例子 */
-  examples: string[]
+interface DogAllergyCard {
+  dogId: string
+  dogName: string
+  allergenLabels: string[]
+  matchedTagIds: string[]
+  matchedIngredientNames: string[]
+  pickyNote: string
+  pickyMatchedFoods: string[]
+  profile: DogAllergenProfile
 }
 
+interface ActiveFilterChip {
+  key: string
+  label: string
+  kind: 'pos' | 'avoid' | 'stage'
+  type: 'stage' | 'search' | 'protein' | 'mainProtein' | 'need' | 'avoidTag' | 'avoidFood' | 'pendingAllergen'
+  value: string
+}
 
+interface DraftAvoidChip {
+  key: string
+  label: string
+  type: 'tag' | 'food'
+  value: string
+}
 
 const shelfOptions = reactive<ShelfFilterOptions>({
   mainProtein: [],
+  proteinOptions: [],
   needs: [],
   avoid: [],
+  avoidGroups: [],
   total: 0
 })
 
 const shelfSelected = reactive<ShelfFilterState>({
+  proteinKeys: [],
   mainProteinNodeIds: [],
   needTagIds: [],
-  avoidTagIds: []
+  avoidTagIds: [...initialAvoid.avoidTagIds],
+  draftDogId: null,
+  draftAvoidSources: {},
 })
 
 const shelfDraft = reactive<ShelfFilterState>({
+  proteinKeys: [],
   mainProteinNodeIds: [],
   needTagIds: [],
-  avoidTagIds: []
+  avoidTagIds: [],
+  draftDogId: null,
+  draftAvoidSources: {},
 })
 
 const shelfOpenSheet = ref<ShelfSheetKey | null>(null)
 const shelfPreviewTotal = ref<number | null>(null)
 const shelfOptionsLoading = ref(false)
 const shelfOptionsError = ref(false)
+const avoidSheetSearch = ref('')
+const expandedAvoidGroupIds = ref<Set<string>>(new Set())
+const expandedMeatCuts = ref(false)
+const dogAllergyCards = ref<DogAllergyCard[]>([])
 let shelfPreviewTimer: ReturnType<typeof setTimeout> | null = null
 let shelfPreviewSeq = 0
 
-const shelfSheetTitle = computed(() => {
-  if (shelfOpenSheet.value === 'main') return '肉类'
-  if (shelfOpenSheet.value === 'needs') return '特性'
-  return '要避开什么？'
+const meatProteinOptions = computed(() =>
+  shelfOptions.proteinOptions.filter((o) => o.group === 'meat'),
+)
+const seafoodProteinOptions = computed(() =>
+  shelfOptions.proteinOptions.filter((o) => o.group === 'seafood'),
+)
+
+const allFoodNames = computed(() => {
+  const names = new Set<string>()
+  for (const g of shelfOptions.avoidGroups) {
+    for (const item of g.items) names.add(item.name)
+  }
+  for (const name of Object.keys(ingredientNameToIds.value)) {
+    names.add(name)
+  }
+  return Array.from(names)
 })
+
+const shelfSheetTitle = computed(() => {
+  if (shelfOpenSheet.value === 'protein') return '肉类 / 水产'
+  if (shelfOpenSheet.value === 'needs') return '食谱特性'
+  if (shelfOpenSheet.value === 'sort') return '食谱排序'
+  return '要避开什么食材？'
+})
+
+const shelfSheetSubtitle = computed(() => {
+  if (shelfOpenSheet.value === 'protein') {
+    return '可多选，配方含所选任一肉类或鱼贝即展示（找其他配菜可用右上角 🔍）'
+  }
+  if (shelfOpenSheet.value === 'needs') {
+    return '可多选，同时满足所选特性'
+  }
+  if (shelfOpenSheet.value === 'avoid') {
+    return '大类/动物全源整避 + 具体食材精准单选（系列全阶段安全核验）'
+  }
+  return ''
+})
+
+const shelfResetBtnText = computed(() =>
+  shelfOpenSheet.value === 'avoid' ? '重置避开' : '重置',
+)
+
+const shelfPreviewEmpty = computed(
+  () => shelfPreviewTotal.value !== null && shelfPreviewTotal.value === 0,
+)
 
 const shelfPrimaryText = computed(() => {
   const total = shelfPreviewTotal.value
-  if (total === null) return '查看结果'
-  return shelfOpenSheet.value === 'avoid' ? `还剩 ${total} 道食谱` : `${total} 道食谱`
+  if (total === null) return shelfOpenSheet.value === 'avoid' ? '确认避开' : '查看结果'
+  if (shelfOpenSheet.value === 'avoid') {
+    return total > 0 ? `确认避开（还剩 ${total} 道）` : '条件过严（还剩 0 道）'
+  }
+  return `查看 ${total} 道食谱`
 })
 
-function shelfOptionLabels(options: ShelfFilterOption[], ids: string[]): string {
-  return ids
-    .map((id) => options.find((opt) => opt.value === id)?.label)
-    .filter((label): label is string => Boolean(label))
-    .join('、')
+function getNeedDescription(label: string): string {
+  return SHOWCASE_NEED_DESCRIPTIONS[label] || ''
 }
 
-// 肉类 / 特性支持多选：按钮直接显示已选名称，未选时保持原按钮名。
-const mainProteinPillText = computed(() => {
-  const ids = shelfSelected.mainProteinNodeIds
-  if (!ids.length) return '肉类'
-  return shelfOptionLabels(shelfOptions.mainProtein, ids) || `已选 ${ids.length} 项`
+function getProteinLabelByKey(key: string): string {
+  const opt = shelfOptions.proteinOptions.find((o) => o.value === key)
+  if (opt) return opt.label
+  return key.replace(/^(meat|seafood):/, '')
+}
+
+function getAvoidTagDisplayLabel(tagId: string): { label: string; isGroup: boolean } {
+  for (const g of shelfOptions.avoidGroups) {
+    if (g.tagId === tagId) return { label: g.label, isGroup: true }
+    const sp = g.species.find((s) => s.tagId === tagId)
+    if (sp) return { label: sp.rawLabel, isGroup: false }
+  }
+  const opt = shelfOptions.avoid.find((o) => o.value === tagId)
+  return { label: opt?.label || tagId, isGroup: Boolean(opt && !opt.parentId) }
+}
+
+const proteinPillText = computed(() => {
+  if (shelfSelected.proteinKeys.length > 0) {
+    const first = getProteinLabelByKey(shelfSelected.proteinKeys[0])
+    return shelfSelected.proteinKeys.length === 1
+      ? first
+      : `${first}+${shelfSelected.proteinKeys.length - 1}`
+  }
+  if (shelfSelected.mainProteinNodeIds.length > 0) {
+    const first =
+      shelfOptions.mainProtein.find(
+        (o) => o.value === shelfSelected.mainProteinNodeIds[0],
+      )?.label || '已选'
+    return shelfSelected.mainProteinNodeIds.length === 1
+      ? first
+      : `${first}+${shelfSelected.mainProteinNodeIds.length - 1}`
+  }
+  return '肉类/水产'
 })
 
 const needsPillText = computed(() => {
   const ids = shelfSelected.needTagIds
   if (!ids.length) return '特性'
-  return shelfOptionLabels(shelfOptions.needs, ids) || `已选 ${ids.length} 项`
+  if (ids.length === 1) {
+    return shelfOptions.needs.find((o) => o.value === ids[0])?.label || '特性 1'
+  }
+  return `特性 ${ids.length}`
 })
 
-// 顾客端叫法：后台原料标签叫「调味」，顾客看不懂；这里显示为「香料」。
-const AVOID_GROUP_LABEL_ALIASES: Record<string, string> = {
-  调味: '香料'
-}
+const quickAvoidSearchCandidates = computed(() =>
+  resolveQuickAvoidSearchCandidates(
+    searchInputText.value,
+    shelfOptions.avoidGroups,
+    shelfOptions.total,
+    4,
+  ),
+)
 
-// 没有子标签、展不开的分类，用几个常见例子说明收的是什么。
-// 示例必须来自线上原料库（2026-11-21 按 /recipes/filter-options 的
-// ingredientGroups 核对过），不要凭经验写库里没有的原料。
-const AVOID_GROUP_EXAMPLES: Record<string, string[]> = {
-  内脏: ['猪肝', '鸡心', '鸭胗'],
-  蛋类: ['鸡蛋'],
-  谷物: ['大米', '燕麦', '小米'],
-  豆类: ['红小豆', '绿豆', '豌豆'],
-  坚果种子: ['巴旦木', '奇亚籽', '白芝麻'],
-  蔬菜: ['西兰花', '胡萝卜', '南瓜'],
-  水果: ['苹果', '蓝莓', '树莓'],
-  菌藻: ['鲜香菇', '白蘑菇', '羊肚菌（鲜）'],
-  薯类: ['红薯', '土豆', '山药'],
-  油脂: ['小麦胚芽油', '橄榄油', '玉米油'],
-  调味: ['丁香粉', '姜黄粉']
-}
+const activeDraftDogAllergy = computed(
+  () =>
+    dogAllergyCards.value.find((d) => d.dogId === shelfDraft.draftDogId) || null,
+)
 
-const shelfAvoidGroups = computed<AvoidGroup[]>(() => {
-  const childrenOf = new Map<string, ShelfFilterOption[]>()
-  for (const tag of shelfOptions.avoid) {
-    if (!tag.parentId) continue
-    const list = childrenOf.get(tag.parentId) || []
-    list.push(tag)
-    childrenOf.set(tag.parentId, list)
-  }
-  const total = shelfOptions.total
-  return shelfOptions.avoid
-    .filter((tag) => !tag.parentId)
-    .map((tag) => {
-      const children = childrenOf.get(tag.value) || []
-      const displayLabel = AVOID_GROUP_LABEL_ALIASES[tag.label] || tag.label
-      // 有子标签的分类直接把子项摆出来，不需要示例；没有子项的才给示例。
-      const examples = children.length
-        ? []
-        : (AVOID_GROUP_EXAMPLES[tag.label] || AVOID_GROUP_EXAMPLES[displayLabel] || [])
+const filteredAvoidGroups = computed(() => {
+  const sq = avoidSheetSearch.value.trim().toLowerCase()
+  return shelfOptions.avoidGroups
+    .map((group) => {
+      if (!sq) {
+        return {
+          ...group,
+          filteredSpecies: group.species,
+          filteredItems: group.items,
+        }
+      }
+      const groupHit =
+        group.label.toLowerCase().includes(sq) ||
+        group.rawLabel.toLowerCase().includes(sq)
+      const filteredSpecies = groupHit
+        ? group.species
+        : group.species.filter(
+            (sp) =>
+              sp.label.toLowerCase().includes(sq) ||
+              sp.rawLabel.toLowerCase().includes(sq),
+          )
+      const filteredItems = groupHit
+        ? group.items
+        : group.items.filter((item) => item.name.toLowerCase().includes(sq))
       return {
-        ...tag,
-        children,
-        disabled: total > 0 && tag.count >= total,
-        displayLabel,
-        examples
+        ...group,
+        filteredSpecies,
+        filteredItems,
       }
     })
+    .filter(
+      (g) =>
+        !sq ||
+        g.label.toLowerCase().includes(sq) ||
+        g.rawLabel.toLowerCase().includes(sq) ||
+        g.filteredSpecies.length > 0 ||
+        g.filteredItems.length > 0,
+    )
+})
+
+const draftSelectedAvoidChips = computed<DraftAvoidChip[]>(() => {
+  const chips: DraftAvoidChip[] = []
+  for (const tagId of shelfDraft.avoidTagIds) {
+    const info = getAvoidTagDisplayLabel(tagId)
+    chips.push({
+      key: `tag:${tagId}`,
+      label: info.isGroup ? `整类：${info.label}` : `${info.label}(全源)`,
+      type: 'tag',
+      value: tagId,
+    })
+  }
+  for (const name of getDraftExcludedIngredientNames()) {
+    chips.push({
+      key: `food:${name}`,
+      label: name,
+      type: 'food',
+      value: name,
+    })
+  }
+  return chips
+})
+
+const activeFilterChips = computed<ActiveFilterChip[]>(() => {
+  const chips: ActiveFilterChip[] = []
+  if (activeLifeStageFilterLabel.value) {
+    chips.push({
+      key: 'stage',
+      label: `适用：${activeLifeStageFilterLabel.value}`,
+      kind: 'stage',
+      type: 'stage',
+      value: filterState.value.selectedLifeStages[0] || '',
+    })
+  }
+  if (searchQuery.value.trim()) {
+    chips.push({
+      key: 'search',
+      label: `搜：${searchQuery.value.trim()}`,
+      kind: 'pos',
+      type: 'search',
+      value: searchQuery.value.trim(),
+    })
+  }
+  for (const pKey of shelfSelected.proteinKeys) {
+    chips.push({
+      key: `protein:${pKey}`,
+      label: `含：${getProteinLabelByKey(pKey)}`,
+      kind: 'pos',
+      type: 'protein',
+      value: pKey,
+    })
+  }
+  for (const nodeId of shelfSelected.mainProteinNodeIds) {
+    const label =
+      shelfOptions.mainProtein.find((o) => o.value === nodeId)?.label || nodeId
+    chips.push({
+      key: `main:${nodeId}`,
+      label: `含：${label}`,
+      kind: 'pos',
+      type: 'mainProtein',
+      value: nodeId,
+    })
+  }
+  for (const needId of shelfSelected.needTagIds) {
+    const label =
+      shelfOptions.needs.find((o) => o.value === needId)?.label || needId
+    chips.push({
+      key: `need:${needId}`,
+      label,
+      kind: 'pos',
+      type: 'need',
+      value: needId,
+    })
+  }
+  if (
+    pendingAvoidAllergenLabel.value &&
+    (filterState.value.excludedIngredients.length > 0 ||
+      shelfSelected.avoidTagIds.length > 0)
+  ) {
+    chips.push({
+      key: 'pending-allergen',
+      label: `避开过敏：${pendingAvoidAllergenLabel.value}`,
+      kind: 'avoid',
+      type: 'pendingAllergen',
+      value: pendingAvoidAllergenLabel.value,
+    })
+  } else {
+    for (const tagId of shelfSelected.avoidTagIds) {
+      const info = getAvoidTagDisplayLabel(tagId)
+      const src = shelfSelected.draftAvoidSources[`tag:${tagId}`]
+      const prefix = src
+        ? `${src.dogName}过敏：`
+        : info.isGroup
+          ? '避开整类：'
+          : '避开全源：'
+      chips.push({
+        key: `avoid-tag:${tagId}`,
+        label: `${prefix}${info.label}`,
+        kind: 'avoid',
+        type: 'avoidTag',
+        value: tagId,
+      })
+    }
+    for (const name of getExcludedIngredientNames()) {
+      const src = shelfSelected.draftAvoidSources[`food:${name}`]
+      const prefix = src ? `${src.dogName}过敏：` : '避开：'
+      chips.push({
+        key: `avoid-food:${name}`,
+        label: `${prefix}${name}`,
+        kind: 'avoid',
+        type: 'avoidFood',
+        value: name,
+      })
+    }
+  }
+  return chips
 })
 
 function shelfSelectionCount(key: ShelfSheetKey): number {
-  if (key === 'main') return shelfSelected.mainProteinNodeIds.length
+  if (key === 'protein') {
+    return (
+      shelfSelected.proteinKeys.length + shelfSelected.mainProteinNodeIds.length
+    )
+  }
   if (key === 'needs') return shelfSelected.needTagIds.length
-  const excludedCount = getExcludedIngredientNames().length
-  return shelfSelected.avoidTagIds.length > 0
-    ? shelfSelected.avoidTagIds.length
-    : excludedCount
+  if (key === 'avoid') {
+    return shelfSelected.avoidTagIds.length + getExcludedIngredientNames().length
+  }
+  return sortBy.value !== 'newest' ? 1 : 0
 }
 
 function shelfHasSelection(key: ShelfSheetKey): boolean {
@@ -1144,10 +1483,16 @@ function shelfHasSelection(key: ShelfSheetKey): boolean {
 }
 
 function buildShelfParams(
-  filters: ShelfFilterState,
+  filters: Pick<
+    ShelfFilterState,
+    'proteinKeys' | 'mainProteinNodeIds' | 'needTagIds' | 'avoidTagIds'
+  >,
   excludedIngredientIds: string[] = filterState.value.excludedIngredients,
 ): Record<string, string> {
   const params: Record<string, string> = {}
+  if (filters.proteinKeys.length) {
+    params.proteinKeys = filters.proteinKeys.join(',')
+  }
   if (filters.mainProteinNodeIds.length) {
     params.mainProteinNodeIds = filters.mainProteinNodeIds.join(',')
   }
@@ -1163,66 +1508,141 @@ function buildShelfParams(
   if (filterState.value.selectedLifeStages.length) {
     params.lifeStages = filterState.value.selectedLifeStages.join(',')
   }
+  if (searchQuery.value.trim()) {
+    params.search = searchQuery.value.trim()
+  }
+  if (sortBy.value !== 'newest') {
+    params.sortBy = sortBy.value
+  }
   return params
 }
 
-function shelfSnapshot(): ShelfFilterState {
+function shelfSnapshot(): ShelfFilters {
   return {
+    proteinKeys: [...shelfSelected.proteinKeys],
     mainProteinNodeIds: [...shelfSelected.mainProteinNodeIds],
     needTagIds: [...shelfSelected.needTagIds],
-    avoidTagIds: [...shelfSelected.avoidTagIds]
+    avoidTagIds: [...shelfSelected.avoidTagIds],
   }
 }
 
-function persistShelf(): void {
+function persistAvoidOnly(): void {
   try {
-    uni.setStorageSync(SHELF_FILTER_STORAGE_KEY, shelfSnapshot())
+    const names = getExcludedIngredientNames()
+    persistedExcludedIngredientNames.value = names
+    uni.setStorageSync(SHELF_AVOID_STORAGE_KEY, {
+      avoidTagIds: [...shelfSelected.avoidTagIds],
+      excludedIngredientNames: names,
+    })
   } catch {
     // 存储失败不影响筛选
   }
 }
 
-function restoreShelf(): void {
-  try {
-    const saved = uni.getStorageSync(SHELF_FILTER_STORAGE_KEY)
-    if (!saved || typeof saved !== 'object') return
-    shelfSelected.mainProteinNodeIds = Array.isArray(saved.mainProteinNodeIds)
-      ? saved.mainProteinNodeIds.filter((id: unknown): id is string => typeof id === 'string')
-      : []
-    shelfSelected.needTagIds = Array.isArray(saved.needTagIds)
-      ? saved.needTagIds.filter((id: unknown): id is string => typeof id === 'string')
-      : []
-    shelfSelected.avoidTagIds = Array.isArray(saved.avoidTagIds)
-      ? saved.avoidTagIds.filter((id: unknown): id is string => typeof id === 'string')
-      : []
-  } catch {
-    // 读取失败按未选处理
+function resolvePersistedExcludedIngredientNames(): boolean {
+  if (persistedExcludedIngredientNames.value.length === 0) return false
+  const ids: string[] = []
+  for (const name of persistedExcludedIngredientNames.value) {
+    const matched = ingredientNameToIds.value[name]
+    if (Array.isArray(matched)) ids.push(...matched)
   }
+  if (ids.length === 0) return false
+  const merged = Array.from(
+    new Set([...filterState.value.excludedIngredients, ...ids]),
+  )
+  const changed = merged.length !== filterState.value.excludedIngredients.length
+  filterState.value.excludedIngredients = merged
+  draftFilterState.value.excludedIngredients = [...merged]
+  return changed
 }
 
 function syncShelfDraft(): void {
+  shelfDraft.proteinKeys = [...shelfSelected.proteinKeys]
   shelfDraft.mainProteinNodeIds = [...shelfSelected.mainProteinNodeIds]
   shelfDraft.needTagIds = [...shelfSelected.needTagIds]
   shelfDraft.avoidTagIds = [...shelfSelected.avoidTagIds]
+  shelfDraft.draftDogId = shelfSelected.draftDogId
+  shelfDraft.draftAvoidSources = { ...shelfSelected.draftAvoidSources }
   draftFilterState.value.excludedIngredients = [...filterState.value.excludedIngredients]
 }
 
 function openShelfSheet(key: ShelfSheetKey): void {
   shelfOpenSheet.value = key
-  if (!shelfOptions.mainProtein.length && !shelfOptions.needs.length && !shelfOptions.avoid.length) {
+  setCurrentTabBarHidden(true)
+  avoidSheetSearch.value = ''
+  if (
+    !shelfOptions.avoidGroups.length &&
+    !shelfOptions.proteinOptions.length &&
+    !shelfOptions.needs.length
+  ) {
     void loadShelfOptions()
   }
+  if (key === 'avoid' && expandedAvoidGroupIds.value.size === 0) {
+    initDefaultExpandedAvoidGroups()
+  }
   syncShelfDraft()
-  shelfPreviewTotal.value = null
-  scheduleShelfPreview()
+  if (key !== 'sort') {
+    shelfPreviewTotal.value = null
+    scheduleShelfPreview()
+  }
 }
 
 function closeShelfSheet(): void {
   shelfOpenSheet.value = null
+  if (!showQuickCartSheet.value) {
+    setCurrentTabBarHidden(false)
+  }
   if (shelfPreviewTimer) {
     clearTimeout(shelfPreviewTimer)
     shelfPreviewTimer = null
   }
+}
+
+function initDefaultExpandedAvoidGroups(): void {
+  const defaults = new Set<string>()
+  const defaultNames = new Set(['肉类', '内脏', '水产', '薯类'])
+  for (const g of shelfOptions.avoidGroups) {
+    if (defaultNames.has(g.rawLabel)) {
+      defaults.add(g.tagId)
+    }
+  }
+  expandedAvoidGroupIds.value = defaults
+}
+
+function isAvoidGroupExpanded(tagId: string): boolean {
+  if (avoidSheetSearch.value.trim()) return true
+  return expandedAvoidGroupIds.value.has(tagId)
+}
+
+function toggleAvoidGroupExpand(tagId: string): void {
+  const next = new Set(expandedAvoidGroupIds.value)
+  if (next.has(tagId)) next.delete(tagId)
+  else next.add(tagId)
+  expandedAvoidGroupIds.value = next
+}
+
+function toggleExpandedMeatCuts(): void {
+  expandedMeatCuts.value = !expandedMeatCuts.value
+}
+
+function countDraftAvoidInGroup(group: AvoidGroupOption): number {
+  const draftNames = new Set(getDraftExcludedIngredientNames())
+  let count = 0
+  for (const sp of group.species) {
+    if (shelfDraft.avoidTagIds.includes(sp.tagId)) count += 1
+  }
+  for (const item of group.items) {
+    if (draftNames.has(item.name)) count += 1
+  }
+  return count
+}
+
+function toggleShelfProtein(value: string): void {
+  const set = new Set(shelfDraft.proteinKeys)
+  if (set.has(value)) set.delete(value)
+  else set.add(value)
+  shelfDraft.proteinKeys = Array.from(set)
+  scheduleShelfPreview()
 }
 
 function toggleShelfMain(value: string): void {
@@ -1241,32 +1661,344 @@ function toggleShelfNeed(value: string): void {
   scheduleShelfPreview()
 }
 
-function toggleShelfAvoid(value: string): void {
+function toggleShelfAvoidTag(tagId: string, parentGroupTagId?: string): void {
+  if (parentGroupTagId && shelfDraft.avoidTagIds.includes(parentGroupTagId)) {
+    const parentInfo = getAvoidTagDisplayLabel(parentGroupTagId)
+    uni.showToast({
+      title: `已包含在整类「${parentInfo.label}」避开范围内`,
+      icon: 'none',
+    })
+    return
+  }
   const set = new Set(shelfDraft.avoidTagIds)
-  if (set.has(value)) set.delete(value)
-  else set.add(value)
+  if (set.has(tagId)) {
+    set.delete(tagId)
+    delete shelfDraft.draftAvoidSources[`tag:${tagId}`]
+  } else {
+    set.add(tagId)
+  }
   shelfDraft.avoidTagIds = Array.from(set)
   scheduleShelfPreview()
 }
 
-function onShelfGroupTap(group: AvoidGroup): void {
-  if (group.disabled) return
-  toggleShelfAvoid(group.value)
+function onShelfGroupTap(group: AvoidGroupOption): void {
+  if (group.disabled) {
+    uni.showToast({ title: '整类会排空全店，请展开单选具体食材', icon: 'none' })
+    return
+  }
+  toggleShelfAvoidTag(group.tagId)
+}
+
+function isFoodAlreadyAvoided(foodName: string): boolean {
+  const ids = ingredientNameToIds.value[foodName] || []
+  return ids.some((id) => filterState.value.excludedIngredients.includes(id))
+}
+
+function isDraftFoodAvoided(foodName: string): boolean {
+  const ids = ingredientNameToIds.value[foodName] || []
+  return ids.some((id) => draftFilterState.value.excludedIngredients.includes(id))
+}
+
+function getFoodAvoidChipClass(food: AvoidFoodItemOption): string {
+  if (shelfOptions.total > 0 && food.count >= shelfOptions.total) {
+    return 'is-disabled'
+  }
+  if (isDraftFoodAvoided(food.name)) return 'is-avoid'
+  const reason = findCoveringAvoidReason(
+    food,
+    shelfDraft.avoidTagIds,
+    shelfOptions.avoidGroups,
+  )
+  if (reason) return 'is-covered'
+  return ''
+}
+
+function onAvoidFoodChipTap(food: AvoidFoodItemOption): void {
+  if (shelfOptions.total > 0 && food.count >= shelfOptions.total) {
+    uni.showToast({
+      title: `全店 ${shelfOptions.total} 道食谱均含此基础食材，无法单独排空`,
+      icon: 'none',
+    })
+    return
+  }
+  if (!isDraftFoodAvoided(food.name)) {
+    const reason = findCoveringAvoidReason(
+      food,
+      shelfDraft.avoidTagIds,
+      shelfOptions.avoidGroups,
+    )
+    if (reason) {
+      uni.showToast({
+        title: `「${food.name}」已包含在${reason}避开范围内`,
+        icon: 'none',
+      })
+      return
+    }
+  }
+  toggleExcludedIngredient(food.name)
+  if (!isDraftFoodAvoided(food.name)) {
+    delete shelfDraft.draftAvoidSources[`food:${food.name}`]
+  }
+  scheduleShelfPreview()
+}
+
+function toggleDraftPickyQuickFood(foodName: string): void {
+  const already = isDraftFoodAvoided(foodName)
+  toggleExcludedIngredient(foodName)
+  if (!already) {
+    uni.showToast({ title: `已顺手将「${foodName}」加入避开`, icon: 'none' })
+  }
+  scheduleShelfPreview()
+}
+
+function removeDraftAvoidChip(chip: DraftAvoidChip): void {
+  if (chip.type === 'tag') {
+    shelfDraft.avoidTagIds = shelfDraft.avoidTagIds.filter((id) => id !== chip.value)
+    delete shelfDraft.draftAvoidSources[`tag:${chip.value}`]
+  } else {
+    removeDraftExcludedIngredient(chip.value)
+    delete shelfDraft.draftAvoidSources[`food:${chip.value}`]
+  }
+  scheduleShelfPreview()
+}
+
+function toggleDraftDogAllergy(dogCard: DogAllergyCard): void {
+  // 先清除上一只狗带入的过敏项（保留顾客自己手动选的避开项）
+  const prevSources = shelfDraft.draftAvoidSources
+  shelfDraft.avoidTagIds = shelfDraft.avoidTagIds.filter(
+    (id) => !prevSources[`tag:${id}`],
+  )
+  for (const key of Object.keys(prevSources)) {
+    if (key.startsWith('food:')) {
+      removeDraftExcludedIngredient(key.slice(5))
+    }
+  }
+  shelfDraft.draftAvoidSources = {}
+
+  if (shelfDraft.draftDogId === dogCard.dogId) {
+    shelfDraft.draftDogId = null
+    scheduleShelfPreview()
+    uni.showToast({ title: '已取消按狗狗过敏避开', icon: 'none' })
+    return
+  }
+
+  shelfDraft.draftDogId = dogCard.dogId
+  for (const tagId of dogCard.matchedTagIds) {
+    if (!shelfDraft.avoidTagIds.includes(tagId)) {
+      shelfDraft.avoidTagIds.push(tagId)
+    }
+    shelfDraft.draftAvoidSources[`tag:${tagId}`] = { dogName: dogCard.dogName }
+  }
+  for (const foodName of dogCard.matchedIngredientNames) {
+    const ids = ingredientNameToIds.value[foodName] || []
+    if (ids.length === 0) continue
+    // 如果已经被刚勾上的动物全源 tag 覆盖，就不再重复塞单品 chip
+    const foodObj = findAvoidFoodByName(foodName)
+    if (
+      foodObj &&
+      findCoveringAvoidReason(foodObj, shelfDraft.avoidTagIds, shelfOptions.avoidGroups)
+    ) {
+      continue
+    }
+    draftFilterState.value.excludedIngredients = Array.from(
+      new Set([...draftFilterState.value.excludedIngredients, ...ids]),
+    )
+    shelfDraft.draftAvoidSources[`food:${foodName}`] = { dogName: dogCard.dogName }
+  }
+  excludedFilterTouchedByUser.value = true
+  scheduleShelfPreview()
+  uni.showToast({
+    title: dogCard.pickyNote
+      ? `已勾选「${dogCard.dogName}」过敏项，挑食见下方参考`
+      : `已勾选「${dogCard.dogName}」过敏项`,
+    icon: 'none',
+  })
+}
+
+function findAvoidFoodByName(name: string): AvoidFoodItemOption | null {
+  for (const g of shelfOptions.avoidGroups) {
+    const hit = g.items.find((i) => i.name === name)
+    if (hit) return hit
+  }
+  return null
+}
+
+function onAvoidSheetSearchInput(e: any): void {
+  avoidSheetSearch.value = String(e?.detail?.value ?? '')
+}
+
+function clearAvoidSheetSearch(): void {
+  avoidSheetSearch.value = ''
+}
+
+function toggleSearchExpand(): void {
+  searchExpanded.value = !searchExpanded.value
+  if (searchExpanded.value) {
+    searchInputText.value = searchQuery.value
+  }
+}
+
+function collapseHomeSearch(): void {
+  searchExpanded.value = false
+}
+
+function onSearchInput(e: any): void {
+  const val = String(e?.detail?.value ?? '')
+  searchInputText.value = val
+  if (searchDebounceTimer) clearTimeout(searchDebounceTimer)
+  searchDebounceTimer = setTimeout(() => {
+    const next = val.trim()
+    if (next !== searchQuery.value) {
+      searchQuery.value = next
+      refreshRecipesWithFilters()
+    }
+  }, 260)
+}
+
+function onSearchConfirm(): void {
+  if (searchDebounceTimer) {
+    clearTimeout(searchDebounceTimer)
+    searchDebounceTimer = null
+  }
+  const next = searchInputText.value.trim()
+  if (next !== searchQuery.value) {
+    searchQuery.value = next
+    refreshRecipesWithFilters()
+  }
+}
+
+function clearHomeSearch(): void {
+  if (searchDebounceTimer) {
+    clearTimeout(searchDebounceTimer)
+    searchDebounceTimer = null
+  }
+  searchInputText.value = ''
+  if (searchQuery.value) {
+    searchQuery.value = ''
+    refreshRecipesWithFilters()
+  }
+}
+
+function applyHotSearchTerm(term: string): void {
+  if (searchDebounceTimer) {
+    clearTimeout(searchDebounceTimer)
+    searchDebounceTimer = null
+  }
+  searchInputText.value = term
+  searchQuery.value = term
+  refreshRecipesWithFilters()
+}
+
+function convertSearchFoodToAvoid(cand: AvoidFoodItemOption): void {
+  excludedFilterTouchedByUser.value = true
+  const ids =
+    cand.ingredientIds.length > 0
+      ? cand.ingredientIds
+      : ingredientNameToIds.value[cand.name] || []
+  if (ids.length > 0) {
+    filterState.value.excludedIngredients = Array.from(
+      new Set([...filterState.value.excludedIngredients, ...ids]),
+    )
+    draftFilterState.value.excludedIngredients = [
+      ...filterState.value.excludedIngredients,
+    ]
+    persistAvoidOnly()
+  }
+  searchInputText.value = ''
+  searchQuery.value = ''
+  searchExpanded.value = false
+  uni.showToast({ title: `已将「${cand.name}」加入避开清单`, icon: 'none' })
+  refreshRecipesWithFilters()
+}
+
+function selectSortOption(key: ShowcaseSortKey): void {
+  const changed = sortBy.value !== key
+  sortBy.value = key
+  closeShelfSheet()
+  if (changed) {
+    refreshRecipesWithFilters()
+  }
+}
+
+function removeActiveFilterChip(chip: ActiveFilterChip): void {
+  if (chip.type === 'stage') {
+    clearLifeStageFilter()
+    return
+  }
+  if (chip.type === 'search') {
+    clearHomeSearch()
+    return
+  }
+  if (chip.type === 'protein') {
+    shelfSelected.proteinKeys = shelfSelected.proteinKeys.filter((k) => k !== chip.value)
+    newFilters.value = shelfSnapshot()
+    refreshRecipesWithFilters()
+    return
+  }
+  if (chip.type === 'mainProtein') {
+    shelfSelected.mainProteinNodeIds = shelfSelected.mainProteinNodeIds.filter(
+      (id) => id !== chip.value,
+    )
+    newFilters.value = shelfSnapshot()
+    refreshRecipesWithFilters()
+    return
+  }
+  if (chip.type === 'need') {
+    shelfSelected.needTagIds = shelfSelected.needTagIds.filter((id) => id !== chip.value)
+    newFilters.value = shelfSnapshot()
+    refreshRecipesWithFilters()
+    return
+  }
+  if (chip.type === 'pendingAllergen') {
+    clearAllergenExclusion()
+    return
+  }
+  if (chip.type === 'avoidTag') {
+    excludedFilterTouchedByUser.value = true
+    shelfSelected.avoidTagIds = shelfSelected.avoidTagIds.filter((id) => id !== chip.value)
+    delete shelfSelected.draftAvoidSources[`tag:${chip.value}`]
+    persistAvoidOnly()
+    newFilters.value = shelfSnapshot()
+    refreshRecipesWithFilters()
+    return
+  }
+  if (chip.type === 'avoidFood') {
+    excludedFilterTouchedByUser.value = true
+    removeExcludedIngredient(chip.value)
+    draftFilterState.value.excludedIngredients = [...filterState.value.excludedIngredients]
+    delete shelfSelected.draftAvoidSources[`food:${chip.value}`]
+    persistAvoidOnly()
+    refreshRecipesWithFilters()
+  }
+}
+
+function getCardIngredientsView(recipe: Recipe) {
+  return buildCardIngredientSegments(
+    recipe.items || [],
+    recipe.matchedIngredients,
+    searchQuery.value,
+  )
 }
 
 function resetShelfDraft(): void {
-  if (shelfOpenSheet.value === 'main') {
+  if (shelfOpenSheet.value === 'protein') {
+    shelfDraft.proteinKeys = []
     shelfDraft.mainProteinNodeIds = []
   } else if (shelfOpenSheet.value === 'needs') {
     shelfDraft.needTagIds = []
   } else if (shelfOpenSheet.value === 'avoid') {
     shelfDraft.avoidTagIds = []
+    shelfDraft.draftDogId = null
+    shelfDraft.draftAvoidSources = {}
     draftFilterState.value.excludedIngredients = []
     excludedFilterTouchedByUser.value = true
   } else {
+    shelfDraft.proteinKeys = []
     shelfDraft.mainProteinNodeIds = []
     shelfDraft.needTagIds = []
     shelfDraft.avoidTagIds = []
+    shelfDraft.draftDogId = null
+    shelfDraft.draftAvoidSources = {}
     draftFilterState.value.excludedIngredients = []
   }
   scheduleShelfPreview()
@@ -1276,7 +2008,7 @@ function scheduleShelfPreview(): void {
   if (shelfPreviewTimer) clearTimeout(shelfPreviewTimer)
   shelfPreviewTimer = setTimeout(() => {
     void fetchShelfPreview()
-  }, 240)
+  }, 200)
 }
 
 async function fetchShelfPreview(): Promise<void> {
@@ -1309,19 +2041,16 @@ function applyShelfDraft(): void {
     pendingAvoidAllergenTerms.value = []
     pendingAvoidAddedTagIds.value = []
   }
+  shelfSelected.proteinKeys = [...shelfDraft.proteinKeys]
   shelfSelected.mainProteinNodeIds = [...shelfDraft.mainProteinNodeIds]
   shelfSelected.needTagIds = [...shelfDraft.needTagIds]
   shelfSelected.avoidTagIds = [...shelfDraft.avoidTagIds]
+  shelfSelected.draftDogId = shelfDraft.draftDogId
+  shelfSelected.draftAvoidSources = { ...shelfDraft.draftAvoidSources }
   filterState.value.excludedIngredients = [...draftFilterState.value.excludedIngredients]
-  persistShelf()
+  persistAvoidOnly()
   const nextFilters = shelfSnapshot()
-  const shelfChanged =
-    JSON.stringify(nextFilters) !==
-    JSON.stringify({
-      mainProteinNodeIds: newFilters.value.mainProteinNodeIds,
-      needTagIds: newFilters.value.needTagIds,
-      avoidTagIds: newFilters.value.avoidTagIds,
-    })
+  const shelfChanged = JSON.stringify(nextFilters) !== JSON.stringify(newFilters.value)
   if (shelfChanged) {
     onShelfApply(nextFilters)
   } else if (prevExcluded !== nextExcluded) {
@@ -1336,14 +2065,21 @@ function resetShelfAll(): void {
   pendingAvoidAllergenLabel.value = ''
   pendingAvoidAllergenTerms.value = []
   pendingAvoidAddedTagIds.value = []
+  searchInputText.value = ''
+  searchQuery.value = ''
+  searchExpanded.value = false
+  sortBy.value = 'newest'
   filterState.value.selectedLifeStages = []
   filterState.value.excludedIngredients = []
   draftFilterState.value.selectedLifeStages = []
   draftFilterState.value.excludedIngredients = []
+  shelfSelected.proteinKeys = []
   shelfSelected.mainProteinNodeIds = []
   shelfSelected.needTagIds = []
   shelfSelected.avoidTagIds = []
-  persistShelf()
+  shelfSelected.draftDogId = null
+  shelfSelected.draftAvoidSources = {}
+  persistAvoidOnly()
   newFilters.value = shelfSnapshot()
   closeShelfSheet()
   refreshRecipesWithFilters()
@@ -1377,9 +2113,11 @@ function clearAllergenExclusion(): void {
       (id) => !removeTagSet.has(id),
     )
     shelfDraft.avoidTagIds = [...shelfSelected.avoidTagIds]
-    persistShelf()
-    newFilters.value = shelfSnapshot()
   }
+  shelfSelected.draftDogId = null
+  shelfSelected.draftAvoidSources = {}
+  persistAvoidOnly()
+  newFilters.value = shelfSnapshot()
   refreshRecipesWithFilters()
 }
 
@@ -1458,6 +2196,7 @@ function applyPendingAvoidAllergenTerms(): boolean {
   if (shelfOptions.avoid.length > 0) {
     const matchedTagIds: string[] = []
     for (const opt of shelfOptions.avoid) {
+      if (shelfOptions.total > 0 && opt.count >= shelfOptions.total) continue
       const labelLower = String(opt.label || '').trim().toLowerCase()
       if (!labelLower) continue
       const hit = normalizedTerms.some(
@@ -1483,7 +2222,7 @@ function applyPendingAvoidAllergenTerms(): boolean {
       }
       shelfSelected.avoidTagIds = mergedTags
       shelfDraft.avoidTagIds = [...mergedTags]
-      persistShelf()
+      persistAvoidOnly()
       newFilters.value = shelfSnapshot()
     }
   }
@@ -1492,49 +2231,11 @@ function applyPendingAvoidAllergenTerms(): boolean {
 }
 
 async function loadShelfOptions(): Promise<void> {
-  shelfOptionsLoading.value = true
-  shelfOptionsError.value = false
-  try {
-    const res: any = await Promise.race([
-      request({
-        url: '/recipes/filter-options',
-        method: 'GET',
-        quiet: true
-      }),
-      new Promise((_, reject) =>
-        setTimeout(() => reject(new Error('filter-options timeout')), 8000)
-      )
-    ])
-    if (res?.code !== 0 || !res.data) return
-    shelfOptions.mainProtein = Array.isArray(res.data.mainProtein) ? res.data.mainProtein : []
-    shelfOptions.needs = Array.isArray(res.data.needs) ? res.data.needs : []
-    shelfOptions.avoid = Array.isArray(res.data.avoid) ? res.data.avoid : []
-    shelfOptions.total = Number(res.data.total || 0)
-    if (applyPendingAvoidAllergenTerms() && hasMountedHome.value) {
-      refreshRecipesWithFilters()
-    }
-    void loadAllergenSuggestion()
-  } catch {
-    shelfOptionsError.value = true
-  } finally {
-    shelfOptionsLoading.value = false
-  }
+  await loadFilterOptions()
 }
 
-onMounted(async () => {
-  restoreShelf()
-  await loadShelfOptions()
-})
-
-
 function onShelfApply(filters: ShelfFilters): void {
-  const same =
-    JSON.stringify(filters) ===
-    JSON.stringify({
-      mainProteinNodeIds: newFilters.value.mainProteinNodeIds,
-      needTagIds: newFilters.value.needTagIds,
-      avoidTagIds: newFilters.value.avoidTagIds
-    })
+  const same = JSON.stringify(filters) === JSON.stringify(newFilters.value)
   if (same) return
   newFilters.value = filters
   if (loading.value) {
@@ -1550,27 +2251,11 @@ const draftFilterState = ref<FilterState>({
   excludedIngredients: []
 })
 
-// 食材分类展开状态
-const expandedGroups = ref<Set<string>>(new Set())
-
 // 食材ID→名称映射（用于显示）
 const ingredientNameMap = ref<Record<string, string>>({})
 // 食材名称→所有IDs映射（用于排除）
 const ingredientNameToIds = ref<Record<string, string[]>>({})
 
-/**
- * 档案里记录的过敏（2026-10-04，过敏重构第一期）。
- *
- * 改造前首页这个「挑食/过敏」筛选**完全不读档案** ——
- * 顾客在健康管理里认真点了"鸡肉过敏"，到这里还得自己再挑一遍。
- * 于是"填了过敏 → 首页自动避开"这件事，在最显眼的那个入口上是断的。
- *
- * 现在读取这只狗的过敏档案，把**原料库里会被命中的食材**带出来：
- *   · 只有一只狗 → 直接默认排除（点开筛选能看到「已排除：鸡胸」）
- *   · 有多只狗   → 不默认排除（不知道说的是哪只），
- *                  但在抽屉里给一行「按 XX 的档案避开」一键应用
- * 两种情况都让顾客**看得见**系统记住了什么，也随时能取消。
- */
 const allergenSuggestion = ref<{
   dogId: string
   dogName: string
@@ -1677,6 +2362,7 @@ function handleAuthExpired() {
   }
   allergenSuggestionSeq += 1
   allergenSuggestion.value = null
+  dogAllergyCards.value = []
   urgentVaccineBanner.value = null
   refreshCurrentTabBar()
 }
@@ -1781,18 +2467,28 @@ onUnmounted(() => {
     clearTimeout(staleRecipeCoverRevealTimer)
     staleRecipeCoverRevealTimer = null
   }
+
+  if (searchDebounceTimer) {
+    clearTimeout(searchDebounceTimer)
+    searchDebounceTimer = null
+  }
 })
 
 onHide(() => {
   if (showQuickCartSheet.value) {
     closeQuickCartSheet()
   }
+  if (shelfOpenSheet.value) {
+    closeShelfSheet()
+  }
 })
 
 // 页面显示时重新检查登录状态（解决switchTab后不更新的问题）
 onShow(() => {
   // 从后台/其它页面回到首页时，筛选弹层与购物车弹层不应保持打开
-  shelfOpenSheet.value = null
+  if (shelfOpenSheet.value) {
+    closeShelfSheet()
+  }
   if (showQuickCartSheet.value) {
     closeQuickCartSheet()
   } else {
@@ -2035,14 +2731,21 @@ function ensureHealthTagMappingLoaded(): Promise<void> {
   return healthTagMappingPromise
 }
 
-// 加载筛选项（返回 Promise 以支持 await）
+// 加载筛选项（统一一次拉取，同时填满 filterOptions、shelfOptions 与食材映射表）
 function loadFilterOptions(): Promise<void> {
-  return request({
-    url: '/recipes/filter-options',
-    method: 'GET',
-    quiet: true
-  }).then((res: any) => {
-    if (res.code === 0 && res.data) {
+  shelfOptionsLoading.value = true
+  shelfOptionsError.value = false
+  return Promise.race([
+    request({
+      url: '/recipes/filter-options',
+      method: 'GET',
+      quiet: true
+    }),
+    new Promise((_, reject) =>
+      setTimeout(() => reject(new Error('filter-options timeout')), 8000)
+    )
+  ]).then((res: any) => {
+    if (res?.code === 0 && res.data) {
       // 建立健康标签UUID到label的映射
       const uuidMap: Record<string, string> = {}
       if (res.data.healthTags && Array.isArray(res.data.healthTags)) {
@@ -2055,7 +2758,18 @@ function loadFilterOptions(): Promise<void> {
       healthTagUuidLabelMap.value = uuidMap
       healthTagMappingLoaded.value = true
 
-      // 添加"全部"选项
+      // 填充新版橱窗筛选项
+      shelfOptions.mainProtein = Array.isArray(res.data.mainProtein) ? res.data.mainProtein : []
+      shelfOptions.proteinOptions = Array.isArray(res.data.proteinOptions) ? res.data.proteinOptions : []
+      shelfOptions.needs = Array.isArray(res.data.needs) ? res.data.needs : []
+      shelfOptions.avoid = Array.isArray(res.data.avoid) ? res.data.avoid : []
+      shelfOptions.avoidGroups = Array.isArray(res.data.avoidGroups) ? res.data.avoidGroups : []
+      shelfOptions.total = Number(res.data.total || 0)
+
+      if (expandedAvoidGroupIds.value.size === 0 && shelfOptions.avoidGroups.length > 0) {
+        initDefaultExpandedAvoidGroups()
+      }
+
       filterOptions.value = {
         lifeStages: [
           { value: '', label: '全部', count: res.data.total || 0 },
@@ -2069,13 +2783,23 @@ function loadFilterOptions(): Promise<void> {
         ingredientGroups: res.data.ingredientGroups || []
       }
 
-      // Build ingredient name maps
+      // Build ingredient name maps（合并 ingredientGroups 与 avoidGroups，保证全覆盖）
       const nameMap: Record<string, string> = {}
       const nameToIds: Record<string, string[]> = {}
       for (const group of filterOptions.value.ingredientGroups) {
         for (const ing of group.ingredients) {
-          nameToIds[ing.name] = ing.ids
+          nameToIds[ing.name] = Array.from(new Set([...(nameToIds[ing.name] || []), ...ing.ids]))
           for (const id of ing.ids) {
+            nameMap[id] = ing.name
+          }
+        }
+      }
+      for (const group of shelfOptions.avoidGroups) {
+        for (const ing of group.items) {
+          nameToIds[ing.name] = Array.from(
+            new Set([...(nameToIds[ing.name] || []), ...ing.ingredientIds]),
+          )
+          for (const id of ing.ingredientIds) {
             nameMap[id] = ing.name
           }
         }
@@ -2083,111 +2807,149 @@ function loadFilterOptions(): Promise<void> {
       ingredientNameMap.value = nameMap
       ingredientNameToIds.value = nameToIds
 
-      if (applyPendingAvoidAllergenTerms() && hasMountedHome.value) {
+      // 把本地持久化的「单品避开食材名」还原成 ID（在首次拉食谱前即可生效）
+      const restoredChanged = resolvePersistedExcludedIngredientNames()
+      const pendingChanged = applyPendingAvoidAllergenTerms()
+      if ((restoredChanged || pendingChanged) && hasMountedHome.value && recipes.value.length > 0) {
         refreshRecipesWithFilters()
       }
 
-      // 筛选项（含食材名→ID 映射）就绪后才能把过敏档案套进来
+      // 筛选项（含食材名→ID 映射）就绪后加载所有狗狗的过敏与挑食备注
       void loadAllergenSuggestion()
     }
   }).catch((err: any) => {
     healthTagMappingLoaded.value = false
+    shelfOptionsError.value = true
     console.error('[Home] Load filter options error:', err)
+  }).finally(() => {
+    shelfOptionsLoading.value = false
   })
 }
 
 /**
- * 读取档案里的过敏，生成首页筛选的默认排除项（2026-10-04，第一期）。
- *
- * 只取第一只有过敏记录的狗：
- *   · 只有一只狗 → 自动套用
- *   · 多只狗    → 只给建议，抽屉里一键应用
- *                 （不知道顾客说的是哪只，静默套用别的狗的过敏会让人莫名其妙）
+ * 读取已登录家庭所有狗狗的过敏档案 + 挑食备注（2026-12-30 升级）：
+ *   · 只自动勾选结构化过敏档案，绝不自动排除自由文本挑食备注；
+ *   · 挑食备注原样展示在抽屉内，命中具体食物名时给可选的「+ 顺手避开」按钮；
+ *   · 单狗家庭且用户未手动改过避开时自动带入过敏；多狗家庭不自动套用，在抽屉里按狗一键勾选。
  */
 async function loadAllergenSuggestion(): Promise<void> {
   const requestSeq = ++allergenSuggestionSeq
   if (!isLoggedIn.value || dogs.value.length === 0) {
     allergenSuggestion.value = null
+    dogAllergyCards.value = []
     return
   }
 
-  for (const dog of dogs.value) {
-    const dogId = String(dog?.id || '')
-    if (!dogId) continue
+  const targetDogs = dogs.value.slice(0, 6)
+  const cards: DogAllergyCard[] = []
 
-    let profile: any = null
-    try {
-      const res: any = await dogApi.allergenProfile(dogId)
+  await Promise.all(
+    targetDogs.map(async (dog) => {
+      const dogId = String(dog?.id || '')
+      if (!dogId) return
+      let profile: any = null
+      try {
+        const res: any = await dogApi.allergenProfile(dogId)
+        if (requestSeq !== allergenSuggestionSeq) return
+        if (res?.code !== 0) return
+        profile = res?.data || null
+      } catch {
+        return
+      }
       if (requestSeq !== allergenSuggestionSeq) return
-      if (res?.code !== 0) continue
-      profile = res?.data || null
-    } catch {
-      if (requestSeq !== allergenSuggestionSeq) return
-      // 过敏档案读不到不能挡住首页 —— 静默跳过
-      continue
-    }
+      const normalizedProfile = normalizeDogAllergenProfile(profile)
+      if (!normalizedProfile || !normalizedProfile.hasAnyAllergen) return
 
-    if (requestSeq !== allergenSuggestionSeq) return
-    const normalizedProfile = normalizeDogAllergenProfile(profile)
-    if (!normalizedProfile || !normalizedProfile.hasAnyAllergen) continue
+      const allergenLabels = Array.from(
+        new Set<string>(
+          normalizedProfile.allergens
+            .filter((item) => String(item.certainty || '').toUpperCase() !== 'RULED_OUT')
+            .map((item) => String(item.standardName || item.allergen || '').trim())
+            .filter(Boolean),
+        ),
+      )
+      const matchedIngredientNames = normalizedProfile.avoidedIngredientNames
+      if (allergenLabels.length === 0 && matchedIngredientNames.length === 0) return
 
-    const ingredientNames = normalizedProfile.avoidedIngredientNames
-    const allergenNames: string[] = Array.from(
-      new Set<string>(
-        normalizedProfile.allergens
-          .filter((item) => String(item.certainty || '').toUpperCase() !== 'RULED_OUT')
-          .map((item) => String(item.standardName || item.allergen || '').trim())
-          .filter(Boolean),
-      ),
-    )
-    if (ingredientNames.length === 0 && allergenNames.length === 0) continue
+      const { matchedTagIds } = matchAllergenAvoidTagIds(
+        normalizedProfile,
+        shelfOptions.avoid,
+        shelfOptions.total,
+      )
+      const pickyNote = String(dog?.pickyFoods || '').trim()
+      const pickyMatchedFoods = extractPickyMatchedFoods(pickyNote, allFoodNames.value)
 
-    allergenSuggestion.value = {
-      dogId,
-      dogName: String(dog?.name || '这只狗'),
-      allergenNames,
-      ingredientNames,
-      profile: normalizedProfile,
-    }
-
-    // 只有一只狗时直接默认排除：顾客自己填过的过敏，不该让他再挑一遍
-    if (dogs.value.length === 1 && !excludedFilterTouchedByUser.value) {
-      applyAllergenSuggestion(hasMountedHome.value)
-    }
-    return
-  }
-
-  allergenSuggestion.value = null
-}
-
-/**
- * 把档案里的过敏套用到排除筛选。
- *
- * @param refresh 是否立刻重新拉食谱（自动套用时首页尚未加载完，不必重复拉）
- */
-function applyAllergenSuggestion(refresh = true) {
-  const suggestion = allergenSuggestion.value
-  if (!suggestion) return
-
-  const ids: string[] = []
-  for (const name of suggestion.ingredientNames) {
-    const matched = ingredientNameToIds.value[name]
-    if (Array.isArray(matched)) ids.push(...matched)
-  }
-
-  const { matchedTagIds } = matchAllergenAvoidTagIds(
-    suggestion.profile,
-    shelfOptions.avoid,
-    shelfOptions.total,
+      cards.push({
+        dogId,
+        dogName: String(dog?.name || '这只狗'),
+        allergenLabels,
+        matchedTagIds,
+        matchedIngredientNames,
+        pickyNote,
+        pickyMatchedFoods,
+        profile: normalizedProfile,
+      })
+    }),
   )
 
-  if (ids.length === 0 && matchedTagIds.length === 0) {
-    return
+  if (requestSeq !== allergenSuggestionSeq) return
+
+  // 保持与狗狗列表一致的顺序
+  const orderMap = new Map(targetDogs.map((d, idx) => [String(d?.id || ''), idx]))
+  cards.sort((a, b) => (orderMap.get(a.dogId) ?? 99) - (orderMap.get(b.dogId) ?? 99))
+  dogAllergyCards.value = cards
+
+  const first = cards[0] || null
+  allergenSuggestion.value = first
+    ? {
+        dogId: first.dogId,
+        dogName: first.dogName,
+        allergenNames: first.allergenLabels,
+        ingredientNames: first.matchedIngredientNames,
+        profile: first.profile,
+      }
+    : null
+
+  // 只有一只狗、有过敏档案且顾客未手动改过避开时，自动套用结构化过敏（不套挑食）
+  if (dogs.value.length === 1 && first && !excludedFilterTouchedByUser.value) {
+    applyDogAllergyCardAutomatically(first, hasMountedHome.value)
+  }
+}
+
+function applyDogAllergyCardAutomatically(card: DogAllergyCard, refresh = true) {
+  let changed = false
+  if (card.matchedTagIds.length > 0) {
+    const mergedTags = Array.from(
+      new Set([...shelfSelected.avoidTagIds, ...card.matchedTagIds]),
+    )
+    if (mergedTags.length !== shelfSelected.avoidTagIds.length) {
+      changed = true
+    }
+    shelfSelected.avoidTagIds = mergedTags
+    shelfDraft.avoidTagIds = [...mergedTags]
+    for (const tagId of card.matchedTagIds) {
+      shelfSelected.draftAvoidSources[`tag:${tagId}`] = { dogName: card.dogName }
+    }
   }
 
-  let changed = false
-  if (ids.length > 0) {
-    const mergedIds = Array.from(new Set([...filterState.value.excludedIngredients, ...ids]))
+  const extraIds: string[] = []
+  for (const name of card.matchedIngredientNames) {
+    const ids = ingredientNameToIds.value[name]
+    if (!Array.isArray(ids) || ids.length === 0) continue
+    const foodObj = findAvoidFoodByName(name)
+    if (
+      foodObj &&
+      findCoveringAvoidReason(foodObj, shelfSelected.avoidTagIds, shelfOptions.avoidGroups)
+    ) {
+      continue
+    }
+    extraIds.push(...ids)
+    shelfSelected.draftAvoidSources[`food:${name}`] = { dogName: card.dogName }
+  }
+  if (extraIds.length > 0) {
+    const mergedIds = Array.from(
+      new Set([...filterState.value.excludedIngredients, ...extraIds]),
+    )
     if (mergedIds.length !== filterState.value.excludedIngredients.length) {
       changed = true
     }
@@ -2195,55 +2957,14 @@ function applyAllergenSuggestion(refresh = true) {
     draftFilterState.value.excludedIngredients = [...mergedIds]
   }
 
-  if (matchedTagIds.length > 0) {
-    const mergedTags = Array.from(new Set([...shelfSelected.avoidTagIds, ...matchedTagIds]))
-    if (mergedTags.length !== shelfSelected.avoidTagIds.length) {
-      changed = true
-    }
-    shelfSelected.avoidTagIds = mergedTags
-    shelfDraft.avoidTagIds = [...mergedTags]
-    persistShelf()
+  shelfSelected.draftDogId = card.dogId
+  if (changed) {
+    persistAvoidOnly()
     newFilters.value = shelfSnapshot()
+    if (refresh) {
+      refreshRecipesWithFilters()
+    }
   }
-
-  if (refresh && changed) {
-    refreshRecipesWithFilters()
-  }
-}
-
-function applyShelfAllergenSuggestion() {
-  const suggestion = allergenSuggestion.value
-  if (!suggestion) return
-
-  const ids: string[] = []
-  for (const name of suggestion.ingredientNames) {
-    const matched = ingredientNameToIds.value[name]
-    if (Array.isArray(matched)) ids.push(...matched)
-  }
-  const { matchedTagIds } = matchAllergenAvoidTagIds(
-    suggestion.profile,
-    shelfOptions.avoid,
-    shelfOptions.total,
-  )
-
-  if (ids.length === 0 && matchedTagIds.length === 0) {
-    uni.showToast({ title: '当前食谱库暂未命中这些过敏食材', icon: 'none' })
-    return
-  }
-
-  if (ids.length > 0) {
-    draftFilterState.value.excludedIngredients = Array.from(
-      new Set([...draftFilterState.value.excludedIngredients, ...ids]),
-    )
-  }
-  if (matchedTagIds.length > 0) {
-    shelfDraft.avoidTagIds = Array.from(
-      new Set([...shelfDraft.avoidTagIds, ...matchedTagIds]),
-    )
-  }
-  excludedFilterTouchedByUser.value = true
-  scheduleShelfPreview()
-  uni.showToast({ title: '已勾选档案中的过敏食材', icon: 'none' })
 }
 
 // 加载食谱
@@ -2270,12 +2991,15 @@ function loadRecipes(isRefresh = false) {
     currentPage.value = 1
   }
 
-  // 构建筛选参数和分页参数
+  // 构建筛选参数、搜索、排序和分页参数
   const params: any = {
     page: currentPage.value,
     pageSize: pageSize
   }
   const requestPage = currentPage.value
+  if (newFilters.value.proteinKeys.length > 0) {
+    params.proteinKeys = newFilters.value.proteinKeys.join(',')
+  }
   if (newFilters.value.mainProteinNodeIds.length > 0) {
     params.mainProteinNodeIds = newFilters.value.mainProteinNodeIds.join(',')
   }
@@ -2291,6 +3015,12 @@ function loadRecipes(isRefresh = false) {
   if (filterState.value.selectedLifeStages.length > 0) {
     params.lifeStages = filterState.value.selectedLifeStages.join(',')
   }
+  if (searchQuery.value.trim()) {
+    params.search = searchQuery.value.trim()
+  }
+  if (sortBy.value !== 'newest') {
+    params.sortBy = sortBy.value
+  }
 
   request({
     url: '/recipes',
@@ -2300,15 +3030,24 @@ function loadRecipes(isRefresh = false) {
   }).then((res: any) => {
     if (requestSeq !== recipeRequestSeq) return
     if (res.code === 0 && res.data) {
-      // 后端现在返回分页数据格式：{ data: [], total, page, pageSize, hasMore }
-      const newRecipes = (res.data.data || []).map((recipe: Recipe) => ({
-        ...recipe,
-        displayCoverUrl: isKnownStaleRecipeCoverUrl(recipe.coverImageUrl)
-          ? ''
-          : getRecipeCoverImageUrl(recipe.coverImageUrl, {
-            skipOptimization: shouldUseOriginalRecipeCover(recipe.coverImageUrl)
-          })
-      }))
+      const newRecipes = (res.data.data || []).map((recipe: Recipe) => {
+        // 如果后端已随列表返回缓存参考价，直接写入 referencePriceMap 避免闪烁
+        const inlinePrice = Number(recipe.referencePricePer100g)
+        if (Number.isFinite(inlinePrice) && inlinePrice > 0) {
+          referencePriceMap.value[recipe.id] = {
+            minPricePer100g: inlinePrice,
+            priceByRecipeId: { [recipe.id]: inlinePrice },
+          }
+        }
+        return {
+          ...recipe,
+          displayCoverUrl: isKnownStaleRecipeCoverUrl(recipe.coverImageUrl)
+            ? ''
+            : getRecipeCoverImageUrl(recipe.coverImageUrl, {
+              skipOptimization: shouldUseOriginalRecipeCover(recipe.coverImageUrl)
+            })
+        }
+      })
 
       if (isRefresh) {
         recipes.value = newRecipes
@@ -2319,21 +3058,13 @@ function loadRecipes(isRefresh = false) {
       scheduleInitialRecipeRender(requestPage)
       scheduleStaleRecipeCoverReveal()
 
-      // 拉取已加载食谱的参考价（接口未就绪时静默降级，不展示价格）
+      // 拉取尚未有参考价的食谱（已有缓存价的会被 loadReferencePrices 自动跳过）
       loadReferencePrices(newRecipes.map((recipe: Recipe) => recipe.id))
-
-      // 调试：检查每个食谱的name字段
-      newRecipes.forEach((recipe: Recipe, index: number) => {
-        if (!recipe.name || recipe.name.trim() === '') {
-          console.warn('[Home] 食谱缺少name字段:', { index, id: recipe.id, recipe })
-        }
-      })
 
       // 更新分页状态
       totalCount.value = res.data.total || 0
       hasMore.value = res.data.hasMore !== undefined ? res.data.hasMore : false
 
-      // 如果有更多数据，页码+1
       if (hasMore.value) {
         currentPage.value++
       }
@@ -2367,18 +3098,6 @@ function loadRecipes(isRefresh = false) {
 }
 
 // ==================== 筛选相关方法 ====================
-
-// 打开生命阶段抽屉
-function openLifeStageDrawer() {
-  syncDraftFilterState()
-  showLifeStageDrawer.value = true
-}
-
-// 打开健康标签抽屉
-function openHealthTagsDrawer() {
-  syncDraftFilterState()
-  showHealthTagsDrawer.value = true
-}
 
 /**
  * 列表刷新前的统一复位。
@@ -2434,133 +3153,20 @@ function toggleSelectableDraftValue(selectedValues: string[], value: string) {
   selectedValues.push(value)
 }
 
-// 关闭所有抽屉
-function closeAllDrawers() {
-  showLifeStageDrawer.value = false
-  showHealthTagsDrawer.value = false
-  showExcludedTagsDrawer.value = false
-  // 选择后自动应用筛选
-  recipes.value = []
-  hasMore.value = true
-  currentPage.value = 1  // 添加缺失的页码重置
-  loadRecipes(true)  // 传递 isRefresh = true
-}
-
-// 获取生命阶段按钮文字
-function getLifeStageButtonText(): string {
-  const count = filterState.value.selectedLifeStages.filter(Boolean).length
-  if (count > 0) {
-    return `生命阶段(${count})`
-  }
-  return '生命阶段'
-}
-
-// 获取健康标签按钮文字
-function getHealthTagsButtonText(): string {
-  const count = filterState.value.selectedHealthTags.filter(Boolean).length
-  if (count > 0) {
-    return `疾病/功能(${count})`
-  }
-  return '疾病/功能'
-}
-
-// 获取排除标签按钮文字
-function getExcludedTagsButtonText(): string {
-  const names = getExcludedIngredientNames()
-  if (names.length > 0) {
-    return `挑食/过敏(${names.length})`
-  }
-  return '挑食/过敏'
-}
-
-// 快速删除生命阶段
-function removeLifeStages() {
-  filterState.value.selectedLifeStages = []
-  refreshRecipesWithFilters()
-}
-
-// 快速删除健康标签
-function removeHealthTags() {
-  filterState.value.selectedHealthTags = []
-  refreshRecipesWithFilters()
-}
-
-// 快速删除排除标签
-function removeExcludedTags() {
-  filterState.value.excludedIngredients = []
-  refreshRecipesWithFilters()
-}
-
-// 切换生命阶段
-function toggleLifeStage(stage: string) {
-  toggleSelectableDraftValue(draftFilterState.value.selectedLifeStages, stage)
-}
-
-function cancelLifeStageDrawer() {
-  showLifeStageDrawer.value = false
-  draftFilterState.value.selectedLifeStages = [...filterState.value.selectedLifeStages]
-}
-
-function resetLifeStageDraft() {
-  draftFilterState.value.selectedLifeStages = []
-}
-
-// 应用生命阶段筛选
-function applyLifeStagesFilter() {
-  filterState.value.selectedLifeStages = [...draftFilterState.value.selectedLifeStages]
-  showLifeStageDrawer.value = false
-  refreshRecipesWithFilters()
-}
-
-// 切换健康标签
-function toggleHealthTag(tag: string) {
-  toggleSelectableDraftValue(draftFilterState.value.selectedHealthTags, tag)
-}
-
-function cancelHealthTagsDrawer() {
-  showHealthTagsDrawer.value = false
-  draftFilterState.value.selectedHealthTags = [...filterState.value.selectedHealthTags]
-}
-
-function resetHealthTagsDraft() {
-  draftFilterState.value.selectedHealthTags = []
-}
-
-// 应用健康标签筛选
-function applyHealthTagsFilter() {
-  filterState.value.selectedHealthTags = [...draftFilterState.value.selectedHealthTags]
-  showHealthTagsDrawer.value = false
-  refreshRecipesWithFilters()
-}
-
 // 切换排除食材（按名称，一次性排除所有同名ID）
 function toggleExcludedIngredient(ingredientName: string) {
   // 顾客自己动过之后就不再自动套用档案里的过敏，免得把他的选择冲掉
   excludedFilterTouchedByUser.value = true
   const allIds = ingredientNameToIds.value[ingredientName] || []
-  // Check if already excluded (check by any id)
   const isExcluded = allIds.some(id => draftFilterState.value.excludedIngredients.includes(id))
   if (isExcluded) {
-    // Remove all ids for this name
     for (const id of allIds) {
       const idx = draftFilterState.value.excludedIngredients.indexOf(id)
       if (idx > -1) draftFilterState.value.excludedIngredients.splice(idx, 1)
     }
   } else {
-    // Add all ids for this name
     draftFilterState.value.excludedIngredients.push(...allIds)
   }
-}
-
-// 判断食材是否被排除
-function isIngredientExcluded(ingredientName: string): boolean {
-  const allIds = ingredientNameToIds.value[ingredientName] || []
-  return allIds.some(id => filterState.value.excludedIngredients.includes(id))
-}
-
-function isDraftIngredientExcluded(ingredientName: string): boolean {
-  const allIds = ingredientNameToIds.value[ingredientName] || []
-  return allIds.some(id => draftFilterState.value.excludedIngredients.includes(id))
 }
 
 // 获取已排除食材的去重名称列表
@@ -2580,22 +3186,6 @@ function getDraftExcludedIngredientNames(): string[] {
     if (name) names.add(name)
   }
   return Array.from(names)
-}
-
-// 切换分类展开/折叠
-function toggleGroup(category: string) {
-  if (expandedGroups.value.has(category)) {
-    expandedGroups.value.delete(category)
-  } else {
-    expandedGroups.value.add(category)
-  }
-}
-
-// 应用排除标签筛选
-function applyExcludedTagsFilter() {
-  filterState.value.excludedIngredients = [...draftFilterState.value.excludedIngredients]
-  showExcludedTagsDrawer.value = false
-  refreshRecipesWithFilters()
 }
 
 // 移除已选排除食材（按名称，移除所有同名ID）
@@ -2619,53 +3209,9 @@ function removeDraftExcludedIngredient(ingredientName: string) {
   }
 }
 
-function cancelExcludedTagsDrawer() {
-  showExcludedTagsDrawer.value = false
-  draftFilterState.value.excludedIngredients = [...filterState.value.excludedIngredients]
-}
-
-function resetExcludedTagsDraft() {
-  excludedFilterTouchedByUser.value = true
-  draftFilterState.value.excludedIngredients = []
-}
-
-// 获取食材名称
-function getIngredientName(ingredientId: string): string {
-  return ingredientNameMap.value[ingredientId] || ingredientId
-}
-
-// 打开排除标签抽屉（默认展开所有分组）
-function openExcludedTagsDrawer() {
-  syncDraftFilterState()
-  showExcludedTagsDrawer.value = true
-  // 默认展开所有分组
-  expandedGroups.value = new Set(
-    filterOptions.value.ingredientGroups.map(g => g.category)
-  )
-}
-
-// 清除所有筛选（含橱窗三筛选）
+// 清除所有筛选（含橱窗三筛选、搜索与排序）
 function clearAllFilters() {
-  excludedFilterTouchedByUser.value = true
-  pendingLifeStageLabel.value = ''
-  pendingAvoidAllergenLabel.value = ''
-  pendingAvoidAllergenTerms.value = []
-  pendingAvoidAddedTagIds.value = []
-  filterState.value = {
-    selectedLifeStages: [],
-    selectedHealthTags: [],
-    excludedIngredientTags: [],
-    excludedIngredients: []
-  }
-  syncDraftFilterState()
-  // 空状态里的「重置筛选」必须也把橱窗筛选清掉，否则 0 结果时点了没反应
-  shelfSelected.mainProteinNodeIds = []
-  shelfSelected.needTagIds = []
-  shelfSelected.avoidTagIds = []
-  persistShelf()
-  newFilters.value = shelfSnapshot()
-  closeShelfSheet()
-  refreshRecipesWithFilters()
+  resetShelfAll()
 }
 
 // 重置筛选
@@ -4030,19 +4576,218 @@ defineOptions({
 .sf-bar {
   width: 100%;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 16rpx;
+  justify-content: space-between;
+  gap: 12rpx;
+}
+
+.sf-pills-scroll {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.sf-pills-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 12rpx;
+  padding-right: 4rpx;
+}
+
+.sf-tools {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  flex-shrink: 0;
+  padding-left: 12rpx;
+  border-left: 1rpx solid #dfe3ce;
+}
+
+.sf-tool-btn {
+  position: relative;
+  height: 64rpx;
+  border-radius: 999rpx;
+  background: #fbfcf7;
+  border: 1rpx solid #dce1ca;
+  color: #5c5746;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  flex-shrink: 0;
+}
+
+.sf-tool-btn--icon {
+  width: 64rpx;
+}
+
+.sf-tool-btn--sort {
+  padding: 0 18rpx;
+  gap: 6rpx;
+}
+
+.sf-tool-btn.is-lit {
+  background: #1e3a2f;
+  border-color: #1e3a2f;
+  color: #f3eddd;
+}
+
+.sf-tool-search-icon {
+  font-size: 26rpx;
+  line-height: 1;
+}
+
+.sf-tool-dot {
+  position: absolute;
+  top: 4rpx;
+  right: 4rpx;
+  width: 14rpx;
+  height: 14rpx;
+  border-radius: 50%;
+  background: #c45a36;
+  border: 2rpx solid #fbfcf7;
+}
+
+.sf-tool-sort-text {
+  font-size: 23rpx;
+  font-weight: 500;
+}
+
+.sf-tool-sort-arrow {
+  font-size: 22rpx;
+  opacity: 0.78;
+}
+
+.sf-search-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12rpx;
+}
+
+.sf-search-row {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+}
+
+.sf-search-box {
+  flex: 1;
+  min-width: 0;
+  height: 68rpx;
+  padding: 0 20rpx;
+  border-radius: 999rpx;
+  background: #fbfcf7;
+  border: 1rpx solid #1e3a2f;
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  box-sizing: border-box;
+}
+
+.sf-search-icon {
+  font-size: 24rpx;
+  color: #7a745b;
+  flex-shrink: 0;
+}
+
+.sf-search-input {
+  flex: 1;
+  min-width: 0;
+  font-size: 25rpx;
+  color: #26261f;
+  height: 64rpx;
+  line-height: 64rpx;
+}
+
+.sf-search-placeholder {
+  color: #9c9680;
+  font-size: 24rpx;
+}
+
+.sf-search-clear {
+  width: 36rpx;
+  height: 36rpx;
+  border-radius: 50%;
+  background: #e6e8dc;
+  color: #6b6653;
+  font-size: 24rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.sf-search-collapse {
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #5e5947;
+  padding: 8rpx 6rpx;
+  flex-shrink: 0;
+}
+
+.sf-search-assist {
+  background: #fbfcf7;
+  border: 1rpx solid #e0e4cf;
+  border-radius: 20rpx;
+  padding: 16rpx 18rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 12rpx;
+}
+
+.sf-search-assist-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.sf-search-assist-tip {
+  font-size: 22rpx;
+  color: #8a8468;
+}
+
+.sf-search-hot-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12rpx;
+}
+
+.sf-hot-chip {
+  padding: 8rpx 20rpx;
+  border-radius: 999rpx;
+  background: #f0f3e9;
+  border: 1rpx solid #dce2cb;
+  font-size: 23rpx;
+  color: #3d4537;
+}
+
+.sf-quick-avoid-btn {
+  padding: 8rpx 20rpx;
+  border-radius: 999rpx;
+  background: #fdf2ec;
+  border: 1rpx solid #dfa78d;
+  font-size: 23rpx;
+  font-weight: 600;
+  color: #a64627;
+}
+
+.sf-quick-avoid-btn.is-done {
+  background: #f4eee9;
+  border-color: #e2c2b2;
+  color: #a5664c;
+  font-weight: 500;
 }
 
 .sf-active-strip {
   width: 100%;
   box-sizing: border-box;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 12rpx;
-  padding-top: 2rpx;
+  padding-top: 10rpx;
+  border-top: 1rpx solid #e5e8d6;
 }
 
 .sf-active-tags {
@@ -4061,16 +4806,22 @@ defineOptions({
   box-sizing: border-box;
   padding: 6rpx 16rpx;
   border-radius: 999rpx;
-  background: #eef2e4;
-  border: 1rpx solid #d4dcc0;
+  background: #e7efe7;
+  border: 1rpx solid #c4d9c9;
   font-size: 22rpx;
   color: #1e3a2f;
 }
 
 .sf-active-tag--allergy {
-  background: #fdf3ec;
-  border-color: rgba(173, 91, 42, 0.35);
-  color: #8a4520;
+  background: #fdf2ec;
+  border-color: #e2b29c;
+  color: #9b3d1e;
+}
+
+.sf-active-tag--stage {
+  background: #edf2fa;
+  border-color: #bdd0ea;
+  color: #284f7b;
 }
 
 .sf-active-tag-text {
@@ -4091,33 +4842,32 @@ defineOptions({
 .sf-active-clear {
   flex-shrink: 0;
   white-space: nowrap;
-  font-size: 23rpx;
-  color: #8a6b33;
+  font-size: 24rpx;
+  color: #8f6c2e;
   font-weight: 600;
   padding: 6rpx 8rpx;
 }
 
-.sf-active-clear--inline {
-  margin-left: auto;
-}
-
 .sf-pill {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 8rpx;
-  padding: 14rpx 26rpx;
+  gap: 6rpx;
+  height: 64rpx;
+  padding: 0 20rpx;
   background: #fbfcf7;
-  border: 1rpx solid #dfe3ca;
+  border: 1rpx solid #dce1ca;
   border-radius: 999rpx;
-  font-size: 26rpx;
-  color: #6b6653;
+  font-size: 25rpx;
+  font-weight: 500;
+  color: #545040;
   white-space: nowrap;
-  max-width: 100%;
+  max-width: 236rpx;
+  box-sizing: border-box;
+  flex-shrink: 0;
 }
 
 .sf-pill-text {
   display: block;
-  max-width: 420rpx;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -4127,24 +4877,70 @@ defineOptions({
   background: linear-gradient(135deg, #24493a 0%, #1e3a2f 100%);
   border-color: #1e3a2f;
   color: #f3eddd;
-  box-shadow: 0 8rpx 20rpx rgba(30, 58, 47, 0.22);
+  box-shadow: 0 6rpx 16rpx rgba(30, 58, 47, 0.2);
+}
+
+.sf-pill.is-avoid-active {
+  background: #fdf2ec;
+  border-color: #d69d83;
+  color: #a64627;
+  font-weight: 600;
 }
 
 .sf-pill-car {
   font-size: 18rpx;
   opacity: 0.65;
+  flex-shrink: 0;
 }
 
 .sf-pill-count {
-  min-width: 28rpx;
-  height: 28rpx;
+  min-width: 30rpx;
+  height: 30rpx;
   padding: 0 8rpx;
   border-radius: 999rpx;
   background: #e5b96a;
   color: #2b2414;
-  font-size: 18rpx;
-  line-height: 28rpx;
+  font-size: 19rpx;
+  font-weight: 700;
+  line-height: 30rpx;
   text-align: center;
+  flex-shrink: 0;
+}
+
+.sf-pill-count--avoid {
+  background: #c45a36;
+  color: #ffffff;
+}
+
+.ing-hit {
+  background: #e2efe6;
+  color: #174632;
+  font-weight: 700;
+  padding: 2rpx 8rpx;
+  border-radius: 8rpx;
+  border: 1rpx solid #bad8c6;
+  font-size: 24rpx;
+}
+
+.ing-extra-sep {
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #22583f;
+}
+
+.empty-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 18rpx;
+  margin-top: 24rpx;
+}
+
+.btn-reset--secondary {
+  background: #eef2e4 !important;
+  color: #1e3a2f !important;
+  border: 1rpx solid #d6dfc2 !important;
+  box-shadow: none !important;
 }
 
 .sf-mask {
@@ -4156,93 +4952,315 @@ defineOptions({
   width: 100%;
   height: 100%;
   z-index: 9999;
-  background: rgba(22, 32, 27, 0.48);
+  background: rgba(16, 26, 21, 0.52);
   display: flex;
   align-items: flex-end;
 }
 
 .sf-sheet {
   width: 100%;
-  max-height: 84vh;
+  max-height: 85vh;
   background: #fbfaf4;
-  border-radius: 32rpx 32rpx 0 0;
-  box-shadow: 0 -18rpx 48rpx rgba(25, 34, 28, 0.18);
+  border-radius: 36rpx 36rpx 0 0;
+  box-shadow: 0 -18rpx 48rpx rgba(25, 34, 28, 0.22);
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 }
 
 .sf-handle {
-  width: 64rpx;
+  width: 68rpx;
   height: 8rpx;
   margin: 16rpx auto 0;
   border-radius: 999rpx;
   background: #d8d3c0;
+  flex-shrink: 0;
 }
 
 .sf-head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  padding: 22rpx 32rpx 12rpx;
+  gap: 16rpx;
+  padding: 20rpx 32rpx 14rpx;
+  border-bottom: 1rpx solid #eee9d9;
+  flex-shrink: 0;
+}
+
+.sf-head-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
 }
 
 .sf-title {
-  font-size: 34rpx;
+  font-size: 32rpx;
   font-weight: 700;
   color: #1f2a24;
 }
 
+.sf-subtitle {
+  font-size: 22rpx;
+  line-height: 1.4;
+  color: #8a8468;
+}
+
 .sf-close {
-  font-size: 40rpx;
+  font-size: 42rpx;
+  line-height: 1;
   color: #a19b88;
   padding: 0 4rpx;
+  flex-shrink: 0;
+}
+
+.sf-avoid-sticky {
+  padding: 16rpx 32rpx 18rpx;
+  border-bottom: 1rpx solid #eee9d9;
+  display: flex;
+  flex-direction: column;
+  gap: 14rpx;
+  flex-shrink: 0;
+}
+
+.sf-drawer-search {
+  height: 68rpx;
+  padding: 0 22rpx;
+  border-radius: 999rpx;
+  background: #f2f4ea;
+  border: 1rpx solid #dce1cb;
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+}
+
+.sf-drawer-search-icon {
+  font-size: 24rpx;
+  color: #8d8768;
+}
+
+.sf-drawer-search-input {
+  flex: 1;
+  min-width: 0;
+  font-size: 25rpx;
+  color: #26261f;
+  height: 64rpx;
+  line-height: 64rpx;
+}
+
+.sf-draft-selected {
+  padding: 14rpx 18rpx;
+  border-radius: 20rpx;
+  background: #fdf3ec;
+  border: 1rpx solid #e6bfb0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10rpx;
+}
+
+.sf-draft-selected-label {
+  font-size: 22rpx;
+  font-weight: 600;
+  color: #8c4120;
+}
+
+.sf-draft-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6rpx;
+  padding: 4rpx 14rpx;
+  border-radius: 999rpx;
+  background: #ffffff;
+  border: 1rpx solid #dfa992;
+  font-size: 22rpx;
+  color: #9b3d1e;
+}
+
+.sf-draft-chip-x {
+  font-weight: 700;
+  opacity: 0.75;
+}
+
+.sf-dog-box {
+  padding: 16rpx 18rpx;
+  border-radius: 20rpx;
+  background: #fdf6ee;
+  border: 1rpx solid #e7c9a8;
+  display: flex;
+  flex-direction: column;
+  gap: 12rpx;
+}
+
+.sf-dog-box-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10rpx;
+}
+
+.sf-dog-box-title {
+  font-size: 24rpx;
+  font-weight: 700;
+  color: #8a4520;
+}
+
+.sf-dog-box-tip {
+  font-size: 21rpx;
+  color: #a3623a;
+}
+
+.sf-dog-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10rpx;
+}
+
+.sf-dog-pill {
+  padding: 8rpx 18rpx;
+  border-radius: 999rpx;
+  background: #ffffff;
+  border: 1rpx solid #e2bfa2;
+  font-size: 22rpx;
+  color: #8a4520;
+}
+
+.sf-dog-pill.is-on {
+  background: #ad5b2a;
+  border-color: #ad5b2a;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.sf-dog-picky {
+  padding-top: 12rpx;
+  border-top: 1rpx solid #ebd5bc;
+  display: flex;
+  flex-direction: column;
+  gap: 10rpx;
+}
+
+.sf-dog-picky-note {
+  font-size: 22rpx;
+  color: #8d6136;
+  line-height: 1.4;
+}
+
+.sf-dog-picky-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10rpx;
+}
+
+.sf-picky-quick {
+  padding: 6rpx 16rpx;
+  border-radius: 999rpx;
+  background: #ffffff;
+  border: 1rpx solid #d9b892;
+  font-size: 21rpx;
+  color: #8a5e18;
+}
+
+.sf-picky-quick.is-on {
+  background: #fbeae2;
+  border-color: #cc7b59;
+  color: #9f3e1f;
+  font-weight: 600;
 }
 
 .sf-body {
-  padding: 8rpx 32rpx 0;
+  padding: 12rpx 32rpx 16rpx;
   box-sizing: border-box;
 }
 
 .sf-body--auto {
-  max-height: 30vh;
+  max-height: 52vh;
 }
 
 .sf-body--tall {
-  height: 54vh;
+  height: 48vh;
+}
+
+.sf-sort-body {
+  padding-bottom: calc(28rpx + env(safe-area-inset-bottom));
+}
+
+.sf-protein-wrap {
+  padding: 8rpx 0 12rpx;
+}
+
+.sf-section-block {
+  padding-bottom: 12rpx;
+}
+
+.sf-section-block--sep {
+  padding-top: 16rpx;
+  border-top: 1rpx solid #eee9d9;
+}
+
+.sf-section-label {
+  display: block;
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #5e5947;
+  margin-bottom: 10rpx;
 }
 
 .sf-chips {
   display: flex;
   flex-wrap: wrap;
   gap: 12rpx;
-  padding: 8rpx 0 16rpx;
+  padding: 6rpx 0 12rpx;
 }
 
 .sf-chip {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 8rpx;
-  padding: 14rpx 22rpx;
-  border-radius: 14rpx;
+  padding: 13rpx 22rpx;
+  border-radius: 16rpx;
   border: 1rpx solid #dfe3ca;
   background: #f4f6ea;
   font-size: 25rpx;
-  color: #4d5646;
+  color: #464e40;
 }
 
 .sf-chip.is-on {
-  background: #24493a;
+  background: #224637;
   border-color: #1e3a2f;
   color: #f3eddd;
+  font-weight: 600;
+}
+
+.sf-chip.is-avoid {
+  background: #fbeae2;
+  border-color: #cc7b59;
+  color: #9f3e1f;
+  font-weight: 600;
+}
+
+.sf-chip.is-covered {
+  background: #f6ebe5;
+  border-color: #e4bfb0;
+  color: #a7664e;
+  text-decoration: line-through;
+  opacity: 0.85;
+}
+
+.sf-chip.is-disabled {
+  background: #f0efe8;
+  border-color: #e4e2d8;
+  color: #aba799;
 }
 
 .sf-chip--sm {
-  padding: 9rpx 14rpx;
-  font-size: 22rpx;
+  padding: 10rpx 16rpx;
+  font-size: 23rpx;
 }
 
 .sf-chip-n {
-  font-size: 19rpx;
+  font-size: 20rpx;
   color: #8c8a72;
   font-weight: 600;
 }
@@ -4251,28 +5269,56 @@ defineOptions({
   color: #d8e1c8;
 }
 
+.sf-chip.is-avoid .sf-chip-n {
+  color: #b55436;
+}
+
 .sf-chips--sub {
-  padding: 0 0 12rpx 4rpx;
+  padding: 4rpx 0 12rpx 28rpx;
 }
 
 .sf-rows {
   padding: 4rpx 0 12rpx;
 }
 
-.sf-row,
-.sf-group-head {
+.sf-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+  padding: 22rpx 0;
+  border-bottom: 1rpx solid #eee9d9;
+}
+
+.sf-row--desc {
+  align-items: center;
+}
+
+.sf-row-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+}
+
+.sf-row-title-line {
   display: flex;
   align-items: center;
   gap: 12rpx;
-  padding: 24rpx 0;
-  border-bottom: 1rpx solid #eee9d9;
 }
 
 .sf-row-label,
 .sf-group-name {
-  font-size: 28rpx;
+  font-size: 27rpx;
   color: #1f2a24;
   font-weight: 600;
+}
+
+.sf-row-desc {
+  font-size: 22rpx;
+  color: #8c8a72;
+  line-height: 1.4;
 }
 
 .sf-row-count,
@@ -4281,18 +5327,14 @@ defineOptions({
   color: #8c8a72;
 }
 
-.sf-row-count {
-  margin-left: auto;
-}
-
 .sf-row.is-on .sf-row-label {
-  color: #24493a;
+  color: #1e3a2f;
 }
 
 .sf-check {
-  width: 34rpx;
-  height: 34rpx;
-  margin-left: auto;
+  width: 38rpx;
+  height: 38rpx;
+  flex-shrink: 0;
   border-radius: 50%;
   border: 1rpx solid #d6d2c1;
   display: flex;
@@ -4302,55 +5344,99 @@ defineOptions({
   color: #f3eddd;
 }
 
-.sf-row-count + .sf-check {
-  margin-left: 8rpx;
-}
-
-.sf-row.is-on .sf-check,
-.sf-group-head.is-on .sf-check {
-  background: #24493a;
+.sf-row.is-on .sf-check {
+  background: #1e3a2f;
   border-color: #1e3a2f;
 }
 
 .sf-avoid {
-  padding-bottom: 4rpx;
+  padding-bottom: 12rpx;
 }
 
 .sf-group {
   border-bottom: 1rpx solid #eee9d9;
-  padding-bottom: 8rpx;
+  padding-bottom: 12rpx;
 }
 
-.sf-group-head {
-  border-bottom: 0;
-  padding-bottom: 12rpx;
+.sf-group-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+  padding: 20rpx 0 10rpx;
+}
+
+.sf-group-toggle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+}
+
+.sf-group-arrow {
+  font-size: 20rpx;
+  color: #b08d4f;
+  width: 24rpx;
+}
+
+.sf-group-chosen {
+  padding: 2rpx 12rpx;
+  border-radius: 999rpx;
+  background: #fbeae2;
+  color: #a64627;
+  font-size: 20rpx;
+  font-weight: 700;
+}
+
+.sf-group-all-btn {
+  padding: 6rpx 16rpx;
+  border-radius: 999rpx;
+  background: #f4f6ea;
+  border: 1rpx solid #d9dec7;
+  font-size: 22rpx;
+  color: #5e5947;
+  flex-shrink: 0;
+}
+
+.sf-group-all-btn.is-on {
+  background: #a64627;
+  border-color: #a64627;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.sf-group-hint {
+  display: block;
+  padding: 0 0 10rpx 28rpx;
+  font-size: 21rpx;
+  line-height: 1.45;
+  color: #8d8768;
+}
+
+.sf-meat-cuts-toggle {
+  padding: 4rpx 0 10rpx 28rpx;
+  font-size: 22rpx;
+  font-weight: 600;
+  color: #8a6b33;
 }
 
 .sf-group-examples {
   display: block;
-  padding: 0 0 16rpx 4rpx;
-  margin-top: -8rpx;
+  padding: 0 0 8rpx 28rpx;
   font-size: 22rpx;
   line-height: 1.45;
-  color: #8c8a72;
-}
-
-.sf-group-head.is-off {
-  opacity: 0.55;
+  color: #969076;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .sf-group-warn {
-  margin-left: auto;
-  font-size: 20rpx;
+  font-size: 21rpx;
   color: #b4553f;
-  font-weight: 700;
-}
-
-.sf-group-warn2 {
-  display: block;
-  padding: 0 0 12rpx 4rpx;
-  font-size: 20rpx;
-  color: #b4553f;
+  font-weight: 600;
+  flex-shrink: 0;
 }
 
 .sf-empty {
@@ -4363,18 +5449,20 @@ defineOptions({
 .sf-actions {
   display: flex;
   gap: 20rpx;
-  padding: 20rpx 32rpx calc(160rpx + env(safe-area-inset-bottom));
+  padding: 20rpx 32rpx calc(28rpx + env(safe-area-inset-bottom));
   border-top: 1rpx solid #eee9d9;
+  background: #fbfaf4;
+  flex-shrink: 0;
 }
 
 .sf-btn {
   flex: 1;
-  height: 88rpx;
-  border-radius: 16rpx;
+  height: 84rpx;
+  border-radius: 18rpx;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 28rpx;
+  font-size: 27rpx;
   font-weight: 700;
 }
 
@@ -4384,10 +5472,16 @@ defineOptions({
 }
 
 .sf-btn--primary {
-  flex: 1.7;
+  flex: 1.75;
   background: linear-gradient(135deg, #24493a 0%, #1e3a2f 100%);
   color: #f3eddd;
-  box-shadow: 0 10rpx 24rpx rgba(30, 58, 47, 0.24);
+  box-shadow: 0 10rpx 24rpx rgba(30, 58, 47, 0.22);
+}
+
+.sf-btn--warn {
+  background: #c55a36;
+  color: #ffffff;
+  box-shadow: 0 8rpx 20rpx rgba(197, 90, 54, 0.22);
 }
 
 /* 首页卡片底部价格行 + 收藏合一胶囊 / 加购按钮 */

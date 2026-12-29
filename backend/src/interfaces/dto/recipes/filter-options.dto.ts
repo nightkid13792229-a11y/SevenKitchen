@@ -34,6 +34,71 @@ export class IngredientGroupDto {
   ingredients!: IngredientItemDto[];
 }
 
+export class ProteinFilterOptionDto {
+  @ApiProperty({ example: 'meat:鸭肉' })
+  value!: string;
+
+  @ApiProperty({ example: '鸭肉' })
+  label!: string;
+
+  @ApiProperty({ enum: ['meat', 'seafood'], example: 'meat' })
+  group!: 'meat' | 'seafood';
+
+  @ApiProperty({ example: 3 })
+  count!: number;
+}
+
+export class AvoidFoodItemOptionDto {
+  @ApiProperty({ example: '山药' })
+  name!: string;
+
+  @ApiProperty({ type: [String], example: ['uuid-1'] })
+  ingredientIds!: string[];
+
+  @ApiProperty({ example: 2 })
+  count!: number;
+
+  @ApiProperty({ type: [String], example: ['tag-uuid'] })
+  tagIds!: string[];
+}
+
+export class AvoidSpeciesOptionDto {
+  @ApiProperty({ example: 'tag-uuid' })
+  tagId!: string;
+
+  @ApiProperty({ example: '牛肉(含内脏)' })
+  label!: string;
+
+  @ApiProperty({ example: '牛肉' })
+  rawLabel!: string;
+
+  @ApiProperty({ example: 7 })
+  count!: number;
+}
+
+export class AvoidGroupOptionDto {
+  @ApiProperty({ example: 'group-tag-uuid' })
+  tagId!: string;
+
+  @ApiProperty({ example: '内脏' })
+  label!: string;
+
+  @ApiProperty({ example: '内脏' })
+  rawLabel!: string;
+
+  @ApiProperty({ example: 14 })
+  count!: number;
+
+  @ApiProperty({ example: false })
+  disabled!: boolean;
+
+  @ApiProperty({ type: [AvoidSpeciesOptionDto] })
+  species!: AvoidSpeciesOptionDto[];
+
+  @ApiProperty({ type: [AvoidFoodItemOptionDto] })
+  items!: AvoidFoodItemOptionDto[];
+}
+
 export class FilterOptionsDto {
   @ApiProperty({
     type: [FilterOptionDto],
@@ -66,17 +131,29 @@ export class FilterOptionsDto {
   mainProtein!: FilterOptionDto[];
 
   @ApiProperty({
+    type: [ProteinFilterOptionDto],
+    description: 'Meat & seafood options (contains meat/seafood), counted by series',
+  })
+  proteinOptions!: ProteinFilterOptionDto[];
+
+  @ApiProperty({
     type: [FilterOptionDto],
-    description: 'Need options (低脂/易消化/单一蛋白), counted by series',
+    description: 'Need options (易消化/适口性优先/低脂/挑食友好/单一蛋白), counted by series',
   })
   needs!: FilterOptionDto[];
 
   @ApiProperty({
     type: [FilterOptionDto],
-    description: 'Ingredient tags to avoid, counted by series; parent tag rolls up children',
+    description: 'Food ingredient tags to avoid, counted by series; parent tag rolls up children',
   })
   avoid!: FilterOptionDto[];
 
-  @ApiProperty({ example: 24, description: 'Total recipes count' })
+  @ApiProperty({
+    type: [AvoidGroupOptionDto],
+    description: 'Dual-layer avoid groups (group + species + individual food items), counted by series',
+  })
+  avoidGroups!: AvoidGroupOptionDto[];
+
+  @ApiProperty({ example: 17, description: 'Total public recipe series count' })
   total!: number;
 }

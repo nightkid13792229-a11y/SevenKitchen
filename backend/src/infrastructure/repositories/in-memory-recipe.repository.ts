@@ -108,8 +108,10 @@ export class InMemoryRecipeRepository implements RecipeRepository {
       ingredientTags: [],
       ingredientGroups: [],
       mainProtein: [],
+      proteinOptions: [],
       needs: [],
       avoid: [],
+      avoidGroups: [],
       total: this.recipes.size,
     });
   }

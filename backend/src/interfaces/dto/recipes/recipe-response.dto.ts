@@ -101,6 +101,18 @@ export class RecipeSummaryDto {
 
   @ApiPropertyOptional({ example: 23 })
   diyGenCount?: number;
+
+  @ApiPropertyOptional({
+    type: [String],
+    description: 'Food ingredient names matched by current search/proteinKeys query',
+  })
+  matchedIngredients?: string[];
+
+  @ApiPropertyOptional({
+    example: 13.14,
+    description: 'Cached reference price per 100g when available (e.g. price sorting)',
+  })
+  referencePricePer100g?: number;
 }
 
 export class RecipeDetailDto extends RecipeSummaryDto {

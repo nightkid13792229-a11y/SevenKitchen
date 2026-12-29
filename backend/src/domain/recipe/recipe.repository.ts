@@ -88,23 +88,68 @@ export interface IngredientGroup {
   ingredients: Array<{ ids: string[]; name: string }>;
 }
 
+export type ShowcaseSortBy =
+  | 'newest'
+  | 'views'
+  | 'favs'
+  | 'price_asc'
+  | 'price_desc';
+
+export interface ProteinFilterOption {
+  /** 如 meat:猪肉 / seafood:三文鱼 / seafood:shellfish */
+  value: string;
+  label: string;
+  group: 'meat' | 'seafood';
+  count: number;
+}
+
+export interface AvoidFoodItemOption {
+  name: string;
+  ingredientIds: string[];
+  count: number;
+  tagIds: string[];
+}
+
+export interface AvoidSpeciesOption {
+  tagId: string;
+  label: string;
+  rawLabel: string;
+  count: number;
+}
+
+export interface AvoidGroupOption {
+  tagId: string;
+  label: string;
+  rawLabel: string;
+  count: number;
+  disabled: boolean;
+  species: AvoidSpeciesOption[];
+  items: AvoidFoodItemOption[];
+}
+
 export interface FindRecipesOptions {
   lifeStages?: string[];
   healthTags?: string[];
   excludeTags?: string[];
   excludeIngredients?: string[];
-  /** 主蛋白节点（recipe_taxonomy_node.id）；多个节点按「或者」处理 */
+  /** 主蛋白节点（recipe_taxonomy_node.id）；多个节点按「或者」处理（兼容旧客户端） */
   mainProteinNodeIds?: string[];
-  /** 需求标签（低脂/易消化/单一蛋白）；多个标签按「并且」处理 */
+  /** 肉类/水产筛选（含该肉/鱼贝即算，多个按「或者」处理），如 meat:鸭肉、seafood:三文鱼 */
+  proteinKeys?: string[];
+  /** 需求标签（易消化/适口性优先/低脂/挑食友好/单一蛋白）；多个标签按「并且」处理 */
   needTagIds?: string[];
   /** 要避开的原料标签（父标签自动包含子标签）；含任一的系列整道排除 */
   avoidTagIds?: string[];
+  /** 关键词搜索：匹配菜名、卖点、具体食物原料名、合规特性标签 */
+  search?: string;
+  /** 排序方式：默认 newest */
+  sortBy?: ShowcaseSortBy;
   page?: number;
   pageSize?: number;
 }
 
 export interface PaginatedRecipes {
-  data: Recipe[];
+  data: Array<Recipe & { coverBadges?: string[]; matchedIngredients?: string[] }>;
   total: number;
   page: number;
   pageSize: number;
@@ -128,25 +173,30 @@ export interface FilterOptions {
     count: number;
   }>;
   ingredientGroups: IngredientGroup[];
-  /** 主蛋白：按系列计数，只含 ACTIVE 且 ≥1 道的节点 */
+  /** 主蛋白：按系列计数，只含 ACTIVE 且 ≥1 道的节点（兼容旧客户端） */
   mainProtein: Array<{
     value: string;
     label: string;
     count: number;
   }>;
-  /** 需求：低脂/易消化/单一蛋白，按系列计数，0 道不返回 */
+  /** 肉类/水产（含该肉即算 + 鱼贝水产），按系列计数 */
+  proteinOptions: ProteinFilterOption[];
+  /** 特性：易消化/适口性优先/低脂/挑食友好/单一蛋白，按系列计数，0 道不返回 */
   needs: Array<{
     value: string;
     label: string;
     count: number;
   }>;
-  /** 避开：原料标签（含父标签），按系列计数，0 道不返回 */
+  /** 避开：食物原料标签（含父标签，已剔除补剂标签），按系列计数，0 道不返回 */
   avoid: Array<{
     value: string;
     label: string;
     count: number;
     parentId: string | null;
   }>;
+  /** 双层避开结构：大类 + 动物全源 + 具体食物单品，按系列计数 */
+  avoidGroups: AvoidGroupOption[];
+  /** 公开橱窗食谱系列总数（与各按系列计数的筛选项同口径） */
   total: number;
 }
 

@@ -247,23 +247,16 @@ describe('home runtime regressions', () => {
     expect(diySheetSource).not.toContain('trackRecipeView(')
   })
 
-  it('uses explicit drawer apply actions for recipe filters on the home page', () => {
+  it('uses explicit drawer apply actions for showcase filters on the home page', () => {
     const source = readFileSync(
       resolve(process.cwd(), 'src/pages/home/index.vue'),
       'utf-8',
     )
 
     expect(source).toContain('const draftFilterState = ref<FilterState>({')
-    expect(source).toContain('class="drawer-actions"')
-    expect(source).toContain('@tap="cancelLifeStageDrawer"')
-    expect(source).toContain('@tap="resetLifeStageDraft"')
-    expect(source).toContain('@tap="cancelHealthTagsDrawer"')
-    expect(source).toContain('@tap="resetHealthTagsDraft"')
-    expect(source).toContain('@tap="cancelExcludedTagsDrawer"')
-    expect(source).toContain('@tap="resetExcludedTagsDraft"')
-    expect(source).toContain('查看结果')
-    expect(source).toContain('filterState.value.selectedLifeStages = [...draftFilterState.value.selectedLifeStages]')
-    expect(source).toContain('filterState.value.selectedHealthTags = [...draftFilterState.value.selectedHealthTags]')
+    expect(source).toContain('class="sf-actions"')
+    expect(source).toContain('@tap="resetShelfDraft"')
+    expect(source).toContain('@tap="applyShelfDraft"')
     expect(source).toContain('filterState.value.excludedIngredients = [...draftFilterState.value.excludedIngredients]')
   })
 
@@ -313,21 +306,19 @@ describe('home runtime regressions', () => {
     )
   })
 
-  it('shows selected names on the meat/need pills and keeps only the avoid count', () => {
+  it('shows selected names on the protein/need pills and keeps only the avoid count', () => {
     const source = readFileSync(
       resolve(process.cwd(), 'src/pages/home/index.vue'),
       'utf-8',
     )
     const template = source.slice(0, source.indexOf('<script setup'))
 
-    expect(template).toContain('{{ mainProteinPillText }}')
+    expect(template).toContain('{{ proteinPillText }}')
     expect(template).toContain('{{ needsPillText }}')
-    expect(template).toContain('v-if="shelfSelectionCount(\'avoid\')" class="sf-pill-count"')
-    // 肉类 / 特性用名称表达已选，不再挂数字角标
-    expect(template).not.toContain("shelfSelectionCount('main')")
+    expect(template).toContain('v-if="shelfSelectionCount(\'avoid\')" class="sf-pill-count sf-pill-count--avoid"')
+    // 肉类/水产与特性用名称表达已选，不再挂数字角标
+    expect(template).not.toContain("shelfSelectionCount('protein')")
     expect(template).not.toContain("shelfSelectionCount('needs')")
-    expect(source).toContain('return shelfOptionLabels(shelfOptions.mainProtein, ids)')
-    expect(source).toContain('return shelfOptionLabels(shelfOptions.needs, ids)')
   })
 
   it('wires the sheet close paths to closeShelfSheet', () => {
@@ -344,60 +335,61 @@ describe('home runtime regressions', () => {
     expect(source).toContain('closeShelfSheet()')
   })
 
-  it('renames the seasoning avoid group and adds examples for unexpandable groups', () => {
+  it('renders dual-layer avoid groups with real food items and in-drawer search (2026-12-30 upgrade)', () => {
     const source = readFileSync(
       resolve(process.cwd(), 'src/pages/home/index.vue'),
       'utf-8',
     )
     const template = source.slice(0, source.indexOf('<script setup'))
 
-    // 后台标签叫「调味」，顾客端显示为「香料」
-    expect(source).toContain("调味: '香料'")
-    // 示例必须来自真实原料库；内脏用库里真实存在的猪肝/鸡心/鸭胗
-    expect(source).toContain("内脏: ['猪肝', '鸡心', '鸭胗']")
-    expect(source).toContain("调味: ['丁香粉', '姜黄粉']")
-    expect(source).toContain('const examples = children.length')
-    // 这些是上一版凭经验编的、原料库里不存在的例子，不得再回来
+    // 双层避开抽屉：支持大类/动物全源整避 + 具体食材精准单选 + 抽屉内秒找食材
+    expect(template).toContain('sf-drawer-search')
+    expect(template).toContain('filteredAvoidGroups')
+    expect(template).toContain('onAvoidFoodChipTap(food)')
+    expect(template).toContain('toggleShelfAvoidTag(sp.tagId, group.tagId)')
+    // 不允许出现早年凭经验编造、原料库里不存在的例子
     for (const fabricated of [
       '八角', '桂皮', '香叶', '香蕉', '海带', '木耳',
       '鱼油', '鸡油', '鸭蛋', '鹌鹑蛋', '核桃', '黄豆', '南瓜子',
     ]) {
       expect(source).not.toContain(fabricated)
     }
-    expect(template).toContain('{{ group.displayLabel }}')
-    expect(template).toContain("如：{{ group.examples.join('、') }}")
   })
 
-  it('resets the new shelf filters from the empty-state reset button', () => {
+  it('resets all showcase filters, search and sort from the empty-state reset button', () => {
     const source = readFileSync(
       resolve(process.cwd(), 'src/pages/home/index.vue'),
       'utf-8',
     )
-    const resetStart = source.indexOf('function clearAllFilters()')
+    const clearStart = source.indexOf('function clearAllFilters()')
+    expect(clearStart).toBeGreaterThan(-1)
+    expect(source.slice(clearStart, clearStart + 120)).toContain('resetShelfAll()')
+
+    const resetStart = source.indexOf('function resetShelfAll()')
     expect(resetStart).toBeGreaterThan(-1)
     const resetBlock = source.slice(resetStart, resetStart + 900)
 
-    // 空状态里的「重置筛选」必须同时清掉橱窗三筛选，
-    // 否则筛选结果为 0 时点它没有任何反应。
+    expect(resetBlock).toContain('shelfSelected.proteinKeys = []')
     expect(resetBlock).toContain('shelfSelected.mainProteinNodeIds = []')
     expect(resetBlock).toContain('shelfSelected.needTagIds = []')
     expect(resetBlock).toContain('shelfSelected.avoidTagIds = []')
-    expect(resetBlock).toContain('persistShelf()')
-    expect(resetBlock).toContain('newFilters.value = shelfSnapshot()')
+    expect(resetBlock).toContain("searchQuery.value = ''")
+    expect(resetBlock).toContain("sortBy.value = 'newest'")
+    expect(resetBlock).toContain('persistAvoidOnly()')
     expect(resetBlock).toContain('refreshRecipesWithFilters()')
   })
 
-  it('drops the avoid search box because the ingredient list is short', () => {
+  it('provides sticky expandable search with 1-tap convert-to-avoid and avoids persisting temporary search/sort', () => {
     const source = readFileSync(
       resolve(process.cwd(), 'src/pages/home/index.vue'),
       'utf-8',
     )
     const template = source.slice(0, source.indexOf('<script setup'))
 
-    expect(template).not.toContain('sf-search')
-    expect(template).not.toContain('搜索原料或类别')
-    expect(source).not.toContain('shelfSearch')
-    expect(source).not.toContain('shelfAvoidSearchResults')
+    expect(template).toContain('sf-search-wrap')
+    expect(template).toContain('convertSearchFoodToAvoid')
+    expect(source).toContain("const SHELF_AVOID_STORAGE_KEY = 'home_shelf_avoid_v2'")
+    expect(source).toContain('function persistAvoidOnly(): void')
   })
 
   it('renders dog profile previews as compact chips with name and weight', () => {
@@ -499,10 +491,8 @@ describe('home runtime regressions', () => {
     const templateSource = source.slice(0, source.indexOf('<script setup'))
 
     expect(source).toContain('const HEALTH_TAG_FILTER_ENABLED = false')
-    expect(templateSource).toContain('v-if="HEALTH_TAG_FILTER_ENABLED"')
-    expect(templateSource).toContain('v-if="HEALTH_TAG_FILTER_ENABLED && showHealthTagsDrawer"')
-    // 关闭期间不向接口发送健康标签筛选参数
-    expect(source).toContain('if (HEALTH_TAG_FILTER_ENABLED && selectedHealthTags.length > 0)')
+    expect(templateSource).not.toContain('疾病/功能')
+    expect(source).not.toContain('params.healthTags =')
   })
 })
 

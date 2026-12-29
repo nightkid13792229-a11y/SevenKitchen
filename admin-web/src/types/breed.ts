@@ -75,6 +75,9 @@ export interface CustomBreedMergeResult {
   targetBreedName: string
   affectedDogCount: number
   orderedDogCount: number
+  stageFlipCount?: number
+  kcalDeltaCount?: number
+  orderedAnomalyCount?: number
   aliasAdded: boolean
   dryRun: boolean
   sampleDogs: Array<{
@@ -96,6 +99,9 @@ export interface DuplicateBreedMergeResult {
   targetBreedName: string
   affectedDogCount: number
   orderedDogCount: number
+  stageFlipCount?: number
+  kcalDeltaCount?: number
+  orderedAnomalyCount?: number
   mergedAliases: string[]
   dryRun: boolean
 }

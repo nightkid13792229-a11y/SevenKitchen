@@ -96,7 +96,7 @@
         />
         <span style="margin-left: 8px">岁</span>
         <div class="form-tip">
-          💡 大型犬通常8岁进入老年期，小型犬通常10岁进入老年期
+          💡 常规参考：小型 11 岁、中型 10 岁、大型 8 岁、巨型 7 岁进入老年期
         </div>
       </el-form-item>
 
@@ -151,14 +151,21 @@ const formRef = ref<FormInstance>()
 const submitting = ref(false)
 const isSighthoundBcs = ref(false)
 
+const SIZE_AGE_DEFAULTS: Record<DogSizeCategory, { adultAgeMonths: number; seniorAgeYears: number }> = {
+  [DogSizeCategory.SMALL]: { adultAgeMonths: 10, seniorAgeYears: 11 },
+  [DogSizeCategory.MEDIUM]: { adultAgeMonths: 12, seniorAgeYears: 10 },
+  [DogSizeCategory.LARGE]: { adultAgeMonths: 18, seniorAgeYears: 8 },
+  [DogSizeCategory.GIANT]: { adultAgeMonths: 24, seniorAgeYears: 7 },
+}
+
 const formData = reactive<BreedForm>({
   name: '',
   aliases: [],
   sizeCategory: DogSizeCategory.MEDIUM,
   growthCurveType: 'STANDARD',
   adultAgeMonths: 12,
-  seniorAgeYears: 8,
-  averageAdultWeightKg: 20,
+  seniorAgeYears: 10,
+  averageAdultWeightKg: 15,
   bcsScoreMap: [],
 })
 
@@ -190,12 +197,25 @@ const resetForm = () => {
   formData.sizeCategory = DogSizeCategory.MEDIUM
   formData.growthCurveType = 'STANDARD'
   formData.adultAgeMonths = 12
-  formData.seniorAgeYears = 8
-  formData.averageAdultWeightKg = 20
+  formData.seniorAgeYears = 10
+  formData.averageAdultWeightKg = 15
   formData.bcsScoreMap = []
   isSighthoundBcs.value = false
   formRef.value?.clearValidate()
 }
+
+// 新增品种时，切换体型自动同步标准成年月龄与老年年龄，防止漏改造成参数矛盾
+watch(
+  () => formData.sizeCategory,
+  (sizeCategory) => {
+    if (isEditMode.value) return
+    const preset = SIZE_AGE_DEFAULTS[sizeCategory]
+    if (preset) {
+      formData.adultAgeMonths = preset.adultAgeMonths
+      formData.seniorAgeYears = preset.seniorAgeYears
+    }
+  },
+)
 
 // 监听breed变化，填充表单
 watch(

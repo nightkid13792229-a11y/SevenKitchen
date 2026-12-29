@@ -312,14 +312,19 @@ const handleMergeCustomBreed = async (row: CustomBreedStats) => {
       dryRun: true,
     })
 
+    const impactHint =
+      (preview.orderedAnomalyCount ?? 0) > 0
+        ? `⚠️ 预检提醒：有 ${preview.orderedAnomalyCount} 只曾下单老客将出现生命阶段或热量变化（全部档案阶段变化 ${preview.stageFlipCount ?? 0} 只），请谨慎确认`
+        : `• 老客安全预检：生命阶段与每日热量 0 异常跳变（100% 保留原手动体型与体况分）`
+
     await ElMessageBox.confirm(
       `确认将手填词「${preview.customBreedName}」归并到「${preview.targetBreedName}」吗？\n\n` +
         `• 将归位历史狗狗档案：${preview.affectedDogCount} 只（含曾下单老客 ${preview.orderedDogCount} 只）\n` +
-        `• 100% 保留家长原设定的体型与体况分，不影响老客当前热量与生命阶段\n` +
+        `${impactHint}\n` +
         `• 同时将该词收录为「${preview.targetBreedName}」的搜索别名`,
       '确认收录并归并历史档案',
       {
-        type: 'warning',
+        type: (preview.orderedAnomalyCount ?? 0) > 0 ? 'error' : 'warning',
         confirmButtonText: '确认归并',
         cancelButtonText: '取消',
       },

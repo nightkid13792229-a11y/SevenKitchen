@@ -263,6 +263,9 @@
               <text class="breed-auto-size__text">已自动匹配体型：{{ autoMatchedSizeLabel }}</text>
               <text class="breed-auto-size__link" @tap="enableSizeOverride">手动调整</text>
             </view>
+            <text v-if="overviewBreedSizeMismatchHint" class="field-hint field-hint--warning">
+              {{ overviewBreedSizeMismatchHint }}
+            </text>
           </view>
 
             <view v-if="showSizeChooser" class="field-group">
@@ -758,6 +761,7 @@ interface DogBreedItem {
   aliases?: string[]
   sizeCategory?: string | null
   averageAdultWeightKg?: number | null
+  bcsScoreMap?: number[] | null
   isCommon?: boolean
 }
 
@@ -851,7 +855,7 @@ const form = reactive<Record<string, any>>({
    * 该犬种的体况分下限（深胸细腰型犬，如灵缇 = 4），随狗的档案接口下发。
    * 名单与数值都在数据库的犬种表里，小程序不维护。
    */
-  bcsScoreMap: null as number | null,
+  bcsScoreMap: null as number[] | null,
   // 繁殖期信息（2026-09-29，阶段 A）
   matingDate: '',
   expectedDueDate: '',
@@ -1387,6 +1391,31 @@ const showAutoMatchedSizeInfo = computed(() => (
   Boolean(autoMatchedSizeLabel.value) &&
   !showSizeChooser.value
 ))
+const overviewBreedSizeMismatchHint = computed(() => {
+  if (!showAutoMatchedSizeInfo.value || hasManualSizeOverride.value) {
+    return ''
+  }
+  const weightKg = Number(form.currentWeightKg)
+  if (!Number.isFinite(weightKg) || weightKg <= 0) {
+    return ''
+  }
+  const birth = form.birthday ? new Date(String(form.birthday).replace(/-/g, '/')) : null
+  if (!birth || Number.isNaN(birth.getTime())) {
+    return ''
+  }
+  const ageMonths = (Date.now() - birth.getTime()) / (30.4375 * 86400000)
+  if (ageMonths < 12) {
+    return ''
+  }
+  const cat = derivedBreedSizeCategory.value
+  if ((cat === 'LARGE' || cat === 'GIANT') && weightKg <= 10) {
+    return `当前品种默认为${getSizeLabel(cat)}，若实际体型偏小，可点击上方「手动调整」或更换对应小型品种`
+  }
+  if (cat === 'SMALL' && weightKg >= 20) {
+    return '当前品种默认为小型犬，若实际体型偏大，可点击上方「手动调整」或更换对应体型品种'
+  }
+  return ''
+})
 const autoMatchedSizeLabel = computed(() => getSizeLabel(derivedBreedSizeCategory.value || ''))
 const hasProfileDirtyRecommendation = computed(() => shouldAutoPreviewRecommendation(profile.value?.dirtyFields || []))
 /**
@@ -1768,6 +1797,7 @@ function selectBreed(breed: DogBreedItem) {
   form.customBreedName = ''
   breedSearchKeyword.value = breed.name
   form.sizeClassOverride = breed.sizeCategory || form.sizeClassOverride || 'MEDIUM'
+  form.bcsScoreMap = Array.isArray(breed.bcsScoreMap) && breed.bcsScoreMap.length > 0 ? breed.bcsScoreMap : null
   showSizeOverrideEditor.value = !breed.sizeCategory
 }
 
@@ -1778,6 +1808,7 @@ function openManualBreedEntry() {
     const manualBreedKeyword = normalizeBreedSearchText(breedSearchKeyword.value)
     form.breedId = MIXED_BREED_VIRTUAL_ID
     form.breedName = ''
+    form.bcsScoreMap = null
     form.customBreedName = form.customBreedName?.trim() || breedSearchKeyword.value.trim()
     breedSearchKeyword.value = manualBreedKeyword ? breedSearchKeyword.value.trim() : form.customBreedName || ''
     if (!form.sizeClassOverride) {

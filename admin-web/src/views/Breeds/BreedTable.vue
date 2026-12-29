@@ -364,14 +364,20 @@ const handleConfirmMerge = async () => {
       dryRun: true,
     })
 
+    const impactHint =
+      (preview.orderedAnomalyCount ?? 0) > 0
+        ? `⚠️ 预检提醒：有 ${preview.orderedAnomalyCount} 只曾下单老客将出现生命阶段或热量变化（全部档案阶段变化 ${preview.stageFlipCount ?? 0} 只），请谨慎确认`
+        : `• 老客安全预检：生命阶段与每日热量 0 异常跳变`
+
     await ElMessageBox.confirm(
       `确认将「${preview.sourceBreedName}」合并至「${preview.targetBreedName}」吗？\n\n` +
         `• 将迁移狗狗档案：${preview.affectedDogCount} 只（含曾下单老客 ${preview.orderedDogCount} 只）\n` +
+        `${impactHint}\n` +
         `• 合并后别名：${preview.mergedAliases.join('、') || '无'}\n` +
         `• 完成后自动下线「${preview.sourceBreedName}」`,
       '确认合并重复品种',
       {
-        type: 'warning',
+        type: (preview.orderedAnomalyCount ?? 0) > 0 ? 'error' : 'warning',
         confirmButtonText: '确认合并',
         cancelButtonText: '取消',
       },

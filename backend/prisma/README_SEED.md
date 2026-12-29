@@ -18,17 +18,31 @@ npx ts-node -r tsconfig-paths/register prisma/seed-dog-breeds.ts
 npx tsx prisma/seed-dog-breeds.ts
 ```
 
-### Seed 数据
+### 全量品种库初始化（新环境推荐顺序）
 
-脚本会创建以下10种常见犬种：
+```bash
+cd backend
+# 1. 初始化基础 200 品种
+npx ts-node -r tsconfig-paths/register prisma/seed-dog-breeds-200.ts
+# 2. 应用 2026-09 杂交/俗称品种补充
+npx ts-node -r tsconfig-paths/register prisma/apply-breed-library-updates.ts --apply
+# 3. 应用 2026-12 品种库规范化（中华田园犬、贵宾 4 档、临界犬种校准、去重与清噪音、活跃别名补全）
+npx ts-node -r tsconfig-paths/register prisma/optimize-breed-library-202612.ts --apply
+```
+
+### 快速最小 Seed 数据（12 种常见犬种）
+
+运行 `prisma/seed-dog-breeds.ts` 会创建以下常见犬种（已同步最新全角标准命名与口径）：
 - 拉布拉多 (LARGE)
-- 泰迪 (SMALL)
+- 贵宾犬（玩具） (SMALL)
+- 贵宾犬（迷你） (SMALL)
+- 中华田园犬 (MEDIUM)
 - 金毛 (LARGE)
 - 比熊 (SMALL)
 - 哈士奇 (MEDIUM)
-- 德牧 (LARGE)
-- 边牧 (MEDIUM)
-- 柯基 (SMALL)
+- 德国牧羊犬 (LARGE)
+- 边境牧羊犬 (MEDIUM)
+- 柯基 (MEDIUM)
 - 萨摩耶 (MEDIUM)
 - 大丹犬 (GIANT)
 

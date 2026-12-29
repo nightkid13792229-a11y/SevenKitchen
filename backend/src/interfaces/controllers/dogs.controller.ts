@@ -12,6 +12,7 @@ import {
   Body,
   Param,
   Query,
+  Req,
   HttpCode,
   HttpStatus,
   ValidationPipe,
@@ -882,17 +883,59 @@ export class DogsController {
     return ApiResponseDto.success(breedDtos);
   }
 
+  private readonly breedSearchMissRateWindowMs = 60_000;
+  private readonly breedSearchMissMaxPerWindow = 20;
+  private readonly breedSearchMissHits = new Map<string, number[]>();
+
+  private allowBreedSearchMissReport(clientKey: string): boolean {
+    const now = Date.now();
+    const cutoff = now - this.breedSearchMissRateWindowMs;
+    if (this.breedSearchMissHits.size > 500) {
+      for (const [key, timestamps] of this.breedSearchMissHits.entries()) {
+        const recent = timestamps.filter((ts) => ts >= cutoff);
+        if (recent.length === 0) {
+          this.breedSearchMissHits.delete(key);
+        } else {
+          this.breedSearchMissHits.set(key, recent);
+        }
+      }
+    }
+    const recent = (this.breedSearchMissHits.get(clientKey) ?? []).filter(
+      (ts) => ts >= cutoff,
+    );
+    if (recent.length >= this.breedSearchMissMaxPerWindow) {
+      this.breedSearchMissHits.set(clientKey, recent);
+      return false;
+    }
+    recent.push(now);
+    this.breedSearchMissHits.set(clientKey, recent);
+    return true;
+  }
+
   @Post('breeds/search-miss')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Record a zero-result breed search keyword' })
   async recordBreedSearchMiss(
     @Body() body: { keyword?: string },
+    @Req() req?: any,
   ): Promise<ApiResponseDto<{ recorded: boolean }>> {
     const keyword = String(body?.keyword ?? '').trim();
-    if (keyword) {
-      await this.dogService.recordBreedSearchMiss(keyword);
+    if (!keyword) {
+      return ApiResponseDto.success({ recorded: false });
     }
-    return ApiResponseDto.success({ recorded: Boolean(keyword) });
+    const forwarded = req?.headers?.['x-forwarded-for'];
+    const clientIp =
+      (Array.isArray(forwarded) ? forwarded[0] : String(forwarded ?? ''))
+        .split(',')[0]
+        .trim() ||
+      req?.ip ||
+      req?.socket?.remoteAddress ||
+      'unknown';
+    if (!this.allowBreedSearchMissReport(clientIp)) {
+      return ApiResponseDto.success({ recorded: false });
+    }
+    await this.dogService.recordBreedSearchMiss(keyword);
+    return ApiResponseDto.success({ recorded: true });
   }
 
   @Get()

@@ -314,9 +314,6 @@
               <text class="auto-size-summary__text">{{ getSizeClassDisplay() }}</text>
               <text class="auto-size-summary__link" @tap="enableBreedSizeOverride">手动调整</text>
             </view>
-            <text v-if="breedSizeMismatchHint" class="hint hint-warning">
-              {{ breedSizeMismatchHint }}
-            </text>
             <view v-else-if="showMixedBreedSizeSummary" class="mixed-size-summary">
               <text class="mixed-size-summary__text">{{ getSizeClassDisplay() }}</text>
               <text class="mixed-size-summary__link" @tap="clearMixedBreedSizeSelection">重新选择</text>
@@ -344,6 +341,9 @@
                 </text>
               </view>
             </picker>
+            <text v-if="breedSizeMismatchHint" class="hint hint-warning">
+              {{ breedSizeMismatchHint }}
+            </text>
             <text
               v-if="isMixedBreed"
               class="hint"

@@ -30,6 +30,7 @@ import {
 } from '../../domain';
 import { DogBreed } from '../../domain/dog/dog-breed.entity';
 import { GrowthCurveType } from '../../domain/dog/enums';
+import { resolveDogProfileStage } from '../../domain/dog/dog-stage.service';
 import { SearchGovernanceService } from '../search-governance/search-governance.service';
 import { WeightGoalPlanService } from '../weight-goal-plan/weight-goal-plan.service';
 import type {
@@ -967,10 +968,150 @@ export class DogService {
   }
 
   /**
+   * 辅助方法：把 Prisma dog 行组装成领域实体，供归并预演与缓存热量重算复用。
+   */
+  private mapRawDogRecordToDomain(
+    row: any,
+    overrides?: {
+      breedId?: string;
+      customBreedName?: string | null;
+      sizeClassOverride?: DogSizeCategory | null;
+    },
+  ): Dog {
+    return new Dog(
+      row.id,
+      row.ownerId,
+      row.name,
+      overrides?.breedId ?? row.breedId,
+      overrides && overrides.customBreedName !== undefined
+        ? overrides.customBreedName
+        : (row.customBreedName ?? null),
+      row.birthday instanceof Date ? row.birthday : new Date(row.birthday),
+      row.gender as DogGender,
+      Boolean(row.isNeutered),
+      Number(row.currentWeightKg),
+      Number(row.bcsScore),
+      row.activityLevel as ActivityLevel,
+      row.lifeStageOverride as LifeStageOverride,
+      overrides && overrides.sizeClassOverride !== undefined
+        ? overrides.sizeClassOverride
+        : ((row.sizeClassOverride as DogSizeCategory | null) ?? null),
+      Number(row.mealsPerDay ?? 2),
+      row.treatInputMode as TreatInputMode,
+      row.treatLevel as TreatLevel,
+      row.manualTreatKcal ?? null,
+      row.medicalHistory ?? null,
+      row.allergyFoods ?? null,
+      row.pickyFoods ?? null,
+      Number(row.cachedTargetFoodKcal ?? 0),
+      row.avatarUrl ?? null,
+      row.weightUpdatedAt ?? null,
+      row.bcsScoreConfirmedAt ?? null,
+      row.bcsConfirmedWeightKg ?? null,
+      row.activityLevelConfirmedAt ?? null,
+      row.mealsPerDayConfirmedAt ?? null,
+      row.preferredFoods ?? null,
+      row.matingDate ?? null,
+      row.expectedDueDate ?? null,
+      row.deliveryDate ?? null,
+      row.litterSize ?? null,
+    );
+  }
+
+  /**
+   * 评估一批狗狗切换品种前后的生命阶段与每日推荐热量变化，确保运营在后台预览就能看见老客风险，
+   * 并在落盘时同步刷新 cachedTargetFoodKcal。
+   */
+  private evaluateBreedMigrationImpact(params: {
+    dogRows: any[];
+    orderCountMap: Map<string, number>;
+    beforeBreedResolver: (row: any) => DogBreed | null;
+    targetBreed: DogBreed;
+    nextSizeResolver: (row: any) => DogSizeCategory | null;
+    nextCustomBreedName: string | null;
+  }) {
+    const asOf = new Date();
+    let stageFlipCount = 0;
+    let kcalDeltaCount = 0;
+    let orderedAnomalyCount = 0;
+    const updates: Array<{
+      id: string;
+      nextSizeClassOverride: DogSizeCategory | null;
+      nextCachedTargetFoodKcal: number;
+    }> = [];
+
+    for (const row of params.dogRows) {
+      const beforeBreed = params.beforeBreedResolver(row);
+      const nextSize = params.nextSizeResolver(row);
+      const beforeDog = this.mapRawDogRecordToDomain(row);
+      const afterDog = this.mapRawDogRecordToDomain(row, {
+        breedId: params.targetBreed.id,
+        customBreedName: params.nextCustomBreedName,
+        sizeClassOverride: nextSize,
+      });
+
+      const beforeStage = resolveDogProfileStage(
+        {
+          birthday: beforeDog.birthday,
+          gender: beforeDog.gender,
+          activityLevel: beforeDog.activityLevel,
+          lifeStageOverride: beforeDog.lifeStageOverride,
+          sizeClassOverride: beforeDog.sizeClassOverride,
+          now: asOf,
+        },
+        beforeBreed,
+      ).effectiveLifeStage;
+      const afterStage = resolveDogProfileStage(
+        {
+          birthday: afterDog.birthday,
+          gender: afterDog.gender,
+          activityLevel: afterDog.activityLevel,
+          lifeStageOverride: afterDog.lifeStageOverride,
+          sizeClassOverride: afterDog.sizeClassOverride,
+          now: asOf,
+        },
+        params.targetBreed,
+      ).effectiveLifeStage;
+
+      const beforeKcal = Math.round(
+        calculateDogEnergy(beforeDog, undefined, beforeBreed).finalFoodKcal,
+      );
+      const afterKcal = Math.round(
+        calculateDogEnergy(afterDog, undefined, params.targetBreed)
+          .finalFoodKcal,
+      );
+
+      const stageFlipped = beforeStage !== afterStage;
+      const kcalChanged = Math.abs(beforeKcal - afterKcal) > 5;
+      if (stageFlipped) stageFlipCount += 1;
+      if (kcalChanged) kcalDeltaCount += 1;
+      if (
+        (stageFlipped || kcalChanged) &&
+        (params.orderCountMap.get(row.id) ?? 0) > 0
+      ) {
+        orderedAnomalyCount += 1;
+      }
+
+      updates.push({
+        id: row.id,
+        nextSizeClassOverride: nextSize,
+        nextCachedTargetFoodKcal: afterKcal,
+      });
+    }
+
+    return {
+      stageFlipCount,
+      kcalDeltaCount,
+      orderedAnomalyCount,
+      updates,
+    };
+  }
+
+  /**
    * 将某个自定义品种词归并到目标标准品种：
    * - 可选将该词追加为目标品种别名；
-   * - 将该词下的历史狗狗档案迁移到目标标准品种，100% 保留原手动体型与体况分；
-   * - 支持 dryRun 预演返回受影响数量与曾下单老客数。
+   * - 将该词下的历史狗狗档案迁移到目标标准品种，100% 保留原手动体型与体况分，并同步刷新缓存热量；
+   * - 支持 dryRun 预演返回受影响数量、曾下单老客数以及阶段/热量跳变预检结果。
    */
   async mergeCustomBreedToStandard(params: {
     customBreedName: string;
@@ -983,6 +1124,9 @@ export class DogService {
     targetBreedName: string;
     affectedDogCount: number;
     orderedDogCount: number;
+    stageFlipCount: number;
+    kcalDeltaCount: number;
+    orderedAnomalyCount: number;
     aliasAdded: boolean;
     dryRun: boolean;
     sampleDogs: Array<{
@@ -1036,6 +1180,9 @@ export class DogService {
     `;
 
     const affectedDogCount = matchedDogs.length;
+    const orderCountMap = new Map(
+      matchedDogs.map((item) => [item.id, Number(item.order_count)]),
+    );
     const orderedDogCount = matchedDogs.filter(
       (item) => Number(item.order_count) > 0,
     ).length;
@@ -1046,6 +1193,41 @@ export class DogService {
       sizeClassOverride: item.size_class_override,
       orderCount: Number(item.order_count),
     }));
+
+    const dogIds = matchedDogs.map((item) => item.id);
+    const fullDogRows =
+      dogIds.length > 0
+        ? await this.prisma.dog.findMany({ where: { id: { in: dogIds } } })
+        : [];
+    const existingBreedIds = Array.from(
+      new Set(
+        fullDogRows
+          .map((r) => r.breedId)
+          .filter((id) => id && id !== MIXED_BREED_VIRTUAL_ID),
+      ),
+    );
+    const existingBreedMap = new Map<string, DogBreed>();
+    for (const bid of existingBreedIds) {
+      const found = await this.dogBreedRepository.findById(bid);
+      if (found) existingBreedMap.set(bid, found);
+    }
+
+    const impact = this.evaluateBreedMigrationImpact({
+      dogRows: fullDogRows,
+      orderCountMap,
+      beforeBreedResolver: (row) => existingBreedMap.get(row.breedId) ?? null,
+      targetBreed,
+      nextSizeResolver: (row) => {
+        if (row.sizeClassOverride) {
+          return row.sizeClassOverride as DogSizeCategory;
+        }
+        // 万一历史手填档案未写手动体型，此前实际按中型兜底；目标品种非中型时保留原中型防跳变
+        const prevBreed = existingBreedMap.get(row.breedId);
+        const prevSize = prevBreed?.sizeCategory ?? DogSizeCategory.MEDIUM;
+        return prevSize !== targetBreed.sizeCategory ? prevSize : null;
+      },
+      nextCustomBreedName: null,
+    });
 
     const addAsAlias = params.addAsAlias !== false;
     const nextAliases = addAsAlias
@@ -1064,20 +1246,24 @@ export class DogService {
         targetBreedName: targetBreed.name,
         affectedDogCount,
         orderedDogCount,
+        stageFlipCount: impact.stageFlipCount,
+        kcalDeltaCount: impact.kcalDeltaCount,
+        orderedAnomalyCount: impact.orderedAnomalyCount,
         aliasAdded,
         dryRun: true,
         sampleDogs,
       };
     }
 
-    const dogIds = matchedDogs.map((item) => item.id);
     await this.prisma.$transaction(async (tx) => {
-      if (dogIds.length > 0) {
-        await tx.dog.updateMany({
-          where: { id: { in: dogIds } },
+      for (const item of impact.updates) {
+        await tx.dog.update({
+          where: { id: item.id },
           data: {
             breedId: targetBreed.id,
             customBreedName: null,
+            sizeClassOverride: item.nextSizeClassOverride,
+            cachedTargetFoodKcal: item.nextCachedTargetFoodKcal,
           },
         });
       }
@@ -1096,6 +1282,9 @@ export class DogService {
       targetBreedName: targetBreed.name,
       affectedDogCount,
       orderedDogCount,
+      stageFlipCount: impact.stageFlipCount,
+      kcalDeltaCount: impact.kcalDeltaCount,
+      orderedAnomalyCount: impact.orderedAnomalyCount,
       aliasAdded,
       dryRun: false,
       sampleDogs,
@@ -1104,7 +1293,8 @@ export class DogService {
 
   /**
    * 安全合并重复标准品种：
-   * - 将源品种名下所有狗狗迁入目标主品种（若体型不同且原未手动改体型，则自动写入原体型避免老客跳变）；
+   * - 将源品种名下所有狗狗迁入目标主品种（若体型不同且原未手动改体型，则自动写入原体型避免老客跳变，并同步刷新缓存热量）；
+   * - 预演返回生命阶段/热量跳变与老客风险计数；
    * - 将源品种名与别名全部合并入目标主品种；
    * - 若目标主品种未配置深胸体况换算表且源品种有配置，则继承之；
    * - 最后删除源品种。
@@ -1120,6 +1310,9 @@ export class DogService {
     targetBreedName: string;
     affectedDogCount: number;
     orderedDogCount: number;
+    stageFlipCount: number;
+    kcalDeltaCount: number;
+    orderedAnomalyCount: number;
     mergedAliases: string[];
     dryRun: boolean;
   }> {
@@ -1142,19 +1335,46 @@ export class DogService {
     }
 
     const usageRows = await this.prisma.$queryRaw<
-      Array<{ total_cnt: bigint; ordered_cnt: bigint }>
+      Array<{ id: string; order_count: bigint }>
     >`
       SELECT
-        COUNT(*) AS total_cnt,
-        COUNT(*) FILTER (
-          WHERE EXISTS (SELECT 1 FROM "order" o WHERE o.dog_id = d.id)
-             OR EXISTS (SELECT 1 FROM custom_recipe_order c WHERE c.dog_id = d.id)
-        ) AS ordered_cnt
+        d.id,
+        (
+          (SELECT COUNT(*) FROM "order" o WHERE o.dog_id = d.id) +
+          (SELECT COUNT(*) FROM custom_recipe_order c WHERE c.dog_id = d.id)
+        ) AS order_count
       FROM dog d
       WHERE d.breed_id = ${sourceBreed.id}
     `;
-    const affectedDogCount = Number(usageRows[0]?.total_cnt ?? 0);
-    const orderedDogCount = Number(usageRows[0]?.ordered_cnt ?? 0);
+    const affectedDogCount = usageRows.length;
+    const orderCountMap = new Map(
+      usageRows.map((item) => [item.id, Number(item.order_count)]),
+    );
+    const orderedDogCount = usageRows.filter(
+      (item) => Number(item.order_count) > 0,
+    ).length;
+
+    const sourceDogRows =
+      affectedDogCount > 0
+        ? await this.prisma.dog.findMany({
+            where: { breedId: sourceBreed.id },
+          })
+        : [];
+    const impact = this.evaluateBreedMigrationImpact({
+      dogRows: sourceDogRows,
+      orderCountMap,
+      beforeBreedResolver: () => sourceBreed,
+      targetBreed,
+      nextSizeResolver: (row) => {
+        if (row.sizeClassOverride) {
+          return row.sizeClassOverride as DogSizeCategory;
+        }
+        return sourceBreed.sizeCategory !== targetBreed.sizeCategory
+          ? sourceBreed.sizeCategory
+          : null;
+      },
+      nextCustomBreedName: null,
+    });
 
     const mergedAliases = this.normalizeBreedAliases(targetBreed.name, [
       ...targetBreed.aliases,
@@ -1174,28 +1394,24 @@ export class DogService {
         targetBreedName: targetBreed.name,
         affectedDogCount,
         orderedDogCount,
+        stageFlipCount: impact.stageFlipCount,
+        kcalDeltaCount: impact.kcalDeltaCount,
+        orderedAnomalyCount: impact.orderedAnomalyCount,
         mergedAliases,
         dryRun: true,
       };
     }
 
     await this.prisma.$transaction(async (tx) => {
-      if (affectedDogCount > 0) {
-        if (sourceBreed.sizeCategory !== targetBreed.sizeCategory) {
-          await tx.dog.updateMany({
-            where: {
-              breedId: sourceBreed.id,
-              sizeClassOverride: null,
-            },
-            data: {
-              sizeClassOverride: sourceBreed.sizeCategory,
-            },
-          });
-        }
-
-        await tx.dog.updateMany({
-          where: { breedId: sourceBreed.id },
-          data: { breedId: targetBreed.id },
+      for (const item of impact.updates) {
+        await tx.dog.update({
+          where: { id: item.id },
+          data: {
+            breedId: targetBreed.id,
+            customBreedName: null,
+            sizeClassOverride: item.nextSizeClassOverride,
+            cachedTargetFoodKcal: item.nextCachedTargetFoodKcal,
+          },
         });
       }
 
@@ -1219,6 +1435,9 @@ export class DogService {
       targetBreedName: targetBreed.name,
       affectedDogCount,
       orderedDogCount,
+      stageFlipCount: impact.stageFlipCount,
+      kcalDeltaCount: impact.kcalDeltaCount,
+      orderedAnomalyCount: impact.orderedAnomalyCount,
       mergedAliases,
       dryRun: false,
     };

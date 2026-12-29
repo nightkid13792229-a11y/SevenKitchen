@@ -214,6 +214,55 @@ const BREED_PATCHES: BreedPatch[] = [
     averageAdultWeightKg: 29.5,
     reason: '29.5kg 超出中型上限，归回大型犬标准',
   },
+  // ---- 质量复查补齐的 6 个体型/体重边界纠偏 ----
+  {
+    fromName: '松狮犬',
+    sizeCategory: DogSizeCategory.MEDIUM,
+    adultAgeMonths: 12,
+    seniorAgeYears: 10,
+    averageAdultWeightKg: 22.0,
+    reason: '线上 8 只实测 7/8 在 12-23.2kg（中位约 18-20kg），保留中型并将参考体重由 27.2kg 校准为 22.0kg',
+  },
+  {
+    fromName: '巴塞特格里芬旺代犬',
+    sizeCategory: DogSizeCategory.MEDIUM,
+    adultAgeMonths: 12,
+    seniorAgeYears: 10,
+    averageAdultWeightKg: 14.1,
+    reason: 'FCI/AKC 体重 11-18kg 属中型，修正原小型与 14.1kg 矛盾（0 只档案）',
+  },
+  {
+    fromName: '指示犬',
+    sizeCategory: DogSizeCategory.LARGE,
+    adultAgeMonths: 18,
+    seniorAgeYears: 8,
+    averageAdultWeightKg: 27.2,
+    reason: '27.2kg 超出中型上限，归回大型犬标准（0 只档案）',
+  },
+  {
+    fromName: '美国猎狐犬',
+    sizeCategory: DogSizeCategory.LARGE,
+    adultAgeMonths: 18,
+    seniorAgeYears: 8,
+    averageAdultWeightKg: 27.2,
+    reason: '27.2kg 超出中型上限，归回大型犬标准（0 只档案）',
+  },
+  {
+    fromName: '蒙古猎犬',
+    sizeCategory: DogSizeCategory.LARGE,
+    adultAgeMonths: 18,
+    seniorAgeYears: 8,
+    averageAdultWeightKg: 27.2,
+    reason: '27.2kg 超出中型上限，归回大型犬标准（0 只档案）',
+  },
+  {
+    fromName: '阿彭策尔山地犬',
+    sizeCategory: DogSizeCategory.LARGE,
+    adultAgeMonths: 18,
+    seniorAgeYears: 8,
+    averageAdultWeightKg: 27.2,
+    reason: '27.2kg 超出中型上限，归回大型犬标准（0 只档案）',
+  },
 
   // ---- 深胸细腰犬体况换算补齐（新增 3 个）----
   {

@@ -205,9 +205,9 @@ describe('RecipeDesigner Pass 2 QA Completions', () => {
     // Confirm Editor.vue hosts the wrapup preview in the top status capsule popover, not below the ingredient list
     expect(editorSource).toContain('data-testid="wrapup-status-capsule"')
     const itemListStart = editorSource.indexOf('<div v-loading="initialLoading" class="item-list">')
-    const splitterAfterItems = editorSource.indexOf("startPaneResize('items-assessment'", itemListStart)
+    const nextPaneAfterItems = editorSource.indexOf('data-testid="pane-assessment"', itemListStart)
     expect(itemListStart).toBeGreaterThan(-1)
-    expect(splitterAfterItems).toBeGreaterThan(itemListStart)
-    expect(editorSource.slice(itemListStart, splitterAfterItems)).not.toContain('EditorWrapupPreviewCard')
+    expect(nextPaneAfterItems).toBeGreaterThan(itemListStart)
+    expect(editorSource.slice(itemListStart, nextPaneAfterItems)).not.toContain('EditorWrapupPreviewCard')
   })
 })

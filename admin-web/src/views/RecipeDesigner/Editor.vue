@@ -97,6 +97,7 @@
           :tier="activeScreenTier"
           :config="activeLayout"
           :is-order-design="isOrderDesign"
+          :library-expanded-override="isEphemeralLibraryExpanded"
           @toggle-visible="handleTogglePaneVisible"
           @move-pane="handleMovePane"
           @reorder-pane="handleReorderPane"
@@ -289,50 +290,48 @@
     </div>
 
     <div ref="editorBodyRef" class="editor-body" :data-screen-tier="activeScreenTier">
-      <template v-for="(slot, slotIndex) in renderSlots" :key="slot.id">
-        <!-- 板块 1：原料库 -->
-        <template v-if="slot.kind === 'pane' && slot.id === 'library'">
-          <div
-            v-if="!activeLayout.collapsed.library"
-            class="pane pane-library"
-            data-testid="pane-library"
-            :style="{ width: activeLayout.widths.library + 'px' }"
-          >
-            <div class="pane-title">
-              <span>原料库</span>
-              <el-button
-                size="small"
-                text
-                @click="setPaneCollapsed('library', true)"
-              >收起</el-button>
-            </div>
-            <IngredientLibrary
-              :scenario="draft?.fediafDogScenario"
-              :disabled="isReadOnlyPreview"
-              :allergen-keywords="dogAllergenKeywords"
-              @add="handleAddOption"
-            />
-          </div>
-          <div
-            v-else
-            class="pane-collapsed-strip"
-            data-testid="expand-library-btn"
-            title="点击展开原料库"
-            @click="setPaneCollapsed('library', false)"
-          >
-            <span>展开原料库</span>
-          </div>
-        </template>
+      <!-- 板块 1：原料库（v-show 保活，避免收起再展开重复拉取） -->
+      <div
+        v-show="activeLayout.visible.library && !isLibraryCollapsed"
+        class="pane pane-library"
+        data-testid="pane-library"
+        :style="{ width: activeLayout.widths.library + 'px', order: slotOrderMap.library }"
+      >
+        <div class="pane-title">
+          <span>原料库</span>
+          <el-button
+            size="small"
+            text
+            @click="setPaneCollapsed('library', true)"
+          >收起</el-button>
+        </div>
+        <IngredientLibrary
+          :scenario="draft?.fediafDogScenario"
+          :disabled="isReadOnlyPreview"
+          :allergen-keywords="dogAllergenKeywords"
+          @add="handleAddOption"
+        />
+      </div>
+      <div
+        v-if="activeLayout.visible.library && isLibraryCollapsed"
+        class="pane-collapsed-strip"
+        data-testid="expand-library-btn"
+        :style="{ order: slotOrderMap.library }"
+        title="点击展开原料库"
+        @click="setPaneCollapsed('library', false)"
+      >
+        <span>展开原料库</span>
+      </div>
 
-        <!-- 板块 2：配方明细（核心弹性列，始终显示） -->
-        <div
-          v-else-if="slot.kind === 'pane' && slot.id === 'items'"
-          :ref="setItemsPaneRef"
-          class="pane pane-items"
-          data-testid="pane-items"
-        >
-          <div class="pane-title">
-            <span>配方明细</span>
+      <!-- 板块 2：配方明细（核心弹性列，始终显示） -->
+      <div
+        ref="itemsPaneRef"
+        class="pane pane-items"
+        data-testid="pane-items"
+        :style="{ order: slotOrderMap.items }"
+      >
+        <div class="pane-title">
+          <span>配方明细</span>
             <span class="item-count">
               原料 {{ items.length }} 种<span v-if="items.length">（食材 {{ foodItemCount }} · 补剂 {{ supplementItemCount }}）</span> · 总重 {{ includedTotalWeightText }}
             </span>
@@ -516,179 +515,82 @@
             </div>
           </template>
         </div>
+      </div>
+
+      <!-- 板块 4：营养评估（v-show 单实例保活，收起/隐藏不丢滚动位置与分组展开态） -->
+      <div
+        v-show="activeLayout.visible.assessment && !activeLayout.collapsed.assessment"
+        class="pane pane-right"
+        data-testid="pane-assessment"
+        :style="{ width: activeLayout.widths.assessment + 'px', order: slotOrderMap.assessment }"
+      >
+        <div v-if="assessing" class="assessing-bar" />
+        <div class="pane-title">
+          <span>营养评估</span>
+          <div class="pane-title__actions">
+            <el-button
+              v-if="!isReadOnlyPreview"
+              size="small"
+              text
+              type="primary"
+              :disabled="!draft || items.length === 0"
+              data-testid="open-supplement-solver-btn"
+              @click="openSupplementSolver"
+            >补剂试算</el-button>
+            <el-button
+              size="small"
+              text
+              data-testid="collapse-assessment-btn"
+              @click="setPaneCollapsed('assessment', true)"
+            >收起</el-button>
+          </div>
         </div>
+        <div class="assessment-pane">
+          <AssessmentPanel
+            ref="assessmentPanelRef"
+            :assessment="assessment"
+            :loading-inputs="assessmentLoading"
+            :scenario="draft?.fediafDogScenario"
+            :on-update-item-weight="applyItemWeight"
+            :load-contributors="loadAssessmentContributors"
+            @add-ingredient="handleAddOption"
+          />
+        </div>
+      </div>
+      <div
+        v-if="activeLayout.visible.assessment && activeLayout.collapsed.assessment"
+        class="pane-collapsed-strip"
+        data-testid="expand-assessment-btn"
+        :style="{ order: slotOrderMap.assessment }"
+        title="点击展开营养评估"
+        @click="setPaneCollapsed('assessment', false)"
+      >
+        <span>展开营养评估</span>
+      </div>
 
-        <!-- 板块 3：关键比例与宏量（独立板块，可单独开关仪表盘 / 宏量表） -->
-        <template v-else-if="slot.kind === 'pane' && slot.id === 'dashboard'">
-          <div
-            v-if="!activeLayout.collapsed.dashboard"
-            class="pane pane-dashboard"
-            data-testid="pane-dashboard"
-            :style="{ width: activeLayout.widths.dashboard + 'px' }"
-          >
-            <div v-if="assessing" class="assessing-bar" />
-            <div class="pane-title">
-              <span>关键比例与宏量</span>
-              <el-button
-                size="small"
-                text
-                data-testid="collapse-dashboard-btn"
-                @click="setPaneCollapsed('dashboard', true)"
-              >收起</el-button>
-            </div>
-            <div class="dashboard-pane">
-              <GaugePanel v-if="activeLayout.showGauge" :assessment="assessment" />
-              <MacroCompositionPanel v-if="activeLayout.showMacro" :assessment="assessment" />
-              <div
-                v-if="!activeLayout.showGauge && !activeLayout.showMacro"
-                class="dashboard-empty-tip"
-              >
-                仪表盘与宏量表均已隐藏，可在顶部「布局」中重新勾选显示。
-              </div>
-            </div>
-          </div>
-          <div
-            v-else
-            class="pane-collapsed-strip"
-            data-testid="expand-dashboard-btn"
-            title="点击展开关键比例与宏量"
-            @click="setPaneCollapsed('dashboard', false)"
-          >
-            <span>展开比例与宏量</span>
-          </div>
-        </template>
-
-        <!-- 板块 4：营养评估（独立一栏，不再混入仪表盘和宏量表） -->
-        <template v-else-if="slot.kind === 'pane' && slot.id === 'assessment'">
-          <div
-            v-if="!activeLayout.collapsed.assessment"
-            class="pane pane-right"
-            data-testid="pane-assessment"
-            :style="{ width: activeLayout.widths.assessment + 'px' }"
-          >
-            <div v-if="assessing" class="assessing-bar" />
-            <div class="pane-title">
-              <span>营养评估</span>
-              <div class="pane-title__actions">
-                <el-button
-                  v-if="!isReadOnlyPreview"
-                  size="small"
-                  text
-                  type="primary"
-                  :disabled="!draft || items.length === 0"
-                  data-testid="open-supplement-solver-btn"
-                  @click="openSupplementSolver"
-                >补剂试算</el-button>
-                <el-button
-                  size="small"
-                  text
-                  data-testid="collapse-assessment-btn"
-                  @click="setPaneCollapsed('assessment', true)"
-                >收起</el-button>
-              </div>
-            </div>
-            <div class="assessment-pane">
-              <AssessmentPanel
-                :ref="setAssessmentPanelRef"
-                :assessment="assessment"
-                :loading-inputs="assessmentLoading"
-                :scenario="draft?.fediafDogScenario"
-                :on-update-item-weight="applyItemWeight"
-                :load-contributors="loadAssessmentContributors"
-                @add-ingredient="handleAddOption"
-              />
-            </div>
-          </div>
-          <div
-            v-else
-            class="pane-collapsed-strip"
-            data-testid="expand-assessment-btn"
-            title="点击展开营养评估"
-            @click="setPaneCollapsed('assessment', false)"
-          >
-            <span>展开营养评估</span>
-          </div>
-        </template>
-
-        <!-- 板块 5：爱犬信息 / 系列与定位 -->
-        <template v-else-if="slot.kind === 'pane' && slot.id === 'insight'">
-          <div
-            v-if="!activeLayout.collapsed.insight"
-            class="pane pane-dog"
-            data-testid="pane-insight"
-            :style="{ width: activeLayout.widths.insight + 'px' }"
-          >
-            <div class="pane-title">
-              <span>{{ isOrderDesign ? '爱犬信息' : '系列与定位' }}</span>
-              <el-button
-                size="small"
-                text
-                data-testid="collapse-insight-btn"
-                @click="setPaneCollapsed('insight', true)"
-              >收起</el-button>
-            </div>
-            <div class="dog-pane">
-              <DogInsightPanel
-                v-if="isOrderDesign"
-                :ref="setDogInsightRef"
-                :dog-id="referenceDogId"
-                :draft-id="draft?.id"
-                :series-id="seriesId"
-                :content-revision="draft?.contentRevision ?? null"
-                :read-only="isReadOnlyPreview"
-                :lock-reference-dog="Boolean(route.query.orderId)"
-                :energy-density-kcal-per-kg="assessment?.energyDensityKcalPerKg ?? null"
-                @dog-changed="(dogId: string | null) => (referenceDogId = dogId)"
-                @clinical-plan-updated="handleClinicalPlanUpdated"
-                @allergens-changed="(list: string[]) => (dogAllergenKeywords = list)"
-              />
-              <CatalogSeriesInsightPanel
-                v-else
-                :ref="setCatalogInsightRef"
-                :series-id="seriesId"
-                :draft-id="draft?.id || currentDraftId"
-                :content-revision="draft?.contentRevision ?? null"
-                :read-only="isReadOnlyPreview"
-                :current-item-count="items.length"
-                :current-items="items"
-                :energy-density-kcal-per-kg="assessment?.energyDensityKcalPerKg ?? null"
-                @switch-stage="handleSwitchStageByLifeStage"
-                @copied-ingredients="handleCatalogIngredientsCopied"
-                @open-series-release="openSeriesReleaseDrawerInEditor"
-                @dog-changed="(dogId: string | null) => (referenceDogId = dogId)"
-                @taxonomy-updated="freshSeriesTouched = true"
-                @clinical-plan-updated="handleClinicalPlanUpdated"
-                @allergens-changed="(list: string[]) => (dogAllergenKeywords = list)"
-              />
-            </div>
-          </div>
-          <div
-            v-else
-            class="pane-collapsed-strip"
-            data-testid="expand-insight-btn"
-            :title="isOrderDesign ? '点击展开爱犬信息' : '点击展开系列与定位'"
-            @click="setPaneCollapsed('insight', false)"
-          >
-            <span>{{ isOrderDesign ? '展开爱犬信息' : '展开系列与定位' }}</span>
-          </div>
-        </template>
-
-        <!-- 小屏/自定义标签合并栏：关键比例与宏量 + 爱犬信息 / 系列与定位 -->
-        <div
-          v-else-if="slot.kind === 'dock'"
-          class="pane pane-dashboard pane-dock"
-          data-testid="pane-auxiliary-dock"
-          :style="{ width: activeLayout.widths.dashboard + 'px' }"
-        >
-          <div v-if="assessing" class="assessing-bar" />
-          <div class="dock-tabs">
+      <!--
+        板块 3 & 5 联合宿主（关键比例与宏量 + 爱犬信息/系列与定位）：
+        - 非标签合并模式下使用 display: contents，两个子板块作为独立弹性列各自服从 CSS order 与栏宽；
+        - 标签合并模式下切换为单列 flex 容器，顶部展示可收起的标签头；
+        - 全程单实例挂载（v-show），隐藏、收起或跨屏切标签页都不会卸载 DogInsightPanel，
+          确保左侧原料库的过敏原红线预警永不丢失、不重复请求且保留内部浏览状态。
+      -->
+      <div
+        v-show="!isDockActive || !activeLayout.dockCollapsed"
+        class="aux-dock-group"
+        :class="{ 'is-docked': isDockActive }"
+        :data-testid="isDockActive ? 'pane-auxiliary-dock' : undefined"
+        :style="isDockActive ? { width: Math.max(activeLayout.widths.dashboard, DOCK_MIN_WIDTH) + 'px', order: slotOrderMap.dock } : undefined"
+      >
+        <div v-if="isDockActive" class="dock-tabs">
+          <div class="dock-tabs__nav">
             <button
               type="button"
               class="dock-tab"
               :class="{ 'is-active': activeLayout.activeDockTab === 'dashboard' }"
               data-testid="dock-tab-dashboard"
               @click="setActiveDockTab('dashboard')"
-            >关键比例与宏量</button>
+            >比例与宏量</button>
             <button
               type="button"
               class="dock-tab"
@@ -697,7 +599,33 @@
               @click="setActiveDockTab('insight')"
             >{{ isOrderDesign ? '爱犬信息' : '系列与定位' }}</button>
           </div>
-          <div v-show="activeLayout.activeDockTab === 'dashboard'" class="dashboard-pane">
+          <el-button
+            size="small"
+            text
+            data-testid="collapse-dock-btn"
+            @click="setDockCollapsed(true)"
+          >收起</el-button>
+        </div>
+
+        <!-- 板块 3：关键比例与宏量 -->
+        <div
+          v-show="isDockActive ? activeLayout.activeDockTab === 'dashboard' : (activeLayout.visible.dashboard && !activeLayout.collapsed.dashboard)"
+          class="pane pane-dashboard"
+          :class="{ 'is-docked-child': isDockActive }"
+          data-testid="pane-dashboard"
+          :style="isDockActive ? undefined : { width: activeLayout.widths.dashboard + 'px', order: slotOrderMap.dashboard }"
+        >
+          <div v-if="assessing" class="assessing-bar" />
+          <div v-if="!isDockActive" class="pane-title">
+            <span>关键比例与宏量</span>
+            <el-button
+              size="small"
+              text
+              data-testid="collapse-dashboard-btn"
+              @click="setPaneCollapsed('dashboard', true)"
+            >收起</el-button>
+          </div>
+          <div class="dashboard-pane">
             <GaugePanel v-if="activeLayout.showGauge" :assessment="assessment" />
             <MacroCompositionPanel v-if="activeLayout.showMacro" :assessment="assessment" />
             <div
@@ -707,10 +635,29 @@
               仪表盘与宏量表均已隐藏，可在顶部「布局」中重新勾选显示。
             </div>
           </div>
-          <div v-show="activeLayout.activeDockTab === 'insight'" class="dog-pane">
+        </div>
+
+        <!-- 板块 5：爱犬信息 / 系列与定位（单实例 v-show 保活，过敏原红线与 refresh 永不断链） -->
+        <div
+          v-show="isDockActive ? activeLayout.activeDockTab === 'insight' : (activeLayout.visible.insight && !activeLayout.collapsed.insight)"
+          class="pane pane-dog"
+          :class="{ 'is-docked-child': isDockActive }"
+          data-testid="pane-insight"
+          :style="isDockActive ? undefined : { width: activeLayout.widths.insight + 'px', order: slotOrderMap.insight }"
+        >
+          <div v-if="!isDockActive" class="pane-title">
+            <span>{{ isOrderDesign ? '爱犬信息' : '系列与定位' }}</span>
+            <el-button
+              size="small"
+              text
+              data-testid="collapse-insight-btn"
+              @click="setPaneCollapsed('insight', true)"
+            >收起</el-button>
+          </div>
+          <div class="dog-pane">
             <DogInsightPanel
               v-if="isOrderDesign"
-              :ref="setDogInsightRef"
+              ref="dogInsightRef"
               :dog-id="referenceDogId"
               :draft-id="draft?.id"
               :series-id="seriesId"
@@ -724,7 +671,7 @@
             />
             <CatalogSeriesInsightPanel
               v-else
-              :ref="setCatalogInsightRef"
+              ref="catalogInsightRef"
               :series-id="seriesId"
               :draft-id="draft?.id || currentDraftId"
               :content-revision="draft?.contentRevision ?? null"
@@ -742,19 +689,53 @@
             />
           </div>
         </div>
+      </div>
 
-        <!-- 任意两个相邻的已展开板块之间渲染可拖拽分隔线 -->
-        <div
-          v-if="shouldRenderSplitterAfter(slotIndex)"
-          class="pane-splitter"
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="调整相邻板块宽度"
-          title="左右拖动调整栏宽，双击恢复默认"
-          @pointerdown="startAdjacentResizeAt(slotIndex, $event)"
-          @dblclick="resetAdjacentWidthsAt(slotIndex)"
-        ></div>
-      </template>
+      <!-- 独立板块 / 合并标签栏折叠窄条 -->
+      <div
+        v-if="!isDockActive && activeLayout.visible.dashboard && activeLayout.collapsed.dashboard"
+        class="pane-collapsed-strip"
+        data-testid="expand-dashboard-btn"
+        :style="{ order: slotOrderMap.dashboard }"
+        title="点击展开关键比例与宏量"
+        @click="setPaneCollapsed('dashboard', false)"
+      >
+        <span>展开比例与宏量</span>
+      </div>
+      <div
+        v-if="!isDockActive && activeLayout.visible.insight && activeLayout.collapsed.insight"
+        class="pane-collapsed-strip"
+        data-testid="expand-insight-btn"
+        :style="{ order: slotOrderMap.insight }"
+        :title="isOrderDesign ? '点击展开爱犬信息' : '点击展开系列与定位'"
+        @click="setPaneCollapsed('insight', false)"
+      >
+        <span>{{ isOrderDesign ? '展开爱犬信息' : '展开系列与定位' }}</span>
+      </div>
+      <div
+        v-if="isDockActive && activeLayout.dockCollapsed"
+        class="pane-collapsed-strip"
+        data-testid="expand-dock-btn"
+        :style="{ order: slotOrderMap.dock }"
+        title="点击展开比例与洞察标签栏"
+        @click="setDockCollapsed(false)"
+      >
+        <span>展开比例与洞察</span>
+      </div>
+
+      <!-- 任意两个相邻已展开槽位之间的拖拽分隔线（CSS order 精确夹在两栏中间） -->
+      <div
+        v-for="splitter in activeSplitters"
+        :key="splitter.key"
+        class="pane-splitter"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="调整相邻板块宽度"
+        title="左右拖动调整栏宽，双击恢复默认"
+        :style="{ order: splitter.order }"
+        @pointerdown="startAdjacentResize(splitter.leftId, splitter.rightId, $event)"
+        @dblclick="resetAdjacentWidths(splitter.leftId, splitter.rightId)"
+      ></div>
     </div>
 
     <!-- 系列改名（合并命名模型：编辑页与列表、发布页共用同一个系列名） -->
@@ -902,6 +883,10 @@ import { getApiErrorMessage } from '@/utils/apiError'
 import {
   buildRenderSlots,
   createDefaultTierLayout,
+  DOCK_MIN_WIDTH,
+  EDITOR_LAYOUT_STORAGE_KEY,
+  estimateInitialCanvasWidth,
+  isAuxiliaryDockActive,
   isSlotExpanded,
   loadEditorLayoutState,
   movePaneInOrder,
@@ -909,7 +894,7 @@ import {
   resetAdjacentSlotWidths,
   resizeAdjacentSlots,
   resolveScreenTier,
-  saveEditorLayoutState,
+  saveSingleTierLayout,
   type CollapsiblePaneId,
   type DockTabId,
   type EditorLayoutStorageState,
@@ -999,7 +984,6 @@ async function loadOrderDesignWorkspace() {
 // 进入已发布草稿会自动跳转到修订版，此后用 currentDraftId 跟随最新草稿
 const currentDraftId = ref(draftId.value)
 const supplementSolverVisible = ref(false)
-let hasAppliedInitialCatalogOpen = false
 
 const dogAllergenKeywords = ref<string[]>([])
 
@@ -1317,81 +1301,132 @@ const editorBodyRef = ref<HTMLElement | null>(null)
 const itemsPaneRef = ref<HTMLElement | null>(null)
 const layoutByTier = reactive<EditorLayoutStorageState>(loadEditorLayoutState())
 const activeScreenTier = ref<LayoutScreenTier>(
-  resolveScreenTier(typeof window !== 'undefined' ? window.innerWidth - 200 : 1680)
+  resolveScreenTier(estimateInitialCanvasWidth())
 )
 const activeLayout = computed(() => layoutByTier[activeScreenTier.value])
+const isDockActive = computed(() => isAuxiliaryDockActive(activeLayout.value))
+/** 仅针对 0 原料空白新草稿的会话级临时展开态（不写回 localStorage，切草稿自动清除） */
+const ephemeralLibraryExpandedForDraftId = ref<string | null>(null)
+const isEphemeralLibraryExpanded = computed(
+  () =>
+    !activeLayout.value.customized &&
+    ephemeralLibraryExpandedForDraftId.value !== null &&
+    ephemeralLibraryExpandedForDraftId.value === (draft.value?.id || currentDraftId.value)
+)
+const isLibraryCollapsed = computed(
+  () => activeLayout.value.collapsed.library && !isEphemeralLibraryExpanded.value
+)
 const renderSlots = computed(() => buildRenderSlots(activeLayout.value))
+const slotOrderMap = computed<Record<ResizableSlotId, number>>(() => {
+  const map: Record<ResizableSlotId, number> = {
+    library: 0,
+    items: 2,
+    dashboard: 4,
+    assessment: 6,
+    insight: 8,
+    dock: 8
+  }
+  renderSlots.value.forEach((slot, idx) => {
+    map[slot.id] = idx * 2
+  })
+  return map
+})
+const activeSplitters = computed(() => {
+  const slots = renderSlots.value
+  const list: Array<{
+    key: string
+    leftId: ResizableSlotId
+    rightId: ResizableSlotId
+    order: number
+  }> = []
+  const expandOpts = { ephemeralLibraryExpanded: isEphemeralLibraryExpanded.value }
+  for (let i = 0; i < slots.length - 1; i++) {
+    const left = slots[i]
+    const right = slots[i + 1]
+    if (!left || !right) continue
+    if (
+      isSlotExpanded(left, activeLayout.value, expandOpts) &&
+      isSlotExpanded(right, activeLayout.value, expandOpts)
+    ) {
+      list.push({
+        key: `${left.id}-${right.id}`,
+        leftId: left.id,
+        rightId: right.id,
+        order: i * 2 + 1
+      })
+    }
+  }
+  return list
+})
 let stopPaneResize: (() => void) | null = null
 let canvasResizeObserver: ResizeObserver | null = null
 
-function setItemsPaneRef(el: unknown) {
-  itemsPaneRef.value = el instanceof HTMLElement ? el : null
-}
-
-function setAssessmentPanelRef(el: unknown) {
-  assessmentPanelRef.value = (el as InstanceType<typeof AssessmentPanel> | null) ?? null
-}
-
-function setDogInsightRef(el: unknown) {
-  dogInsightRef.value = (el as InstanceType<typeof DogInsightPanel> | null) ?? null
-}
-
-function setCatalogInsightRef(el: unknown) {
-  catalogInsightRef.value = (el as InstanceType<typeof CatalogSeriesInsightPanel> | null) ?? null
-}
-
 function syncScreenTierFromCanvas() {
-  const width =
-    editorBodyRef.value?.getBoundingClientRect().width ||
-    (typeof window !== 'undefined' ? window.innerWidth - 200 : 1680)
+  const measured = editorBodyRef.value?.getBoundingClientRect().width ?? 0
+  const width = measured > 0 ? measured : estimateInitialCanvasWidth()
   if (width > 0) {
     activeScreenTier.value = resolveScreenTier(width)
   }
 }
 
-function persistLayoutState() {
-  saveEditorLayoutState(layoutByTier)
+function persistCurrentTierLayout(tier: LayoutScreenTier = activeScreenTier.value) {
+  saveSingleTierLayout(tier, layoutByTier[tier])
 }
 
-function shouldRenderSplitterAfter(slotIndex: number): boolean {
-  const slots = renderSlots.value
-  const current = slots[slotIndex]
-  const next = slots[slotIndex + 1]
-  if (!current || !next) return false
-  return isSlotExpanded(current, activeLayout.value) && isSlotExpanded(next, activeLayout.value)
+function handleLayoutStorageSync(event: StorageEvent) {
+  if (event.key && event.key !== EDITOR_LAYOUT_STORAGE_KEY) return
+  const latest = loadEditorLayoutState()
+  layoutByTier.wide = latest.wide
+  layoutByTier.laptop = latest.laptop
+  layoutByTier.compact = latest.compact
 }
 
 function setPaneCollapsed(paneId: CollapsiblePaneId, collapsed: boolean) {
+  if (paneId === 'library') {
+    ephemeralLibraryExpandedForDraftId.value = null
+  }
   activeLayout.value.collapsed[paneId] = collapsed
   activeLayout.value.customized = true
-  persistLayoutState()
+  persistCurrentTierLayout()
+}
+
+function setDockCollapsed(collapsed: boolean) {
+  activeLayout.value.dockCollapsed = collapsed
+  activeLayout.value.customized = true
+  persistCurrentTierLayout()
 }
 
 function setActiveDockTab(tab: DockTabId) {
   activeLayout.value.activeDockTab = tab
-  persistLayoutState()
+  persistCurrentTierLayout()
 }
 
 function handleTogglePaneVisible(paneId: EditorPaneId, visible: boolean) {
   if (paneId === 'items') return
+  if (paneId === 'library') {
+    ephemeralLibraryExpandedForDraftId.value = null
+  }
   activeLayout.value.visible[paneId] = visible
   if (visible) {
     activeLayout.value.collapsed[paneId] = false
+    if (paneId === 'dashboard' || paneId === 'insight') {
+      activeLayout.value.dockCollapsed = false
+    }
   }
   activeLayout.value.customized = true
-  persistLayoutState()
+  persistCurrentTierLayout()
 }
 
 function handleMovePane(paneId: EditorPaneId, direction: -1 | 1) {
   activeLayout.value.order = movePaneInOrder(activeLayout.value.order, paneId, direction)
   activeLayout.value.customized = true
-  persistLayoutState()
+  persistCurrentTierLayout()
 }
 
 function handleReorderPane(draggedId: EditorPaneId, targetId: EditorPaneId) {
   activeLayout.value.order = reorderPaneInOrder(activeLayout.value.order, draggedId, targetId)
   activeLayout.value.customized = true
-  persistLayoutState()
+  persistCurrentTierLayout()
 }
 
 function handleToggleSubItem(subKey: 'gauge' | 'macro', visible: boolean) {
@@ -1401,25 +1436,36 @@ function handleToggleSubItem(subKey: 'gauge' | 'macro', visible: boolean) {
     activeLayout.value.showMacro = visible
   }
   activeLayout.value.customized = true
-  persistLayoutState()
+  persistCurrentTierLayout()
 }
 
 function handleToggleDockTabs(enabled: boolean) {
   activeLayout.value.dockAuxiliaryTabs = enabled
+  if (enabled) {
+    activeLayout.value.dockCollapsed = false
+    if (activeLayout.value.widths.dashboard < DOCK_MIN_WIDTH) {
+      activeLayout.value.widths.dashboard = DOCK_MIN_WIDTH
+    }
+  } else {
+    activeLayout.value.collapsed.dashboard = false
+    activeLayout.value.collapsed.insight = false
+  }
   activeLayout.value.customized = true
-  persistLayoutState()
+  persistCurrentTierLayout()
 }
 
 function handleApplyLayoutPreset(preset: LayoutPresetKey) {
+  ephemeralLibraryExpandedForDraftId.value = null
   const next = createDefaultTierLayout(preset)
   next.customized = preset !== activeScreenTier.value
   layoutByTier[activeScreenTier.value] = next
-  persistLayoutState()
+  persistCurrentTierLayout()
 }
 
 function handleResetLayoutTier() {
+  ephemeralLibraryExpandedForDraftId.value = null
   layoutByTier[activeScreenTier.value] = createDefaultTierLayout(activeScreenTier.value)
-  persistLayoutState()
+  persistCurrentTierLayout()
 }
 
 /**
@@ -1437,10 +1483,14 @@ function startAdjacentResize(
   const startX = event.clientX
   const tier = activeScreenTier.value
   const startWidths = { ...layoutByTier[tier].widths }
+  if (leftSlot === 'dock' || rightSlot === 'dock') {
+    startWidths.dashboard = Math.max(startWidths.dashboard, DOCK_MIN_WIDTH)
+  }
   const itemsWidth = itemsPaneRef.value?.getBoundingClientRect().width ?? 0
   const previousCursor = document.body.style.cursor
   const previousUserSelect = document.body.style.userSelect
   const splitterEl = event.currentTarget as HTMLElement | null
+  let moved = false
   try {
     splitterEl?.setPointerCapture(event.pointerId)
   } catch {
@@ -1450,11 +1500,14 @@ function startAdjacentResize(
   document.body.style.userSelect = 'none'
 
   const handleMove = (moveEvent: PointerEvent) => {
+    const dx = moveEvent.clientX - startX
+    if (dx === 0) return
+    moved = true
     layoutByTier[tier].widths = resizeAdjacentSlots(
       leftSlot,
       rightSlot,
       startWidths,
-      moveEvent.clientX - startX,
+      dx,
       itemsWidth
     )
     layoutByTier[tier].customized = true
@@ -1471,7 +1524,9 @@ function startAdjacentResize(
     window.removeEventListener('pointerup', finish)
     window.removeEventListener('pointercancel', finish)
     stopPaneResize = null
-    persistLayoutState()
+    if (moved) {
+      persistCurrentTierLayout(tier)
+    }
   }
   stopPaneResize = finish
   window.addEventListener('pointermove', handleMove)
@@ -1488,21 +1543,7 @@ function resetAdjacentWidths(leftSlot: ResizableSlotId, rightSlot: ResizableSlot
     layoutByTier[tier].widths,
     tier
   )
-  persistLayoutState()
-}
-
-function startAdjacentResizeAt(slotIndex: number, event: PointerEvent) {
-  const left = renderSlots.value[slotIndex]
-  const right = renderSlots.value[slotIndex + 1]
-  if (!left || !right) return
-  startAdjacentResize(left.id, right.id, event)
-}
-
-function resetAdjacentWidthsAt(slotIndex: number) {
-  const left = renderSlots.value[slotIndex]
-  const right = renderSlots.value[slotIndex + 1]
-  if (!left || !right) return
-  resetAdjacentWidths(left.id, right.id)
+  persistCurrentTierLayout(tier)
 }
 /** 切换生命阶段中 */
 const switchingStage = ref(false)
@@ -2591,10 +2632,9 @@ async function loadDraft(targetDraftId?: string) {
       attachItemClientKey(item)
     )
     items.value = mappedItems
-    // 空白新草稿且用户未手动自定义当前档位时，顺手展开原料库方便添加首个食材
-    if (mappedItems.length === 0 && !activeLayout.value.customized) {
-      activeLayout.value.collapsed.library = false
-    }
+    // 空白新草稿且用户未手动自定义当前档位时，仅在当前会话临时展开原料库，不污染持久化配置
+    ephemeralLibraryExpandedForDraftId.value =
+      mappedItems.length === 0 && !activeLayout.value.customized ? detail.id : null
     resetSync(detail.id, detail.ingredientsRevision, mappedItems)
     resetHistory(mappedItems)
     // 带上当前原料：跨阶段复制/切换阶段会换掉原料 id，缓存对不上时会自动重新拉取
@@ -3230,6 +3270,7 @@ onMounted(() => {
     canvasResizeObserver.observe(editorBodyRef.value)
   }
   window.addEventListener('resize', syncScreenTierFromCanvas)
+  window.addEventListener('storage', handleLayoutStorageSync)
   registerBeforeUnload()
   window.addEventListener('keydown', handleKeydown)
   window.addEventListener('focus', handleVisibilityOrFocus)
@@ -3238,16 +3279,10 @@ onMounted(() => {
   void loadOrderDesignWorkspace()
 })
 
-watch(
-  () => draft.value,
-  (loaded) => {
-    if (!loaded || hasAppliedInitialCatalogOpen) return
-    hasAppliedInitialCatalogOpen = true
-    if (!isOrderDesign.value && !activeLayout.value.customized) {
-      activeLayout.value.collapsed.insight = false
-    }
-  }
-)
+// 切换爱犬时清空旧过敏原关键词，防止新爱犬加载完成前误显上一只狗的过敏红线
+watch(referenceDogId, () => {
+  dogAllergenKeywords.value = []
+})
 
 watch(
   () => [route.params.draftId, route.query.orderId, route.query.designId] as const,
@@ -3279,6 +3314,7 @@ onBeforeUnmount(() => {
   canvasResizeObserver?.disconnect()
   canvasResizeObserver = null
   window.removeEventListener('resize', syncScreenTierFromCanvas)
+  window.removeEventListener('storage', handleLayoutStorageSync)
   if (highlightTimer) {
     clearTimeout(highlightTimer)
     highlightTimer = null
@@ -3364,19 +3400,44 @@ onBeforeUnmount(() => {
   color: #909399;
   line-height: 1.6;
 }
+.aux-dock-group {
+  display: contents;
+}
+.aux-dock-group.is-docked {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  min-width: 240px;
+  min-height: 0;
+  overflow: hidden;
+  background: #fafbfc;
+}
+.pane.is-docked-child {
+  width: 100% !important;
+  min-width: 0 !important;
+  flex: 1;
+}
 .dock-tabs {
   display: flex;
-  align-items: stretch;
+  align-items: center;
+  justify-content: space-between;
   gap: 4px;
-  padding: 0 10px;
+  padding: 0 8px;
   min-height: 38px;
   border-bottom: 1px solid #ebeef5;
   background: #fafafa;
   flex-shrink: 0;
 }
+.dock-tabs__nav {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+}
 .dock-tab {
   position: relative;
-  padding: 9px 10px;
+  padding: 9px 8px;
   border: none;
   border-bottom: 2px solid transparent;
   background: transparent;
@@ -3605,11 +3666,7 @@ onBeforeUnmount(() => {
   flex: 1;
   display: flex;
   min-height: 0;
-  /* 2026-10-14 修正：原为 overflow: hidden。
-     五栏固定宽度合计约 1500px（原料库 250 + 配方明细 ≥320 + 仪表盘 300 + 营养评估 330 + 爱犬信息 300），
-     在窄于该宽度的窗口里，hidden 会把右侧三栏（仪表盘 / 营养评估 / 爱犬信息）整个裁掉，
-     且没有任何滚动入口 —— 看起来就像"内容没加载出来"，实际是被裁切。
-     改为横向可滚动：窄窗口下用户能滚到右侧各栏，宽窗口下不出现滚动条，布局不变。 */
+  /* 三档自适应默认保证零横滚；若用户主动在窄屏强展五栏，仍允许横向滚动防止裁切 */
   overflow-x: auto;
   overflow-y: hidden;
 }
@@ -3622,7 +3679,7 @@ onBeforeUnmount(() => {
   background: #fff;
 }
 .pane-library {
-  width: 250px;
+  width: 230px;
   min-width: 200px;
   flex-shrink: 0;
 }
@@ -3630,115 +3687,26 @@ onBeforeUnmount(() => {
   flex: 1;
   min-width: 320px;
   /* 不参与压缩：否则窗口变窄时这一栏会被挤到只剩几十像素，
-     原料名（.item-main）连同用量输入框一起被压没（实测名字列只剩 24px）。
+     原料名（.item-main）连同用量输入框一起被压没。
      宽度的增减由两侧的分界线拖动决定，见 .pane-splitter。 */
   flex-shrink: 0;
 }
 .pane-dashboard {
-  width: 280px;
+  width: 265px;
   min-width: 230px;
   flex-shrink: 0;
   background: #fafbfc;
   overflow: hidden;
 }
 .pane-right {
-  width: 330px;
+  width: 320px;
   min-width: 280px;
   flex-shrink: 0;
 }
-.right-workspace {
-  display: flex;
-  flex-direction: row;
-  flex-shrink: 0;
-  min-height: 0;
-  background: #fff;
-}
-.right-workspace--tabs {
-  flex-direction: column;
-  min-width: 300px;
-}
-.right-workspace-tabs {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 0 8px;
-  min-height: 38px;
-  border-bottom: 1px solid #ebeef5;
-  background: #fafafa;
-  flex-shrink: 0;
-}
-.right-workspace-tabs__nav {
-  display: flex;
-  align-items: stretch;
-  gap: 4px;
-}
-.right-workspace-tab {
-  position: relative;
-  padding: 9px 10px;
-  border: none;
-  border-bottom: 2px solid transparent;
-  background: transparent;
-  font-size: 13px;
-  font-weight: 500;
-  color: #606266;
-  cursor: pointer;
-  transition: color 0.15s, border-color 0.15s;
-}
-.right-workspace-tab:hover {
-  color: #409eff;
-}
-.right-workspace-tab.is-active {
-  color: #409eff;
-  font-weight: 600;
-  border-bottom-color: #409eff;
-}
-.right-workspace-tabs__ops {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  flex-shrink: 0;
-}
 .pane-dog {
-  width: 300px;
+  width: 280px;
   min-width: 240px;
   flex-shrink: 0;
-}
-.pane-right-collapsed {
-  width: 28px;
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  writing-mode: vertical-rl;
-  font-size: 12px;
-  color: #606266;
-  background: #fafafa;
-  border-left: 1px solid #ebeef5;
-  cursor: pointer;
-  user-select: none;
-}
-.pane-right-collapsed:hover {
-  color: #409eff;
-  background: #f0f7ff;
-}
-.pane-library-collapsed {
-  width: 28px;
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  writing-mode: vertical-rl;
-  font-size: 12px;
-  color: #606266;
-  background: #fafafa;
-  border-right: 1px solid #ebeef5;
-  cursor: pointer;
-  user-select: none;
-}
-.pane-library-collapsed:hover {
-  color: #409eff;
-  background: #f0f7ff;
 }
 
 /* 五栏之间的拖动分界（2026-10-29）：平时是一条 1px 分隔线，悬停变蓝 */

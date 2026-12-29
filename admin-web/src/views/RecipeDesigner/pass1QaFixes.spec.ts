@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import { resizePaneWidths, DEFAULT_PANE_WIDTHS } from '@/utils/recipeDesigner/paneResize'
+import { resizeAdjacentSlots, createDefaultTierLayout } from '@/utils/recipeDesigner/editorLayout'
 
 const mockSolveDraftSupplements = vi.fn()
 const mockUpdateDraftPresentation = vi.fn()
@@ -36,12 +36,12 @@ describe('RecipeDesigner Pass 1 QA Fixes (Frontend)', () => {
   })
 
   it('I2: items-assessment splitter resizes smoothly both left and right without freezing', () => {
-    const start = { ...DEFAULT_PANE_WIDTHS, assessment: 360 }
+    const start = { ...createDefaultTierLayout('wide').widths, assessment: 360 }
     // 往右拖 40px → 评估栏缩窄至 320px
-    const narrower = resizePaneWidths('items-assessment', start, 40, 500)
+    const narrower = resizeAdjacentSlots('items', 'assessment', start, 40, 500)
     expect(narrower.assessment).toBe(320)
     // 往左拖 100px → 评估栏扩宽至 460px（配方明细 500 - 100 = 400 >= 320）
-    const wider = resizePaneWidths('items-assessment', start, -100, 500)
+    const wider = resizeAdjacentSlots('items', 'assessment', start, -100, 500)
     expect(wider.assessment).toBe(460)
   })
 

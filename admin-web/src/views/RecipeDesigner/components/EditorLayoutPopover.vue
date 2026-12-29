@@ -70,11 +70,13 @@
             }"
             draggable="true"
             :data-testid="`layout-pane-row-${paneId}`"
-            @dragstart="onDragStart(paneId)"
+            @pointerdown="onRowPointerDown($event)"
+            @pointerup="blockRowDrag = false"
+            @dragstart="onDragStart(paneId, $event)"
             @dragend="onDragEnd"
-            @dragover.prevent="onDragOver(paneId)"
-            @dragleave="onDragLeave(paneId)"
-            @drop.prevent="onDrop(paneId)"
+            @dragover="onDragOver(paneId, $event)"
+            @dragleave="onDragLeave(paneId, $event)"
+            @drop.prevent="onDrop(paneId, $event)"
           >
             <div class="layout-pane-row__left">
               <span class="layout-drag-handle" title="拖动调整左右顺序">⋮⋮</span>
@@ -88,7 +90,12 @@
               </el-checkbox>
               <span v-if="paneId === 'items'" class="layout-pill is-core">核心区</span>
               <span
-                v-else-if="config.visible[paneId] && config.collapsed[paneId]"
+                v-else-if="isDockedPane(paneId)"
+                class="layout-pill"
+                :class="config.dockCollapsed ? 'is-collapsed' : 'is-docked'"
+              >{{ config.dockCollapsed ? '已收起' : '标签合并' }}</span>
+              <span
+                v-else-if="isPaneVisuallyCollapsed(paneId)"
                 class="layout-pill is-collapsed"
               >已收起</span>
             </div>
@@ -164,6 +171,8 @@
 import { computed, ref } from 'vue'
 import { Grid } from '@element-plus/icons-vue'
 import {
+  ALL_EDITOR_PANE_IDS,
+  isAuxiliaryDockActive,
   SCREEN_TIER_META,
   type EditorPaneId,
   type LayoutPresetKey,
@@ -175,6 +184,7 @@ const props = defineProps<{
   tier: LayoutScreenTier
   config: TierLayoutConfig
   isOrderDesign: boolean
+  libraryExpandedOverride?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -190,12 +200,29 @@ const emit = defineEmits<{
 const open = ref(false)
 const draggedPaneId = ref<EditorPaneId | null>(null)
 const dropTargetPaneId = ref<EditorPaneId | null>(null)
+let blockRowDrag = false
 
 const tierMeta = computed(() => SCREEN_TIER_META[props.tier])
+const dockActive = computed(() => isAuxiliaryDockActive(props.config))
 
 const visibleCount = computed(
   () => Object.values(props.config.visible).filter(Boolean).length
 )
+
+function isDockedPane(paneId: EditorPaneId): boolean {
+  return dockActive.value && (paneId === 'dashboard' || paneId === 'insight')
+}
+
+function isPaneVisuallyCollapsed(paneId: EditorPaneId): boolean {
+  if (paneId === 'items' || !props.config.visible[paneId]) return false
+  if (paneId === 'library' && props.libraryExpandedOverride) return false
+  return props.config.collapsed[paneId]
+}
+
+function onRowPointerDown(event: PointerEvent) {
+  const target = event.target as HTMLElement | null
+  blockRowDrag = Boolean(target?.closest('button, input, label'))
+}
 
 function paneLabel(paneId: EditorPaneId): string {
   switch (paneId) {
@@ -212,33 +239,59 @@ function paneLabel(paneId: EditorPaneId): string {
   }
 }
 
-function onDragStart(paneId: EditorPaneId) {
+function onDragStart(paneId: EditorPaneId, event: DragEvent) {
+  // 点击复选框或左右移动按钮时不误触发行拖拽（通过 pointerdown 捕获真实交互子元素）
+  if (blockRowDrag) {
+    event.preventDefault()
+    return
+  }
   draggedPaneId.value = paneId
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move'
+    // Firefox 要求 dragstart 中写入 dataTransfer 数据才会真正启动拖拽
+    event.dataTransfer.setData('text/plain', paneId)
+  }
 }
 
-function onDragOver(paneId: EditorPaneId) {
-  if (draggedPaneId.value && draggedPaneId.value !== paneId) {
+function onDragOver(paneId: EditorPaneId, event: DragEvent) {
+  if (!draggedPaneId.value) return
+  event.preventDefault()
+  if (event.dataTransfer) {
+    event.dataTransfer.dropEffect = 'move'
+  }
+  if (draggedPaneId.value !== paneId) {
     dropTargetPaneId.value = paneId
   }
 }
 
-function onDragLeave(paneId: EditorPaneId) {
+function onDragLeave(paneId: EditorPaneId, event: DragEvent) {
+  // 鼠标移入当前行内部子元素也会触发 dragleave，忽略之以避免边框闪烁
+  const currentTarget = event.currentTarget as HTMLElement | null
+  const related = event.relatedTarget as Node | null
+  if (currentTarget && related && currentTarget.contains(related)) {
+    return
+  }
   if (dropTargetPaneId.value === paneId) {
     dropTargetPaneId.value = null
   }
 }
 
-function onDrop(targetId: EditorPaneId) {
-  const dragged = draggedPaneId.value
+function onDrop(targetId: EditorPaneId, event: DragEvent) {
+  const rawDragged =
+    draggedPaneId.value || (event.dataTransfer?.getData('text/plain') || '')
   draggedPaneId.value = null
   dropTargetPaneId.value = null
-  if (!dragged || dragged === targetId) return
+  blockRowDrag = false
+  if (!ALL_EDITOR_PANE_IDS.includes(rawDragged as EditorPaneId)) return
+  const dragged = rawDragged as EditorPaneId
+  if (dragged === targetId) return
   emit('reorder-pane', dragged, targetId)
 }
 
 function onDragEnd() {
   draggedPaneId.value = null
   dropTargetPaneId.value = null
+  blockRowDrag = false
 }
 </script>
 
@@ -382,6 +435,10 @@ function onDragEnd() {
 .layout-pill.is-collapsed {
   background: #fdf6ec;
   color: #e6a23c;
+}
+.layout-pill.is-docked {
+  background: #ecf5ff;
+  color: #409eff;
 }
 .layout-pane-row__ops {
   display: inline-flex;

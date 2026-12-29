@@ -325,9 +325,12 @@ export class AssistedOrderService {
         allergyStatus: input.allergyStatus,
         // 代客单没有顾客端幂等键；同一顾客重复下单由人工判断
         clientRequestId: null,
-        allergyReportDrafts: Array.isArray(input.allergyReportDrafts)
-          ? input.allergyReportDrafts
-          : [],
+        allergyReportDrafts:
+          input.allergyStatus === 'NO_ALLERGY'
+            ? []
+            : Array.isArray(input.allergyReportDrafts)
+              ? input.allergyReportDrafts
+              : [],
         medicalConditions: [],
         additionalNotes: this.normalizeOptional(input.additionalNotes),
         currentFoodMain: this.normalizeOptional(input.currentFoodMain),

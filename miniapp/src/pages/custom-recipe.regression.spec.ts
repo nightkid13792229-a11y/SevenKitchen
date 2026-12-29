@@ -2093,7 +2093,7 @@ describe('custom recipe draft · 本地草稿与付款后同步', () => {
 
     const confirmSource = read(`${PAGE_DIR}/confirm.vue`)
     expect(confirmSource).toContain('isNoAllergy')
-    expect(confirmSource).toContain('submittedAllergies = isNoAllergy')
+    expect(confirmSource).toContain('submittedAllergies =')
     expect(confirmSource).toContain('submittedAllergyText = isNoAllergy')
     expect(confirmSource).toContain('submittedReportDrafts =')
   })

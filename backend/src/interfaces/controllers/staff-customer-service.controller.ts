@@ -23,6 +23,7 @@ import { normalizeFinanceAccount } from '../../application/finance/finance-accou
 import { AddressService } from '../../application/address/address.service';
 import { parseProductionDateInput } from '../../application/order/production-date';
 import { getRecipeLifeStageShortLabel } from '../../domain/recipe/enums';
+import { collectAllergyKeywords } from '../../domain/dog/allergy-keywords';
 import { ApiResponseDto } from '../dto/common/response.dto';
 import { resolveOrderItemPricingMap } from '../../domain/order/order-item-pricing.util';
 import { AuthGuard, CurrentUser, type RequestUser } from '../auth';
@@ -1493,23 +1494,19 @@ export class StaffCustomerServiceController {
     }
   }
 
-  /** 狗狗档案里的过敏原关键词（自由文本 + 过敏记录），统一小写去重 */
+  /** 狗狗档案里的过敏原关键词（自由文本 + 过敏记录），过滤已排除项与无效占位词，统一小写去重 */
   private async loadDogAllergenKeywords(dog: {
     id: string;
     allergyFoods?: string | null;
   }): Promise<string[]> {
     const records = await this.prisma.allergyRecord.findMany({
-      where: { dogId: dog.id },
+      where: { dogId: dog.id, certainty: { not: 'RULED_OUT' } },
       select: { allergen: true },
     });
-    const raw = [
-      ...String(dog.allergyFoods || '').split(/[,，、;；/\\s]+/),
-      ...records.map((row) => row.allergen),
-    ];
-    const keywords = raw
-      .map((value) => String(value || '').trim().toLowerCase())
-      .filter((value) => value.length >= 1);
-    return Array.from(new Set(keywords));
+    return collectAllergyKeywords({
+      allergyFoods: dog.allergyFoods,
+      allergens: records.map((row) => row.allergen),
+    });
   }
 
   /**

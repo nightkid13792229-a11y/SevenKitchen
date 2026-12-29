@@ -36,17 +36,34 @@ export interface CheckoutAllergyWarningPayload {
   confirmed: boolean
 }
 
-const ALLERGY_PLACEHOLDERS = new Set([
+export const ALLERGY_PLACEHOLDERS = new Set([
   '无',
   '没有',
   '不过敏',
   '无过敏',
+  '没有过敏',
+  '暂无过敏',
+  '无过敏原',
+  '没有过敏原',
+  '暂无过敏原',
   '无食物过敏',
   '暂无',
   '不确定',
   '不清楚',
+  '未发现',
+  '没发现',
+  '没有发现',
+  '暂未发现',
+  '暂时没有发现',
+  '未知',
+  '不详',
   '无异常',
+  '没有异常',
+  '无特殊',
   '正常',
+  '正常吃',
+  '正常饮食',
+  '正常喂食',
   'none',
   'null',
   'n/a',
@@ -74,15 +91,79 @@ const TEXT_FALLBACK_FALSE_POSITIVE_TERMS = [
   '乳化剂',
 ]
 
-function isPlaceholderAllergen(term: string): boolean {
-  return !term || ALLERGY_PLACEHOLDERS.has(term)
+/** 方案 B 前端本地兜底：鸡肉/禽肉类过敏原触发词（单向连带蛋类与蛋壳粉，不反向连带鸡肉） */
+const CHICKEN_SCHEME_B_TRIGGERS = new Set([
+  '鸡',
+  '鸡肉',
+  '鸡胸',
+  '鸡胸肉',
+  '鸡腿',
+  '鸡腿肉',
+  '鸡心',
+  '鸡肝',
+  '鸡胗',
+  '鸡翅',
+  '鸡架',
+  '禽肉',
+  '禽类',
+  '家禽',
+  'chicken',
+  'poultry',
+])
+
+const EGG_SCHEME_B_TARGETS = [
+  '鸡蛋壳粉',
+  '蛋壳粉',
+  '鸡蛋',
+  '鸭蛋',
+  '鹌鹑蛋',
+  '鹅蛋',
+  '蛋黄',
+  '蛋清',
+]
+
+export function isPlaceholderAllergen(term: string): boolean {
+  const normalized = normalizeAllergenText(term)
+  return !normalized || ALLERGY_PLACEHOLDERS.has(normalized)
 }
 
-function scrubIngredientNameForFallback(normalizedName: string): string {
+/**
+ * 与后端保持一致：剥离“吃了XX会拉稀 / 不吃XX / 疑似XX(红疹)”等口语前后缀，保留核心食材词。
+ */
+export function extractCleanAllergenTerm(value: unknown): string {
+  let text = String(value ?? '')
+    .replace(/[\u3000\s]+/g, '')
+    .trim()
+  if (!text || isPlaceholderAllergen(text)) return ''
+  text = text.replace(/[（(][^）)]*[）)]/g, '').trim()
+  if (!text || isPlaceholderAllergen(text)) return ''
+  text = text
+    .replace(/^(疑似|可能|好像|有点|轻微|严重|高度|确定|确诊|已知)+/, '')
+    .replace(
+      /^(每次吃了|每次吃|一吃了|一吃|不能吃|不要吃|不该吃|吃了|喝了|喂了|不吃|不喝|不喂|忌口[:：]?|禁食[:：]?|停喂|禁喂|过敏[:：]?|对(?!虾)|吃|喝|喂)+/,
+      '',
+    )
+    .trim()
+  text = text
+    .replace(
+      /^(.+?)(?:(?:会|容易|就|都|老|一直|有点|轻微|严重)?(?:过敏|不耐受|拉稀|腹泻|软便|拉肚子|呕吐|发吐|抓痒|瘙痒|发痒|红疹|起疹|泪痕|耳炎|掉毛|皮肤红|皮肤痒|不行|不能吃|不吃|忌口)|(?:会|容易|就|都|老|一直)(?:吐|痒)).*$/,
+      '$1',
+    )
+    .trim()
+  if (!text || isPlaceholderAllergen(text)) return ''
+  return text
+}
+
+function scrubIngredientNameForFallback(
+  normalizedName: string,
+  keyword?: string,
+): string {
   let scrubbed = normalizedName
+  const kw = keyword ? normalizeAllergenText(keyword) : ''
   for (const fp of TEXT_FALLBACK_FALSE_POSITIVE_TERMS) {
+    if (kw && kw.includes(fp)) continue
     if (scrubbed.includes(fp)) {
-      scrubbed = scrubbed.split(fp).join('')
+      scrubbed = scrubbed.split(fp).join('/')
     }
   }
   return scrubbed
@@ -130,10 +211,12 @@ export function normalizeDogAllergenProfile(raw: unknown): DogAllergenProfile | 
     : []
 
   const activeAllergens = allergens.filter(
-    (item) => String(item.certainty || '').toUpperCase() !== 'RULED_OUT',
+    (item) =>
+      String(item.certainty || '').toUpperCase() !== 'RULED_OUT' &&
+      !isPlaceholderAllergen(item.standardName || item.allergen),
   )
   const hasAnyAllergen = Boolean(
-    data.hasAnyAllergen || activeAllergens.length > 0 || avoidedIngredientNames.length > 0,
+    activeAllergens.length > 0 || avoidedIngredientNames.length > 0,
   )
 
   return {
@@ -183,16 +266,32 @@ export function matchRecipeAllergens(
 
   for (const entry of activeAllergens) {
     const label = entry.standardName || entry.allergen
-    if (label && !isPlaceholderAllergen(normalizeAllergenText(label)) && !displayAllergenNames.includes(label)) {
+    if (label && !isPlaceholderAllergen(label) && !displayAllergenNames.includes(label)) {
       displayAllergenNames.push(label)
     }
-    const candidates = [entry.allergen, entry.standardName]
+    const rawCandidates = [
+      entry.allergen,
+      entry.standardName,
+      extractCleanAllergenTerm(entry.allergen),
+      extractCleanAllergenTerm(entry.standardName),
+    ]
       .map((term) => normalizeAllergenText(term))
-      .filter((term) => term.length >= 2 && !isPlaceholderAllergen(term))
+      .filter((term) => Boolean(term) && !isPlaceholderAllergen(term))
+
+    const expandedCandidates = new Set<string>(
+      rawCandidates.filter((term) => term.length >= 2),
+    )
+    // H-3 修复：方案 B 本地兜底（鸡肉/禽肉过敏单向连带蛋类与鸡蛋壳粉）
+    if (rawCandidates.some((term) => CHICKEN_SCHEME_B_TRIGGERS.has(term))) {
+      for (const eggTarget of EGG_SCHEME_B_TARGETS) {
+        expandedCandidates.add(eggTarget)
+      }
+    }
+
     if (String(entry.certainty || '').toUpperCase() === 'CONFIRMED') {
-      confirmedTerms.push(...candidates)
+      confirmedTerms.push(...expandedCandidates)
     } else {
-      suspectedTerms.push(...candidates)
+      suspectedTerms.push(...expandedCandidates)
     }
   }
 
@@ -205,15 +304,18 @@ export function matchRecipeAllergens(
     const displayName = String(rawName || '').trim()
     const normalized = normalizeAllergenText(displayName)
     if (!displayName || !normalized || seen.has(normalized)) continue
-    const scrubbed = scrubIngredientNameForFallback(normalized)
 
     const isConfirmed =
       confirmedSet.has(normalized) ||
-      confirmedTerms.some((term) => scrubbed.includes(term))
+      confirmedTerms.some((term) =>
+        scrubIngredientNameForFallback(normalized, term).includes(term),
+      )
     const isAvoided =
       isConfirmed ||
       avoidedSet.has(normalized) ||
-      suspectedTerms.some((term) => scrubbed.includes(term))
+      suspectedTerms.some((term) =>
+        scrubIngredientNameForFallback(normalized, term).includes(term),
+      )
 
     if (!isAvoided) continue
     seen.add(normalized)

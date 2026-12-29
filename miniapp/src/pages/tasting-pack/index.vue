@@ -37,9 +37,9 @@
         </view>
       </view>
 
-      <!-- 按狗狗核对过敏提醒（有建档且存在过敏原时展示） -->
+      <!-- 按狗狗核对过敏提醒（名下有狗狗存在过敏原时展示；多狗家庭展示全部狗狗便于切换给无过敏狗狗选购） -->
       <view v-if="dogsWithAllergens.length > 0" class="section allergy-check-section">
-        <view v-if="dogsWithAllergens.length > 1" class="allergy-dog-row">
+        <view v-if="allUserDogs.length > 1" class="allergy-dog-row">
           <text class="allergy-dog-label">按狗狗核对</text>
           <view class="allergy-dog-pills">
             <text
@@ -48,7 +48,7 @@
               @tap="selectedAllergyDogId = 'all'"
             >全部狗狗</text>
             <text
-              v-for="dog in dogsWithAllergens"
+              v-for="dog in allUserDogs"
               :key="dog.id"
               class="allergy-dog-pill"
               :class="{ 'is-active': selectedAllergyDogId === dog.id }"
@@ -65,7 +65,7 @@
             </text>
           </view>
           <text class="soft-allergy-alert__body">
-            已在下方标出涉及的菜品。如果是给家里其他狗狗选购，可以确认后继续下单。
+            已在下方标出涉及的菜品。如果是给家里其他狗狗选购，可以切换狗狗或确认后继续下单。
           </text>
           <view class="soft-allergy-alert__foot">
             <view class="soft-alert-outline-btn" @tap="goExcludeAllergenRecipes">
@@ -76,7 +76,7 @@
 
         <view v-else class="safe-allergy-bar">
           <text class="safe-allergy-bar__text">
-            ✓ 本试吃装内全部食谱均未命中当前狗狗的过敏原，可安心选购
+            ✓ 本试吃装的菜品都不含所选狗狗过敏的食材，可安心选购
           </text>
         </view>
       </view>
@@ -227,10 +227,25 @@
           </text>
           <text class="drawer-pill">试吃装 100g / 袋</text>
         </view>
+        <view
+          v-if="getDishAllergyHits(drawerDish).length > 0"
+          class="drawer-allergy-notice"
+        >
+          <text class="drawer-allergy-notice__title">过敏原提醒</text>
+          <text class="drawer-allergy-notice__text">
+            {{ formatDishAllergyHitText(drawerDish) }}
+          </text>
+        </view>
         <view class="drawer-block">
-          <text class="drawer-block-label">主要原料组成</text>
+          <text class="drawer-block-label">全部配料（含营养补剂）</text>
           <text class="drawer-block-text">
-            {{ drawerDish.mainIngredientsSummary || drawerDish.sellingPoint || '精选天然鲜肉与当季蔬果，搭配精准营养补剂' }}
+            {{
+              drawerDish.ingredientNames && drawerDish.ingredientNames.length > 0
+                ? drawerDish.ingredientNames.join('、')
+                : drawerDish.mainIngredientsSummary ||
+                  drawerDish.sellingPoint ||
+                  '精选天然鲜肉与当季蔬果，搭配精准营养补剂'
+            }}
           </text>
         </view>
       </view>
@@ -253,6 +268,7 @@ import { getRecipeShareImageUrl } from '../../utils/config';
 import { dogApi } from '../../api/dogs';
 import {
   confirmAllergyModal,
+  isPlaceholderAllergen,
   matchRecipeAllergens,
   normalizeDogAllergenProfile,
   type CheckoutAllergyWarningPayload,
@@ -278,8 +294,12 @@ const errorMessage = ref('');
 const pack = ref<TastingPack | null>(null);
 const sets = ref(1);
 const drawerDish = ref<TastingPackDish | null>(null);
-const dogsWithAllergens = ref<DogWithAllergenProfile[]>([]);
+const allUserDogs = ref<DogWithAllergenProfile[]>([]);
+const dogsWithAllergens = computed(() =>
+  allUserDogs.value.filter((d) => d.profile.hasAnyAllergen),
+);
 const selectedAllergyDogId = ref<string>('all');
+let dogProfilesLoadPromise: Promise<void> | null = null;
 
 const quote = ref<{
   amountProduct: number;
@@ -347,10 +367,8 @@ function getDishIngredientsForMatch(dish: TastingPackDish): string[] {
 }
 
 const activeDogsForDisplay = computed(() => {
-  if (selectedAllergyDogId.value === 'all') return dogsWithAllergens.value;
-  return dogsWithAllergens.value.filter(
-    (d) => d.id === selectedAllergyDogId.value,
-  );
+  if (selectedAllergyDogId.value === 'all') return allUserDogs.value;
+  return allUserDogs.value.filter((d) => d.id === selectedAllergyDogId.value);
 });
 
 function computeDishHitsForDogs(
@@ -391,12 +409,33 @@ const visibleConflictDishCount = computed(() => {
 });
 
 const primaryAllergenLabel = computed(() => {
+  // U-3 修复：优先取本试吃装实际撞上的过敏食材/过敏原名，不再盲取档案前两个无关词
+  const conflictNames: string[] = [];
+  if (pack.value) {
+    for (const dish of pack.value.items) {
+      const hits = getDishAllergyHits(dish);
+      for (const hit of hits) {
+        for (const name of hit.allergenNames.length > 0
+          ? hit.allergenNames
+          : hit.matchedIngredients) {
+          if (name && !isPlaceholderAllergen(name) && !conflictNames.includes(name)) {
+            conflictNames.push(name);
+          }
+        }
+      }
+    }
+  }
+  if (conflictNames.length > 0) {
+    return conflictNames.slice(0, 2).join('、');
+  }
   const names: string[] = [];
   for (const dog of activeDogsForDisplay.value) {
     for (const entry of dog.profile.allergens) {
       if (String(entry.certainty || '').toUpperCase() === 'RULED_OUT') continue;
       const label = entry.standardName || entry.allergen;
-      if (label && !names.includes(label)) names.push(label);
+      if (label && !isPlaceholderAllergen(label) && !names.includes(label)) {
+        names.push(label);
+      }
     }
   }
   return names.slice(0, 2).join('、') || '过敏食材';
@@ -404,46 +443,58 @@ const primaryAllergenLabel = computed(() => {
 
 async function loadDogAllergenProfiles() {
   if (!hasAuthSession()) {
-    dogsWithAllergens.value = [];
+    allUserDogs.value = [];
     return;
   }
-  try {
-    const res: any = await dogApi.list();
-    const list: any[] = res?.code === 0 && Array.isArray(res?.data) ? res.data : [];
-    if (list.length === 0) {
-      dogsWithAllergens.value = [];
-      return;
-    }
-    const profiles = await Promise.all(
-      list.map(async (dog) => {
-        try {
-          const pRes: any = await dogApi.allergenProfile(dog.id);
-          const normalized =
-            pRes?.code === 0 ? normalizeDogAllergenProfile(pRes.data) : null;
-          if (normalized && normalized.hasAnyAllergen) {
+  const task = (async () => {
+    try {
+      const res: any = await dogApi.list();
+      const list: any[] = res?.code === 0 && Array.isArray(res?.data) ? res.data : [];
+      if (list.length === 0) {
+        allUserDogs.value = [];
+        return;
+      }
+      const profiles = await Promise.all(
+        list.map(async (dog) => {
+          const emptyProfile: DogAllergenProfile = {
+            allergens: [],
+            avoidedIngredientNames: [],
+            confirmedIngredientNames: [],
+            hasAnyAllergen: false,
+          };
+          try {
+            const pRes: any = await dogApi.allergenProfile(dog.id);
+            const normalized =
+              pRes?.code === 0 ? normalizeDogAllergenProfile(pRes.data) : null;
             return {
               id: String(dog.id),
               name: String(dog.name || '狗狗'),
-              profile: normalized,
+              profile: normalized ?? emptyProfile,
+            };
+          } catch {
+            return {
+              id: String(dog.id),
+              name: String(dog.name || '狗狗'),
+              profile: emptyProfile,
             };
           }
-          return null;
-        } catch {
-          return null;
-        }
-      }),
-    );
-    dogsWithAllergens.value = profiles.filter(
-      (item): item is DogWithAllergenProfile => Boolean(item),
-    );
-    if (
-      selectedAllergyDogId.value !== 'all' &&
-      !dogsWithAllergens.value.some((d) => d.id === selectedAllergyDogId.value)
-    ) {
-      selectedAllergyDogId.value = 'all';
+        }),
+      );
+      allUserDogs.value = profiles;
+      if (
+        selectedAllergyDogId.value !== 'all' &&
+        !allUserDogs.value.some((d) => d.id === selectedAllergyDogId.value)
+      ) {
+        selectedAllergyDogId.value = 'all';
+      }
+    } catch {
+      // 过敏读取失败不阻塞试吃装浏览
     }
-  } catch {
-    // 过敏读取失败不阻塞试吃装浏览
+  })();
+  dogProfilesLoadPromise = task;
+  await task;
+  if (dogProfilesLoadPromise === task) {
+    dogProfilesLoadPromise = null;
   }
 }
 
@@ -564,10 +615,18 @@ async function buyNow() {
     return;
   }
 
-  // P0-2 + 决议 1：试吃装购买前核对名下狗狗过敏原，命中时弹出二次确认
+  // 等待在途过敏档案加载完毕，避免弱网下抢点跳过核查
+  if (dogProfilesLoadPromise) {
+    await dogProfilesLoadPromise;
+  } else if (hasAuthSession() && allUserDogs.value.length === 0) {
+    await loadDogAllergenProfiles();
+  }
+
+  // P0-2 + 决议 1 + H-2 修复：严格按顾客当前选中的核对范围（全部狗狗 / 指定某只狗）核对过敏原
+  const targetDogs = activeDogsForDisplay.value;
   const conflictLines: string[] = [];
   for (const dish of pack.value.items) {
-    const hits = computeDishHitsForDogs(dish, dogsWithAllergens.value);
+    const hits = computeDishHitsForDogs(dish, targetDogs);
     if (hits.length > 0) {
       const detail = hits
         .map((h) => `${h.dogName}（含 ${h.matchedIngredients.join('、')}）`)
@@ -581,7 +640,7 @@ async function buyNow() {
       title: '试吃装过敏提醒',
       content: `本试吃装中部分菜品含有狗狗过敏的食材：${conflictLines.join('；')}。确认还要继续购买吗？`,
       confirmText: '确认继续',
-      cancelText: '返回看看其它',
+      cancelText: '返回调整',
     });
     if (!okAllergy) return;
   }
@@ -1204,5 +1263,28 @@ onShareAppMessage(() => ({
   color: #9c4531;
   font-weight: 600;
   line-height: 1.45;
+}
+
+.drawer-allergy-notice {
+  margin-bottom: 16rpx;
+  padding: 16rpx 18rpx;
+  border-radius: 14rpx;
+  background: #fbf4f1;
+  border: 1rpx solid #e7cfc6;
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+}
+
+.drawer-allergy-notice__title {
+  font-size: 24rpx;
+  font-weight: 700;
+  color: #9c4531;
+}
+
+.drawer-allergy-notice__text {
+  font-size: 23rpx;
+  color: #6b6653;
+  line-height: 1.5;
 }
 </style>

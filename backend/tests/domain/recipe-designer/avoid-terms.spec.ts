@@ -72,6 +72,19 @@ describe('extractAvoidTerms', () => {
     expect(terms).toContain('奶');
   });
 
+  it('H-1 修复：方案 B 单向生效——仅写“对鸡蛋过敏/不吃鸡蛋”只抽蛋，不反向误伤鸡肉', () => {
+    const eggOnly = extractAvoidTerms(['对鸡蛋过敏', '不吃鸡蛋']);
+    expect(eggOnly).toContain('蛋');
+    expect(eggOnly).not.toContain('鸡');
+    expect(eggOnly.some((t) => itemMatchesAvoidTerm('鸡胸', t))).toBe(false);
+    expect(eggOnly.some((t) => itemMatchesAvoidTerm('鸡蛋壳粉', t))).toBe(true);
+
+    const chickenAvoid = extractAvoidTerms(['吃鸡肉会拉稀']);
+    expect(chickenAvoid).toContain('鸡');
+    expect(chickenAvoid.some((t) => itemMatchesAvoidTerm('鸡胸', t))).toBe(true);
+    expect(chickenAvoid.some((t) => itemMatchesAvoidTerm('鸡蛋壳粉', t))).toBe(true);
+  });
+
   it('returns an empty list for blank input', () => {
     expect(extractAvoidTerms([null, '', '   '])).toEqual([]);
   });

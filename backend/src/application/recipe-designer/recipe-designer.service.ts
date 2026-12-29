@@ -9182,11 +9182,18 @@ export class RecipeDesignerService {
           })
         : Promise.resolve(null),
     ]);
-    const avoidTerms = extractAvoidTerms([
+    const explicitAvoidTexts = [
       order?.allergyText,
-      order?.additionalNotes,
       ...(order?.dislikedIngredients ?? []),
       ...(order?.allergies ?? []),
+    ]
+      .map((item) => String(item ?? '').trim())
+      .filter(Boolean)
+      .map((item) => `忌口：${item}`);
+
+    const avoidTerms = extractAvoidTerms([
+      ...explicitAvoidTexts,
+      order?.additionalNotes,
       latestMedical?.treatment,
       latestMedical?.notes,
       latestCheckup?.recommendations,

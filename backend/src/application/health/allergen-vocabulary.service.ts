@@ -1,7 +1,10 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../../infrastructure/prisma.service';
-import { splitAllergyKeywords } from '../../domain/dog/allergy-keywords';
+import {
+  extractCleanAllergenTerm,
+  splitAllergyKeywords,
+} from '../../domain/dog/allergy-keywords';
 import {
   buildAllergenVocabulary,
   findIngredientAllergenHits,
@@ -63,6 +66,8 @@ export class AllergenVocabularyService {
   private cachedAt = 0;
   private cacheGeneration = 0;
   private loading: Promise<AllergenVocabulary> | null = null;
+  private cachedIngredientNames: Map<string, string> | null = null;
+  private cachedIngredientNamesAt = 0;
 
   constructor(private readonly prisma: PrismaService) {}
 
@@ -100,6 +105,8 @@ export class AllergenVocabularyService {
     this.cached = null;
     this.cachedAt = 0;
     this.loading = null;
+    this.cachedIngredientNames = null;
+    this.cachedIngredientNamesAt = 0;
   }
 
   /**
@@ -435,13 +442,25 @@ export class AllergenVocabularyService {
   }
 
   private resolveEntry(vocabulary: AllergenVocabulary, term: string) {
-    const code = vocabulary.termToCode.get(normalizeAllergenTerm(term));
-    return code ? vocabulary.entryByCode.get(code) : undefined;
+    const direct = vocabulary.termToCode.get(normalizeAllergenTerm(term));
+    if (direct) return vocabulary.entryByCode.get(direct);
+    const cleaned = extractCleanAllergenTerm(term);
+    if (!cleaned) return undefined;
+    const cleanedCode = vocabulary.termToCode.get(normalizeAllergenTerm(cleaned));
+    return cleanedCode ? vocabulary.entryByCode.get(cleanedCode) : undefined;
   }
 
-  /** 归一化食材名 → 原始食材名（把匹配结果还原成界面上显示的名字） */
+  /** 归一化食材名 → 原始食材名（仅扫描食材与补剂，排除包材，并与词表共用 TTL 缓存） */
   private async loadIngredientNamesByNormalizedKey(): Promise<Map<string, string>> {
+    const now = Date.now();
+    if (
+      this.cachedIngredientNames &&
+      now - this.cachedIngredientNamesAt < CACHE_TTL_MS
+    ) {
+      return this.cachedIngredientNames;
+    }
     const ingredients = await this.prisma.ingredient.findMany({
+      where: { type: { in: ['FOOD', 'SUPPLEMENT'] } },
       select: { name: true },
     });
     const map = new Map<string, string>();
@@ -451,6 +470,8 @@ export class AllergenVocabularyService {
         map.set(key, ingredient.name);
       }
     }
+    this.cachedIngredientNames = map;
+    this.cachedIngredientNamesAt = Date.now();
     return map;
   }
 

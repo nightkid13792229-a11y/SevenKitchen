@@ -1,6 +1,8 @@
 import {
   collectAllergyKeywords,
+  extractCleanAllergenTerm,
   formatAllergyKeywordsForAi,
+  isAllergyPlaceholder,
   splitAllergyKeywords,
 } from 'src/domain/dog/allergy-keywords';
 
@@ -110,6 +112,34 @@ describe('allergy keyword sources', () => {
 
     it('空列表返回 null，而不是空字符串或 undefined', () => {
       expect(formatAllergyKeywordsForAi([])).toBeNull();
+    });
+  });
+
+  describe('extractCleanAllergenTerm & isAllergyPlaceholder (B-3 修复)', () => {
+    it('正确剥离“吃了/喝了/喂了/不吃/不能吃/忌口”与症状尾词，同时保护真实食物名', () => {
+      expect(extractCleanAllergenTerm('吃了鸡肉会拉稀')).toBe('鸡肉');
+      expect(extractCleanAllergenTerm('喝了牛奶拉肚子')).toBe('牛奶');
+      expect(extractCleanAllergenTerm('一吃了牛肉就软便')).toBe('牛肉');
+      expect(extractCleanAllergenTerm('每次吃了鸡蛋都呕吐')).toBe('鸡蛋');
+      expect(extractCleanAllergenTerm('喂了三文鱼抓痒')).toBe('三文鱼');
+      expect(extractCleanAllergenTerm('不吃鸡肉')).toBe('鸡肉');
+      expect(extractCleanAllergenTerm('不能吃鸡蛋')).toBe('鸡蛋');
+      expect(extractCleanAllergenTerm('忌口牛肉')).toBe('牛肉');
+      expect(extractCleanAllergenTerm('过敏：鸡蛋')).toBe('鸡蛋');
+      expect(extractCleanAllergenTerm('鸡肉(红疹)')).toBe('鸡肉');
+      expect(extractCleanAllergenTerm('全麦吐司')).toBe('全麦吐司');
+      expect(extractCleanAllergenTerm('吃吐司拉稀')).toBe('吐司');
+      expect(extractCleanAllergenTerm('对虾')).toBe('对虾');
+      expect(extractCleanAllergenTerm('对对虾过敏')).toBe('对虾');
+      expect(extractCleanAllergenTerm('花生酱')).toBe('花生酱');
+      expect(extractCleanAllergenTerm('生牛肉')).toBe('生牛肉');
+    });
+
+    it('过滤常见无效占位词', () => {
+      for (const word of ['无', '不过敏', '未知', '未发现', '暂无过敏', '正常吃']) {
+        expect(isAllergyPlaceholder(word)).toBe(true);
+        expect(extractCleanAllergenTerm(word)).toBe('');
+      }
     });
   });
 });

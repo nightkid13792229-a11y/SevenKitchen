@@ -59,11 +59,22 @@ const TERM_EXCLUSIONS: Record<string, string[]> = {
   ],
 };
 
+/**
+ * 仅在“从文本提取忌口词”时生效的排除表：
+ * 方案 B 单向规则 —— 顾客写“对鸡蛋过敏 / 不吃鸡蛋”时，只抽「蛋」不反向抽「鸡」（鸭蛋/鹅蛋同理）。
+ * 注意：此排除表不用于 itemMatchesAvoidTerm，确保“鸡肉过敏”仍按方案 B 连带命中鸡蛋与鸡蛋壳粉。
+ */
+const EXTRACT_ONLY_EXCLUSIONS: Record<string, string[]> = {
+  鸡: ['鸡蛋', '鸡蛋壳', '鸡蛋壳粉'],
+  鸭: ['鸭蛋'],
+  鹅: ['鹅蛋'],
+};
+
 /** 判断一个原料名是否真的命中某个忌口词（剔除牛磺酸/乳化等假阳性；鸡肉过敏按方案 B 连带蛋/蛋壳粉）。 */
 export function itemMatchesAvoidTerm(itemName: string, term: string): boolean {
   let scrubbed = String(itemName ?? '');
   for (const exclusion of TERM_EXCLUSIONS[term] ?? []) {
-    scrubbed = scrubbed.split(exclusion).join('');
+    scrubbed = scrubbed.split(exclusion).join('/');
   }
   if (scrubbed.includes(term)) {
     return true;
@@ -72,7 +83,7 @@ export function itemMatchesAvoidTerm(itemName: string, term: string): boolean {
   if (term === '鸡') {
     let eggScrubbed = String(itemName ?? '');
     for (const exclusion of TERM_EXCLUSIONS['蛋'] ?? []) {
-      eggScrubbed = eggScrubbed.split(exclusion).join('');
+      eggScrubbed = eggScrubbed.split(exclusion).join('/');
     }
     return eggScrubbed.includes('蛋');
   }
@@ -110,7 +121,7 @@ function negativeClauses(text: string): string {
 }
 
 const NEGATIVE_MARKERS =
-  /不吃|不能吃|不要吃|不该吃|不喝|不喂|停喂|禁喂|忌口|禁食|避免|不宜|禁用|过敏/;
+  /不吃|不能吃|不要吃|不该吃|不喝|不喂|停喂|禁喂|忌口|禁食|避免|不宜|禁用|过敏|不耐受|拉稀|腹泻|软便|拉肚子|呕吐|红疹|瘙痒/;
 
 /** 从多段文本里抽出清单里出现的忌口词（去重，保持清单顺序）。 */
 export function extractAvoidTerms(
@@ -129,8 +140,11 @@ export function extractAvoidTerms(
 
   return AVOID_TERMS.filter((term) => {
     let scrubbed = scoped;
-    for (const exclusion of TERM_EXCLUSIONS[term] ?? []) {
-      scrubbed = scrubbed.split(exclusion).join('');
+    for (const exclusion of [
+      ...(TERM_EXCLUSIONS[term] ?? []),
+      ...(EXTRACT_ONLY_EXCLUSIONS[term] ?? []),
+    ]) {
+      scrubbed = scrubbed.split(exclusion).join('/');
     }
     return scrubbed.includes(term);
   });

@@ -29,8 +29,9 @@ import { normalizeNutritionProfile } from '../../domain/ingredient/nutrition-pro
 import {
   extractCleanAllergenTerm,
   isAllergyPlaceholder,
+  splitAllergyKeywords,
 } from '../../domain/dog/allergy-keywords';
-import { TEXT_FALLBACK_FALSE_POSITIVE_TERMS } from '../../domain/dog/allergen-vocabulary';
+import { scrubFalsePositiveTerms } from '../../domain/dog/allergen-vocabulary';
 import { AllergenVocabularyService } from '../health/allergen-vocabulary.service';
 import { SupplementDosageService } from '../supplement-shop/supplement-dosage.service';
 import { calculateProductionUsage } from './production-ingredient-usage';
@@ -181,6 +182,7 @@ export class ProductionSupplementResolverService {
 
     // 4. 逐组解析（支持过敏原自动拆锅 + 同批次虚拟库存预扣）
     const resolvedGroups: ResolvedProductionGroup[] = [];
+    const allergenBlockers: string[] = [];
     const shortages: string[] = [];
     const warnings: string[] = [];
 
@@ -206,12 +208,28 @@ export class ProductionSupplementResolverService {
         ? baseSnapshot.items
         : [];
 
+      // 计算原配方中所有原料的理论需求量（用于老配方无 targets 时提取原需求量，同时保证拆锅判定与执行口径一致）
+      const originalUsage = calculateProductionUsage({
+        recipeSnapshot: baseSnapshot,
+        totalProductionG: totalNetG,
+      });
+      const originalRequiredById = new Map<string, number>();
+      for (const u of originalUsage.items) {
+        if (u.type === 'SUPPLEMENT') {
+          originalRequiredById.set(
+            u.ingredientId,
+            (originalRequiredById.get(u.ingredientId) ?? 0) + u.requiredAmount,
+          );
+        }
+      }
+
       // 检查是否需要因过敏原拆分合锅（只有多个不同 dogId 且存在部分狗过敏候选款时才拆）
       const splitCheck = await this.checkAllergenSplitNeeded({
         groupKey: current.groupKey,
         items: current.items,
         snapItems,
         totalRawWeightG,
+        originalRequiredById,
         supplementById,
         groupById,
         availableStockById,
@@ -232,21 +250,6 @@ export class ProductionSupplementResolverService {
           ),
         ),
       );
-
-      // 计算原配方中所有原料的理论需求量（用于老配方无 targets 时提取原需求量）
-      const originalUsage = calculateProductionUsage({
-        recipeSnapshot: baseSnapshot,
-        totalProductionG: totalNetG,
-      });
-      const originalRequiredById = new Map<string, number>();
-      for (const u of originalUsage.items) {
-        if (u.type === 'SUPPLEMENT') {
-          originalRequiredById.set(
-            u.ingredientId,
-            (originalRequiredById.get(u.ingredientId) ?? 0) + u.requiredAmount,
-          );
-        }
-      }
 
       let hasSupplementSwitch = false;
       const switchedDetails: SupplementSwitchRecord[] = [];
@@ -358,6 +361,12 @@ export class ProductionSupplementResolverService {
         const recipeName = String(baseSnapshot?.name || current.items[0].recipeSnapshotId);
         const detailReason = candidatePick.failureReason || switchReason;
         const msg = `食谱「${recipeName}」补剂【${origSupp.name}】无法排产：${detailReason}`;
+        if (origAllergenConflict) {
+          // B-1 食品安全红线：原补剂命中狗狗过敏原且无安全替代款时，
+          // 即使传了 force=true（强制排产）也绝对不允许回退投喂致敏补剂！
+          allergenBlockers.push(msg);
+          continue;
+        }
         if (params.force) {
           warnings.push(`${msg}（已因强制排产跳过拦截）`);
           nextSnapItems.push(this.enrichOriginalItem(row, origSupp));
@@ -389,6 +398,12 @@ export class ProductionSupplementResolverService {
       });
     }
 
+    if (allergenBlockers.length > 0) {
+      throw new BadRequestException(
+        `排产拦截（过敏安全红线）：以下补剂触发狗狗过敏原且同等价组无可用安全替代款，严禁强制排产，请先调整配方或补齐安全替代补剂：\n${allergenBlockers.join('\n')}`,
+      );
+    }
+
     if (shortages.length > 0 && !params.force) {
       throw new BadRequestException(
         `排产拦截：以下补剂库存不足且同等价组无可用替代，请先补货或盘点：\n${shortages.join('\n')}`,
@@ -407,6 +422,8 @@ export class ProductionSupplementResolverService {
     dogIds?: string[];
     force?: boolean;
     excludeIngredientIds?: Set<string>;
+    /** 试吃装现货备货开关：禁止把无敏补剂自动切换成含常见过敏原的替代款 */
+    disallowAllergenicSwitch?: boolean;
   }): Promise<{
     recipeSnapshot: any;
     hasSupplementSwitch: boolean;
@@ -457,6 +474,7 @@ export class ProductionSupplementResolverService {
     let hasSupplementSwitch = false;
     const switchedDetails: SupplementSwitchRecord[] = [];
     const warnings: string[] = [];
+    const allergenBlockers: string[] = [];
     const shortages: string[] = [];
     const nextSnapItems: any[] = [];
 
@@ -525,6 +543,7 @@ export class ProductionSupplementResolverService {
         groupDogAllergens,
         excludeIngredientIds: params.excludeIngredientIds,
         allowInsufficientForForce: Boolean(params.force),
+        disallowAllergenicSwitch: Boolean(params.disallowAllergenicSwitch),
       });
 
       if (pick.picked) {
@@ -554,6 +573,10 @@ export class ProductionSupplementResolverService {
         }
       } else {
         const msg = `补剂【${origSupp.name}】无法切换：${pick.failureReason || switchReason}`;
+        if (origAllergenConflict) {
+          allergenBlockers.push(msg);
+          continue;
+        }
         if (params.force) {
           warnings.push(msg);
           nextSnapItems.push(this.enrichOriginalItem(row, origSupp));
@@ -562,6 +585,12 @@ export class ProductionSupplementResolverService {
           nextSnapItems.push(this.enrichOriginalItem(row, origSupp));
         }
       }
+    }
+
+    if (allergenBlockers.length > 0) {
+      throw new BadRequestException(
+        `排产拦截（过敏安全红线）：${allergenBlockers.join('；')}`,
+      );
     }
 
     if (shortages.length > 0 && !params.force) {
@@ -827,23 +856,58 @@ export class ProductionSupplementResolverService {
         if (String(rec.certainty || '').toUpperCase() === 'RULED_OUT') {
           continue;
         }
-        const clean = String(rec.allergen || '').trim();
-        if (clean && !isAllergyPlaceholder(clean)) terms.add(clean);
-      }
-      const rawText = String(dog.allergyFoods || '').trim();
-      if (rawText) {
-        for (const part of rawText.split(/[,，、;；\s/]+/)) {
-          const clean = part.trim();
-          if (clean && !isAllergyPlaceholder(clean)) {
-            terms.add(clean);
-          }
+        // H-3 修复：按分隔符拆词（支持单条记录写“牛肉、海鲜”）并过滤无效占位词
+        for (const part of splitAllergyKeywords(rec.allergen)) {
+          terms.add(part);
         }
+      }
+      for (const part of splitAllergyKeywords(dog.allergyFoods)) {
+        terms.add(part);
       }
       if (terms.size > 0) {
         map.set(dog.id, Array.from(terms));
       }
     }
     return map;
+  }
+
+  /**
+   * 判定补剂是否含有常见致敏成分（用于试吃装现货备货时禁止无敏补剂自动切向致敏补剂）
+   */
+  private getSupplementCommonAllergenKeys(supp: LoadedSupplement): Set<string> {
+    const keys = new Set<string>();
+    for (const term of supp.allergenTerms) {
+      const clean = String(term || '').trim().toLowerCase();
+      if (clean) keys.add(clean);
+    }
+    const labelNames = Array.isArray(supp.properties?.label_names)
+      ? supp.properties!.label_names.map((v: any) => String(v || '').trim())
+      : [];
+    const baseText = scrubFalsePositiveTerms(
+      [supp.name, ...labelNames].join(' ').toLowerCase(),
+    );
+    if (/鱼油|鱼肝油|深海鱼|沙丁鱼|三文鱼|凤尾鱼|鳕鱼|鱼/.test(baseText)) {
+      keys.add('fish');
+    }
+    if (/磷虾|绿唇贻贝|贻贝|牡蛎|生蚝|贝壳|贝类|虾|蟹/.test(baseText)) {
+      keys.add('shellfish');
+    }
+    if (/蛋壳|鸡蛋|蛋黄|蛋清|鸭蛋|鹌鹑蛋/.test(baseText)) {
+      keys.add('egg');
+    }
+    if (/乳清|牛奶|羊奶|奶粉|乳制品/.test(baseText)) {
+      keys.add('dairy');
+    }
+    if (/牛骨|牛肉|牛肝|牛心/.test(baseText)) {
+      keys.add('beef');
+    }
+    if (/鸡肉|鸡肝|鸡心|鸡胸|鸡架/.test(baseText)) {
+      keys.add('chicken');
+    }
+    if (/大豆|黄豆|豆粕|小麦|麸质|花生/.test(baseText)) {
+      keys.add('grain_legume_nut');
+    }
+    return keys;
   }
 
   private async hasAllergenConflict(
@@ -883,14 +947,9 @@ export class ProductionSupplementResolverService {
       if (hits.length > 0) return true;
     }
 
-    // 兜底直接比对（先剔除蛋氨酸/牛磺酸等非致敏专有名词，避免误伤蛋氨酸锌等补剂）
-    const scrub = (text: string) => {
-      let out = text.toLowerCase();
-      for (const fp of TEXT_FALLBACK_FALSE_POSITIVE_TERMS) {
-        if (out.includes(fp)) out = out.split(fp).join('');
-      }
-      return out;
-    };
+    // 兜底直接比对：
+    // 1) 剔除蛋氨酸/牛磺酸/鸡毛菜/鱼腥草等非致敏专有名词（若过敏词本身就是该词则保留，防真忌口失灵）；
+    // 2) 对狗狗过敏词同样剔除防误伤词，防止“鸡毛菜”误触发蛋壳粉的“鸡”词干、“鱼腥草”误触发鱼油的“鱼”词干。
     const impliedSet = new Set(impliedStems.map((s) => s.toLowerCase()));
     for (const rawAllergen of dogAllergens) {
       if (isAllergyPlaceholder(rawAllergen)) continue;
@@ -898,10 +957,16 @@ export class ProductionSupplementResolverService {
         extractCleanAllergenTerm(rawAllergen) || rawAllergen
       ).toLowerCase();
       if (!cleaned) continue;
+      const scrubbedAllergenForStem = scrubFalsePositiveTerms(cleaned);
       for (const name of candidateNames) {
-        const lowerName = scrub(name);
+        const lowerName = scrubFalsePositiveTerms(name.toLowerCase(), cleaned);
         if (!lowerName) continue;
-        if (impliedSet.has(lowerName) && (cleaned === lowerName || cleaned.includes(lowerName))) {
+        if (
+          impliedSet.has(lowerName) &&
+          scrubbedAllergenForStem &&
+          (scrubbedAllergenForStem === lowerName ||
+            scrubbedAllergenForStem.includes(lowerName))
+        ) {
           return true;
         }
         if (cleaned.length >= 2 && lowerName.includes(cleaned)) {
@@ -917,6 +982,7 @@ export class ProductionSupplementResolverService {
     items: ProductionOrderItemForResolution[];
     snapItems: any[];
     totalRawWeightG: number;
+    originalRequiredById: Map<string, number>;
     supplementById: Map<string, LoadedSupplement>;
     groupById: Map<string, LoadedEquivalenceGroup>;
     availableStockById: Map<string, number>;
@@ -960,7 +1026,7 @@ export class ProductionSupplementResolverService {
       const origReq = this.computeSingleItemRequiredAmount({
         row,
         totalRawWeightG: params.totalRawWeightG,
-        fallbackRequired: 0,
+        fallbackRequired: params.originalRequiredById.get(origId) ?? 0,
       });
 
       // 检查本合锅内是否有任意狗狗对原补剂过敏（即使原补剂库存充足也需拆锅）
@@ -1031,8 +1097,15 @@ export class ProductionSupplementResolverService {
     }
 
     if (buckets.size > 1) {
+      // H-4 修复：按“可用安全候选数最少（过敏受限最严）”优先排序，
+      // 保证重度过敏狗狗优先拿到稀缺无敏替代款库存，不被无过敏订单抢光。
+      const sortedEntries = Array.from(buckets.entries()).sort(([sigA], [sigB]) => {
+        const safeCountA = (sigA.match(/1/g) || []).length;
+        const safeCountB = (sigB.match(/1/g) || []).length;
+        return safeCountA - safeCountB;
+      });
       let idx = 0;
-      const subgroups = Array.from(buckets.entries()).map(([sig, items]) => {
+      const subgroups = sortedEntries.map(([sig, items]) => {
         idx += 1;
         return {
           groupKey: `${params.groupKey}::allergy-${idx}-${sig}`,
@@ -1055,6 +1128,7 @@ export class ProductionSupplementResolverService {
     groupDogAllergens: string[];
     excludeIngredientIds?: Set<string>;
     allowInsufficientForForce: boolean;
+    disallowAllergenicSwitch?: boolean;
   }): Promise<{
     picked?: {
       candidate: LoadedSupplement;
@@ -1074,6 +1148,7 @@ export class ProductionSupplementResolverService {
       groupDogAllergens,
       excludeIngredientIds,
       allowInsufficientForForce,
+      disallowAllergenicSwitch,
     } = params;
 
     if (!eqGroup) {
@@ -1093,6 +1168,10 @@ export class ProductionSupplementResolverService {
       };
     }
 
+    const origAllergenKeys = disallowAllergenicSwitch
+      ? this.getSupplementCommonAllergenKeys(origSupp)
+      : null;
+
     const rejectionReasons: string[] = [];
     let forceFallback: {
       candidate: LoadedSupplement;
@@ -1101,6 +1180,19 @@ export class ProductionSupplementResolverService {
     } | null = null;
 
     for (const candidate of activeCandidates) {
+      if (disallowAllergenicSwitch && origAllergenKeys) {
+        const candAllergenKeys = this.getSupplementCommonAllergenKeys(candidate);
+        const introducesNewAllergen = Array.from(candAllergenKeys).some(
+          (k) => !origAllergenKeys.has(k),
+        );
+        if (introducesNewAllergen) {
+          rejectionReasons.push(
+            `${candidate.name}（含常见过敏原，试吃装现货备货禁止自动切换至致敏补剂）`,
+          );
+          continue;
+        }
+      }
+
       if (await this.hasAllergenConflict(candidate, groupDogAllergens)) {
         rejectionReasons.push(`${candidate.name}（触发狗狗过敏原已跳过）`);
         continue;

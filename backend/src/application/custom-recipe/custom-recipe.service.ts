@@ -689,8 +689,11 @@ export class CustomRecipeService implements ICustomRecipeRepository {
           allergyText: trimmedAllergyText,
           allergyStatus: data.allergyStatus as AllergyAnswerStatus,
           clientRequestId: data.clientRequestId || null,
-          // 本单报告草稿：付款前只存订单，不写狗狗档案
-          allergyReportDrafts: (data.allergyReportDrafts || []) as any,
+          // 本单报告草稿：付款前只存订单，不写狗狗档案（若顾客明确回答无过敏则清空草稿）
+          allergyReportDrafts:
+            data.allergyStatus === 'NO_ALLERGY'
+              ? []
+              : ((data.allergyReportDrafts || []) as any),
           medicalConditions: data.medicalConditions || [],
           additionalNotes: data.additionalNotes,
           // 2026-10-18：需求 2.3.4 第二段（只问档案里没有的）
@@ -3756,11 +3759,22 @@ export class CustomRecipeService implements ICustomRecipeRepository {
           });
 
           const results = normalizeResults(draft?.results);
+          // H-1 防御：若顾客在本单过敏文本框中手动删掉了报告识别出的某项过敏原，
+          // 仍保留报告原图与记录，但不把顾客已删除的过敏原静默写进狗狗正式过敏档案。
+          const confirmedOrderText = String(order.allergyText || '').trim();
+          const confirmedOrderTextLower = confirmedOrderText.toLowerCase();
           for (const result of results) {
             if (isNegativeLevel(result.level)) continue;
 
             const allergen = String(result.allergen || '').trim().slice(0, 40);
             if (!allergen) continue;
+
+            if (
+              confirmedOrderText &&
+              !confirmedOrderTextLower.includes(allergen.toLowerCase())
+            ) {
+              continue;
+            }
 
             const existing = await tx.allergyRecord.findUnique({
               where: {
@@ -4153,7 +4167,7 @@ export class CustomRecipeService implements ICustomRecipeRepository {
       activeWeightPlan,
     ] = await Promise.all([
         this.prisma.allergyRecord.findMany({
-          where: { dogId },
+          where: { dogId, certainty: { not: 'RULED_OUT' } },
           orderBy: { createdAt: 'desc' },
         }),
         this.prisma.medicalRecord.findMany({

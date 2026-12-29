@@ -509,13 +509,22 @@ export class TastingPackService {
 
     const adminView = this.toAdminView(pack);
     const enrichedItems = adminView.items.map((item) => {
-      if (Array.isArray(item.ingredientNames) && item.ingredientNames.length > 0) {
-        return item;
+      // B-2 & H-5 修复：试吃装算价与备货始终按最新 PUBLIC 版本执行，
+      // 过敏原校验优先读取最新 PUBLIC 版本的实时完整原料清单；
+      // 仅当实时查询为空（例如单测未 mock 或历史下架）时才退回展示快照。
+      const latestNames = ingredientNamesByRecipeId.get(item.recipeId);
+      if (latestNames && latestNames.length > 0) {
+        return {
+          ...item,
+          ingredientNames: latestNames,
+        };
       }
-      const hydrated = ingredientNamesByRecipeId.get(item.recipeId);
       return {
         ...item,
-        ingredientNames: hydrated && hydrated.length > 0 ? hydrated : [],
+        ingredientNames:
+          Array.isArray(item.ingredientNames) && item.ingredientNames.length > 0
+            ? item.ingredientNames
+            : [],
       };
     });
 
@@ -534,37 +543,82 @@ export class TastingPackService {
     items: Array<{ recipeId: string; recipeSnapshot?: any }>,
   ): Promise<Map<string, string[]>> {
     const result = new Map<string, string[]>();
-    const missingRecipeIds = Array.from(
-      new Set(
-        items
-          .filter((item) => {
-            const snap = (item.recipeSnapshot ?? {}) as Record<string, any>;
-            return (
-              !Array.isArray(snap.allIngredientNames) ||
-              snap.allIngredientNames.length === 0
-            );
-          })
-          .map((item) => item.recipeId)
-          .filter(Boolean),
-      ),
+    const targetRecipeIds = Array.from(
+      new Set(items.map((item) => item.recipeId).filter(Boolean)),
     );
 
-    if (
-      missingRecipeIds.length === 0 ||
-      !this.prisma.recipeItem?.findMany
-    ) {
+    if (targetRecipeIds.length === 0) {
       return result;
     }
 
+    // 优先批量查询每道菜当前最新 PUBLIC 版本的配方原料（严格隔离历史废弃版与未发布 DRAFT）
+    if (this.prisma.recipe?.findMany) {
+      const publicRecipes = await this.prisma.recipe.findMany({
+        where: {
+          recipeId: { in: targetRecipeIds },
+          status: 'PUBLIC',
+        },
+        orderBy: [{ recipeId: 'asc' }, { version: 'desc' }],
+        select: {
+          recipeId: true,
+          version: true,
+          items: {
+            select: {
+              ingredient: { select: { name: true } },
+            },
+          },
+        },
+      });
+
+      const seenRecipeIds = new Set<string>();
+      for (const recipe of publicRecipes) {
+        if (seenRecipeIds.has(recipe.recipeId)) continue;
+        seenRecipeIds.add(recipe.recipeId);
+        const names = Array.from(
+          new Set(
+            (recipe.items ?? [])
+              .map((row: any) => String(row?.ingredient?.name || '').trim())
+              .filter(Boolean),
+          ),
+        );
+        if (names.length > 0) {
+          result.set(recipe.recipeId, names);
+        }
+      }
+      return result;
+    }
+
+    // 兜底：若只挂载了 recipeItem（如部分轻单测），按快照版本精准过滤避免跨版本串味
+    if (!this.prisma.recipeItem?.findMany) {
+      return result;
+    }
+
+    const versionByRecipeId = new Map<string, number>();
+    for (const item of items) {
+      const ver = Number((item.recipeSnapshot as any)?.version);
+      if (item.recipeId && Number.isFinite(ver) && ver > 0) {
+        versionByRecipeId.set(item.recipeId, ver);
+      }
+    }
+
     const rows = await this.prisma.recipeItem.findMany({
-      where: { recipeId: { in: missingRecipeIds } },
+      where: { recipeId: { in: targetRecipeIds } },
       select: {
         recipeId: true,
+        recipeVersion: true,
         ingredient: { select: { name: true } },
       },
     });
 
-    for (const row of rows) {
+    for (const row of rows as any[]) {
+      const expectedVersion = versionByRecipeId.get(row.recipeId);
+      if (
+        expectedVersion !== undefined &&
+        row.recipeVersion !== undefined &&
+        row.recipeVersion !== expectedVersion
+      ) {
+        continue;
+      }
       const name = String(row.ingredient?.name || '').trim();
       if (!name) continue;
       const list = result.get(row.recipeId) ?? [];

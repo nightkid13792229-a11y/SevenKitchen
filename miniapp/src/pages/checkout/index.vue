@@ -908,6 +908,7 @@ interface MultiDraftRow {
 const selectedAddress = ref<Address | null>(null);
 const pricingSnapshotId = ref<string | null>(null);
 const checkoutAllergyWarning = ref<CheckoutAllergyWarningPayload | null>(null);
+let fallbackAllergyPromise: Promise<void> | null = null;
 const orderConfig = ref<OrderConfig>({
   dogId: '',
   dogName: '',
@@ -1891,6 +1892,28 @@ async function confirmConfigEditor() {
         discountAmount: res.data.totalDiscountAmount || 0,
       };
       priceRefreshNotice.value = '';
+      // H-4 修复：多食谱就地删菜/改份量后，同步裁剪顶部过敏提示条（若含敏菜已全部移除则收起横幅）
+      if (checkoutAllergyWarning.value && Array.isArray(res.data.items)) {
+        const remainingNames = new Set(
+          res.data.items.map((it: any) => String(it?.recipeName || '').trim()).filter(Boolean),
+        );
+        const keptItems = (checkoutAllergyWarning.value.items || []).filter((line) => {
+          const match = /「([^」]+)」/.exec(line);
+          return !match || remainingNames.has(match[1]);
+        });
+        if (keptItems.length === 0) {
+          checkoutAllergyWarning.value = null;
+        } else if (keptItems.length !== checkoutAllergyWarning.value.items.length) {
+          const dogLabel = checkoutAllergyWarning.value.dogName
+            ? `「${checkoutAllergyWarning.value.dogName}」`
+            : '当前狗狗';
+          checkoutAllergyWarning.value = {
+            ...checkoutAllergyWarning.value,
+            items: keptItems,
+            summaryText: `本单部分食谱含有${dogLabel}过敏的食材：${keptItems.join('；')}。`,
+          };
+        }
+      }
       syncStoredDirectBuyConfig();
       showConfigEditor.value = false;
       uni.showToast({ title: '份量与价格已更新', icon: 'success' });
@@ -2105,6 +2128,7 @@ function syncStoredDirectBuyConfig() {
     originalAmountTotal: directBuyPrice.value.originalAmountTotal,
     discountRate: directBuyPrice.value.discountRate,
     discountAmount: directBuyPrice.value.discountAmount,
+    allergyWarning: checkoutAllergyWarning.value ?? undefined,
   });
 }
 
@@ -2182,8 +2206,13 @@ function loadDirectBuyItem(options: any) {
   const storedWarning = storedConfig.allergyWarning as
     | CheckoutAllergyWarningPayload
     | undefined;
+  // H-4 修复：只有本次跳转明确带了与缓存一致的 snapshotId 时才沿用前置页透传的过敏状态，
+  // 防止旧订单遗留缓存跨单污染或错误跳过本单弹窗。
+  const canTrustStoredWarning = Boolean(
+    optionSnapshotId && storedSnapshotId && optionSnapshotId === storedSnapshotId,
+  );
   checkoutAllergyWarning.value =
-    storedWarning && storedWarning.summaryText
+    canTrustStoredWarning && storedWarning && storedWarning.summaryText
       ? {
           dogName: storedWarning.dogName || '',
           summaryText: String(storedWarning.summaryText),
@@ -2199,19 +2228,44 @@ function loadDirectBuyItem(options: any) {
     options.lifeStageLabel,
   );
 
-  // 若非前置页透传过敏结果（例如旧入口直达结算页），补查一次狗狗过敏档案作为兜底
-  if (
-    !checkoutAllergyWarning.value &&
-    orderConfig.value.orderKind !== 'TASTING_PACK' &&
-    orderConfig.value.dogId &&
-    orderConfig.value.recipeId
-  ) {
-    void checkFallbackAllergyWarning(
-      orderConfig.value.dogId,
-      orderConfig.value.recipeId,
-      orderConfig.value.dogName || '',
-      orderConfig.value.recipeName || '',
-    );
+  // 若非前置页透传过敏结果（例如旧入口直达结算页），补查一次狗狗过敏档案作为兜底（覆盖单品、多食谱与试吃装）
+  if (!checkoutAllergyWarning.value) {
+    if (
+      orderConfig.value.orderKind !== 'TASTING_PACK' &&
+      orderConfig.value.dogId
+    ) {
+      const targetDishes: Array<{ recipeId: string; recipeName: string }> =
+        Array.isArray(orderConfig.value.multiItems) &&
+        orderConfig.value.multiItems.length > 0
+          ? orderConfig.value.multiItems
+              .map((it: any) => ({
+                recipeId: String(it?.recipeId || '').trim(),
+                recipeName: String(it?.recipeName || '本单食谱').trim(),
+              }))
+              .filter((it) => Boolean(it.recipeId))
+          : orderConfig.value.recipeId
+            ? [
+                {
+                  recipeId: orderConfig.value.recipeId,
+                  recipeName: orderConfig.value.recipeName || '本单食谱',
+                },
+              ]
+            : [];
+      if (targetDishes.length > 0) {
+        void checkFallbackAllergyWarning(
+          orderConfig.value.dogId,
+          targetDishes,
+          orderConfig.value.dogName || '',
+        );
+      }
+    } else if (
+      orderConfig.value.orderKind === 'TASTING_PACK' &&
+      orderConfig.value.tastingPackId
+    ) {
+      void checkFallbackTastingPackAllergyWarning(
+        orderConfig.value.tastingPackId,
+      );
+    }
   }
 
   if (
@@ -2528,48 +2582,155 @@ async function refreshDirectBuyPricingSnapshot(): Promise<{
 // ========== 订单提交 ==========
 async function checkFallbackAllergyWarning(
   dogId: string,
-  recipeId: string,
+  dishes: Array<{ recipeId: string; recipeName: string }>,
   dogName: string,
-  recipeName: string,
 ) {
-  try {
-    const [profileRes, recipeRes] = await Promise.all([
-      dogApi.allergenProfile(dogId),
-      request<any>({
-        url: `/recipes/${encodeURIComponent(recipeId)}`,
-        method: 'GET',
-        quiet: true,
-        suppressErrorToast: true,
-      }),
-    ]);
-    const profile =
-      profileRes?.code === 0
-        ? normalizeDogAllergenProfile(profileRes.data)
-        : null;
-    const rawItems = Array.isArray(recipeRes?.data?.items)
-      ? recipeRes.data.items
-      : [];
-    const ingredientNames = rawItems
-      .map((item: any) =>
-        String(item?.name || item?.ingredient?.name || item?.ingredientName || '').trim(),
-      )
-      .filter(Boolean);
-    const match = matchRecipeAllergens(ingredientNames, profile);
-    if (match.hasMatch) {
-      checkoutAllergyWarning.value = {
-        dogName,
-        summaryText: buildAllergyAlertMessage(dogName, match),
-        items: [`「${recipeName || '本单食谱'}」含 ${match.matchedIngredients.join('、')}`],
-        confirmed: false,
-      };
+  const task = (async () => {
+    try {
+      const [profileRes, ...recipeResponses] = await Promise.all([
+        dogApi.allergenProfile(dogId),
+        ...dishes.map((dish) =>
+          request<any>({
+            url: `/recipes/${encodeURIComponent(dish.recipeId)}`,
+            method: 'GET',
+            quiet: true,
+            suppressErrorToast: true,
+          }).catch(() => null),
+        ),
+      ]);
+      const profile =
+        profileRes?.code === 0
+          ? normalizeDogAllergenProfile(profileRes.data)
+          : null;
+      if (!profile || !profile.hasAnyAllergen) return;
+
+      const hitItems: string[] = [];
+      let singleMatch: ReturnType<typeof matchRecipeAllergens> | null = null;
+      dishes.forEach((dish, idx) => {
+        const recipeRes = recipeResponses[idx];
+        const rawItems = Array.isArray(recipeRes?.data?.items)
+          ? recipeRes.data.items
+          : [];
+        const ingredientNames = rawItems
+          .map((item: any) =>
+            String(item?.name || item?.ingredient?.name || item?.ingredientName || '').trim(),
+          )
+          .filter(Boolean);
+        const match = matchRecipeAllergens(ingredientNames, profile);
+        if (match.hasMatch) {
+          if (dishes.length === 1) singleMatch = match;
+          hitItems.push(
+            `「${dish.recipeName || '本单食谱'}」含 ${match.matchedIngredients.join('、')}`,
+          );
+        }
+      });
+
+      if (hitItems.length > 0) {
+        const dogLabel = dogName ? `「${dogName}」` : '当前狗狗';
+        checkoutAllergyWarning.value = {
+          dogName,
+          summaryText:
+            singleMatch && dishes.length === 1
+              ? buildAllergyAlertMessage(dogName, singleMatch)
+              : `本单部分食谱含有${dogLabel}过敏的食材：${hitItems.join('；')}。`,
+          items: hitItems,
+          confirmed: false,
+        };
+      }
+    } catch {
+      // 兜底查询失败不阻塞正常结算
     }
-  } catch {
-    // 兜底查询失败不阻塞正常结算
+  })();
+  fallbackAllergyPromise = task;
+  await task;
+  if (fallbackAllergyPromise === task) {
+    fallbackAllergyPromise = null;
+  }
+}
+
+async function checkFallbackTastingPackAllergyWarning(tastingPackId: string) {
+  const task = (async () => {
+    try {
+      const [packRes, dogsRes] = await Promise.all([
+        request<any>({
+          url: `/tasting-packs/${encodeURIComponent(tastingPackId)}`,
+          method: 'GET',
+          quiet: true,
+          suppressErrorToast: true,
+        }),
+        dogApi.list(),
+      ]);
+      const packItems: any[] = Array.isArray(packRes?.data?.pack?.items)
+        ? packRes.data.pack.items
+        : [];
+      const dogs: any[] =
+        dogsRes?.code === 0 && Array.isArray(dogsRes?.data) ? dogsRes.data : [];
+      if (packItems.length === 0 || dogs.length === 0) return;
+
+      const profiles = (
+        await Promise.all(
+          dogs.map(async (dog) => {
+            try {
+              const pRes: any = await dogApi.allergenProfile(dog.id);
+              const normalized =
+                pRes?.code === 0 ? normalizeDogAllergenProfile(pRes.data) : null;
+              return normalized && normalized.hasAnyAllergen
+                ? { name: String(dog.name || '狗狗'), profile: normalized }
+                : null;
+            } catch {
+              return null;
+            }
+          }),
+        )
+      ).filter(Boolean) as Array<{ name: string; profile: any }>;
+
+      if (profiles.length === 0) return;
+      const conflictLines: string[] = [];
+      for (const dish of packItems) {
+        const names: string[] =
+          Array.isArray(dish?.ingredientNames) && dish.ingredientNames.length > 0
+            ? dish.ingredientNames
+            : String(dish?.mainIngredientsSummary || '')
+                .split(/[、,，/]+/)
+                .map((s: string) => s.trim())
+                .filter(Boolean);
+        const hits: string[] = [];
+        for (const dog of profiles) {
+          const m = matchRecipeAllergens(names, dog.profile);
+          if (m.hasMatch) {
+            hits.push(`${dog.name}（含 ${m.matchedIngredients.join('、')}）`);
+          }
+        }
+        if (hits.length > 0) {
+          conflictLines.push(`「${dish.name || '食谱'}」：${hits.join('、')}`);
+        }
+      }
+
+      if (conflictLines.length > 0) {
+        checkoutAllergyWarning.value = {
+          summaryText: `本试吃装含过敏食材：${conflictLines.join('；')}。`,
+          items: conflictLines,
+          confirmed: false,
+        };
+      }
+    } catch {
+      // 兜底失败不阻塞结算
+    }
+  })();
+  fallbackAllergyPromise = task;
+  await task;
+  if (fallbackAllergyPromise === task) {
+    fallbackAllergyPromise = null;
   }
 }
 
 async function submitOrder(hasRefreshedSnapshot = false) {
   if ((submitting.value && !hasRefreshedSnapshot) || repricing.value) return;
+
+  // 等待在途兜底过敏查询结束，避免弱网抢点跳过确认
+  if (fallbackAllergyPromise) {
+    await fallbackAllergyPromise;
+  }
 
   // 补丁 5：若在前置页已确认过本次过敏提醒，这里不重复弹窗；
   // 只有未在前置页确认时，付款前兜底弹一次二次确认弹窗。
@@ -2577,9 +2738,12 @@ async function submitOrder(hasRefreshedSnapshot = false) {
     checkoutAllergyWarning.value &&
     !checkoutAllergyWarning.value.confirmed
   ) {
+    const cleanSummary = checkoutAllergyWarning.value.summaryText
+      .replace(/[，,]\s*购买前请再次确认[。.]?$/, '。')
+      .trim();
     const okAllergy = await confirmAllergyModal({
       title: '过敏原确认',
-      content: `${checkoutAllergyWarning.value.summaryText} 确认无误继续支付吗？`,
+      content: `${cleanSummary}确认还要继续支付吗？`,
       confirmText: '确认继续',
       cancelText: '返回调整',
     });
@@ -2693,7 +2857,7 @@ async function submitOrder(hasRefreshedSnapshot = false) {
         ).catch(() => {});
       }
 
-      // 若本次从鲜食购物车下单，成功建单后清理已结算食谱
+      // 若本次从鲜食购物车下单，成功建单后清理已结算食谱；同时清除临时直购缓存防跨单残留
       const storedCartCfg = (uni.getStorageSync('direct_buy_order_config') ||
         {}) as Record<string, any>;
       if (storedCartCfg.fromFreshCart) {
@@ -2703,6 +2867,11 @@ async function submitOrder(hasRefreshedSnapshot = false) {
         if (settledIds.length > 0) {
           removeFreshCartItems(settledIds);
         }
+      }
+      try {
+        uni.removeStorageSync('direct_buy_order_config');
+      } catch {
+        // ignore storage error
       }
     }
 

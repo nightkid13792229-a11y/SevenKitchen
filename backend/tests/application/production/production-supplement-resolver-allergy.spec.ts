@@ -233,5 +233,148 @@ describe('Phase 1 allergen fixes — profile untagged scan & kitchen forced supp
       expect(allergicGroup?.hasSupplementSwitch).toBe(true);
       expect(allergicGroup?.switchedDetails[0].toName).toBe('碳酸钙粉');
     });
+
+    it('B-1 食品安全红线：原补剂命中过敏原且无可用安全替代款时，即使 force=true 也必须硬阻断', async () => {
+      const mockPrisma: any = {
+        ingredient: {
+          findMany: jest
+            .fn()
+            .mockResolvedValueOnce([{ ...eggshellRow, equivalenceGroupId: null, equivalenceGroup: null }])
+            .mockResolvedValueOnce([{ ...eggshellRow, equivalenceGroupId: null, equivalenceGroup: null }]),
+        },
+        inventoryLedgerEntry: {
+          groupBy: jest.fn().mockResolvedValue([
+            { ingredientId: 'supp-eggshell', _sum: { deltaG: 5000 } },
+          ]),
+        },
+        dog: {
+          findMany: jest.fn().mockResolvedValue([
+            {
+              id: 'dog-chicken',
+              allergyFoods: null,
+              allergyRecords: [{ allergen: '鸡肉', certainty: 'CONFIRMED' }],
+            },
+          ]),
+        },
+      };
+      const mockDosage: any = {
+        resolveConcentration: jest
+          .fn()
+          .mockReturnValue({ status: 'OK', value: 380, unit: 'mg' }),
+      };
+      const resolver = new ProductionSupplementResolverService(mockPrisma, mockDosage);
+
+      await expect(
+        resolver.resolveForProductionItems({
+          force: true,
+          items: [
+            {
+              orderItemId: 'oi-1',
+              dogId: 'dog-chicken',
+              dogName: '豆包',
+              recipeSnapshotId: 'snap-1',
+              productionGroupKey: 'group-1',
+              recipeSnapshot: baseSnapshot,
+              dailyIntakeG: 200,
+              quantityG: 1000,
+            },
+          ],
+        }),
+      ).rejects.toThrow('排产拦截（过敏安全红线）');
+    });
+
+    it('试吃装现货备货规则（disallowAllergenicSwitch=true）：无敏碳酸钙缺货时禁止自动切换为鸡蛋壳粉', async () => {
+      const mockPrisma: any = {
+        ingredient: {
+          findMany: jest
+            .fn()
+            .mockResolvedValueOnce([calciumCarbRow])
+            .mockResolvedValueOnce([calciumCarbRow, eggshellRow]),
+        },
+        inventoryLedgerEntry: {
+          groupBy: jest.fn().mockResolvedValue([
+            // 无敏碳酸钙缺货，致敏鸡蛋壳粉库存充足
+            { ingredientId: 'supp-ca-carb', _sum: { deltaG: 0 } },
+            { ingredientId: 'supp-eggshell', _sum: { deltaG: 5000 } },
+          ]),
+        },
+        dog: { findMany: jest.fn().mockResolvedValue([]) },
+      };
+      const mockDosage: any = {
+        resolveConcentration: jest
+          .fn()
+          .mockReturnValue({ status: 'OK', value: 380, unit: 'mg' }),
+      };
+      const resolver = new ProductionSupplementResolverService(mockPrisma, mockDosage);
+
+      await expect(
+        resolver.resolveForSingleSnapshot({
+          recipeSnapshot: {
+            name: '低敏牛肉餐',
+            production_loss_rate: 1.0,
+            items: [
+              {
+                ingredient_id: 'supp-ca-carb',
+                ingredient_type: 'SUPPLEMENT',
+                name: '碳酸钙粉',
+                ratio: 0.5,
+                unit: 'G',
+              },
+            ],
+          },
+          totalNetWeightG: 1000,
+          disallowAllergenicSwitch: true,
+        }),
+      ).rejects.toThrow('试吃装现货备货禁止自动切换至致敏补剂');
+    });
+
+    it('H-3 修复：单条多词记录“牛肉、鸡肉”正确拆分触发换补剂，且“鸡毛菜”不会误伤鸡蛋壳粉', async () => {
+      const resolverMulti = buildResolver([
+        {
+          id: 'dog-multi',
+          allergyFoods: null,
+          allergyRecords: [{ allergen: '牛肉、鸡肉', certainty: 'CONFIRMED' }],
+        },
+      ]);
+      const multiRes = await resolverMulti.resolveForProductionItems({
+        items: [
+          {
+            orderItemId: 'oi-multi',
+            dogId: 'dog-multi',
+            dogName: '团子',
+            recipeSnapshotId: 'snap-1',
+            productionGroupKey: 'group-multi',
+            recipeSnapshot: baseSnapshot,
+            dailyIntakeG: 200,
+            quantityG: 1000,
+          },
+        ],
+      });
+      expect(multiRes.groups[0].hasSupplementSwitch).toBe(true);
+      expect(multiRes.groups[0].switchedDetails[0].toName).toBe('碳酸钙粉');
+
+      const resolverVeggie = buildResolver([
+        {
+          id: 'dog-veggie',
+          allergyFoods: null,
+          allergyRecords: [{ allergen: '鸡毛菜', certainty: 'CONFIRMED' }],
+        },
+      ]);
+      const veggieRes = await resolverVeggie.resolveForProductionItems({
+        items: [
+          {
+            orderItemId: 'oi-veggie',
+            dogId: 'dog-veggie',
+            dogName: '小白',
+            recipeSnapshotId: 'snap-1',
+            productionGroupKey: 'group-veggie',
+            recipeSnapshot: baseSnapshot,
+            dailyIntakeG: 200,
+            quantityG: 1000,
+          },
+        ],
+      });
+      expect(veggieRes.groups[0].hasSupplementSwitch).toBe(false);
+    });
   });
 });

@@ -808,12 +808,14 @@ export class ProductionService {
         );
       }
 
-      // 备货批次（试吃装）同样走排产补剂自动切换
+      // 备货批次（试吃装）同样走排产补剂自动切换；
+      // 老板拍板：试吃装现货备货禁止把无敏补剂自动切换成含常见过敏原的替代款（如鸡蛋壳粉、鱼油）
       const resolvedDishSnapshot = this.supplementResolver
         ? (
             await this.supplementResolver.resolveForSingleSnapshot({
               recipeSnapshot: dish.recipeSnapshot,
               totalNetWeightG: netWeightG,
+              disallowAllergenicSwitch: true,
             })
           ).recipeSnapshot
         : dish.recipeSnapshot;

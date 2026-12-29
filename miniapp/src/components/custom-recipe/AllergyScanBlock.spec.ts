@@ -191,9 +191,9 @@ describe('过敏报告 · 按钮文案与删除方式', () => {
 
     expect(source).toContain('chooseMessageFile')
     expect(source).toContain("extension: ['pdf', 'doc', 'docx']")
-    expect(source).toContain('uploadCustomRecipeDraftAttachment(picked.path)')
+    expect(source).toContain('uploadCustomRecipeDraftAttachment(selectedDoc.path)')
     expect(source).toContain('extractHealthReport({')
-    expect(source).toContain('originalFilename: picked.name')
+    expect(source).toContain('originalFilename: selectedDoc.name')
     expect(source).toContain('buildPageItems(data)')
     expect(source).toContain('10 * 1024 * 1024')
     expect(source).not.toContain("'xlsx'")

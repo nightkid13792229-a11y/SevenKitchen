@@ -134,16 +134,18 @@ export function buildAllergenVocabulary(params: {
 
 /**
  * 过敏原连带避开规则（2026-12-30 老板定稿 · 方案 B）：
- * 勾选「鸡肉」过敏时，自动连带避开「鸡蛋」类（鸡蛋、鸭蛋、鹌鹑蛋、鸡蛋壳粉）。
+ * 勾选「鸡肉」/「禽肉」过敏时，自动连带避开「鸡蛋」类（鸡蛋、鸭蛋、鹌鹑蛋、鸡蛋壳粉）。
  * 单向生效：仅勾选「鸡蛋」过敏时，不连带避开鸡肉。
  */
 export const IMPLIED_ALLERGEN_CODES: Readonly<Record<string, readonly string[]>> = {
   chicken: ['egg'],
+  poultry: ['egg'],
 };
 
 /**
  * 文本兜底匹配时的非致敏专有名词白名单（先从原料名中剔除，避免误伤）：
  * 例如「蛋氨酸锌」不含鸡蛋、「牛磺酸」不是牛肉、「牛油果」不是牛肉。
+ * 注意：仅当待匹配的过敏词本身不包含该专有名词时才剔除，避免真实忌口“牛油果/豌豆蛋白粉”失效。
  */
 export const TEXT_FALLBACK_FALSE_POSITIVE_TERMS: readonly string[] = [
   '蛋氨酸',
@@ -164,14 +166,97 @@ export const TEXT_FALLBACK_FALSE_POSITIVE_TERMS: readonly string[] = [
   '乳化剂',
 ];
 
-function scrubFalsePositiveTerms(normalizedIngredientName: string): string {
+/**
+ * 未挂标签原料的单字动物/蛋词干兜底排除表（仅用于未入 ingredientIndex 的新原料）
+ */
+const UNTAGGED_STEM_EXCLUSIONS: Readonly<Record<string, readonly string[]>> = {
+  牛: ['牛磺酸', '牛奶', '牛油果'],
+  羊: ['羊角蜜'],
+  鱼: ['鱼腥草'],
+  鸡: ['鸡毛菜', '鸡蛋果'],
+  鸭: ['鸭蛋'],
+  鹅: ['鹅蛋'],
+  蛋: [
+    '蛋氨酸',
+    '鸡蛋果',
+    '蛋白质',
+    '粗蛋白',
+    '高蛋白',
+    '低蛋白',
+    '蛋白粉',
+    '动物蛋白',
+    '植物蛋白',
+    '优质蛋白',
+  ],
+};
+
+const SAFE_UNTAGGED_SINGLE_STEMS = new Set([
+  '牛',
+  '羊',
+  '鸡',
+  '鸭',
+  '鹅',
+  '猪',
+  '兔',
+  '鱼',
+  '虾',
+  '蟹',
+  '蛋',
+]);
+
+export function scrubFalsePositiveTerms(
+  normalizedIngredientName: string,
+  keyword?: string,
+): string {
   let scrubbed = normalizedIngredientName;
+  const kw = keyword ? normalizeTerm(keyword) : '';
   for (const term of TEXT_FALLBACK_FALSE_POSITIVE_TERMS) {
+    if (kw && kw.includes(term)) continue;
     if (scrubbed.includes(term)) {
-      scrubbed = scrubbed.split(term).join('');
+      scrubbed = scrubbed.split(term).join('/');
     }
   }
   return scrubbed;
+}
+
+function matchesUntaggedIngredientByCode(
+  ingredientKey: string,
+  expandedCodes: ReadonlySet<string>,
+  vocabulary: AllergenVocabulary,
+): boolean {
+  const multiCharTerms = new Set<string>();
+  const singleStems = new Set<string>();
+
+  for (const code of expandedCodes) {
+    const entry = vocabulary.entryByCode.get(code);
+    if (!entry) continue;
+    for (const rawTerm of [entry.name, ...entry.aliases]) {
+      const normalized = normalizeTerm(rawTerm);
+      if (!normalized || isAllergyPlaceholder(normalized)) continue;
+      if (normalized.length >= 2) {
+        multiCharTerms.add(normalized);
+      } else if (SAFE_UNTAGGED_SINGLE_STEMS.has(normalized)) {
+        singleStems.add(normalized);
+      }
+    }
+  }
+
+  for (const term of multiCharTerms) {
+    const scrubbed = scrubFalsePositiveTerms(ingredientKey, term);
+    if (scrubbed.includes(term)) return true;
+  }
+
+  for (const stem of singleStems) {
+    let scrubbed = ingredientKey;
+    for (const excl of UNTAGGED_STEM_EXCLUSIONS[stem] ?? []) {
+      if (scrubbed.includes(excl)) {
+        scrubbed = scrubbed.split(excl).join('/');
+      }
+    }
+    if (scrubbed.includes(stem)) return true;
+  }
+
+  return false;
 }
 
 /** 归一化一个词：去首尾空白、去全角空格、转小写 */
@@ -260,14 +345,33 @@ export function findIngredientAllergenHits(params: {
 
     for (const ingredient of ingredients) {
       const codes = params.vocabulary.ingredientIndex.get(ingredient.key);
-      if (!codes || !codes.some((c) => expandedCodes.has(c))) continue;
+      if (codes && codes.some((c) => expandedCodes.has(c))) {
+        push({
+          allergen: displayName,
+          allergenCode: code,
+          ingredientName: ingredient.raw,
+          via: 'VOCABULARY',
+        });
+        continue;
+      }
 
-      push({
-        allergen: displayName,
-        allergenCode: code,
-        ingredientName: ingredient.raw,
-        via: 'VOCABULARY',
-      });
+      // H-2 修复：对于尚未绑定任何过敏标签的新原料/补剂，仍用词表标准名、别名及连带词做防误伤名称兜底，
+      // 避免“已收录的 25 个常见过敏原反而匹配不到未打标新原料”。
+      if (
+        !codes &&
+        matchesUntaggedIngredientByCode(
+          ingredient.key,
+          expandedCodes,
+          params.vocabulary,
+        )
+      ) {
+        push({
+          allergen: displayName,
+          allergenCode: code,
+          ingredientName: ingredient.raw,
+          via: 'TEXT',
+        });
+      }
     }
   }
 
@@ -276,7 +380,8 @@ export function findIngredientAllergenHits(params: {
   // 只处理"词表里没有"的过敏原。收录过的词不再走这段 ——
   // 否则「鱼」这类短词会在「鱼腥草」上误报，
   // 而词表路径本来就能正确处理「鱼」。
-  // 同时要求 >=2 字并剔除非致敏专有名词（如蛋氨酸锌、牛磺酸、牛油果），防止误报。
+  // 同时要求 >=2 字并剔除非致敏专有名词（如蛋氨酸锌、牛磺酸、牛油果），防止误报；
+  // 但若顾客过敏词本身包含该专有名词（如明确写“牛油果”“豌豆蛋白粉”），则保留不剔除。
   for (const allergen of unresolved) {
     const keyword = normalizeTerm(allergen);
     if (!keyword || keyword.length < 2 || isAllergyPlaceholder(keyword)) {
@@ -284,7 +389,7 @@ export function findIngredientAllergenHits(params: {
     }
 
     for (const ingredient of ingredients) {
-      const scrubbedKey = scrubFalsePositiveTerms(ingredient.key);
+      const scrubbedKey = scrubFalsePositiveTerms(ingredient.key, keyword);
       if (!scrubbedKey.includes(keyword)) continue;
       push({
         allergen,

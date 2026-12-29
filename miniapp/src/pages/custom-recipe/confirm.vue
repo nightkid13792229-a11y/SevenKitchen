@@ -1198,8 +1198,24 @@ async function submitConfirmedOrder() {
         : Array.isArray(orderForm.allergies)
           ? orderForm.allergies
           : [];
+    // H-1 修复：顾客在过敏文本框手删了报告识别出的某项过敏原时，
+    // 保留报告原件与草稿，但同步裁剪草稿 results 中已被手删的项，防止付款后反写进狗狗档案。
+    const confirmedTextLower = submittedAllergyText.toLowerCase();
     const submittedReportDrafts =
-      isNoAllergy || !Array.isArray(reportDrafts) ? [] : reportDrafts;
+      isNoAllergy || !Array.isArray(reportDrafts)
+        ? []
+        : reportDrafts.map((item: any) => {
+            if (!confirmedTextLower || !Array.isArray(item?.results)) {
+              return item;
+            }
+            return {
+              ...item,
+              results: item.results.filter((r: any) => {
+                const name = String(r?.allergen || '').trim().toLowerCase();
+                return Boolean(name) && confirmedTextLower.includes(name);
+              }),
+            };
+          });
     const payload = {
       ...orderForm,
       // 最终选择「没有过敏」：无论草稿里还留着什么，都不提交任何过敏数据

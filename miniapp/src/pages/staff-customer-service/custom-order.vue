@@ -172,6 +172,7 @@
 import { computed, ref } from 'vue'
 import { onLoad, onPullDownRefresh } from '@dcloudio/uni-app'
 import { request } from '../../utils/api'
+import { isPlaceholderAllergen } from '../../utils/dog-allergy-match'
 
 const orderId = ref('')
 const scene = ref('ORDER')
@@ -197,36 +198,45 @@ const sceneLabel = computed(() => {
 
 const allergySummary = computed(() => {
   const parts: string[] = []
-  if (order.value?.allergyText) parts.push(String(order.value.allergyText).trim())
-  if (Array.isArray(order.value?.allergies) && order.value.allergies.length > 0) {
-    parts.push(order.value.allergies.join('、'))
-  }
-  const dogRecords = Array.isArray(dog.value?.allergyRecords)
-    ? dog.value.allergyRecords.filter(
-        (r: any) => String(r?.certainty || '').toUpperCase() !== 'RULED_OUT',
-      )
-    : []
-  if (dogRecords.length > 0) {
-    parts.push(
-      `档案记录：${dogRecords.map((r: any) => r.allergen).filter(Boolean).join('、')}`,
-    )
-  } else {
-    const rawFoods = dog.value?.allergyFoods
-    const foodText = Array.isArray(rawFoods)
-      ? rawFoods.filter(Boolean).join('、')
-      : String(rawFoods || '').trim()
-    if (foodText && foodText !== '无' && foodText !== '没有' && foodText !== '不过敏') {
-      parts.push(`档案过敏：${foodText}`)
-    }
-  }
-  if (parts.length > 0) return parts.join('；')
-  if (
+  const isNoAllergyOrder =
     order.value?.allergyStatus === 'NO_ALLERGY' ||
     order.value?.allergyStatus === 'NONE'
-  ) {
-    return '顾客明确勾选：无过敏'
+  if (isNoAllergyOrder) {
+    parts.push('本单顾客勾选：无过敏')
   }
-  return ''
+  const text = String(order.value?.allergyText || '').trim()
+  if (text && !isPlaceholderAllergen(text)) parts.push(text)
+  if (Array.isArray(order.value?.allergies) && order.value.allergies.length > 0) {
+    const cleanOrderAllergies = order.value.allergies
+      .map((item: any) => String(item || '').trim())
+      .filter((item: string) => Boolean(item) && !isPlaceholderAllergen(item))
+    if (cleanOrderAllergies.length > 0) {
+      parts.push(cleanOrderAllergies.join('、'))
+    }
+  }
+  const dogRecords = Array.isArray(dog.value?.allergyRecords)
+    ? dog.value.allergyRecords
+        .filter(
+          (r: any) => String(r?.certainty || '').toUpperCase() !== 'RULED_OUT',
+        )
+        .map((r: any) => String(r?.allergen || '').trim())
+        .filter((item: string) => Boolean(item) && !isPlaceholderAllergen(item))
+    : []
+  if (dogRecords.length > 0) {
+    parts.push(`档案记录：${dogRecords.join('、')}`)
+  } else {
+    const rawFoods = dog.value?.allergyFoods
+    const foodItems = (Array.isArray(rawFoods)
+      ? rawFoods
+      : String(rawFoods || '').split(/[,，、;；\n\r]+/)
+    )
+      .map((item: any) => String(item || '').trim())
+      .filter((item: string) => Boolean(item) && !isPlaceholderAllergen(item))
+    if (foodItems.length > 0) {
+      parts.push(`档案过敏：${foodItems.join('、')}`)
+    }
+  }
+  return parts.join('；')
 })
 
 const medicalSummary = computed(() => {

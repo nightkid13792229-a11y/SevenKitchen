@@ -658,28 +658,38 @@ function refreshAllRowAllergyHits() {
   }));
 }
 
+let allergenProfileLoadPromise: Promise<void> | null = null;
+
 async function loadDogAllergenProfile(dogId: string) {
   const seq = ++allergenLoadToken;
   if (!dogId || !isLoggedIn.value) {
     selectedDogAllergenProfile.value = null;
+    allergenProfileLoadPromise = null;
     refreshAllRowAllergyHits();
     return;
   }
-  try {
-    const res = await request<any>({
-      url: `/dogs/${encodeURIComponent(dogId)}/allergen-profile`,
-      method: 'GET',
-      quiet: true,
-      suppressErrorToast: true,
-    });
-    if (seq !== allergenLoadToken || selectedDogId.value !== dogId) return;
-    selectedDogAllergenProfile.value =
-      res?.code === 0 ? normalizeDogAllergenProfile(res.data) : null;
-  } catch {
-    if (seq !== allergenLoadToken) return;
-    selectedDogAllergenProfile.value = null;
+  const task = (async () => {
+    try {
+      const res = await request<any>({
+        url: `/dogs/${encodeURIComponent(dogId)}/allergen-profile`,
+        method: 'GET',
+        quiet: true,
+        suppressErrorToast: true,
+      });
+      if (seq !== allergenLoadToken || selectedDogId.value !== dogId) return;
+      selectedDogAllergenProfile.value =
+        res?.code === 0 ? normalizeDogAllergenProfile(res.data) : null;
+    } catch {
+      if (seq !== allergenLoadToken) return;
+      selectedDogAllergenProfile.value = null;
+    }
+    refreshAllRowAllergyHits();
+  })();
+  allergenProfileLoadPromise = task;
+  await task;
+  if (allergenProfileLoadPromise === task) {
+    allergenProfileLoadPromise = null;
   }
-  refreshAllRowAllergyHits();
 }
 
 function buildQuoteItemsPayload(): MultiRecipeQuoteItemInput[] {
@@ -1245,6 +1255,11 @@ async function goCheckout() {
     }
     const dog = selectedDog.value;
 
+    // 等待在途过敏档案加载完毕，防止弱网抢点跳过核查
+    if (allergenProfileLoadPromise) {
+      await allergenProfileLoadPromise;
+    }
+
     // 1. 过敏原结算前二次确认
     const allergyRows = recipeRows.value.filter(
       (r) => r.allergyHits && r.allergyHits.length > 0,
@@ -1256,7 +1271,7 @@ async function goCheckout() {
       const okAllergy = await new Promise<boolean>((resolve) => {
         uni.showModal({
           title: '过敏原确认',
-          content: `您勾选的食谱命中「${dog?.name || '狗狗'}」档案中的过敏记录：${detailText}。确认仍要继续结算吗？`,
+          content: `购物车中有食谱含有「${dog?.name || '当前狗狗'}」过敏的食材：${detailText}。确认还要继续结算吗？`,
           confirmText: '确认继续',
           cancelText: '返回调整',
           success: (res) => resolve(Boolean(res.confirm)),

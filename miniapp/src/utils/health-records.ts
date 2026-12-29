@@ -2260,7 +2260,7 @@ const ALLERGY_LEVEL_DISPLAY_LABELS: Record<string, string> = {
   SUSPECTED: '疑似',
 }
 
-function convertAllergyDraftsToCheckupDraft(
+export function convertAllergyDraftsToCheckupDraft(
   allergyDrafts: Record<string, any>[],
 ): Record<string, any> | null {
   if (!Array.isArray(allergyDrafts) || allergyDrafts.length === 0) return null
@@ -2298,10 +2298,11 @@ function convertAllergyDraftsToCheckupDraft(
     if (seen.has(key)) continue
     seen.add(key)
     const level = String(item?.level || 'UNKNOWN').trim().toUpperCase() || 'UNKNOWN'
+    const resolvedCategory = String(item?.category || item?.group || '').trim().toUpperCase()
     dedupedResults.push({
       allergen,
       level,
-      ...(item?.category ? { category: String(item.category).trim().toUpperCase() } : {}),
+      ...(resolvedCategory ? { category: resolvedCategory } : {}),
       ...(item?.notes ? { notes: String(item.notes).trim() } : {}),
     })
   }
@@ -2408,10 +2409,10 @@ export function buildAllergyReportSyncPayload(
   const meta = record.specialMeta
   const rawResults = Array.isArray(meta?.results) ? meta.results : []
   const positiveLevels = new Set(['STRONG_POSITIVE', 'POSITIVE', 'WEAK_POSITIVE', 'SUSPECTED'])
-  // P0-4：同步到食物忌口库时，过滤掉环境类过敏原（尘螨、花粉、霉菌等），
+  // P0-4 + H-5：同步到食物忌口库时，过滤掉环境类过敏原（尘螨、花粉、霉菌、上皮、树木草籽等），
   // 环境项仍完整保留在检查记录详情中供兽医参考。
   const envAllergenPattern =
-    /(尘螨|粉尘螨|屋尘螨|户尘螨|储藏螨|螨虫|花粉|豚草|蒿草|艾蒿|葎草|柳絮|杨絮|霉菌|真菌|烟曲霉|链格孢|蟑螂|跳蚤|蚊虫|动物皮屑|皮屑|猫毛|狗毛|羊毛脂|羽绒|乳胶|屋尘|户尘|香烟烟雾)/
+    /(螨|花粉|豚草|蒿草|艾蒿|葎草|柳絮|杨絮|桦木|梧桐|杨树|松树|柏树|杉树|蒲公英|木棉|草籽|杂草|树木|霉菌|真菌|曲霉|青霉|链格孢|念珠菌|蟑螂|跳蚤|蚊虫|蚊子|皮屑|上皮|猫毛|狗毛|马毛|羊毛|羽毛|羽绒|乳胶|屋尘|户尘|香烟烟雾|烟雾)/
   const positiveResults = rawResults
     .map((item: any) => ({
       allergen: String(item?.allergen || '').trim(),

@@ -23,14 +23,14 @@ describe('dog-allergy-match', () => {
     expect(confirmedHit.hasMatch).toBe(true)
     expect(confirmedHit.severity).toBe('confirmed')
     expect(confirmedHit.matchedIngredients).toEqual(['鸡胸肉'])
-    expect(buildAllergyAlertMessage('豆豆', confirmedHit)).toContain('已确诊过敏')
+    expect(buildAllergyAlertMessage('豆豆', confirmedHit)).toContain('过敏的食材')
     expect(buildAllergyAlertMessage('豆豆', confirmedHit)).toContain('鸡胸肉')
 
     const suspectedHit = matchRecipeAllergens(['牛腱子', '南瓜'], sampleProfile)
     expect(suspectedHit.hasMatch).toBe(true)
     expect(suspectedHit.severity).toBe('suspected')
     expect(suspectedHit.matchedIngredients).toEqual(['牛腱子'])
-    expect(buildAllergyAlertMessage('豆豆', suspectedHit)).toContain('疑似过敏')
+    expect(buildAllergyAlertMessage('豆豆', suspectedHit)).toContain('可能过敏的食材')
 
     const ruledOutOnly = matchRecipeAllergens(['鸭胸肉', '南瓜'], sampleProfile)
     expect(ruledOutOnly.hasMatch).toBe(false)

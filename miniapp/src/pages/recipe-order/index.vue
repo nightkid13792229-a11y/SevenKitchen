@@ -1890,22 +1890,34 @@ async function loadGuestEstimateData() {
   }
 }
 
+let allergenProfilePromise: Promise<void> | null = null
+
 async function loadSelectedDogAllergenProfile(dogId: string) {
   const requestSeq = ++allergenProfileRequestSeq
   selectedDogAllergenProfile.value = null
-  if (!dogId || !getToken()) return
+  if (!dogId || !getToken()) {
+    allergenProfilePromise = null
+    return
+  }
 
-  try {
-    const res: any = await dogApi.allergenProfile(dogId)
-    if (requestSeq !== allergenProfileRequestSeq || dogId !== selectedDogId.value) {
-      return
+  const task = (async () => {
+    try {
+      const res: any = await dogApi.allergenProfile(dogId)
+      if (requestSeq !== allergenProfileRequestSeq || dogId !== selectedDogId.value) {
+        return
+      }
+      selectedDogAllergenProfile.value =
+        res?.code === 0 ? normalizeDogAllergenProfile(res.data) : null
+    } catch {
+      if (requestSeq === allergenProfileRequestSeq) {
+        selectedDogAllergenProfile.value = null
+      }
     }
-    selectedDogAllergenProfile.value =
-      res?.code === 0 ? normalizeDogAllergenProfile(res.data) : null
-  } catch {
-    if (requestSeq === allergenProfileRequestSeq) {
-      selectedDogAllergenProfile.value = null
-    }
+  })()
+  allergenProfilePromise = task
+  await task
+  if (allergenProfilePromise === task) {
+    allergenProfilePromise = null
   }
 }
 
@@ -2465,6 +2477,10 @@ function goExcludeAllergenRecipes() {
 async function buyNow() {
   if (!canBuyNow.value) return
 
+  if (allergenProfilePromise) {
+    await allergenProfilePromise
+  }
+
   // 1. 过敏原下单前二次确认（决议 1：柔和弹窗确认，不做死拦截；确认后带标记进结算页避免重复弹窗）
   if (orderAllergyMatch.value.hasMatch) {
     const dogLabel = selectedDog.value?.name ? `「${selectedDog.value.name}」` : '当前狗狗'
@@ -2712,6 +2728,9 @@ async function handleAddCurrentToFreshCart() {
   if (customState.value === 'editing') {
     uni.showToast({ title: '请先点击「确认规格」保存自定义分装', icon: 'none' })
     return
+  }
+  if (allergenProfilePromise) {
+    await allergenProfilePromise
   }
   if (orderAllergyMatch.value.hasMatch) {
     const dogLabel = selectedDog.value?.name ? `「${selectedDog.value.name}」` : '当前狗狗'

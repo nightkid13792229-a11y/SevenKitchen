@@ -1745,9 +1745,24 @@ export class StaffProductionService {
       new Set((options?.excludeIngredientIds || []).filter(Boolean)),
     );
 
-    // 1. 查找同批次、同食谱的所有兄弟锅次（拆锅大单按未完工兄弟锅整体同步切换）
+    // 1. 查找同批次、同食谱且当前补剂配方一致的所有兄弟锅次
+    // （H-4 修复：仅同步拆锅大单的同配方兄弟锅，绝不把已按过敏拆开的不同补剂锅次重新合并覆盖！）
+    const getSupplementSignature = (snapshot: any): string => {
+      const items = Array.isArray(snapshot?.items) ? snapshot.items : [];
+      return items
+        .filter(
+          (row: any) =>
+            String(row?.ingredient_type || row?.ingredientType || '').toUpperCase() ===
+            'SUPPLEMENT',
+        )
+        .map((row: any) => String(row?.ingredient_id || row?.ingredientId || '').trim())
+        .filter(Boolean)
+        .sort()
+        .join(',');
+    };
     const targetRecipeId = (unit.recipeSnapshot as any)?.id ?? null;
     const targetRecipeVersion = (unit.recipeSnapshot as any)?.version ?? null;
+    const targetSupplementSig = getSupplementSignature(unit.recipeSnapshot);
     let unfinishedTargets: PackagingUnit[] = [unit];
     let completedSiblingCount = 0;
 
@@ -1759,7 +1774,11 @@ export class StaffProductionService {
         const sameRecipeUnits = batch.packagingUnits.filter((candidate) => {
           const cid = (candidate.recipeSnapshot as any)?.id ?? null;
           const cver = (candidate.recipeSnapshot as any)?.version ?? null;
-          return cid === targetRecipeId && cver === targetRecipeVersion;
+          return (
+            cid === targetRecipeId &&
+            cver === targetRecipeVersion &&
+            getSupplementSignature(candidate.recipeSnapshot) === targetSupplementSig
+          );
         });
         if (sameRecipeUnits.length > 0) {
           unfinishedTargets = sameRecipeUnits.filter(

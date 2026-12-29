@@ -307,13 +307,58 @@ describe('allergen vocabulary', () => {
       ]);
     });
 
-    it('文字兜底禁止单字模糊匹配，且剔除非致敏专有名词', () => {
-      const hits = findIngredientAllergenHits({
-        dogAllergens: ['蛋氨酸', '牛油'],
-        ingredientNames: ['蛋氨酸锌', '牛油果', '蛋黄'],
+    it('文字兜底禁止单字模糊匹配，剔除非致敏专有名词，且不破坏对牛油果/豌豆蛋白粉的真实忌口 (B-4)', () => {
+      const falsePositives = findIngredientAllergenHits({
+        dogAllergens: ['蛋白', '牛油'],
+        ingredientNames: ['蛋氨酸锌', '牛油果', '蛋白质', '鸡蛋果'],
         vocabulary,
       });
-      expect(hits).toEqual([]);
+      expect(falsePositives).toEqual([]);
+
+      const realAllergies = findIngredientAllergenHits({
+        dogAllergens: ['牛油果', '豌豆蛋白粉'],
+        ingredientNames: ['牛油果油', '豌豆蛋白粉', '南瓜'],
+        vocabulary,
+      });
+      expect(realAllergies.map((h) => h.ingredientName).sort()).toEqual(
+        ['牛油果油', '豌豆蛋白粉'].sort(),
+      );
+    });
+
+    it('H-2 修复：已收录词表的常见过敏原遇到尚未挂标签的新原料/补剂，仍按名称兜底命中且不误报', () => {
+      const vocabWithEgg = buildAllergenVocabulary({
+        entries: [
+          ...ENTRIES,
+          { code: 'egg', name: '鸡蛋', aliases: ['蛋', '蛋壳', '蛋黄'], commonRank: 50 },
+        ],
+        links: [
+          ...LINKS.filter((link) => link.allergenCode),
+          { ingredientName: '鸡蛋', allergenCode: 'egg' },
+        ],
+      });
+
+      const chickenHits = findIngredientAllergenHits({
+        dogAllergens: ['吃了鸡肉会拉稀'],
+        ingredientNames: ['有机走地鸡腿', '天然鸡蛋壳粉', '鸡毛菜', '蛋氨酸锌'],
+        vocabulary: vocabWithEgg,
+      });
+      expect(chickenHits.map((h) => h.ingredientName).sort()).toEqual(
+        ['天然鸡蛋壳粉', '有机走地鸡腿'].sort(),
+      );
+
+      const fishHits = findIngredientAllergenHits({
+        dogAllergens: ['鱼'],
+        ingredientNames: ['深海鱼油软胶囊', '鱼腥草'],
+        vocabulary: vocabWithEgg,
+      });
+      expect(fishHits.map((h) => h.ingredientName)).toEqual(['深海鱼油软胶囊']);
+
+      const eggOnlyHits = findIngredientAllergenHits({
+        dogAllergens: ['鸡蛋'],
+        ingredientNames: ['有机走地鸡腿', '天然鸡蛋壳粉'],
+        vocabulary: vocabWithEgg,
+      });
+      expect(eggOnlyHits.map((h) => h.ingredientName)).toEqual(['天然鸡蛋壳粉']);
     });
   });
 

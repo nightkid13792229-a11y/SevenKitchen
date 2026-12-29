@@ -21,6 +21,7 @@ export interface DogBreed {
   seniorAgeYears: number
   averageAdultWeightKg: number | null
   isCommon?: boolean
+  bcsScoreMap?: number[]
   createdAt: string
   updatedAt: string
 }
@@ -33,10 +34,12 @@ export interface BreedForm {
   name: string
   aliases: string[]
   sizeCategory: DogSizeCategory
+  growthCurveType?: string
   adultAgeMonths: number
   seniorAgeYears: number
   averageAdultWeightKg: number
   isCommon?: boolean
+  bcsScoreMap?: number[]
 }
 
 /**
@@ -61,4 +64,47 @@ export interface BreedUsageCheck {
     name: string
     ownerId: string
   }>
+}
+
+/**
+ * 自定义品种一键归并结果（含 dryRun 预览）
+ */
+export interface CustomBreedMergeResult {
+  customBreedName: string
+  targetBreedId: string
+  targetBreedName: string
+  affectedDogCount: number
+  orderedDogCount: number
+  aliasAdded: boolean
+  dryRun: boolean
+  sampleDogs: Array<{
+    id: string
+    name: string
+    currentWeightKg: number
+    sizeClassOverride: string | null
+    orderCount: number
+  }>
+}
+
+/**
+ * 重复品种合并结果（含 dryRun 预览）
+ */
+export interface DuplicateBreedMergeResult {
+  sourceBreedId: string
+  sourceBreedName: string
+  targetBreedId: string
+  targetBreedName: string
+  affectedDogCount: number
+  orderedDogCount: number
+  mergedAliases: string[]
+  dryRun: boolean
+}
+
+/**
+ * 品种搜索无结果词统计
+ */
+export interface BreedSearchMissStat {
+  keyword: string
+  searchCount: number
+  lastSearchedAt: string
 }

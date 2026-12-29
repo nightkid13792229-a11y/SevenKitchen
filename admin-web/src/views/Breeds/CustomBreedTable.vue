@@ -82,7 +82,7 @@
           </template>
         </el-table-column>
 
-        <el-table-column label="收录为别名" min-width="340">
+        <el-table-column label="收录 / 归并历史档案" min-width="410">
           <template #default="{ row }">
             <div class="alias-action">
               <el-select
@@ -100,13 +100,21 @@
                 />
               </el-select>
               <el-button
-                type="primary"
                 size="small"
                 :loading="savingBreedName === row.breedName"
                 :disabled="!getEffectiveBreedId(row)"
                 @click="handleAssignAlias(row)"
               >
-                收录
+                仅加别名
+              </el-button>
+              <el-button
+                type="primary"
+                size="small"
+                :loading="mergingBreedName === row.breedName"
+                :disabled="!getEffectiveBreedId(row)"
+                @click="handleMergeCustomBreed(row)"
+              >
+                收录并归并
               </el-button>
             </div>
           </template>
@@ -137,7 +145,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { Document } from '@element-plus/icons-vue'
 import { DogSizeCategory, DogSizeLabels } from '@/types/dog'
 import { breedApi } from '@/api'
@@ -159,6 +167,7 @@ const router = useRouter()
 const sizeFilter = ref<string>('')
 const selectedBreedIds = reactive<Record<string, string>>({})
 const savingBreedName = ref('')
+const mergingBreedName = ref('')
 
 // 计算显示的数据
 const displayData = computed(() => {
@@ -285,6 +294,54 @@ const handleAssignAlias = async (row: CustomBreedStats) => {
     ElMessage.error(error.message || '收录别名失败')
   } finally {
     savingBreedName.value = ''
+  }
+}
+
+const handleMergeCustomBreed = async (row: CustomBreedStats) => {
+  const breedId = getEffectiveBreedId(row)
+  const targetBreed = props.systemBreeds.find((breed) => breed.id === breedId)
+  const customName = row.breedName.trim()
+  if (!targetBreed || !customName) return
+
+  mergingBreedName.value = row.breedName
+  try {
+    const preview = await breedApi.mergeCustomBreed({
+      customBreedName: customName,
+      targetBreedId: targetBreed.id,
+      addAsAlias: true,
+      dryRun: true,
+    })
+
+    await ElMessageBox.confirm(
+      `确认将手填词「${preview.customBreedName}」归并到「${preview.targetBreedName}」吗？\n\n` +
+        `• 将归位历史狗狗档案：${preview.affectedDogCount} 只（含曾下单老客 ${preview.orderedDogCount} 只）\n` +
+        `• 100% 保留家长原设定的体型与体况分，不影响老客当前热量与生命阶段\n` +
+        `• 同时将该词收录为「${preview.targetBreedName}」的搜索别名`,
+      '确认收录并归并历史档案',
+      {
+        type: 'warning',
+        confirmButtonText: '确认归并',
+        cancelButtonText: '取消',
+      },
+    )
+
+    const result = await breedApi.mergeCustomBreed({
+      customBreedName: customName,
+      targetBreedId: targetBreed.id,
+      addAsAlias: true,
+      dryRun: false,
+    })
+    ElMessage.success(
+      `已归并 ${result.affectedDogCount} 只档案至「${result.targetBreedName}」`,
+    )
+    delete selectedBreedIds[row.breedName]
+    emit('refresh')
+  } catch (error: any) {
+    if (error !== 'cancel') {
+      ElMessage.error(error.message || '归并历史档案失败')
+    }
+  } finally {
+    mergingBreedName.value = ''
   }
 }
 

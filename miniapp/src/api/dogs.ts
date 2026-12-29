@@ -100,6 +100,14 @@ export const dogApi = {
     request({ url: `/dogs/${dogId}/finished-food-history`, method: 'GET' }),
   breeds: () => request({ url: '/dogs/breeds', method: 'GET' }),
   hotBreeds: () => request({ url: '/dogs/breeds/hot', method: 'GET' }),
+  recordBreedSearchMiss: (keyword: string) =>
+    request({
+      url: '/dogs/breeds/search-miss',
+      method: 'POST',
+      data: { keyword },
+      quiet: true,
+      suppressErrorToast: true,
+    } as any),
   preview: (data: Record<string, any>) =>
     request({ url: '/dogs/calc-preview', method: 'POST', data }),
   create: (data: Record<string, any>) => request({ url: '/dogs', method: 'POST', data }),

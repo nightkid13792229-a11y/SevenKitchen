@@ -426,13 +426,18 @@ export class DogService {
    */
   async createDogProfile(dto: CreateDogProfileDto): Promise<Dog> {
     const id = randomUUID();
+    // 只有混血/自定义通道才允许保存手填品种名，避免「标准品种 + 手填词」脏数据
+    const normalizedCustomBreedName =
+      dto.breedId === MIXED_BREED_VIRTUAL_ID
+        ? dto.customBreedName?.trim() || null
+        : null;
 
     const dog = new Dog(
       id,
       dto.ownerId,
       dto.name,
       dto.breedId,
-      dto.customBreedName ?? null,
+      normalizedCustomBreedName,
       dto.birthday,
       dto.gender,
       dto.isNeutered,
@@ -533,8 +538,18 @@ export class DogService {
     );
 
     // 繁殖期日期先在写入实体前转换为 Date | null，避免字符串中间态落进实体字段。
+    // 同时保障「标准品种」与「手填品种名」互斥，杜绝脏数据回流。
+    const effectiveBreedId = dto.breedId ?? dog.breedId;
+    const normalizedCustomBreedUpdate =
+      effectiveBreedId !== MIXED_BREED_VIRTUAL_ID
+        ? { customBreedName: null }
+        : dto.customBreedName !== undefined
+          ? { customBreedName: dto.customBreedName?.trim() || null }
+          : {};
+
     const normalizedUpdates: UpdateDogProfileDto = {
       ...dto,
+      ...normalizedCustomBreedUpdate,
       ...(dto.matingDate !== undefined
         ? { matingDate: toNullableDate(dto.matingDate) }
         : {}),
@@ -931,6 +946,326 @@ export class DogService {
     const count = await this.dogBreedRepository.countUsage(id);
     const dogs = await this.dogBreedRepository.findUsage(id, 10);
     return { count, dogs };
+  }
+
+  async recordBreedSearchMiss(rawQuery: string): Promise<void> {
+    const trimmed = String(rawQuery ?? '').trim();
+    if (!trimmed || trimmed.length > 100) {
+      return;
+    }
+
+    try {
+      await this.searchGovernanceService?.recordSearchEvent({
+        domain: 'BREED',
+        source: 'MINIAPP_BREED_SEARCH',
+        rawQuery: trimmed,
+        resultCount: 0,
+      });
+    } catch {
+      this.logger.warn('Breed search miss logging failed');
+    }
+  }
+
+  /**
+   * 将某个自定义品种词归并到目标标准品种：
+   * - 可选将该词追加为目标品种别名；
+   * - 将该词下的历史狗狗档案迁移到目标标准品种，100% 保留原手动体型与体况分；
+   * - 支持 dryRun 预演返回受影响数量与曾下单老客数。
+   */
+  async mergeCustomBreedToStandard(params: {
+    customBreedName: string;
+    targetBreedId: string;
+    addAsAlias?: boolean;
+    dryRun?: boolean;
+  }): Promise<{
+    customBreedName: string;
+    targetBreedId: string;
+    targetBreedName: string;
+    affectedDogCount: number;
+    orderedDogCount: number;
+    aliasAdded: boolean;
+    dryRun: boolean;
+    sampleDogs: Array<{
+      id: string;
+      name: string;
+      currentWeightKg: number;
+      sizeClassOverride: string | null;
+      orderCount: number;
+    }>;
+  }> {
+    const trimmed = String(params.customBreedName ?? '').trim();
+    if (!trimmed) {
+      throw new BadRequestException('自定义品种名称不能为空');
+    }
+    if (
+      !params.targetBreedId ||
+      params.targetBreedId === MIXED_BREED_VIRTUAL_ID
+    ) {
+      throw new BadRequestException('请选择有效的目标标准品种');
+    }
+
+    const targetBreed = await this.dogBreedRepository.findById(
+      params.targetBreedId,
+    );
+    if (!targetBreed) {
+      throw new BadRequestException('目标标准品种不存在');
+    }
+
+    const matchedDogs = await this.prisma.$queryRaw<
+      Array<{
+        id: string;
+        name: string;
+        current_weight_kg: number;
+        size_class_override: string | null;
+        order_count: bigint;
+      }>
+    >`
+      SELECT
+        d.id,
+        d.name,
+        d.current_weight_kg,
+        d.size_class_override::text AS size_class_override,
+        (
+          (SELECT COUNT(*) FROM "order" o WHERE o.dog_id = d.id) +
+          (SELECT COUNT(*) FROM custom_recipe_order c WHERE c.dog_id = d.id)
+        ) AS order_count
+      FROM dog d
+      WHERE d.custom_breed_name IS NOT NULL
+        AND BTRIM(d.custom_breed_name) = ${trimmed}
+      ORDER BY order_count DESC, d.created_at DESC
+    `;
+
+    const affectedDogCount = matchedDogs.length;
+    const orderedDogCount = matchedDogs.filter(
+      (item) => Number(item.order_count) > 0,
+    ).length;
+    const sampleDogs = matchedDogs.slice(0, 10).map((item) => ({
+      id: item.id,
+      name: item.name,
+      currentWeightKg: Number(item.current_weight_kg),
+      sizeClassOverride: item.size_class_override,
+      orderCount: Number(item.order_count),
+    }));
+
+    const addAsAlias = params.addAsAlias !== false;
+    const nextAliases = addAsAlias
+      ? this.normalizeBreedAliases(targetBreed.name, [
+          ...targetBreed.aliases,
+          trimmed,
+        ])
+      : targetBreed.aliases;
+    const aliasAdded =
+      addAsAlias && nextAliases.length > targetBreed.aliases.length;
+
+    if (params.dryRun) {
+      return {
+        customBreedName: trimmed,
+        targetBreedId: targetBreed.id,
+        targetBreedName: targetBreed.name,
+        affectedDogCount,
+        orderedDogCount,
+        aliasAdded,
+        dryRun: true,
+        sampleDogs,
+      };
+    }
+
+    const dogIds = matchedDogs.map((item) => item.id);
+    await this.prisma.$transaction(async (tx) => {
+      if (dogIds.length > 0) {
+        await tx.dog.updateMany({
+          where: { id: { in: dogIds } },
+          data: {
+            breedId: targetBreed.id,
+            customBreedName: null,
+          },
+        });
+      }
+
+      if (aliasAdded) {
+        await tx.dogBreed.update({
+          where: { id: targetBreed.id },
+          data: { aliases: nextAliases },
+        });
+      }
+    });
+
+    return {
+      customBreedName: trimmed,
+      targetBreedId: targetBreed.id,
+      targetBreedName: targetBreed.name,
+      affectedDogCount,
+      orderedDogCount,
+      aliasAdded,
+      dryRun: false,
+      sampleDogs,
+    };
+  }
+
+  /**
+   * 安全合并重复标准品种：
+   * - 将源品种名下所有狗狗迁入目标主品种（若体型不同且原未手动改体型，则自动写入原体型避免老客跳变）；
+   * - 将源品种名与别名全部合并入目标主品种；
+   * - 若目标主品种未配置深胸体况换算表且源品种有配置，则继承之；
+   * - 最后删除源品种。
+   */
+  async mergeDuplicateBreed(params: {
+    sourceBreedId: string;
+    targetBreedId: string;
+    dryRun?: boolean;
+  }): Promise<{
+    sourceBreedId: string;
+    sourceBreedName: string;
+    targetBreedId: string;
+    targetBreedName: string;
+    affectedDogCount: number;
+    orderedDogCount: number;
+    mergedAliases: string[];
+    dryRun: boolean;
+  }> {
+    if (!params.sourceBreedId || !params.targetBreedId) {
+      throw new BadRequestException('请同时指定待合并品种和目标主品种');
+    }
+    if (params.sourceBreedId === params.targetBreedId) {
+      throw new BadRequestException('不能将品种合并到自身');
+    }
+
+    const [sourceBreed, targetBreed] = await Promise.all([
+      this.dogBreedRepository.findById(params.sourceBreedId),
+      this.dogBreedRepository.findById(params.targetBreedId),
+    ]);
+    if (!sourceBreed) {
+      throw new BadRequestException('待合并的源品种不存在');
+    }
+    if (!targetBreed) {
+      throw new BadRequestException('目标主品种不存在');
+    }
+
+    const usageRows = await this.prisma.$queryRaw<
+      Array<{ total_cnt: bigint; ordered_cnt: bigint }>
+    >`
+      SELECT
+        COUNT(*) AS total_cnt,
+        COUNT(*) FILTER (
+          WHERE EXISTS (SELECT 1 FROM "order" o WHERE o.dog_id = d.id)
+             OR EXISTS (SELECT 1 FROM custom_recipe_order c WHERE c.dog_id = d.id)
+        ) AS ordered_cnt
+      FROM dog d
+      WHERE d.breed_id = ${sourceBreed.id}
+    `;
+    const affectedDogCount = Number(usageRows[0]?.total_cnt ?? 0);
+    const orderedDogCount = Number(usageRows[0]?.ordered_cnt ?? 0);
+
+    const mergedAliases = this.normalizeBreedAliases(targetBreed.name, [
+      ...targetBreed.aliases,
+      sourceBreed.name,
+      ...sourceBreed.aliases,
+    ]);
+    const nextBcsScoreMap =
+      targetBreed.bcsScoreMap.length > 0
+        ? targetBreed.bcsScoreMap
+        : sourceBreed.bcsScoreMap;
+
+    if (params.dryRun) {
+      return {
+        sourceBreedId: sourceBreed.id,
+        sourceBreedName: sourceBreed.name,
+        targetBreedId: targetBreed.id,
+        targetBreedName: targetBreed.name,
+        affectedDogCount,
+        orderedDogCount,
+        mergedAliases,
+        dryRun: true,
+      };
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      if (affectedDogCount > 0) {
+        if (sourceBreed.sizeCategory !== targetBreed.sizeCategory) {
+          await tx.dog.updateMany({
+            where: {
+              breedId: sourceBreed.id,
+              sizeClassOverride: null,
+            },
+            data: {
+              sizeClassOverride: sourceBreed.sizeCategory,
+            },
+          });
+        }
+
+        await tx.dog.updateMany({
+          where: { breedId: sourceBreed.id },
+          data: { breedId: targetBreed.id },
+        });
+      }
+
+      await tx.dogBreed.update({
+        where: { id: targetBreed.id },
+        data: {
+          aliases: mergedAliases,
+          bcsScoreMap: nextBcsScoreMap,
+        },
+      });
+
+      await tx.dogBreed.delete({
+        where: { id: sourceBreed.id },
+      });
+    });
+
+    return {
+      sourceBreedId: sourceBreed.id,
+      sourceBreedName: sourceBreed.name,
+      targetBreedId: targetBreed.id,
+      targetBreedName: targetBreed.name,
+      affectedDogCount,
+      orderedDogCount,
+      mergedAliases,
+      dryRun: false,
+    };
+  }
+
+  /**
+   * 汇总近 N 天品种搜索无结果关键词排行，供运营补别名或建新库。
+   */
+  async getBreedSearchMissStats(
+    days: number = 90,
+    limit: number = 30,
+  ): Promise<
+    Array<{
+      keyword: string;
+      searchCount: number;
+      lastSearchedAt: Date;
+    }>
+  > {
+    const safeDays = Math.min(Math.max(Math.trunc(days) || 90, 1), 365);
+    const safeLimit = Math.min(Math.max(Math.trunc(limit) || 30, 1), 100);
+    const since = new Date(Date.now() - safeDays * 86400 * 1000);
+
+    const rows = await this.prisma.$queryRaw<
+      Array<{
+        keyword: string;
+        search_count: bigint;
+        last_searched_at: Date;
+      }>
+    >`
+      SELECT
+        MIN(raw_query) AS keyword,
+        COUNT(*) AS search_count,
+        MAX(created_at) AS last_searched_at
+      FROM search_query_log
+      WHERE domain = 'BREED'
+        AND result_count = 0
+        AND created_at >= ${since}
+      GROUP BY normalized_query
+      ORDER BY search_count DESC, last_searched_at DESC
+      LIMIT ${safeLimit}
+    `;
+
+    return rows.map((row) => ({
+      keyword: row.keyword,
+      searchCount: Number(row.search_count),
+      lastSearchedAt: row.last_searched_at,
+    }));
   }
 
   /**

@@ -235,7 +235,9 @@
                 @tap="selectBreed(breed)"
               >
                 <text class="breed-chip__name">{{ breed.name }}</text>
-                <text class="breed-chip__meta">{{ getSizeLabel(breed.sizeCategory) }}</text>
+                <text class="breed-chip__meta">
+                  {{ getSizeLabel(breed.sizeCategory) }}{{ breed.averageAdultWeightKg ? ` · 约${formatOverviewBreedWeight(breed.averageAdultWeightKg)}kg` : '' }}
+                </text>
               </view>
             </view>
 
@@ -755,6 +757,7 @@ interface DogBreedItem {
   name: string
   aliases?: string[]
   sizeCategory?: string | null
+  averageAdultWeightKg?: number | null
   isCommon?: boolean
 }
 
@@ -1324,6 +1327,37 @@ const breedUiState = computed(() => getBreedSearchUiState(filteredBreeds.value.l
 const showBreedSelectionHint = computed(() => hasBreedKeyword.value && breedUiState.value.showSelectionHint)
 const showBreedSearchInput = computed(() => breedUiState.value.showSearchInput)
 const showBreedEmptyState = computed(() => hasBreedKeyword.value && filteredBreeds.value.length === 0 && !showManualBreedEntry.value)
+
+function formatOverviewBreedWeight(weightKg?: number | null): string {
+  if (!weightKg || !Number.isFinite(weightKg) || weightKg <= 0) return ''
+  return Number.isInteger(weightKg) ? String(weightKg) : weightKg.toFixed(1).replace(/\.0$/, '')
+}
+
+let overviewBreedMissTimer: ReturnType<typeof setTimeout> | null = null
+const overviewReportedMissKeywords = new Set<string>()
+watch(
+  [breedSearchKeyword, () => filteredBreeds.value.length, () => breeds.value.length],
+  ([keyword, matchCount, totalCount]) => {
+    if (overviewBreedMissTimer) {
+      clearTimeout(overviewBreedMissTimer)
+      overviewBreedMissTimer = null
+    }
+    const trimmed = String(keyword || '').trim()
+    const normalized = normalizeBreedSearchText(trimmed)
+    if (
+      totalCount === 0 ||
+      matchCount > 0 ||
+      normalized.length < 2 ||
+      overviewReportedMissKeywords.has(normalized)
+    ) {
+      return
+    }
+    overviewBreedMissTimer = setTimeout(() => {
+      overviewReportedMissKeywords.add(normalized)
+      dogApi.recordBreedSearchMiss?.(trimmed)?.catch?.(() => {})
+    }, 1200)
+  },
+)
 const showManualBreedEntryAction = computed(() => breedUiState.value.showManualEntryAction)
 const breedEmptyStateHint = computed(() => breedUiState.value.emptyStateHint)
 const needsStandardSizeFallback = computed(() => (

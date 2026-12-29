@@ -3902,6 +3902,68 @@ export class AdminController {
     return ApiResponseDto.success(stats as any);
   }
 
+  @Post('breeds/custom/merge')
+  @ApiOperation({
+    summary:
+      'Merge a custom breed term into a standard breed (supports dryRun preview)',
+  })
+  async mergeCustomBreedToStandard(
+    @Body()
+    body: {
+      customBreedName: string;
+      targetBreedId: string;
+      addAsAlias?: boolean;
+      dryRun?: boolean;
+    },
+  ): Promise<ApiResponseDto<any>> {
+    try {
+      const result = await this.dogService.mergeCustomBreedToStandard({
+        customBreedName: body?.customBreedName,
+        targetBreedId: body?.targetBreedId,
+        addAsAlias: body?.addAsAlias,
+        dryRun: body?.dryRun,
+      });
+      return ApiResponseDto.success(result);
+    } catch (error: any) {
+      throw new BadRequestException(error.message);
+    }
+  }
+
+  @Get('breeds/search-misses')
+  @ApiOperation({ summary: 'List top zero-result breed search queries' })
+  async getBreedSearchMissStats(
+    @Query('days') days?: string,
+    @Query('limit') limit?: string,
+  ): Promise<ApiResponseDto<any[]>> {
+    const parsedDays = days ? Number(days) : 90;
+    const parsedLimit = limit ? Number(limit) : 30;
+    const rows = await this.dogService.getBreedSearchMissStats(
+      parsedDays,
+      parsedLimit,
+    );
+    return ApiResponseDto.success(rows);
+  }
+
+  @Post('breeds/:id/merge')
+  @ApiOperation({
+    summary: 'Merge a duplicate standard breed into a target primary breed',
+  })
+  async mergeDuplicateBreed(
+    @Param('id') id: string,
+    @Body() body: { targetBreedId: string; dryRun?: boolean },
+  ): Promise<ApiResponseDto<any>> {
+    try {
+      const result = await this.dogService.mergeDuplicateBreed({
+        sourceBreedId: id,
+        targetBreedId: body?.targetBreedId,
+        dryRun: body?.dryRun,
+      });
+      return ApiResponseDto.success(result);
+    } catch (error: any) {
+      throw new BadRequestException(error.message);
+    }
+  }
+
   @Get('breeds/:id/usage')
   @ApiOperation({ summary: 'Check breed usage' })
   @ApiResponse({
@@ -4009,6 +4071,7 @@ export class AdminController {
       seniorAgeYears: breed.seniorAgeYears,
       averageAdultWeightKg: breed.averageAdultWeightKg ?? undefined,
       isCommon: breed.isCommon || false,
+      bcsScoreMap: Array.isArray(breed.bcsScoreMap) ? breed.bcsScoreMap : [],
       createdAt: breed.createdAt ?? new Date(),
       updatedAt: breed.updatedAt ?? new Date(),
     };

@@ -618,6 +618,24 @@ describe('DogService', () => {
       expect(result.deliveryDate).toBeInstanceOf(Date);
       expect(result.cachedTargetFoodKcal).not.toBe(123);
     });
+
+    it('clears customBreedName when switching to a standard breed to prevent dirty data', async () => {
+      const dog = createDogForUpdate({
+        breedId: '00000000-0000-0000-0000-000000000000',
+        customBreedName: '银狐',
+      });
+      dogRepository.findById.mockResolvedValue(dog);
+      dogRepository.save.mockImplementation(async (nextDog) => nextDog);
+      dogBreedRepository.findById.mockResolvedValue(null);
+
+      const result = await service.updateDogProfile('dog-id-1', {
+        breedId: 'breed-japanese-spitz',
+        customBreedName: '银狐',
+      });
+
+      expect(result.breedId).toBe('breed-japanese-spitz');
+      expect(result.customBreedName).toBeNull();
+    });
   });
 
   describe('feedingPlannerConfig（阶段二 · 按狗云端记忆与零食同步）', () => {

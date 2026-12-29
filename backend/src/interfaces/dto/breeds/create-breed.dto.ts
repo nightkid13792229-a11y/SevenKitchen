@@ -95,4 +95,18 @@ export class CreateBreedDto {
     message: 'each alias must not exceed 20 characters',
   })
   aliases?: string[];
+
+  @ApiPropertyOptional({
+    description:
+      'Custom BCS score mapping for 5 questionnaire options (empty array = standard [2,3,5,7,9]; sighthounds use [4,5,6,7,9])',
+    type: [Number],
+    example: [4, 5, 6, 7, 9],
+  })
+  @IsOptional()
+  @IsArray({ message: 'bcsScoreMap must be an array' })
+  @ArrayMaxSize(5, { message: 'bcsScoreMap must contain 0 or 5 integers' })
+  @IsInt({ each: true, message: 'each bcsScoreMap entry must be an integer' })
+  @Min(1, { each: true, message: 'each bcsScoreMap entry must be at least 1' })
+  @Max(9, { each: true, message: 'each bcsScoreMap entry must be at most 9' })
+  bcsScoreMap?: number[];
 }

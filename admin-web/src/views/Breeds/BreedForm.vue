@@ -53,6 +53,25 @@
         </el-radio-group>
       </el-form-item>
 
+      <el-form-item label="成长曲线" prop="growthCurveType">
+        <el-select v-model="formData.growthCurveType" style="width: 220px">
+          <el-option label="标准成长（小型/中型/常规大型）" value="STANDARD" />
+          <el-option label="较慢成长（巨型/晚熟大型）" value="SLOW" />
+          <el-option label="极慢成长（超巨型）" value="VERY_SLOW" />
+        </el-select>
+      </el-form-item>
+
+      <el-form-item label="深胸体况换算">
+        <el-switch
+          v-model="isSighthoundBcs"
+          active-text="启用深胸细腰犬换算"
+          inactive-text="使用标准体况换算"
+        />
+        <div class="form-tip">
+          灵缇、惠比特、意大利灰狗等天生精瘦犬开启后，理想体态（摸到肋骨）不会被误判为偏瘦
+        </div>
+      </el-form-item>
+
       <el-form-item label="成年月龄" prop="adultAgeMonths">
         <el-input-number
           v-model="formData.adultAgeMonths"
@@ -126,16 +145,21 @@ interface Emits {
 const props = defineProps<Props>()
 const emit = defineEmits<Emits>()
 
+const SIGHTHOUND_BCS_SCORE_MAP = [4, 5, 6, 7, 9]
+
 const formRef = ref<FormInstance>()
 const submitting = ref(false)
+const isSighthoundBcs = ref(false)
 
 const formData = reactive<BreedForm>({
   name: '',
   aliases: [],
   sizeCategory: DogSizeCategory.MEDIUM,
+  growthCurveType: 'STANDARD',
   adultAgeMonths: 12,
   seniorAgeYears: 8,
-  averageAdultWeightKg: 20
+  averageAdultWeightKg: 20,
+  bcsScoreMap: [],
 })
 
 const formRules: FormRules = {
@@ -164,9 +188,12 @@ const resetForm = () => {
   formData.name = ''
   formData.aliases = []
   formData.sizeCategory = DogSizeCategory.MEDIUM
+  formData.growthCurveType = 'STANDARD'
   formData.adultAgeMonths = 12
   formData.seniorAgeYears = 8
   formData.averageAdultWeightKg = 20
+  formData.bcsScoreMap = []
+  isSighthoundBcs.value = false
   formRef.value?.clearValidate()
 }
 
@@ -179,9 +206,12 @@ watch(
       formData.name = breed.name
       formData.aliases = [...(breed.aliases || [])]
       formData.sizeCategory = breed.sizeCategory as DogSizeCategory
+      formData.growthCurveType = breed.growthCurveType || 'STANDARD'
       formData.adultAgeMonths = breed.adultAgeMonths
       formData.seniorAgeYears = breed.seniorAgeYears
       formData.averageAdultWeightKg = breed.averageAdultWeightKg || 20
+      formData.bcsScoreMap = Array.isArray(breed.bcsScoreMap) ? [...breed.bcsScoreMap] : []
+      isSighthoundBcs.value = formData.bcsScoreMap.length === 5
     } else {
       resetForm()
     }
@@ -199,7 +229,10 @@ const handleSubmit = async () => {
 
   try {
     await formRef.value.validate()
-    emit('submit', { ...formData })
+    emit('submit', {
+      ...formData,
+      bcsScoreMap: isSighthoundBcs.value ? [...SIGHTHOUND_BCS_SCORE_MAP] : [],
+    })
   } catch (error) {
     console.log('表单验证失败:', error)
   }

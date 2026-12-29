@@ -77,19 +77,28 @@
           </template>
         </el-table-column>
 
-        <el-table-column prop="averageAdultWeightKg" label="平均体重" width="120" align="right">
+        <el-table-column prop="averageAdultWeightKg" label="平均体重" width="110" align="right">
           <template #default="{ row }">
             {{ row.averageAdultWeightKg ? row.averageAdultWeightKg.toFixed(1) + 'kg' : '-' }}
           </template>
         </el-table-column>
 
-        <el-table-column prop="createdAt" label="创建时间" width="120">
+        <el-table-column label="体况换算" width="105" align="center">
+          <template #default="{ row }">
+            <el-tag v-if="row.bcsScoreMap?.length === 5" type="warning" size="small">
+              深胸换算
+            </el-tag>
+            <span v-else class="empty-alias">标准</span>
+          </template>
+        </el-table-column>
+
+        <el-table-column prop="createdAt" label="创建时间" width="115">
           <template #default="{ row }">
             {{ isSystemBreed(row) ? '系统预设' : formatDate(row.createdAt) }}
           </template>
         </el-table-column>
 
-        <el-table-column label="操作" width="250" fixed="right" align="center">
+        <el-table-column label="操作" width="270" fixed="right" align="center">
           <template #default="{ row }">
             <el-button
               type="primary"
@@ -107,6 +116,15 @@
               @click="handleEdit(row)"
             >
               编辑
+            </el-button>
+            <el-divider direction="vertical" />
+            <el-button
+              type="warning"
+              size="small"
+              link
+              @click="handleOpenMergeDialog(row)"
+            >
+              合并
             </el-button>
             <el-divider direction="vertical" />
             <el-button
@@ -146,6 +164,52 @@
       :breed="currentBreed"
       @submit="handleSubmit"
     />
+
+    <!-- Merge Duplicate Breed Dialog -->
+    <el-dialog
+      v-model="mergeDialogVisible"
+      title="合并重复品种"
+      width="520px"
+      :close-on-click-modal="false"
+    >
+      <div v-if="mergeSourceBreed">
+        <el-alert type="warning" :closable="false" show-icon style="margin-bottom: 16px">
+          将「{{ mergeSourceBreed.name }}」的所有狗狗档案与搜索别名安全合并至目标主品种后，自动删除「{{ mergeSourceBreed.name }}」。
+        </el-alert>
+        <el-form label-width="100px">
+          <el-form-item label="待合并品种">
+            <el-tag type="danger">{{ mergeSourceBreed.name }}（{{ mergeSourceBreed.profileCount }} 个档案）</el-tag>
+          </el-form-item>
+          <el-form-item label="目标主品种">
+            <el-select
+              v-model="mergeTargetId"
+              filterable
+              clearable
+              placeholder="选择要保留的目标主品种"
+              style="width: 100%"
+            >
+              <el-option
+                v-for="item in mergeTargetOptions"
+                :key="item.id"
+                :label="`${item.name}（${getSizeLabel(item.sizeCategory)}，${item.profileCount} 个档案）`"
+                :value="item.id"
+              />
+            </el-select>
+          </el-form-item>
+        </el-form>
+      </div>
+      <template #footer>
+        <el-button @click="mergeDialogVisible = false">取消</el-button>
+        <el-button
+          type="primary"
+          :disabled="!mergeTargetId"
+          :loading="mergeSubmitting"
+          @click="handleConfirmMerge"
+        >
+          预览并确认合并
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -176,6 +240,14 @@ const dialogVisible = ref(false)
 const currentBreed = ref<DogBreed | null>(null)
 const currentPage = ref(1)
 const pageSize = ref(10)
+const mergeDialogVisible = ref(false)
+const mergeSourceBreed = ref<DogBreed | null>(null)
+const mergeTargetId = ref('')
+const mergeSubmitting = ref(false)
+
+const mergeTargetOptions = computed(() =>
+  props.data.filter(item => item.id !== mergeSourceBreed.value?.id),
+)
 
 // 计算筛选后的数据
 const filteredData = computed(() => {
@@ -275,6 +347,50 @@ const handleEdit = (breed: DogBreed) => {
 const handleManageAliases = (breed: DogBreed) => {
   currentBreed.value = breed
   dialogVisible.value = true
+}
+
+const handleOpenMergeDialog = (breed: DogBreed) => {
+  mergeSourceBreed.value = breed
+  mergeTargetId.value = ''
+  mergeDialogVisible.value = true
+}
+
+const handleConfirmMerge = async () => {
+  if (!mergeSourceBreed.value || !mergeTargetId.value) return
+  mergeSubmitting.value = true
+  try {
+    const preview = await breedApi.mergeDuplicateBreed(mergeSourceBreed.value.id, {
+      targetBreedId: mergeTargetId.value,
+      dryRun: true,
+    })
+
+    await ElMessageBox.confirm(
+      `确认将「${preview.sourceBreedName}」合并至「${preview.targetBreedName}」吗？\n\n` +
+        `• 将迁移狗狗档案：${preview.affectedDogCount} 只（含曾下单老客 ${preview.orderedDogCount} 只）\n` +
+        `• 合并后别名：${preview.mergedAliases.join('、') || '无'}\n` +
+        `• 完成后自动下线「${preview.sourceBreedName}」`,
+      '确认合并重复品种',
+      {
+        type: 'warning',
+        confirmButtonText: '确认合并',
+        cancelButtonText: '取消',
+      },
+    )
+
+    await breedApi.mergeDuplicateBreed(mergeSourceBreed.value.id, {
+      targetBreedId: mergeTargetId.value,
+      dryRun: false,
+    })
+    ElMessage.success(`已将「${preview.sourceBreedName}」合并至「${preview.targetBreedName}」`)
+    mergeDialogVisible.value = false
+    emit('refresh')
+  } catch (error: any) {
+    if (error !== 'cancel') {
+      ElMessage.error(error.message || '合并重复品种失败')
+    }
+  } finally {
+    mergeSubmitting.value = false
+  }
 }
 
 const handleSubmit = async (data: BreedForm) => {

@@ -305,11 +305,41 @@ function resolveSizeClass(
   return DogSizeCategory.MEDIUM;
 }
 
+/**
+ * 家长是否明确手动改选了与品种默认不同的体型。
+ * 改选后，成年月龄与老年年龄必须尊重手动体型，不能被品种默认值覆盖。
+ */
+function hasExplicitSizeClassOverride(
+  input: DogProfileStageInput,
+  breed?: DogProfileStageInput['breed'],
+): boolean {
+  if (
+    !input.sizeClassOverride ||
+    !VALID_SIZE_CLASSES.has(String(input.sizeClassOverride))
+  ) {
+    return false;
+  }
+  if (
+    breed?.sizeCategory &&
+    VALID_SIZE_CLASSES.has(String(breed.sizeCategory))
+  ) {
+    return String(input.sizeClassOverride) !== String(breed.sizeCategory);
+  }
+  return true;
+}
+
 function resolveAdultAgeMonths(
   sizeClass: DogSizeCategory,
   input: DogProfileStageInput,
   breed?: DogProfileStageInput['breed'],
 ): number {
+  if (hasExplicitSizeClassOverride(input, breed)) {
+    return (
+      normalizePositiveNumber(input.adultAgeMonths) ??
+      SIZE_CLASS_ADULT_THRESHOLDS[sizeClass] ??
+      12
+    );
+  }
   return (
     normalizePositiveNumber(breed?.adultAgeMonths) ??
     normalizePositiveNumber(input.adultAgeMonths) ??
@@ -323,6 +353,13 @@ function resolveSeniorAgeYears(
   input: DogProfileStageInput,
   breed?: DogProfileStageInput['breed'],
 ): number {
+  if (hasExplicitSizeClassOverride(input, breed)) {
+    return (
+      normalizePositiveNumber(input.seniorAgeYears) ??
+      SIZE_CLASS_SENIOR_THRESHOLDS[sizeClass] ??
+      10
+    );
+  }
   return (
     normalizePositiveNumber(breed?.seniorAgeYears) ??
     normalizePositiveNumber(input.seniorAgeYears) ??

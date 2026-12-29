@@ -882,6 +882,19 @@ export class DogsController {
     return ApiResponseDto.success(breedDtos);
   }
 
+  @Post('breeds/search-miss')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Record a zero-result breed search keyword' })
+  async recordBreedSearchMiss(
+    @Body() body: { keyword?: string },
+  ): Promise<ApiResponseDto<{ recorded: boolean }>> {
+    const keyword = String(body?.keyword ?? '').trim();
+    if (keyword) {
+      await this.dogService.recordBreedSearchMiss(keyword);
+    }
+    return ApiResponseDto.success({ recorded: Boolean(keyword) });
+  }
+
   @Get()
   @UseGuards(AuthGuard)
   @ApiOperation({ summary: 'List dogs for current customer' })

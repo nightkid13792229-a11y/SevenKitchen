@@ -47,6 +47,14 @@ export class BreedResponseDto {
   })
   profileCount!: number;
 
+  @ApiProperty({
+    description:
+      'Custom BCS score mapping (empty array = standard; sighthounds use [4,5,6,7,9])',
+    type: [Number],
+    example: [],
+  })
+  bcsScoreMap!: number[];
+
   @ApiProperty({ description: 'Creation timestamp' })
   createdAt!: Date;
 

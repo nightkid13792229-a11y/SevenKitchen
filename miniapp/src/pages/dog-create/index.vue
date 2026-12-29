@@ -225,6 +225,7 @@
                     <text class="breed-search-name">{{ breed.name }}</text>
                     <view class="breed-search-meta">
                       <text class="breed-search-chip">{{ getSizeClassLabel(breed.sizeCategory) }}</text>
+                      <text v-if="breed.averageAdultWeightKg" class="breed-search-chip">参考约 {{ formatBreedWeightHint(breed.averageAdultWeightKg) }}kg</text>
                       <text v-if="isHotBreed(breed.id)" class="breed-search-chip common">热门品种</text>
                     </view>
                   </view>
@@ -313,6 +314,9 @@
               <text class="auto-size-summary__text">{{ getSizeClassDisplay() }}</text>
               <text class="auto-size-summary__link" @tap="enableBreedSizeOverride">手动调整</text>
             </view>
+            <text v-if="breedSizeMismatchHint" class="hint hint-warning">
+              {{ breedSizeMismatchHint }}
+            </text>
             <view v-else-if="showMixedBreedSizeSummary" class="mixed-size-summary">
               <text class="mixed-size-summary__text">{{ getSizeClassDisplay() }}</text>
               <text class="mixed-size-summary__link" @tap="clearMixedBreedSizeSelection">重新选择</text>
@@ -720,6 +724,7 @@ import {
 const dogCreateApi = {
   breeds: dogApi.breeds,
   hotBreeds: dogApi.hotBreeds,
+  recordBreedSearchMiss: dogApi.recordBreedSearchMiss,
   preview: dogApi.preview,
   create: dogApi.create,
   createWeightRecord: dogApi.createWeightRecord,
@@ -1072,6 +1077,7 @@ const calculateAgeMonths = computed(() => {
 
 /**
  * 获取体型分类的成年标准（月）
+ * 当家长明确手动改选了与品种默认不同的体型时，尊重手动体型标准，与后端口径保持一致。
  */
 const getAdultThresholdMonths = computed(() => {
   const sizeClass = getCurrentSizeClass.value
@@ -1081,8 +1087,10 @@ const getAdultThresholdMonths = computed(() => {
     'LARGE': 18,
     'GIANT': 24
   }
-  // 如果有品种且品种有自定义成年标准，使用品种的
-  if (selectedBreed.value && selectedBreed.value.adultAgeMonths) {
+  const hasExplicitOverride =
+    Boolean(formData.value.sizeClassOverride) &&
+    (!selectedBreed.value || formData.value.sizeClassOverride !== selectedBreed.value.sizeCategory)
+  if (!hasExplicitOverride && selectedBreed.value && selectedBreed.value.adultAgeMonths) {
     return selectedBreed.value.adultAgeMonths
   }
   return thresholds[sizeClass] || 12
@@ -1090,6 +1098,7 @@ const getAdultThresholdMonths = computed(() => {
 
 /**
  * 获取体型分类的老年标准（年）
+ * 当家长明确手动改选了与品种默认不同的体型时，尊重手动体型标准，与后端口径保持一致。
  */
 const getSeniorThresholdYears = computed(() => {
   const sizeClass = getCurrentSizeClass.value
@@ -1099,12 +1108,71 @@ const getSeniorThresholdYears = computed(() => {
     'LARGE': 8,
     'GIANT': 7
   }
-  // 如果有品种且品种有自定义老年标准，使用品种的
-  if (selectedBreed.value && selectedBreed.value.seniorAgeYears) {
+  const hasExplicitOverride =
+    Boolean(formData.value.sizeClassOverride) &&
+    (!selectedBreed.value || formData.value.sizeClassOverride !== selectedBreed.value.sizeCategory)
+  if (!hasExplicitOverride && selectedBreed.value && selectedBreed.value.seniorAgeYears) {
     return selectedBreed.value.seniorAgeYears
   }
   return thresholds[sizeClass] || 10
 })
+
+function formatBreedWeightHint(weightKg?: number | null): string {
+  if (!weightKg || !Number.isFinite(weightKg) || weightKg <= 0) return ''
+  return Number.isInteger(weightKg) ? String(weightKg) : weightKg.toFixed(1).replace(/\.0$/, '')
+}
+
+/**
+ * 品种与体型的客观确认引导（不质疑体重填错，仅帮助防止家长误选跨档品种，例如把小型泰迪选成大型贵宾）。
+ */
+const breedSizeMismatchHint = computed(() => {
+  if (!selectedBreed.value || isMixedBreed.value || formData.value.sizeClassOverride) {
+    return ''
+  }
+  const weightKg = Number(formData.value.currentWeightKg)
+  if (!Number.isFinite(weightKg) || weightKg <= 0) {
+    return ''
+  }
+  // 仅针对已满 12 月龄的成犬提醒，避免幼犬误触发
+  if (calculateAgeMonths.value < 12) {
+    return ''
+  }
+  const cat = selectedBreed.value.sizeCategory
+  if ((cat === 'LARGE' || cat === 'GIANT') && weightKg <= 10) {
+    return `当前品种默认为${getSizeClassLabel(cat)}，若实际体型偏小，可点击上方「手动调整」或更换对应小型品种`
+  }
+  if (cat === 'SMALL' && weightKg >= 20) {
+    return `当前品种默认为小型犬，若实际体型偏大，可点击上方「手动调整」或更换对应体型品种`
+  }
+  return ''
+})
+
+// 搜索无结果关键词防抖静默上报（每会话去重，不打扰用户输入）
+let breedSearchMissTimer: ReturnType<typeof setTimeout> | null = null
+const reportedBreedMissKeywords = new Set<string>()
+watch(
+  [searchKeyword, () => filteredBreeds.value.length, () => breeds.value.length],
+  ([keyword, matchCount, totalCount]) => {
+    if (breedSearchMissTimer) {
+      clearTimeout(breedSearchMissTimer)
+      breedSearchMissTimer = null
+    }
+    const trimmed = String(keyword || '').trim()
+    const normalized = normalizeBreedSearchText(trimmed)
+    if (
+      totalCount === 0 ||
+      matchCount > 0 ||
+      normalized.length < 2 ||
+      reportedBreedMissKeywords.has(normalized)
+    ) {
+      return
+    }
+    breedSearchMissTimer = setTimeout(() => {
+      reportedBreedMissKeywords.add(normalized)
+      dogCreateApi.recordBreedSearchMiss?.(trimmed)?.catch?.(() => {})
+    }, 1200)
+  },
+)
 
 /**
  * 获取当前体型分类
@@ -1989,8 +2057,15 @@ function isHotBreed(breedId: string) {
  */
 const mixedBreedQuickOptions = ['中华田园犬', '串串', '混血 / 其他']
 
-/** 点一键选项：预填名称，直接进入"选体型"这一步（名称仍可修改） */
+/** 点一键选项：若品种库已有对应标准品种（如中华田园犬）直接选中；否则进入混血通道选体型 */
 function startQuickMixedBreed(name: string) {
+  const matchedStandardBreed = breeds.value.find(
+    breed => normalizeBreedSearchText(breed.name) === normalizeBreedSearchText(name),
+  )
+  if (matchedStandardBreed) {
+    selectBreed(matchedStandardBreed)
+    return
+  }
   customBreedName.value = name
   customBreedSizeClass.value = null
   showBreedSizeOverridePicker.value = false

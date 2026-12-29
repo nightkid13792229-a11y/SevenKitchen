@@ -634,6 +634,9 @@ export function calculateDailyEnergyV2ForDog(
   const sizeCategory =
     (dog.sizeClassOverride as DogSizeCategory | null) ??
     ((breed?.sizeCategory as DogSizeCategory | undefined) ?? null);
+  const hasExplicitSizeOverride =
+    Boolean(dog.sizeClassOverride) &&
+    (!breed || dog.sizeClassOverride !== breed.sizeCategory);
 
   return calculateDailyEnergyV2({
     currentWeightKg: dog.currentWeightKg,
@@ -642,7 +645,9 @@ export function calculateDailyEnergyV2ForDog(
     activityLevel: dog.activityLevel,
     lifeStageOverride: dog.lifeStageOverride,
     sizeCategory,
-    breedAverageAdultWeightKg: breed?.averageAdultWeightKg ?? null,
+    breedAverageAdultWeightKg: hasExplicitSizeOverride
+      ? null
+      : (breed?.averageAdultWeightKg ?? null),
     matingDate: dog.matingDate ?? null,
     expectedDueDate: dog.expectedDueDate ?? null,
     deliveryDate: dog.deliveryDate ?? null,

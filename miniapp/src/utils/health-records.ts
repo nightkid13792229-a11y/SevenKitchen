@@ -2408,16 +2408,25 @@ export function buildAllergyReportSyncPayload(
   const meta = record.specialMeta
   const rawResults = Array.isArray(meta?.results) ? meta.results : []
   const positiveLevels = new Set(['STRONG_POSITIVE', 'POSITIVE', 'WEAK_POSITIVE', 'SUSPECTED'])
+  // P0-4：同步到食物忌口库时，过滤掉环境类过敏原（尘螨、花粉、霉菌等），
+  // 环境项仍完整保留在检查记录详情中供兽医参考。
+  const envAllergenPattern =
+    /(尘螨|粉尘螨|屋尘螨|户尘螨|储藏螨|螨虫|花粉|豚草|蒿草|艾蒿|葎草|柳絮|杨絮|霉菌|真菌|烟曲霉|链格孢|蟑螂|跳蚤|蚊虫|动物皮屑|皮屑|猫毛|狗毛|羊毛脂|羽绒|乳胶|屋尘|户尘|香烟烟雾)/
   const positiveResults = rawResults
     .map((item: any) => ({
       allergen: String(item?.allergen || '').trim(),
       level: String(item?.level || 'UNKNOWN').trim().toUpperCase(),
+      category: String(item?.category || item?.group || '').trim().toUpperCase(),
       notes: item?.notes ? String(item.notes).trim() : null,
     }))
     .filter(
-      (item: { allergen: string; level: string }) =>
-        Boolean(item.allergen) && positiveLevels.has(item.level),
+      (item: { allergen: string; level: string; category: string }) =>
+        Boolean(item.allergen) &&
+        positiveLevels.has(item.level) &&
+        item.category !== 'ENVIRONMENT' &&
+        !(item.category !== 'FOOD' && envAllergenPattern.test(item.allergen)),
     )
+    .map(({ allergen, level, notes }) => ({ allergen, level, notes }))
 
   if (positiveResults.length === 0) return null
 

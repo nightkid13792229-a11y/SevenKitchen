@@ -29,6 +29,65 @@ export interface AvoidFilterTagLike {
   count?: number
 }
 
+export interface CheckoutAllergyWarningPayload {
+  dogName?: string
+  summaryText: string
+  items: string[]
+  confirmed: boolean
+}
+
+const ALLERGY_PLACEHOLDERS = new Set([
+  '无',
+  '没有',
+  '不过敏',
+  '无过敏',
+  '无食物过敏',
+  '暂无',
+  '不确定',
+  '不清楚',
+  '无异常',
+  '正常',
+  'none',
+  'null',
+  'n/a',
+  'na',
+  '-',
+  '/',
+])
+
+const TEXT_FALLBACK_FALSE_POSITIVE_TERMS = [
+  '蛋氨酸',
+  '牛磺酸',
+  '鱼腥草',
+  '牛油果',
+  '鸡蛋果',
+  '鸡毛菜',
+  '羊角蜜',
+  '蛋白质',
+  '粗蛋白',
+  '高蛋白',
+  '低蛋白',
+  '蛋白粉',
+  '动物蛋白',
+  '植物蛋白',
+  '优质蛋白',
+  '乳化剂',
+]
+
+function isPlaceholderAllergen(term: string): boolean {
+  return !term || ALLERGY_PLACEHOLDERS.has(term)
+}
+
+function scrubIngredientNameForFallback(normalizedName: string): string {
+  let scrubbed = normalizedName
+  for (const fp of TEXT_FALLBACK_FALSE_POSITIVE_TERMS) {
+    if (scrubbed.includes(fp)) {
+      scrubbed = scrubbed.split(fp).join('')
+    }
+  }
+  return scrubbed
+}
+
 export function normalizeAllergenText(value: unknown): string {
   return String(value || '')
     .trim()
@@ -124,12 +183,12 @@ export function matchRecipeAllergens(
 
   for (const entry of activeAllergens) {
     const label = entry.standardName || entry.allergen
-    if (label && !displayAllergenNames.includes(label)) {
+    if (label && !isPlaceholderAllergen(normalizeAllergenText(label)) && !displayAllergenNames.includes(label)) {
       displayAllergenNames.push(label)
     }
     const candidates = [entry.allergen, entry.standardName]
       .map((term) => normalizeAllergenText(term))
-      .filter((term) => term.length >= 2)
+      .filter((term) => term.length >= 2 && !isPlaceholderAllergen(term))
     if (String(entry.certainty || '').toUpperCase() === 'CONFIRMED') {
       confirmedTerms.push(...candidates)
     } else {
@@ -146,14 +205,15 @@ export function matchRecipeAllergens(
     const displayName = String(rawName || '').trim()
     const normalized = normalizeAllergenText(displayName)
     if (!displayName || !normalized || seen.has(normalized)) continue
+    const scrubbed = scrubIngredientNameForFallback(normalized)
 
     const isConfirmed =
       confirmedSet.has(normalized) ||
-      confirmedTerms.some((term) => normalized.includes(term))
+      confirmedTerms.some((term) => scrubbed.includes(term))
     const isAvoided =
       isConfirmed ||
       avoidedSet.has(normalized) ||
-      suspectedTerms.some((term) => normalized.includes(term))
+      suspectedTerms.some((term) => scrubbed.includes(term))
 
     if (!isAvoided) continue
     seen.add(normalized)
@@ -254,7 +314,25 @@ export function buildAllergyAlertMessage(
   const targetDog = dogName ? `「${dogName}」` : '当前狗狗'
   const ingredientsText = match.matchedIngredients.join('、')
   if (match.severity === 'confirmed') {
-    return `注意：这道食谱含有${targetDog}已确诊过敏的食材（${ingredientsText}），建议更换其他食谱。`
+    return `注意：这道食谱含有${targetDog}过敏的食材（${ingredientsText}），建议更换其他食谱。`
   }
-  return `提示：这道食谱含有${targetDog}健康档案记录的疑似过敏食材（${ingredientsText}），购买前请再次确认。`
+  return `提示：这道食谱含有${targetDog}可能过敏的食材（${ingredientsText}），购买前请再次确认。`
+}
+
+export function confirmAllergyModal(params: {
+  title?: string
+  content: string
+  confirmText?: string
+  cancelText?: string
+}): Promise<boolean> {
+  return new Promise<boolean>((resolve) => {
+    uni.showModal({
+      title: params.title || '过敏原提醒',
+      content: params.content,
+      confirmText: params.confirmText || '确认继续',
+      cancelText: params.cancelText || '返回调整',
+      success: (res) => resolve(Boolean(res?.confirm)),
+      fail: () => resolve(false),
+    })
+  })
 }

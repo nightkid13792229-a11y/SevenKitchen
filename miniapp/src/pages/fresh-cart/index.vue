@@ -1346,6 +1346,19 @@ async function goCheckout() {
       amountShipping: quoteResult.value.amountShipping,
       amountTotal: quoteResult.value.amountTotal,
       discountAmount: quoteResult.value.totalDiscountAmount,
+      allergyWarning:
+        allergyRows.length > 0
+          ? {
+              dogName: dog?.name || '',
+              summaryText: `本单部分食谱含有「${dog?.name || '当前狗狗'}」过敏的食材：${allergyRows
+                .map((r) => `「${r.name}」（${r.allergyHits!.join('、')}）`)
+                .join('；')}。`,
+              items: allergyRows.map(
+                (r) => `「${r.name}」含 ${r.allergyHits!.join('、')}`,
+              ),
+              confirmed: true,
+            }
+          : undefined,
     });
 
     uni.navigateTo({

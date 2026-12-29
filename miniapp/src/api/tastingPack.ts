@@ -11,6 +11,7 @@ export interface TastingPackDish {
   coverImageUrl: string | null;
   sellingPoint: string | null;
   mainIngredientsSummary?: string | null;
+  ingredientNames?: string[];
   energyDensityKcalPerKg?: number | null;
   nutritionStandard?: string | null;
 }

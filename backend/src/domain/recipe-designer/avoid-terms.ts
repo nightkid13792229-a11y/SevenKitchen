@@ -38,13 +38,16 @@ const AVOID_TERMS = [
  * 匹配前先从文本里剔除这些词，避免“牛磺酸”被当成“牛”。
  */
 const TERM_EXCLUSIONS: Record<string, string[]> = {
-  牛: ['牛磺酸', '牛奶'],
+  牛: ['牛磺酸', '牛奶', '牛油果'],
+  羊: ['羊角蜜'],
+  鱼: ['鱼腥草'],
   乳: ['乳化'],
-  鸡: ['鸡蛋壳粉', '蛋壳粉'],
+  // 2026-12-30（方案 B + 决议 3）：鸡蛋壳粉按保守避开，不再从鸡/蛋中豁免；
+  // 仅保留非鸡/非蛋的专有名词防误报。
+  鸡: ['鸡毛菜', '鸡蛋果'],
   蛋: [
-    '鸡蛋壳粉',
-    '蛋壳粉',
     '蛋氨酸',
+    '鸡蛋果',
     '蛋白质',
     '粗蛋白',
     '高蛋白',
@@ -56,13 +59,24 @@ const TERM_EXCLUSIONS: Record<string, string[]> = {
   ],
 };
 
-/** 判断一个原料名是否真的命中某个忌口词（剔除牛磺酸/乳化等假阳性）。 */
+/** 判断一个原料名是否真的命中某个忌口词（剔除牛磺酸/乳化等假阳性；鸡肉过敏按方案 B 连带蛋/蛋壳粉）。 */
 export function itemMatchesAvoidTerm(itemName: string, term: string): boolean {
   let scrubbed = String(itemName ?? '');
   for (const exclusion of TERM_EXCLUSIONS[term] ?? []) {
     scrubbed = scrubbed.split(exclusion).join('');
   }
-  return scrubbed.includes(term);
+  if (scrubbed.includes(term)) {
+    return true;
+  }
+  // 方案 B：鸡肉过敏连带避开蛋类与蛋壳粉（同时剔除蛋氨酸/蛋白质等非蛋假阳性）
+  if (term === '鸡') {
+    let eggScrubbed = String(itemName ?? '');
+    for (const exclusion of TERM_EXCLUSIONS['蛋'] ?? []) {
+      eggScrubbed = eggScrubbed.split(exclusion).join('');
+    }
+    return eggScrubbed.includes('蛋');
+  }
+  return false;
 }
 
 /**

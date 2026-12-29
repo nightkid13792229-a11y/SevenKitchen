@@ -33,10 +33,14 @@ describe('extractAvoidTerms', () => {
     expect(terms).not.toContain('鱼');
   });
 
-  it('does not flag eggshell powder or methionine as egg', () => {
-    expect(itemMatchesAvoidTerm('鸡蛋壳粉', '蛋')).toBe(false);
-    expect(itemMatchesAvoidTerm('鸡蛋壳粉', '鸡')).toBe(false);
+  it('flags eggshell powder conservatively for both egg and chicken (Scheme B) while keeping methionine safe', () => {
+    expect(itemMatchesAvoidTerm('鸡蛋壳粉', '蛋')).toBe(true);
+    expect(itemMatchesAvoidTerm('鸡蛋壳粉', '鸡')).toBe(true);
+    expect(itemMatchesAvoidTerm('蛋壳粉', '鸡')).toBe(true);
     expect(itemMatchesAvoidTerm('蛋氨酸锌', '蛋')).toBe(false);
+    expect(itemMatchesAvoidTerm('蛋氨酸锌', '鸡')).toBe(false);
+    expect(itemMatchesAvoidTerm('牛油果', '牛')).toBe(false);
+    expect(itemMatchesAvoidTerm('鸡毛菜', '鸡')).toBe(false);
   });
 
   it('still flags real chicken liver and whole egg', () => {

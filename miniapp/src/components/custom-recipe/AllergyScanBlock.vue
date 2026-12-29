@@ -382,14 +382,15 @@ async function pickReport() {
     uni.hideLoading()
 
     if (foodCandidates.value.length === 0) {
+      // 必须在 resetScanState 清空 candidates 之前判断是否存在环境过敏原
+      const hasSkippedEnv = skipped.value.length > 0
       // 没有可确认的食物过敏原 = 这份报告不会进这一单，上传的文件要清掉
       await cleanupUploadedFiles(keys)
       resetScanState()
       uni.showToast({
-        title:
-          skipped.value.length > 0
-            ? '报告里只有环境类过敏原，请手工添加食物过敏原'
-            : '没识别到过敏原，请在下面手工添加',
+        title: hasSkippedEnv
+          ? '报告里只有环境类过敏原，和饮食无关，无需加入食物忌口'
+          : '没识别到过敏原，请在下面手工添加',
         icon: 'none',
         duration: 3000,
       })
@@ -462,10 +463,10 @@ async function pickReportDocument() {
     return
   }
 
-  const picked = await pickOneReportDocument()
-  if (!picked.path) return
+  const selectedDoc = await pickOneReportDocument()
+  if (!selectedDoc.path) return
 
-  if (picked.size > 10 * 1024 * 1024) {
+  if (selectedDoc.size > 10 * 1024 * 1024) {
     uni.showToast({ title: '文件不能超过 10MB', icon: 'none' })
     return
   }
@@ -475,7 +476,7 @@ async function pickReportDocument() {
   const attemptedKeys: string[] = []
 
   try {
-    const uploaded = await uploadCustomRecipeDraftAttachment(picked.path)
+    const uploaded = await uploadCustomRecipeDraftAttachment(selectedDoc.path)
     const fileUrl = String(uploaded?.url || '').trim()
     const key = String(uploaded?.key || '').trim()
     if (!fileUrl) {
@@ -485,7 +486,7 @@ async function pickReportDocument() {
 
     const res: any = await dogApi.extractHealthReport({
       imageUrl: fileUrl,
-      originalFilename: picked.name,
+      originalFilename: selectedDoc.name,
     })
     const data = res?.data || {}
     const items = buildPageItems(data)
@@ -515,13 +516,13 @@ async function pickReportDocument() {
     uni.hideLoading()
 
     if (foodCandidates.value.length === 0) {
+      const hasSkippedEnv = skipped.value.length > 0
       await cleanupUploadedFiles([key])
       resetScanState()
       uni.showToast({
-        title:
-          skipped.value.length > 0
-            ? '报告里只有环境类过敏原，请手工添加食物过敏原'
-            : '没识别到过敏原，请在下面手工添加',
+        title: hasSkippedEnv
+          ? '报告里只有环境类过敏原，和饮食无关，无需加入食物忌口'
+          : '没识别到过敏原，请在下面手工添加',
         icon: 'none',
         duration: 3000,
       })

@@ -1,5 +1,14 @@
 <template>
   <view class="checkout-page">
+    <!-- 付款前过敏复核提示条（有过敏冲突时展示，不遮挡页面） -->
+    <view v-if="checkoutAllergyWarning" class="section checkout-allergy-banner">
+      <view class="checkout-allergy-head">
+        <text class="checkout-allergy-badge">!</text>
+        <text class="checkout-allergy-title">过敏原提醒</text>
+      </view>
+      <text class="checkout-allergy-body">{{ checkoutAllergyWarning.summaryText }}</text>
+    </view>
+
     <!-- 管理员内部自用单开关（仅 ADMIN 且非试吃装现货、未建单前可见） -->
     <view v-if="showSelfUseToggle" class="section self-use-toggle-section">
       <view class="self-use-toggle-row">
@@ -808,6 +817,14 @@ import {
   formatPhoneDisplay,
   sortAddressesDefaultFirst,
 } from '../../utils/address-smart-parse';
+import { dogApi } from '../../api/dogs';
+import {
+  buildAllergyAlertMessage,
+  confirmAllergyModal,
+  matchRecipeAllergens,
+  normalizeDogAllergenProfile,
+  type CheckoutAllergyWarningPayload,
+} from '../../utils/dog-allergy-match';
 
 interface PackagePlanItem {
   packageSpecG: number;
@@ -890,6 +907,7 @@ interface MultiDraftRow {
 
 const selectedAddress = ref<Address | null>(null);
 const pricingSnapshotId = ref<string | null>(null);
+const checkoutAllergyWarning = ref<CheckoutAllergyWarningPayload | null>(null);
 const orderConfig = ref<OrderConfig>({
   dogId: '',
   dogName: '',
@@ -2161,12 +2179,40 @@ function loadDirectBuyItem(options: any) {
 
   pricingSnapshotId.value = optionSnapshotId || storedSnapshotId || null;
 
+  const storedWarning = storedConfig.allergyWarning as
+    | CheckoutAllergyWarningPayload
+    | undefined;
+  checkoutAllergyWarning.value =
+    storedWarning && storedWarning.summaryText
+      ? {
+          dogName: storedWarning.dogName || '',
+          summaryText: String(storedWarning.summaryText),
+          items: Array.isArray(storedWarning.items) ? storedWarning.items : [],
+          confirmed: Boolean(storedWarning.confirmed),
+        }
+      : null;
+
   directBuyPrice.value = buildDirectBuyPrice(storedConfig, options);
   orderConfig.value = buildDirectBuyOrderConfig(storedConfig, options);
   orderConfig.value.lifeStageLabel = readTextValue(
     storedConfig.lifeStageLabel,
     options.lifeStageLabel,
   );
+
+  // 若非前置页透传过敏结果（例如旧入口直达结算页），补查一次狗狗过敏档案作为兜底
+  if (
+    !checkoutAllergyWarning.value &&
+    orderConfig.value.orderKind !== 'TASTING_PACK' &&
+    orderConfig.value.dogId &&
+    orderConfig.value.recipeId
+  ) {
+    void checkFallbackAllergyWarning(
+      orderConfig.value.dogId,
+      orderConfig.value.recipeId,
+      orderConfig.value.dogName || '',
+      orderConfig.value.recipeName || '',
+    );
+  }
 
   if (
     orderConfig.value.orderKind === 'TASTING_PACK' &&
@@ -2480,8 +2526,69 @@ async function refreshDirectBuyPricingSnapshot(): Promise<{
 }
 
 // ========== 订单提交 ==========
+async function checkFallbackAllergyWarning(
+  dogId: string,
+  recipeId: string,
+  dogName: string,
+  recipeName: string,
+) {
+  try {
+    const [profileRes, recipeRes] = await Promise.all([
+      dogApi.allergenProfile(dogId),
+      request<any>({
+        url: `/recipes/${encodeURIComponent(recipeId)}`,
+        method: 'GET',
+        quiet: true,
+        suppressErrorToast: true,
+      }),
+    ]);
+    const profile =
+      profileRes?.code === 0
+        ? normalizeDogAllergenProfile(profileRes.data)
+        : null;
+    const rawItems = Array.isArray(recipeRes?.data?.items)
+      ? recipeRes.data.items
+      : [];
+    const ingredientNames = rawItems
+      .map((item: any) =>
+        String(item?.name || item?.ingredient?.name || item?.ingredientName || '').trim(),
+      )
+      .filter(Boolean);
+    const match = matchRecipeAllergens(ingredientNames, profile);
+    if (match.hasMatch) {
+      checkoutAllergyWarning.value = {
+        dogName,
+        summaryText: buildAllergyAlertMessage(dogName, match),
+        items: [`「${recipeName || '本单食谱'}」含 ${match.matchedIngredients.join('、')}`],
+        confirmed: false,
+      };
+    }
+  } catch {
+    // 兜底查询失败不阻塞正常结算
+  }
+}
+
 async function submitOrder(hasRefreshedSnapshot = false) {
   if ((submitting.value && !hasRefreshedSnapshot) || repricing.value) return;
+
+  // 补丁 5：若在前置页已确认过本次过敏提醒，这里不重复弹窗；
+  // 只有未在前置页确认时，付款前兜底弹一次二次确认弹窗。
+  if (
+    checkoutAllergyWarning.value &&
+    !checkoutAllergyWarning.value.confirmed
+  ) {
+    const okAllergy = await confirmAllergyModal({
+      title: '过敏原确认',
+      content: `${checkoutAllergyWarning.value.summaryText} 确认无误继续支付吗？`,
+      confirmText: '确认继续',
+      cancelText: '返回调整',
+    });
+    if (!okAllergy) return;
+    checkoutAllergyWarning.value = {
+      ...checkoutAllergyWarning.value,
+      confirmed: true,
+    };
+  }
 
   if (!activeSelfUse.value && !selectedAddress.value) {
     uni.pageScrollTo({ scrollTop: 0, duration: 250 });
@@ -4399,5 +4506,44 @@ function goToEditAddress(addressId: string) {
   font-size: 22rpx;
   color: #dc2626;
   padding: 4rpx 8rpx;
+}
+.checkout-allergy-banner {
+  background: #fbf4f1 !important;
+  border: 1rpx solid #e7cfc6 !important;
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+}
+
+.checkout-allergy-head {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+}
+
+.checkout-allergy-badge {
+  width: 32rpx;
+  height: 32rpx;
+  border-radius: 50%;
+  background: #b4553f;
+  color: #fbfcf7;
+  font-size: 20rpx;
+  font-weight: 700;
+  line-height: 32rpx;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.checkout-allergy-title {
+  font-size: 26rpx;
+  font-weight: 700;
+  color: #9c4531;
+}
+
+.checkout-allergy-body {
+  padding-left: 42rpx;
+  font-size: 23rpx;
+  color: #6b6653;
+  line-height: 1.55;
 }
 </style>

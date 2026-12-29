@@ -660,6 +660,17 @@ export class CustomRecipeService implements ICustomRecipeRepository {
     const isSelfUse = data.isSelfUse === true;
     const now = new Date();
 
+    const trimmedAllergyText =
+      data.allergyStatus === 'NO_ALLERGY'
+        ? null
+        : data.allergyText?.trim() || null;
+    const effectiveAllergies =
+      data.allergyStatus === 'NO_ALLERGY'
+        ? []
+        : trimmedAllergyText
+          ? []
+          : data.allergies || [];
+
     try {
       const created = await this.createOrderAtNextAvailableSlot(
         recipeQuantity,
@@ -669,16 +680,13 @@ export class CustomRecipeService implements ICustomRecipeRepository {
           dogId: data.dogId,
           targetGoal: data.targetGoal,
           needsHealthManagement: data.needsHealthManagement === true,
-          allergies: data.allergies || [],
           /**
-           * 2026-10-21：订单只保留一份过敏快照。
-           * 有结构化数组时不再同时保存自由文本，避免同一批过敏原双写；
-           * 只有顾客没有结构化数组时，才保留文本兜底。
+           * 2026-12-30（P0-1 修复）：顾客在定制页最新编辑的自由文本 allergyText
+           * 优先级高于档案带出的旧 allergies 数组；有 allergyText 时以它为唯一快照，
+           * 不再因旧数组非空而静默清空顾客新补充/修改的过敏内容。
            */
-          allergyText:
-            (data.allergies || []).length > 0
-              ? null
-              : data.allergyText?.trim() || null,
+          allergies: effectiveAllergies,
+          allergyText: trimmedAllergyText,
           allergyStatus: data.allergyStatus as AllergyAnswerStatus,
           clientRequestId: data.clientRequestId || null,
           // 本单报告草稿：付款前只存订单，不写狗狗档案

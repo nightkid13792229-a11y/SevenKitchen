@@ -36,6 +36,11 @@
  *   这样它可以被单元测试完整覆盖（见 tests/domain/dog/allergen-vocabulary.spec.ts）。
  */
 
+import {
+  extractCleanAllergenTerm,
+  isAllergyPlaceholder,
+} from './allergy-keywords';
+
 /** 词表里的一条过敏原 */
 export interface AllergenVocabularyEntry {
   /** 内部标识 */
@@ -127,6 +132,48 @@ export function buildAllergenVocabulary(params: {
   };
 }
 
+/**
+ * 过敏原连带避开规则（2026-12-30 老板定稿 · 方案 B）：
+ * 勾选「鸡肉」过敏时，自动连带避开「鸡蛋」类（鸡蛋、鸭蛋、鹌鹑蛋、鸡蛋壳粉）。
+ * 单向生效：仅勾选「鸡蛋」过敏时，不连带避开鸡肉。
+ */
+export const IMPLIED_ALLERGEN_CODES: Readonly<Record<string, readonly string[]>> = {
+  chicken: ['egg'],
+};
+
+/**
+ * 文本兜底匹配时的非致敏专有名词白名单（先从原料名中剔除，避免误伤）：
+ * 例如「蛋氨酸锌」不含鸡蛋、「牛磺酸」不是牛肉、「牛油果」不是牛肉。
+ */
+export const TEXT_FALLBACK_FALSE_POSITIVE_TERMS: readonly string[] = [
+  '蛋氨酸',
+  '牛磺酸',
+  '鱼腥草',
+  '牛油果',
+  '鸡蛋果',
+  '鸡毛菜',
+  '羊角蜜',
+  '蛋白质',
+  '粗蛋白',
+  '高蛋白',
+  '低蛋白',
+  '蛋白粉',
+  '动物蛋白',
+  '植物蛋白',
+  '优质蛋白',
+  '乳化剂',
+];
+
+function scrubFalsePositiveTerms(normalizedIngredientName: string): string {
+  let scrubbed = normalizedIngredientName;
+  for (const term of TEXT_FALLBACK_FALSE_POSITIVE_TERMS) {
+    if (scrubbed.includes(term)) {
+      scrubbed = scrubbed.split(term).join('');
+    }
+  }
+  return scrubbed;
+}
+
 /** 归一化一个词：去首尾空白、去全角空格、转小写 */
 export function normalizeTerm(value: unknown): string {
   return String(value ?? '')
@@ -193,18 +240,27 @@ export function findIngredientAllergenHits(params: {
   const unresolved: string[] = [];
 
   for (const allergen of dogAllergens) {
-    const code = params.vocabulary.termToCode.get(normalizeTerm(allergen));
+    if (isAllergyPlaceholder(allergen)) continue;
+
+    const cleaned = extractCleanAllergenTerm(allergen);
+    const code =
+      params.vocabulary.termToCode.get(normalizeTerm(allergen)) ??
+      (cleaned ? params.vocabulary.termToCode.get(normalizeTerm(cleaned)) : undefined);
     if (!code) {
-      unresolved.push(allergen);
+      unresolved.push(cleaned || allergen);
       continue;
     }
 
     const entry = params.vocabulary.entryByCode.get(code);
     const displayName = entry?.name ?? allergen;
+    const expandedCodes = new Set<string>([
+      code,
+      ...(IMPLIED_ALLERGEN_CODES[code] ?? []),
+    ]);
 
     for (const ingredient of ingredients) {
       const codes = params.vocabulary.ingredientIndex.get(ingredient.key);
-      if (!codes || !codes.includes(code)) continue;
+      if (!codes || !codes.some((c) => expandedCodes.has(c))) continue;
 
       push({
         allergen: displayName,
@@ -220,12 +276,16 @@ export function findIngredientAllergenHits(params: {
   // 只处理"词表里没有"的过敏原。收录过的词不再走这段 ——
   // 否则「鱼」这类短词会在「鱼腥草」上误报，
   // 而词表路径本来就能正确处理「鱼」。
+  // 同时要求 >=2 字并剔除非致敏专有名词（如蛋氨酸锌、牛磺酸、牛油果），防止误报。
   for (const allergen of unresolved) {
     const keyword = normalizeTerm(allergen);
-    if (!keyword) continue;
+    if (!keyword || keyword.length < 2 || isAllergyPlaceholder(keyword)) {
+      continue;
+    }
 
     for (const ingredient of ingredients) {
-      if (!ingredient.key.includes(keyword)) continue;
+      const scrubbedKey = scrubFalsePositiveTerms(ingredient.key);
+      if (!scrubbedKey.includes(keyword)) continue;
       push({
         allergen,
         allergenCode: null,

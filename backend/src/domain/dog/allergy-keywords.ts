@@ -29,12 +29,70 @@
  * 分隔符集合与改造前 `recipes.controller.ts` 的 normalizeKeywordList 完全一致，
  * 以保证推荐打分的既有行为不发生意料外的变化。
  */
+/** 无效占位词（不应被当作真实过敏原） */
+export const ALLERGY_PLACEHOLDER_TERMS = new Set([
+  '无',
+  '没有',
+  '不过敏',
+  '无过敏',
+  '无食物过敏',
+  '暂无',
+  '不确定',
+  '不清楚',
+  '无异常',
+  '正常',
+  'none',
+  'null',
+  'n/a',
+  'na',
+  '-',
+  '/',
+]);
+
+export function isAllergyPlaceholder(value?: string | null): boolean {
+  const normalized = String(value ?? '')
+    .replace(/[\u3000\s]+/g, '')
+    .trim()
+    .toLowerCase();
+  if (!normalized) return true;
+  return ALLERGY_PLACEHOLDER_TERMS.has(normalized);
+}
+
+/**
+ * 从“吃胡萝卜会拉稀 / 对三文鱼过敏 / 疑似鸵鸟肉”等自由描述里剥离前缀和症状尾词，
+ * 提取出可用于匹配的核心食材名（不影响原文本留存）。
+ */
+export function extractCleanAllergenTerm(value?: string | null): string {
+  let text = String(value ?? '')
+    .replace(/[\u3000\s]+/g, '')
+    .trim();
+  if (!text) return '';
+
+  // 去掉括号里的补充说明，如 "鸡肉(红疹)" -> "鸡肉"
+  text = text.replace(/[（(][^）)]*[）)]/g, '').trim();
+  // 去掉常见前缀
+  text = text
+    .replace(/^(疑似|可能|好像|有点|轻微|严重|高度|确定|确诊|已知)+/, '')
+    .replace(/^(对|吃|喝|喂|吃了|喝了|一吃|每次吃)+/, '')
+    .trim();
+  // 去掉常见症状/否定尾词
+  text = text
+    .replace(
+      /(会|容易|就|有点|轻微|严重)?(过敏|不耐受|拉稀|腹泻|软便|拉肚子|呕吐|吐|抓痒|痒|瘙痒|红疹|起疹|泪痕|耳炎|掉毛|皮肤红|不行|不能吃|不吃|忌口).*$/,
+      '',
+    )
+    .trim();
+
+  if (!text || isAllergyPlaceholder(text)) return '';
+  return text;
+}
+
 export function splitAllergyKeywords(value?: string | null): string[] {
   if (!value) return [];
   return value
     .split(/[,，、;；\n\r]/)
     .map((item) => item.trim().toLowerCase())
-    .filter(Boolean);
+    .filter((item) => Boolean(item) && !isAllergyPlaceholder(item));
 }
 
 /**

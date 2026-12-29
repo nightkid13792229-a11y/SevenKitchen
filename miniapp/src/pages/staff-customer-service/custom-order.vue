@@ -201,16 +201,31 @@ const allergySummary = computed(() => {
   if (Array.isArray(order.value?.allergies) && order.value.allergies.length > 0) {
     parts.push(order.value.allergies.join('、'))
   }
-  const dogRecords = Array.isArray(dog.value?.allergyRecords) ? dog.value.allergyRecords : []
+  const dogRecords = Array.isArray(dog.value?.allergyRecords)
+    ? dog.value.allergyRecords.filter(
+        (r: any) => String(r?.certainty || '').toUpperCase() !== 'RULED_OUT',
+      )
+    : []
   if (dogRecords.length > 0) {
     parts.push(
       `档案记录：${dogRecords.map((r: any) => r.allergen).filter(Boolean).join('、')}`,
     )
-  } else if (Array.isArray(dog.value?.allergyFoods) && dog.value.allergyFoods.length > 0) {
-    parts.push(`档案过敏：${dog.value.allergyFoods.join('、')}`)
+  } else {
+    const rawFoods = dog.value?.allergyFoods
+    const foodText = Array.isArray(rawFoods)
+      ? rawFoods.filter(Boolean).join('、')
+      : String(rawFoods || '').trim()
+    if (foodText && foodText !== '无' && foodText !== '没有' && foodText !== '不过敏') {
+      parts.push(`档案过敏：${foodText}`)
+    }
   }
   if (parts.length > 0) return parts.join('；')
-  if (order.value?.allergyStatus === 'NONE') return '顾客明确勾选：无过敏'
+  if (
+    order.value?.allergyStatus === 'NO_ALLERGY' ||
+    order.value?.allergyStatus === 'NONE'
+  ) {
+    return '顾客明确勾选：无过敏'
+  }
   return ''
 })
 

@@ -403,10 +403,12 @@ export class AllergenVocabularyService {
       return { ...empty, allergens: dedupeAllergens(allergens) };
     }
 
-    // 原料库里有哪些食材会被这些过敏原命中。
-    // ingredientIndex 的键是归一化过的，这里还原成原始食材名给界面用。
-    const ingredientNames = Array.from(vocab.ingredientIndex.keys());
+    // 原料库里有哪些食材会被这些过敏原命中（P0-5：覆盖全库全部原料，不只查已挂标签的原料，
+    // 让词表外食材如蓝莓/胡萝卜以及未挂标签的新原料都能走名称兜底匹配）。
     const originalNames = await this.loadIngredientNamesByNormalizedKey();
+    const ingredientNames = Array.from(
+      new Set([...vocab.ingredientIndex.keys(), ...originalNames.keys()]),
+    );
     const toOriginal = (key: string) => originalNames.get(key) ?? key;
 
     const allHits = findIngredientAllergenHits({

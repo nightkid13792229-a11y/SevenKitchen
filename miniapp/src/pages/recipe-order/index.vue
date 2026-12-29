@@ -775,8 +775,10 @@ import { setPendingLoginRedirect } from '../../utils/login-intent'
 import { dogApi } from '../../api/dogs'
 import {
   buildAllergyAlertMessage,
+  confirmAllergyModal,
   matchRecipeAllergens,
   normalizeDogAllergenProfile,
+  type CheckoutAllergyWarningPayload,
   type DogAllergenProfile,
 } from '../../utils/dog-allergy-match'
 import {
@@ -2463,6 +2465,19 @@ function goExcludeAllergenRecipes() {
 async function buyNow() {
   if (!canBuyNow.value) return
 
+  // 1. 过敏原下单前二次确认（决议 1：柔和弹窗确认，不做死拦截；确认后带标记进结算页避免重复弹窗）
+  if (orderAllergyMatch.value.hasMatch) {
+    const dogLabel = selectedDog.value?.name ? `「${selectedDog.value.name}」` : '当前狗狗'
+    const hitsText = orderAllergyMatch.value.matchedIngredients.join('、')
+    const okAllergy = await confirmAllergyModal({
+      title: '过敏原提醒',
+      content: `这道食谱含有${dogLabel}过敏的食材：${hitsText}。确认还要继续下单吗？`,
+      confirmText: '确认继续',
+      cancelText: '返回调整',
+    })
+    if (!okAllergy) return
+  }
+
   if (lifeStageRisk.value === 'HIGH' && !acknowledgedForOrder.value) {
     const confirmed = await confirmLifeStageMismatch({
       recipeId: recipeId.value,
@@ -2532,6 +2547,19 @@ async function continueBuyNow() {
       recalledWeightPlan.value && isBuyAgainForSelectedDog.value
         ? autoConfigParams.value.sourceOrderId || undefined
         : undefined,
+    allergyWarning: orderAllergyMatch.value.hasMatch
+      ? ({
+          dogName: selectedDog.value?.name || '',
+          summaryText: buildAllergyAlertMessage(
+            selectedDog.value?.name || '',
+            orderAllergyMatch.value,
+          ),
+          items: [
+            `「${recipe.value.name}」含 ${orderAllergyMatch.value.matchedIngredients.join('、')}`,
+          ],
+          confirmed: true,
+        } satisfies CheckoutAllergyWarningPayload)
+      : undefined,
   }
 
   acknowledgedForOrder.value = false
@@ -2676,7 +2704,7 @@ function goToFreshCartFromOrder() {
   uni.navigateTo({ url: '/pages/fresh-cart/index' })
 }
 
-function handleAddCurrentToFreshCart() {
+async function handleAddCurrentToFreshCart() {
   if (!recipeId.value || !recipe.value?.id) {
     uni.showToast({ title: '食谱信息加载中，请稍候', icon: 'none' })
     return
@@ -2684,6 +2712,17 @@ function handleAddCurrentToFreshCart() {
   if (customState.value === 'editing') {
     uni.showToast({ title: '请先点击「确认规格」保存自定义分装', icon: 'none' })
     return
+  }
+  if (orderAllergyMatch.value.hasMatch) {
+    const dogLabel = selectedDog.value?.name ? `「${selectedDog.value.name}」` : '当前狗狗'
+    const hitsText = orderAllergyMatch.value.matchedIngredients.join('、')
+    const okAllergy = await confirmAllergyModal({
+      title: '过敏原提醒',
+      content: `这道食谱含有${dogLabel}过敏的食材：${hitsText}。确认还要加入购物车吗？`,
+      confirmText: '确认加购',
+      cancelText: '先不加',
+    })
+    if (!okAllergy) return
   }
   const rawEffectiveDays =
     dogPanelState.value === 'empty' &&

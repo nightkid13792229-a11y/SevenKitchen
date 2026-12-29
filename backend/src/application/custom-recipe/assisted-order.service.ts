@@ -295,6 +295,17 @@ export class AssistedOrderService {
 
     const collectedAt = payment.collected ? new Date() : null;
 
+    const normalizedAllergyText =
+      input.allergyStatus === 'NO_ALLERGY'
+        ? null
+        : this.normalizeOptional(input.allergyText);
+    const effectiveAllergies =
+      input.allergyStatus === 'NO_ALLERGY'
+        ? []
+        : normalizedAllergyText
+          ? []
+          : allergies;
+
     // 5) 排期 + 落库（与自助单共用；按份数占名额）
     const order = await this.customRecipeService.createOrderAtNextAvailableSlot(
       recipeQuantity,
@@ -308,12 +319,9 @@ export class AssistedOrderService {
          * 目标是顾客定的，勾选与否不影响报价/排期。
          */
         needsHealthManagement: false,
-        allergies,
-        // 与自助单一致：有结构化数组时不再同时写文本快照
-        allergyText:
-          allergies.length > 0
-            ? null
-            : this.normalizeOptional(input.allergyText),
+        // 与自助单一致（P0-1 修复）：有最新编辑的 allergyText 时以文本为唯一快照，不被旧数组清空
+        allergies: effectiveAllergies,
+        allergyText: normalizedAllergyText,
         allergyStatus: input.allergyStatus,
         // 代客单没有顾客端幂等键；同一顾客重复下单由人工判断
         clientRequestId: null,

@@ -1187,14 +1187,17 @@ async function submitConfirmedOrder() {
     await subscriptionRequest;
     const { reportDrafts, ...orderForm } = form.value;
     const isNoAllergy = draft.value?.hasFoodAllergy === false;
-    const submittedAllergies = isNoAllergy
-      ? []
-      : Array.isArray(orderForm.allergies)
-        ? orderForm.allergies
-        : [];
     const submittedAllergyText = isNoAllergy
       ? ''
-      : String(orderForm.allergyText || '');
+      : String(orderForm.allergyText || '').trim();
+    // P0-1 修复：只要顾客在文本框确认了过敏文本，以 allergyText 为唯一提交口径，
+    // 不再附带档案预填的旧 allergies 数组，防止手改内容被覆盖。
+    const submittedAllergies =
+      isNoAllergy || submittedAllergyText
+        ? []
+        : Array.isArray(orderForm.allergies)
+          ? orderForm.allergies
+          : [];
     const submittedReportDrafts =
       isNoAllergy || !Array.isArray(reportDrafts) ? [] : reportDrafts;
     const payload = {

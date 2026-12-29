@@ -262,8 +262,9 @@ describe('CustomRecipeService · 档案同步时点', () => {
     expect(mockPrismaService.customRecipeOrder.update).not.toHaveBeenCalled();
 
     const data = mockPrismaService.customRecipeOrder.create.mock.calls[0][0].data;
-    // 有结构化数组时不再同时保存文本，避免双写
-    expect(data.allergyText).toBeNull();
+    // P0-1 修复：有顾客最新编辑的文本时，以 allergyText 为唯一快照，不因旧数组存在而被清空
+    expect(data.allergyText).toBe('鸡肉、牛肉');
+    expect(data.allergies).toEqual([]);
     expect(data.syncToHealthProfile).toBe(true);
     expect(data.allergyReportDrafts).toHaveLength(1);
     expect(data.healthInfoSyncedAt).toBeUndefined();

@@ -37,6 +37,50 @@
         </view>
       </view>
 
+      <!-- 按狗狗核对过敏提醒（有建档且存在过敏原时展示） -->
+      <view v-if="dogsWithAllergens.length > 0" class="section allergy-check-section">
+        <view v-if="dogsWithAllergens.length > 1" class="allergy-dog-row">
+          <text class="allergy-dog-label">按狗狗核对</text>
+          <view class="allergy-dog-pills">
+            <text
+              class="allergy-dog-pill"
+              :class="{ 'is-active': selectedAllergyDogId === 'all' }"
+              @tap="selectedAllergyDogId = 'all'"
+            >全部狗狗</text>
+            <text
+              v-for="dog in dogsWithAllergens"
+              :key="dog.id"
+              class="allergy-dog-pill"
+              :class="{ 'is-active': selectedAllergyDogId === dog.id }"
+              @tap="selectedAllergyDogId = dog.id"
+            >{{ dog.name }}</text>
+          </view>
+        </view>
+
+        <view v-if="visibleConflictDishCount > 0" class="soft-allergy-alert">
+          <view class="soft-allergy-alert__head">
+            <text class="soft-alert-badge">!</text>
+            <text class="soft-allergy-alert__title">
+              本试吃装有 {{ visibleConflictDishCount }} 道含过敏食材
+            </text>
+          </view>
+          <text class="soft-allergy-alert__body">
+            已在下方标出涉及的菜品。如果是给家里其他狗狗选购，可以确认后继续下单。
+          </text>
+          <view class="soft-allergy-alert__foot">
+            <view class="soft-alert-outline-btn" @tap="goExcludeAllergenRecipes">
+              <text class="soft-alert-outline-btn__text">查看不含{{ primaryAllergenLabel }}的单品食谱 ›</text>
+            </view>
+          </view>
+        </view>
+
+        <view v-else class="safe-allergy-bar">
+          <text class="safe-allergy-bar__text">
+            ✓ 本试吃装内全部食谱均未命中当前狗狗的过敏原，可安心选购
+          </text>
+        </view>
+      </view>
+
       <view class="section">
         <view class="section-head">
           <text class="section-title">包含 {{ pack.items.length }} 道食谱</text>
@@ -46,6 +90,7 @@
           v-for="dish in pack.items"
           :key="dish.id"
           class="dish"
+          :class="{ 'dish--allergy-hit': getDishAllergyHits(dish).length > 0 }"
           @tap="openDishDrawer(dish)"
         >
           <view class="dish-cover-wrap">
@@ -57,7 +102,21 @@
             />
           </view>
           <view class="dish-body">
-            <text class="dish-name">{{ dish.name }}</text>
+            <view class="dish-title-row">
+              <text class="dish-name">{{ dish.name }}</text>
+              <text
+                v-if="getDishAllergyHits(dish).length > 0"
+                class="dish-allergy-tag dish-allergy-tag--hit"
+              >含过敏原</text>
+              <text
+                v-else-if="dogsWithAllergens.length > 0"
+                class="dish-allergy-tag dish-allergy-tag--safe"
+              >可安心吃</text>
+            </view>
+            <text
+              v-if="getDishAllergyHits(dish).length > 0"
+              class="dish-allergy-detail"
+            >{{ formatDishAllergyHitText(dish) }}</text>
             <text v-if="dish.mainIngredientsSummary" class="dish-point">{{
               dish.mainIngredientsSummary
             }}</text>
@@ -191,6 +250,27 @@ import {
 } from '../../api/tastingPack';
 import CustomerServiceInlineButton from '../../components/CustomerServiceInlineButton.vue';
 import { getRecipeShareImageUrl } from '../../utils/config';
+import { dogApi } from '../../api/dogs';
+import {
+  confirmAllergyModal,
+  matchRecipeAllergens,
+  normalizeDogAllergenProfile,
+  type CheckoutAllergyWarningPayload,
+  type DogAllergenProfile,
+} from '../../utils/dog-allergy-match';
+
+interface DogWithAllergenProfile {
+  id: string;
+  name: string;
+  profile: DogAllergenProfile;
+}
+
+interface DishDogAllergyHit {
+  dogId: string;
+  dogName: string;
+  matchedIngredients: string[];
+  allergenNames: string[];
+}
 
 const loading = ref(true);
 const submitting = ref(false);
@@ -198,6 +278,8 @@ const errorMessage = ref('');
 const pack = ref<TastingPack | null>(null);
 const sets = ref(1);
 const drawerDish = ref<TastingPackDish | null>(null);
+const dogsWithAllergens = ref<DogWithAllergenProfile[]>([]);
+const selectedAllergyDogId = ref<string>('all');
 
 const quote = ref<{
   amountProduct: number;
@@ -254,6 +336,144 @@ function hasAuthSession(): boolean {
   return Boolean(uni.getStorageSync('customer_id') || uni.getStorageSync('token'));
 }
 
+function getDishIngredientsForMatch(dish: TastingPackDish): string[] {
+  if (Array.isArray(dish.ingredientNames) && dish.ingredientNames.length > 0) {
+    return dish.ingredientNames;
+  }
+  return String(dish.mainIngredientsSummary || '')
+    .split(/[、,，/]+/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+const activeDogsForDisplay = computed(() => {
+  if (selectedAllergyDogId.value === 'all') return dogsWithAllergens.value;
+  return dogsWithAllergens.value.filter(
+    (d) => d.id === selectedAllergyDogId.value,
+  );
+});
+
+function computeDishHitsForDogs(
+  dish: TastingPackDish,
+  dogs: DogWithAllergenProfile[],
+): DishDogAllergyHit[] {
+  const names = getDishIngredientsForMatch(dish);
+  if (names.length === 0 || dogs.length === 0) return [];
+  const hits: DishDogAllergyHit[] = [];
+  for (const dog of dogs) {
+    const res = matchRecipeAllergens(names, dog.profile);
+    if (res.hasMatch) {
+      hits.push({
+        dogId: dog.id,
+        dogName: dog.name,
+        matchedIngredients: res.matchedIngredients,
+        allergenNames: res.allergenNames,
+      });
+    }
+  }
+  return hits;
+}
+
+function getDishAllergyHits(dish: TastingPackDish): DishDogAllergyHit[] {
+  return computeDishHitsForDogs(dish, activeDogsForDisplay.value);
+}
+
+function formatDishAllergyHitText(dish: TastingPackDish): string {
+  const hits = getDishAllergyHits(dish);
+  return hits
+    .map((h) => `${h.dogName}：含 ${h.matchedIngredients.join('、')}`)
+    .join('；');
+}
+
+const visibleConflictDishCount = computed(() => {
+  if (!pack.value) return 0;
+  return pack.value.items.filter((d) => getDishAllergyHits(d).length > 0).length;
+});
+
+const primaryAllergenLabel = computed(() => {
+  const names: string[] = [];
+  for (const dog of activeDogsForDisplay.value) {
+    for (const entry of dog.profile.allergens) {
+      if (String(entry.certainty || '').toUpperCase() === 'RULED_OUT') continue;
+      const label = entry.standardName || entry.allergen;
+      if (label && !names.includes(label)) names.push(label);
+    }
+  }
+  return names.slice(0, 2).join('、') || '过敏食材';
+});
+
+async function loadDogAllergenProfiles() {
+  if (!hasAuthSession()) {
+    dogsWithAllergens.value = [];
+    return;
+  }
+  try {
+    const res: any = await dogApi.list();
+    const list: any[] = res?.code === 0 && Array.isArray(res?.data) ? res.data : [];
+    if (list.length === 0) {
+      dogsWithAllergens.value = [];
+      return;
+    }
+    const profiles = await Promise.all(
+      list.map(async (dog) => {
+        try {
+          const pRes: any = await dogApi.allergenProfile(dog.id);
+          const normalized =
+            pRes?.code === 0 ? normalizeDogAllergenProfile(pRes.data) : null;
+          if (normalized && normalized.hasAnyAllergen) {
+            return {
+              id: String(dog.id),
+              name: String(dog.name || '狗狗'),
+              profile: normalized,
+            };
+          }
+          return null;
+        } catch {
+          return null;
+        }
+      }),
+    );
+    dogsWithAllergens.value = profiles.filter(
+      (item): item is DogWithAllergenProfile => Boolean(item),
+    );
+    if (
+      selectedAllergyDogId.value !== 'all' &&
+      !dogsWithAllergens.value.some((d) => d.id === selectedAllergyDogId.value)
+    ) {
+      selectedAllergyDogId.value = 'all';
+    }
+  } catch {
+    // 过敏读取失败不阻塞试吃装浏览
+  }
+}
+
+function goExcludeAllergenRecipes() {
+  const terms = Array.from(
+    new Set(
+      activeDogsForDisplay.value.flatMap((d) => [
+        ...d.profile.avoidedIngredientNames,
+        ...d.profile.allergens
+          .filter((e) => String(e.certainty || '').toUpperCase() !== 'RULED_OUT')
+          .map((e) => e.standardName || e.allergen),
+      ]),
+    ),
+  ).filter(Boolean);
+  if (terms.length > 0) {
+    try {
+      uni.setStorageSync('home_pending_avoid_allergen_filter', {
+        terms,
+        label: primaryAllergenLabel.value,
+      });
+    } catch {
+      // ignore storage error
+    }
+  }
+  uni.switchTab({
+    url: '/pages/home/index',
+    fail: () => uni.reLaunch({ url: '/pages/home/index' }),
+  });
+}
+
 function openDishDrawer(dish: TastingPackDish) {
   drawerDish.value = dish;
 }
@@ -268,6 +488,7 @@ async function load() {
     if (res.code === 0 && res.data?.pack) {
       pack.value = res.data.pack;
       if (hasAuthSession()) {
+        void loadDogAllergenProfiles();
         try {
           await refreshQuote();
         } catch {
@@ -325,6 +546,9 @@ async function changeSets(delta: number) {
 }
 
 onShow(() => {
+  if (hasAuthSession()) {
+    void loadDogAllergenProfiles();
+  }
   if (pack.value && hasAuthSession() && !quote.value) {
     void refreshQuote().catch(() => {
       // 静默失败，用户点立即购买时仍会重试
@@ -340,6 +564,28 @@ async function buyNow() {
     return;
   }
 
+  // P0-2 + 决议 1：试吃装购买前核对名下狗狗过敏原，命中时弹出二次确认
+  const conflictLines: string[] = [];
+  for (const dish of pack.value.items) {
+    const hits = computeDishHitsForDogs(dish, dogsWithAllergens.value);
+    if (hits.length > 0) {
+      const detail = hits
+        .map((h) => `${h.dogName}（含 ${h.matchedIngredients.join('、')}）`)
+        .join('、');
+      conflictLines.push(`「${dish.name}」：${detail}`);
+    }
+  }
+
+  if (conflictLines.length > 0) {
+    const okAllergy = await confirmAllergyModal({
+      title: '试吃装过敏提醒',
+      content: `本试吃装中部分菜品含有狗狗过敏的食材：${conflictLines.join('；')}。确认还要继续购买吗？`,
+      confirmText: '确认继续',
+      cancelText: '返回看看其它',
+    });
+    if (!okAllergy) return;
+  }
+
   submitting.value = true;
   try {
     const res = await quoteTastingPack({
@@ -353,6 +599,15 @@ async function buyNow() {
       });
       return;
     }
+
+    const allergyWarning: CheckoutAllergyWarningPayload | undefined =
+      conflictLines.length > 0
+        ? {
+            summaryText: `本试吃装含过敏食材：${conflictLines.join('；')}。`,
+            items: conflictLines,
+            confirmed: true,
+          }
+        : undefined;
 
     uni.setStorageSync('direct_buy_order_config', {
       orderKind: 'TASTING_PACK',
@@ -378,6 +633,7 @@ async function buyNow() {
       amountProduct: res.data.amountProduct,
       amountShipping: res.data.amountShipping,
       amountTotal: res.data.amountTotal,
+      allergyWarning,
     });
 
     uni.navigateTo({
@@ -792,5 +1048,161 @@ onShareAppMessage(() => ({
   font-size: 26rpx;
   color: #26261f;
   line-height: 1.6;
+}
+
+/* 过敏原提醒与逐道标红样式 */
+.allergy-check-section {
+  gap: 16rpx;
+}
+
+.allergy-dog-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14rpx;
+  flex-wrap: wrap;
+}
+
+.allergy-dog-label {
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #26261f;
+}
+
+.allergy-dog-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10rpx;
+}
+
+.allergy-dog-pill {
+  font-size: 22rpx;
+  padding: 6rpx 18rpx;
+  border-radius: 999rpx;
+  background: #f6f7f1;
+  color: #6b6653;
+  border: 1rpx solid #e5e8d4;
+}
+
+.allergy-dog-pill.is-active {
+  background: #1e3a2f;
+  color: #fbfcf7;
+  border-color: #1e3a2f;
+  font-weight: 600;
+}
+
+.soft-allergy-alert {
+  padding: 20rpx 22rpx;
+  border-radius: 18rpx;
+  background: #fbf4f1;
+  border: 1rpx solid #e7cfc6;
+  display: flex;
+  flex-direction: column;
+  gap: 10rpx;
+}
+
+.soft-allergy-alert__head {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+}
+
+.soft-alert-badge {
+  width: 32rpx;
+  height: 32rpx;
+  border-radius: 50%;
+  background: #b4553f;
+  color: #fbfcf7;
+  font-size: 20rpx;
+  font-weight: 700;
+  line-height: 32rpx;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.soft-allergy-alert__title {
+  font-size: 26rpx;
+  font-weight: 700;
+  color: #9c4531;
+}
+
+.soft-allergy-alert__body {
+  padding-left: 42rpx;
+  font-size: 23rpx;
+  color: #6b6653;
+  line-height: 1.55;
+}
+
+.soft-allergy-alert__foot {
+  padding-left: 42rpx;
+  display: flex;
+  justify-content: flex-start;
+  margin-top: 4rpx;
+}
+
+.soft-alert-outline-btn {
+  padding: 8rpx 20rpx;
+  border-radius: 999rpx;
+  background: #fbfcf7;
+  border: 1rpx solid #d9a99a;
+}
+
+.soft-alert-outline-btn__text {
+  font-size: 22rpx;
+  font-weight: 600;
+  color: #9c4531;
+}
+
+.safe-allergy-bar {
+  padding: 16rpx 20rpx;
+  border-radius: 14rpx;
+  background: #e9f5ee;
+  border: 1rpx solid #c4e3d0;
+}
+
+.safe-allergy-bar__text {
+  font-size: 23rpx;
+  color: #0f6b43;
+  font-weight: 600;
+}
+
+.dish--allergy-hit {
+  background: #fdf8f6;
+  border-radius: 14rpx;
+  padding: 14rpx 12rpx;
+  border: 1rpx solid #e7cfc6;
+}
+
+.dish-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  flex-wrap: wrap;
+}
+
+.dish-allergy-tag {
+  font-size: 20rpx;
+  padding: 2rpx 12rpx;
+  border-radius: 999rpx;
+  font-weight: 600;
+}
+
+.dish-allergy-tag--hit {
+  background: #fbeceb;
+  color: #a63d33;
+  border: 1rpx solid #e6b7b0;
+}
+
+.dish-allergy-tag--safe {
+  background: #e9f5ee;
+  color: #0f6b43;
+  border: 1rpx solid #c4e3d0;
+}
+
+.dish-allergy-detail {
+  font-size: 22rpx;
+  color: #9c4531;
+  font-weight: 600;
+  line-height: 1.45;
 }
 </style>

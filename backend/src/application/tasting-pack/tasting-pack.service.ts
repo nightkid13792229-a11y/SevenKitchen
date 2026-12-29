@@ -81,6 +81,8 @@ export interface TastingPackItemView {
   coverImageUrl: string | null;
   sellingPoint: string | null;
   mainIngredientsSummary: string | null;
+  /** 本道食谱全部原料及补剂名称（用于试吃装过敏原完整校验） */
+  ingredientNames?: string[];
   energyDensityKcalPerKg: number | null;
   nutritionStandard: string | null;
 }
@@ -497,20 +499,80 @@ export class TastingPackService {
 
   private async toShelfView(pack: any): Promise<TastingPackShelfView> {
     const recipeIds = (pack.items ?? []).map((item: any) => item.recipeId);
-    const [quote, shippingEstimate, config] = await Promise.all([
-      this.buildQuote(pack, 1),
-      this.estimateShipping(recipeIds, 1),
-      this.configService.getConfig(),
-    ]);
+    const [quote, shippingEstimate, config, ingredientNamesByRecipeId] =
+      await Promise.all([
+        this.buildQuote(pack, 1),
+        this.estimateShipping(recipeIds, 1),
+        this.configService.getConfig(),
+        this.loadRecipeIngredientNamesMap(pack.items ?? []),
+      ]);
+
+    const adminView = this.toAdminView(pack);
+    const enrichedItems = adminView.items.map((item) => {
+      if (Array.isArray(item.ingredientNames) && item.ingredientNames.length > 0) {
+        return item;
+      }
+      const hydrated = ingredientNamesByRecipeId.get(item.recipeId);
+      return {
+        ...item,
+        ingredientNames: hydrated && hydrated.length > 0 ? hydrated : [],
+      };
+    });
 
     return {
-      ...this.toAdminView(pack),
+      ...adminView,
+      items: enrichedItems,
       maxSetsPerOrder: TASTING_PACK_MAX_SETS_PER_ORDER,
       unitPrice: quote.unitPrice,
       estimatedShippingDate: shippingEstimate.estimatedShippingDate,
       isShipsToday: shippingEstimate.isShipsToday,
       shelfLifeMonths: config.shelfLifeMonths ?? 6,
     };
+  }
+
+  private async loadRecipeIngredientNamesMap(
+    items: Array<{ recipeId: string; recipeSnapshot?: any }>,
+  ): Promise<Map<string, string[]>> {
+    const result = new Map<string, string[]>();
+    const missingRecipeIds = Array.from(
+      new Set(
+        items
+          .filter((item) => {
+            const snap = (item.recipeSnapshot ?? {}) as Record<string, any>;
+            return (
+              !Array.isArray(snap.allIngredientNames) ||
+              snap.allIngredientNames.length === 0
+            );
+          })
+          .map((item) => item.recipeId)
+          .filter(Boolean),
+      ),
+    );
+
+    if (
+      missingRecipeIds.length === 0 ||
+      !this.prisma.recipeItem?.findMany
+    ) {
+      return result;
+    }
+
+    const rows = await this.prisma.recipeItem.findMany({
+      where: { recipeId: { in: missingRecipeIds } },
+      select: {
+        recipeId: true,
+        ingredient: { select: { name: true } },
+      },
+    });
+
+    for (const row of rows) {
+      const name = String(row.ingredient?.name || '').trim();
+      if (!name) continue;
+      const list = result.get(row.recipeId) ?? [];
+      if (!list.includes(name)) list.push(name);
+      result.set(row.recipeId, list);
+    }
+
+    return result;
   }
 
   private toAdminView(pack: any): TastingPackAdminView {
@@ -524,6 +586,9 @@ export class TastingPackService {
         coverImageUrl: snapshot.coverImageUrl ?? null,
         sellingPoint: snapshot.sellingPoint ?? null,
         mainIngredientsSummary: snapshot.mainIngredientsSummary ?? null,
+        ingredientNames: Array.isArray(snapshot.allIngredientNames)
+          ? snapshot.allIngredientNames
+          : undefined,
         energyDensityKcalPerKg:
           typeof snapshot.energyDensityKcalPerKg === 'number'
             ? snapshot.energyDensityKcalPerKg
@@ -640,6 +705,17 @@ export class TastingPackService {
         .filter((entry: any) => entry.name && entry.type === 'FOOD')
         .sort((a: any, b: any) => b.ratio - a.ratio);
 
+      const allIngredientNames = Array.from(
+        new Set(
+          (recipe.items ?? [])
+            .map((ri: any) => {
+              const meta = ingredientMap.get(ri.ingredientId);
+              return String(meta?.name ?? ri.ingredientName ?? '').trim();
+            })
+            .filter(Boolean),
+        ),
+      );
+
       const mainIngredientsSummary =
         foodIngredients.length > 0
           ? foodIngredients
@@ -657,6 +733,7 @@ export class TastingPackService {
           coverImageUrl: recipe.coverImageUrl ?? null,
           sellingPoint: recipe.sellingPoint ?? null,
           mainIngredientsSummary,
+          allIngredientNames,
           energyDensityKcalPerKg:
             typeof recipe.energyDensityKcalPerKg === 'number'
               ? recipe.energyDensityKcalPerKg

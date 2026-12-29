@@ -261,6 +261,60 @@ describe('allergen vocabulary', () => {
       expect(hits.find((hit) => hit.allergen === '鸡肉')?.via).toBe('VOCABULARY');
       expect(hits.find((hit) => hit.allergen === '鸵鸟肉')?.via).toBe('TEXT');
     });
+
+    it('方案 B：鸡肉过敏自动连带命中鸡蛋与鸡蛋壳粉；单独鸡蛋过敏不连带鸡肉', () => {
+      const vocabWithEgg = buildAllergenVocabulary({
+        entries: [
+          ...ENTRIES,
+          { code: 'egg', name: '鸡蛋', aliases: ['蛋', '蛋壳', '蛋黄'], commonRank: 50 },
+        ],
+        links: [
+          ...LINKS.filter((link) => link.allergenCode),
+          { ingredientName: '鸡蛋', allergenCode: 'egg' },
+          { ingredientName: '鸡蛋壳粉', allergenCode: 'egg' },
+        ],
+      });
+
+      const chickenHits = findIngredientAllergenHits({
+        dogAllergens: ['鸡肉'],
+        ingredientNames: ['鸡胸', '鸡蛋', '鸡蛋壳粉', '牛霖'],
+        vocabulary: vocabWithEgg,
+      });
+      expect(chickenHits.map((h) => h.ingredientName).sort()).toEqual(
+        ['鸡胸', '鸡蛋', '鸡蛋壳粉'].sort(),
+      );
+
+      const eggOnlyHits = findIngredientAllergenHits({
+        dogAllergens: ['鸡蛋'],
+        ingredientNames: ['鸡胸', '鸡蛋', '鸡蛋壳粉', '牛霖'],
+        vocabulary: vocabWithEgg,
+      });
+      expect(eggOnlyHits.map((h) => h.ingredientName).sort()).toEqual([
+        '鸡蛋',
+        '鸡蛋壳粉',
+      ]);
+    });
+
+    it('自动剥离症状描述且不误伤蛋氨酸锌、牛磺酸、牛油果', () => {
+      const hits = findIngredientAllergenHits({
+        dogAllergens: ['吃胡萝卜会拉稀', '疑似鸡胸肉软便', '不过敏', '无'],
+        ingredientNames: ['有机胡萝卜', '鸡胸', '蛋氨酸锌', '牛磺酸', '牛油果'],
+        vocabulary,
+      });
+      expect(hits.map((h) => h.ingredientName).sort()).toEqual([
+        '有机胡萝卜',
+        '鸡胸',
+      ]);
+    });
+
+    it('文字兜底禁止单字模糊匹配，且剔除非致敏专有名词', () => {
+      const hits = findIngredientAllergenHits({
+        dogAllergens: ['蛋氨酸', '牛油'],
+        ingredientNames: ['蛋氨酸锌', '牛油果', '蛋黄'],
+        vocabulary,
+      });
+      expect(hits).toEqual([]);
+    });
   });
 
   describe('isIngredientAllergenFree', () => {

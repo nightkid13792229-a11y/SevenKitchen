@@ -1,9 +1,13 @@
 <template>
-  <div class="wrapup-preview-card" data-testid="wrapup-preview-card">
+  <div
+    class="wrapup-preview-card"
+    :class="{ 'is-embedded': embedded }"
+    data-testid="wrapup-preview-card"
+  >
     <div class="wrapup-preview-card__head">
       <span class="wrapup-preview-card__title">收尾图文与制作步骤速览</span>
       <el-button size="small" link type="primary" @click="emit('open')">
-        {{ isOrderDesign ? '去收尾与交付 →' : '去完善发布资料 →' }}
+        {{ readOnly ? '查看收尾档案 →' : (isOrderDesign ? '去收尾与交付 →' : '去完善发布资料 →') }}
       </el-button>
     </div>
     <div class="wrapup-preview-card__body">
@@ -16,7 +20,10 @@
           <span class="wrapup-preview-label">
             {{ isOrderDesign ? '设计思路' : '一句话卖点' }}：
           </span>
-          <span class="wrapup-preview-text" :class="{ 'is-empty': !summaryText }">
+          <span
+            class="wrapup-preview-text"
+            :class="{ 'is-empty': !summaryText, 'is-clamped': embedded }"
+          >
             {{ summaryText || '暂未填写' }}
           </span>
         </div>
@@ -41,6 +48,8 @@ defineProps<{
   coverUrl: string
   summaryText: string
   stepCount: number
+  embedded?: boolean
+  readOnly?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -56,11 +65,20 @@ const emit = defineEmits<{
   border-radius: 8px;
   background: #fafafa;
 }
+.wrapup-preview-card.is-embedded {
+  margin-top: 0;
+  padding: 2px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+}
 .wrapup-preview-card__head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid #f0f2f5;
 }
 .wrapup-preview-card__title {
   font-size: 12px;
@@ -115,6 +133,12 @@ const emit = defineEmits<{
 .wrapup-preview-text {
   color: #303133;
   word-break: break-word;
+}
+.wrapup-preview-text.is-clamped {
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 .wrapup-preview-text.is-empty {
   color: #c0c4cc;

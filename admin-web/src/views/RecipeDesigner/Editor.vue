@@ -94,19 +94,69 @@
           </span>
         </el-tooltip>
         <!--
-          上线发布 / 交付入口：
+          上线发布 / 交付入口（顶部状态胶囊 + 悬停速览，统一收敛收尾入口，不占用配方明细底部）：
           · 定制订单（ORDER）：打开「收尾与交付」抽屉；
           · 通用食谱（CATALOG）：入仓检查已整合进「产品线发布」抽屉，统一单入口完成阶段体检与发布。
         -->
-        <el-button
-          text
-          :type="(isOrderDesign ? launchReadinessVisible : seriesReleaseDrawerVisible) ? 'primary' : 'default'"
-          :icon="CircleCheck"
-          :disabled="!draft"
-          :loading="launchCheckOpening"
-          :title="isOrderDesign ? '核对并交付当前定制食谱' : '核对各阶段配方并发布产品线'"
-          @click="openLaunchReadiness"
-        >{{ isReadOnlyPreview ? '查看收尾档案' : (isOrderDesign ? '收尾与交付' : '产品线发布') }}</el-button>
+        <el-popover
+          placement="bottom-end"
+          :width="390"
+          trigger="hover"
+          :show-after="140"
+          :hide-after="120"
+          :disabled="!draft || initialLoading || launchReadinessVisible || seriesReleaseDrawerVisible"
+          popper-class="wrapup-status-popover"
+        >
+          <template #reference>
+            <el-button
+              text
+              class="wrapup-status-capsule"
+              :class="{
+                'is-active': isOrderDesign ? launchReadinessVisible : seriesReleaseDrawerVisible,
+                'is-ready': Boolean(draft && !initialLoading && wrapupRequiredReady),
+                'is-incomplete': Boolean(draft && !initialLoading && !wrapupRequiredReady)
+              }"
+              data-testid="wrapup-status-capsule"
+              :type="(isOrderDesign ? launchReadinessVisible : seriesReleaseDrawerVisible) ? 'primary' : 'default'"
+              :icon="CircleCheck"
+              :disabled="!draft"
+              :loading="launchCheckOpening"
+              :title="isOrderDesign ? '核对并交付当前定制食谱' : '核对各阶段配方并发布产品线'"
+              @click="openLaunchReadiness"
+            >
+              <span class="wrapup-capsule-label">{{ isReadOnlyPreview ? '查看收尾档案' : (isOrderDesign ? '收尾与交付' : '产品线发布') }}</span>
+              <template v-if="draft && !initialLoading">
+                <span class="wrapup-capsule-sep" aria-hidden="true" />
+                <span class="wrapup-capsule-pills">
+                  <span
+                    class="wrapup-capsule-item"
+                    :class="wrapupCoverReady ? 'is-ok' : 'is-warn'"
+                  >{{ wrapupCoverReady ? '封面✓' : '缺封面' }}</span>
+                  <span class="wrapup-capsule-dot" aria-hidden="true">·</span>
+                  <span
+                    class="wrapup-capsule-item"
+                    :class="wrapupSummaryReady ? 'is-ok' : (isOrderDesign ? 'is-muted' : 'is-warn')"
+                  >{{ isOrderDesign ? (wrapupSummaryReady ? '思路✓' : '思路未填') : (wrapupSummaryReady ? '卖点✓' : '缺卖点') }}</span>
+                  <span class="wrapup-capsule-dot" aria-hidden="true">·</span>
+                  <span
+                    class="wrapup-capsule-item"
+                    :class="wrapupStepsReady ? 'is-ok' : 'is-warn'"
+                  >{{ wrapupStepsReady ? `步骤${wrapupPreviewStepCount}步` : '缺步骤' }}</span>
+                </span>
+              </template>
+            </el-button>
+          </template>
+          <EditorWrapupPreviewCard
+            v-if="draft && !initialLoading"
+            embedded
+            :is-order-design="isOrderDesign"
+            :read-only="isReadOnlyPreview"
+            :cover-url="wrapupPreviewCover"
+            :summary-text="wrapupPreviewText"
+            :step-count="wrapupPreviewStepCount"
+            @open="openLaunchReadiness"
+          />
+        </el-popover>
         <el-button
           v-if="!isOrderDesign && canRevertOfficial"
           text
@@ -454,16 +504,6 @@
               </draggable>
             </div>
           </template>
-
-          <!-- 主画布下方紧凑收尾速览卡（抽离为独立子组件 EditorWrapupPreviewCard） -->
-          <EditorWrapupPreviewCard
-            v-if="draft && !initialLoading"
-            :is-order-design="isOrderDesign"
-            :cover-url="wrapupPreviewCover"
-            :summary-text="wrapupPreviewText"
-            :step-count="wrapupPreviewStepCount"
-            @open="openLaunchReadiness"
-          />
         </div>
       </div>
 
@@ -911,6 +951,14 @@ const wrapupPreviewStepCount = computed(() => {
   const steps = (draft.value as any)?.productionSteps ?? (draft.value as any)?.productionStepsJson
   return Array.isArray(steps) ? steps.length : 0
 })
+const wrapupCoverReady = computed(() => Boolean(wrapupPreviewCover.value))
+const wrapupSummaryReady = computed(() => Boolean(wrapupPreviewText.value))
+const wrapupStepsReady = computed(() => wrapupPreviewStepCount.value > 0)
+const wrapupRequiredReady = computed(() =>
+  isOrderDesign.value
+    ? wrapupCoverReady.value && wrapupStepsReady.value
+    : wrapupCoverReady.value && wrapupSummaryReady.value && wrapupStepsReady.value
+)
 
 async function openSupplementSolver() {
   if (!draft.value || isReadOnlyPreview.value) return
@@ -3194,8 +3242,72 @@ onBeforeUnmount(() => {
 .header-right {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   flex-shrink: 0;
+}
+.wrapup-status-capsule {
+  height: 30px;
+  padding: 0 10px !important;
+  border-radius: 7px;
+  border: 1px solid #dcdfe6;
+  background: #f5f7fa;
+  color: #303133;
+  font-size: 12px;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+.wrapup-status-capsule.is-ready {
+  border-color: #c2e7b0;
+  background: #f0f9eb;
+}
+.wrapup-status-capsule.is-ready:hover {
+  border-color: #95d475;
+  background: #e1f3d8 !important;
+}
+.wrapup-status-capsule.is-incomplete {
+  border-color: #f3d19e;
+  background: #fdf6ec;
+}
+.wrapup-status-capsule.is-incomplete:hover {
+  border-color: #eebe77;
+  background: #faecd8 !important;
+}
+.wrapup-status-capsule.is-active {
+  border-color: #409eff;
+  background: #ecf5ff !important;
+}
+.wrapup-capsule-label {
+  font-weight: 600;
+  color: #303133;
+}
+.wrapup-status-capsule.is-active .wrapup-capsule-label {
+  color: #409eff;
+}
+.wrapup-capsule-sep {
+  display: inline-block;
+  width: 1px;
+  height: 12px;
+  margin: 0 7px;
+  background: #dcdfe6;
+  vertical-align: middle;
+}
+.wrapup-capsule-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 500;
+}
+.wrapup-capsule-dot {
+  color: #c0c4cc;
+}
+.wrapup-capsule-item.is-ok {
+  color: #529b2e;
+}
+.wrapup-capsule-item.is-warn {
+  color: #d4820a;
+}
+.wrapup-capsule-item.is-muted {
+  color: #909399;
 }
 .save-status {
   display: inline-flex;

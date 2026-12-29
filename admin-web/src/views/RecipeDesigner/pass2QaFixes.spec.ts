@@ -19,6 +19,7 @@ vi.mock('@/api/recipeDesigner', () => ({
 
 import CatalogStageCompareDialog from './components/CatalogStageCompareDialog.vue'
 import EditorWrapupPreviewCard from './components/EditorWrapupPreviewCard.vue'
+import editorSource from './Editor.vue?raw'
 import releaseDrawerSource from './components/SeriesReleaseDrawer.vue?raw'
 
 describe('RecipeDesigner Pass 2 QA Completions', () => {
@@ -180,13 +181,14 @@ describe('RecipeDesigner Pass 2 QA Completions', () => {
     expect(releaseDrawerSource).toContain('CatalogStageCompareDialog')
   })
 
-  it('Phase 4.2: EditorWrapupPreviewCard renders cover, summary, and step count cleanly', () => {
+  it('Phase 4.2: EditorWrapupPreviewCard renders cover, summary, and step count cleanly (including popover embedded mode)', () => {
     const wrapper = mount(EditorWrapupPreviewCard, {
       props: {
         isOrderDesign: true,
         coverUrl: 'https://example.com/cover.jpg',
         summaryText: '适合低脂维持',
         stepCount: 4,
+        embedded: true,
       },
       global: {
         stubs: {
@@ -195,8 +197,17 @@ describe('RecipeDesigner Pass 2 QA Completions', () => {
         },
       },
     })
+    expect(wrapper.find('.wrapup-preview-card').classes()).toContain('is-embedded')
     expect(wrapper.text()).toContain('设计思路')
     expect(wrapper.text()).toContain('适合低脂维持')
     expect(wrapper.text()).toContain('已写 4 步')
+
+    // Confirm Editor.vue hosts the wrapup preview in the top status capsule popover, not below the ingredient list
+    expect(editorSource).toContain('data-testid="wrapup-status-capsule"')
+    const itemListStart = editorSource.indexOf('<div v-loading="initialLoading" class="item-list">')
+    const splitterAfterItems = editorSource.indexOf("startPaneResize('items-assessment'", itemListStart)
+    expect(itemListStart).toBeGreaterThan(-1)
+    expect(splitterAfterItems).toBeGreaterThan(itemListStart)
+    expect(editorSource.slice(itemListStart, splitterAfterItems)).not.toContain('EditorWrapupPreviewCard')
   })
 })

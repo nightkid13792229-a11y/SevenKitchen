@@ -117,13 +117,6 @@
         <text class="allergy-alert-copy">{{ recipeAllergyAlertText }}</text>
       </view>
 
-      <view v-if="canBuyFinishedFood" class="finished-food-form-card">
-        <text class="finished-food-form-title">成品鲜食说明</text>
-        <text class="finished-food-form-copy">
-          本品为生鲜食材与补剂按配方配齐后真空急冻的生鲜配餐包，无需另买补剂；收到后必须蒸 / 炖 / 低温慢煮熟透后再喂食。
-        </text>
-      </view>
-
     </view>
 
     <!-- 食谱配方：主料按占比、需额外补充的营养素按每公斤浓度，分块展示（口径不同，避免同一列混用） -->
@@ -1997,17 +1990,6 @@ function onReviewSubmitted() {
   color: #968f6d;
 }
 
-.finished-food-form-card {
-  margin: 18rpx 0 0;
-  padding: 20rpx 24rpx;
-  background-color: #f2f4ea;
-  border: 1rpx solid #e5e8d4;
-  border-radius: 14rpx;
-  display: flex;
-  flex-direction: column;
-  gap: 8rpx;
-}
-
 .allergy-alert-card {
   margin: 16rpx 0 0;
   padding: 18rpx 22rpx;
@@ -2035,18 +2017,6 @@ function onReviewSubmitted() {
 .allergy-alert-copy {
   font-size: 23rpx;
   line-height: 1.55;
-  color: #26261f;
-}
-
-.finished-food-form-title {
-  font-size: 26rpx;
-  font-weight: 700;
-  color: #1e3a2f;
-}
-
-.finished-food-form-copy {
-  font-size: 24rpx;
-  line-height: 1.6;
   color: #26261f;
 }
 

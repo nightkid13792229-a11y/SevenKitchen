@@ -558,3 +558,20 @@ describe('home vaccine reminder banner spacing', () => {
     expect(bannerStyle).toMatch(/margin:\s*24rpx(?:\s+24rpx(?:\s+24rpx)?)?;/)
   })
 })
+
+describe('home recipe card ingredients layout', () => {
+  it('主要原料分段文本包在单一 flex:1 容器内，避免逐项 flex:1 挤成竖排换行', () => {
+    const source = readFileSync(
+      resolve(process.cwd(), 'src/pages/home/index.vue'),
+      'utf-8',
+    )
+    const template = source.slice(0, source.indexOf('<script setup'))
+    const ingStart = template.indexOf('class="ingredients"')
+    expect(ingStart).toBeGreaterThan(-1)
+    const ingBlock = template.slice(ingStart, ingStart + 900)
+
+    expect(ingBlock).toContain('<view class="ingredients-list">')
+    expect(ingBlock).not.toContain('class="ingredients-list">、</text>')
+    expect(ingBlock).not.toContain("seg.hit ? 'ing-hit' : 'ingredients-list'")
+  })
+})

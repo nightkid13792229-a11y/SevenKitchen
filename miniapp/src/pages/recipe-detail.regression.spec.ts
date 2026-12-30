@@ -587,15 +587,15 @@ describe('recipe detail · pinRecipe 锁版入口（2026-11-15）', () => {
       .toBeLessThan(orderRoute.indexOf('/pages/recipe-order/index'))
   })
 
-  it('states finished fresh food is raw-frozen for cooking and includes all supplements pre-purchase', () => {
+  it('removes the standalone finished fresh food notice card while keeping the supplement note', () => {
     const source = readFileSync(
       resolve(process.cwd(), 'src/pages/recipe-detail/index.vue'),
       'utf-8',
     )
 
-    expect(source).toContain('成品鲜食说明')
+    expect(source).not.toContain('成品鲜食说明')
+    expect(source).not.toContain('finished-food-form-card')
     expect(source).toContain('无需另买补剂')
-    expect(source).toContain('蒸 / 炖 / 低温慢煮熟透后再喂食')
     expect(source).toContain('购买成品鲜食时，厨房已按配方为您配齐并添加全部营养素')
   })
 

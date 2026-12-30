@@ -326,18 +326,19 @@
           <!-- 主要原料 (前6名，命中搜索/肉类水产时高亮并补展示前6外的命中食材) -->
           <view v-if="recipe.items && recipe.items.length > 0" class="ingredients">
             <text class="ingredients-label">主要原料：</text>
-            <template v-for="(seg, sIdx) in getCardIngredientsView(recipe).topSegments" :key="seg.name + '-' + sIdx">
-              <text v-if="sIdx > 0" class="ingredients-list">、</text>
-              <text :class="seg.hit ? 'ing-hit' : 'ingredients-list'">{{ seg.name }}</text>
-            </template>
-            <template v-if="getCardIngredientsView(recipe).extraMatched.length > 0">
-              <text class="ing-extra-sep"> · 含 </text>
-              <text
-                v-for="(extraName, eIdx) in getCardIngredientsView(recipe).extraMatched"
-                :key="extraName + '-' + eIdx"
-                class="ing-hit"
-              >{{ extraName }}</text>
-            </template>
+            <view class="ingredients-list">
+              <template v-for="(seg, sIdx) in getCardIngredientsView(recipe).topSegments" :key="seg.name + '-' + sIdx">
+                <text v-if="sIdx > 0" class="ingredients-sep">、</text>
+                <text :class="seg.hit ? 'ing-hit' : 'ingredients-item'">{{ seg.name }}</text>
+              </template>
+              <template v-if="getCardIngredientsView(recipe).extraMatched.length > 0">
+                <text class="ing-extra-sep"> · 含 </text>
+                <template v-for="(extraName, eIdx) in getCardIngredientsView(recipe).extraMatched" :key="extraName + '-' + eIdx">
+                  <text v-if="eIdx > 0" class="ingredients-sep">、</text>
+                  <text class="ing-hit">{{ extraName }}</text>
+                </template>
+              </template>
+            </view>
           </view>
 
           <!-- 成品参考价与收藏合一胶囊/加购操作行（不随参考价异步加载闪烁隐藏） -->
@@ -4454,7 +4455,7 @@ defineOptions({
   color: #6b6653;
   line-height: 1.65;
   display: flex;
-  flex-wrap: wrap;
+  align-items: flex-start;
 }
 
 .ingredients-label {
@@ -4464,6 +4465,14 @@ defineOptions({
 
 .ingredients-list {
   flex: 1;
+  min-width: 0;
+  word-break: break-word;
+  overflow-wrap: break-word;
+}
+
+.ingredients-item,
+.ingredients-sep {
+  display: inline;
 }
 
 /* ---------- 状态 ---------- */
@@ -5162,6 +5171,7 @@ defineOptions({
 }
 
 .ing-hit {
+  display: inline-block;
   background: #e2efe6;
   color: #174632;
   font-weight: 700;
@@ -5169,6 +5179,7 @@ defineOptions({
   border-radius: 8rpx;
   border: 1rpx solid #bad8c6;
   font-size: 24rpx;
+  line-height: 1.35;
 }
 
 .ing-extra-sep {

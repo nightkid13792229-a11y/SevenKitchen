@@ -15,6 +15,7 @@ import {
 import { computeSheetTotalWeightG } from './supplement-sheet-weight.util';
 import { RecipeStatus } from '../../domain/recipe/enums';
 import { resolveSupplementAddTimingLabel } from '../../domain/ingredient/supplement-add-timing';
+import { enrichPurchaseLinkForPublic } from '../affiliate/jd-union.service';
 
 /**
  * 补剂三口径：参考产品 / 预分装产品 / DIY 推荐商品（2026-11-15）。
@@ -221,7 +222,9 @@ export class SupplementPlanService {
           available: !reason,
           unavailableReason: reason,
           isDefault: false,
-          purchaseLink: properties.purchase_link ?? null,
+          purchaseLink: enrichPurchaseLinkForPublic(
+            properties.purchase_link ?? null,
+          ),
           imageUrl:
             typeof properties.image_url === 'string'
               ? properties.image_url
@@ -688,7 +691,7 @@ export class SupplementPlanService {
         brand: product.brand ?? null,
         productModel: product.productModel ?? null,
         purchaseChannel: product.purchaseChannel ?? null,
-        purchaseLink: product.purchaseLink ?? null,
+        purchaseLink: enrichPurchaseLinkForPublic(product.purchaseLink ?? null),
         imageUrl: product.imageUrl ?? null,
         displayUnit: product.displayUnit ?? null,
       }));
@@ -706,7 +709,7 @@ export class SupplementPlanService {
         brand: ingredient.brand ?? null,
         productModel: ingredient.productModel ?? null,
         purchaseChannel: ingredient.purchaseChannel ?? null,
-        purchaseLink: link,
+        purchaseLink: enrichPurchaseLinkForPublic(link),
         imageUrl:
           typeof properties.image_url === 'string' ? properties.image_url : null,
         displayUnit: ingredient.unitDisplayLabel ?? null,

@@ -4,10 +4,21 @@ export const DIY_SHEET_SPEC_MODAL_TITLE = '选择商品'
 export const DIY_SHEET_PURCHASE_LABEL = '已选商品'
 export const DIY_SHEET_RECOMMENDATION_ENTRY_TEXT = '点击查看'
 
+export const JD_MINI_PROGRAM_APP_ID = 'wx91d27dbf599dff74'
+export const JD_UNION_PROXY_PATH_PREFIX = 'pages/union/proxy/proxy?spreadUrl='
+
 export type PurchaseLinkLike = {
   platform?: string | null
   url?: string | null
+  jdClickUrl?: string | null
+  healthStatus?: string | null
 } | null | undefined
+
+export interface JdMiniProgramLaunchTarget {
+  appId: string
+  path: string
+  spreadUrl: string
+}
 
 interface SpecRecommendedPurchaseChannelDisplayInput {
   ingredientType?: string | null
@@ -114,6 +125,41 @@ export function getPurchaseTipByPlatform(platform?: string | null): string {
   return normalizedPlatform
     ? PURCHASE_TIP_BY_PLATFORM[normalizedPlatform] || '已复制商品链接'
     : '已复制商品链接'
+}
+
+/**
+ * 解析京东联盟推广链接对应的小程序直跳目标（跳转到「京东购物」官方小程序）。
+ * 仅当链接为标准京东推广网址（union-click.jd.com / u.jd.com / jingfen.jd.com）时返回直跳参数；
+ * 旧版纯文本京口令、淘宝淘口令、iHerb 链接等一律返回 null，继续走复制剪贴板。
+ */
+export function resolveJdMiniProgramLaunch(
+  purchaseLink: PurchaseLinkLike,
+): JdMiniProgramLaunchTarget | null {
+  if (!purchaseLink || typeof purchaseLink !== 'object') {
+    return null
+  }
+  const platform = String(purchaseLink.platform || '').trim().toUpperCase()
+  const rawCandidate = String(
+    purchaseLink.jdClickUrl || purchaseLink.url || '',
+  ).trim()
+  if (!rawCandidate) {
+    return null
+  }
+  const isJdPromotionUrl =
+    /^https?:\/\/(?:union-click\.jd\.com|u\.jd\.com|jingfen\.jd\.com)\//i.test(
+      rawCandidate,
+    )
+  if (!isJdPromotionUrl) {
+    return null
+  }
+  if (platform && platform !== 'JD' && platform !== 'WEBVIEW') {
+    return null
+  }
+  return {
+    appId: JD_MINI_PROGRAM_APP_ID,
+    path: `${JD_UNION_PROXY_PATH_PREFIX}${encodeURIComponent(rawCandidate)}`,
+    spreadUrl: rawCandidate,
+  }
 }
 
 export function getRecommendationEntryDisplayText(hasRecommendationDetail: boolean): string {

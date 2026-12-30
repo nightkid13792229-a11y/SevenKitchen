@@ -403,8 +403,14 @@ export interface ActiveNutrientValue {
 
 // 购买链接配置
 export interface PurchaseLinkConfig {
-  url?: string; // 商品链接或口令，用于复制到剪贴板
+  url?: string; // 商品链接或口令，用于跳转或复制到剪贴板
   platform: "TAOBAO" | "JD" | "PINDUODUO" | "IHERB" | "OTHER" | "WEBVIEW"; // 平台类型
+  sourceUrl?: string;
+  jdClickUrl?: string;
+  convertedAt?: string;
+  lastCheckedAt?: string;
+  healthStatus?: "OK" | "OFF_SHELF" | "LEGACY_JKL" | "ERROR" | "UNCHECKED";
+  healthMessage?: string | null;
 }
 
 // 补剂属性

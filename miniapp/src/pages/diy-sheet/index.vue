@@ -751,6 +751,7 @@ import {
   formatRecommendationActionLabel,
   formatSelectedProductDisplayText,
   getPurchaseTipByPlatform,
+  resolveJdMiniProgramLaunch,
   getSpecRecommendedPurchaseChannelDisplay
 } from './copy'
 import {
@@ -2714,25 +2715,11 @@ function detectPlatformFromUrl(url: string): string {
   return 'OTHER'
 }
 
-// 处理推荐商品购买链接 - 复制到剪贴板
-function handlePurchase(purchaseLink: any, productName: string) {
-  if (!purchaseLink) {
-    uni.showToast({
-      title: '购买链接未配置',
-      icon: 'none'
-    })
-    return
-  }
-
-  const { url, platform } = purchaseLink
-  if (!url) {
-    uni.showToast({
-      title: '购买链接未配置',
-      icon: 'none'
-    })
-    return
-  }
-
+function copyPurchaseLinkToClipboard(
+  url: string,
+  platform: string | undefined,
+  productName: string,
+) {
   uni.setClipboardData({
     data: url,
     success: () => {
@@ -2752,6 +2739,47 @@ function handlePurchase(purchaseLink: any, productName: string) {
       })
     }
   })
+}
+
+// 处理推荐商品购买链接：京东推广网址优先一键直跳「京东购物」官方小程序，失败自动回退复制；
+// 旧版京口令、淘宝淘口令、iHerb 等直接复制到剪贴板。
+function handlePurchase(purchaseLink: any, productName: string) {
+  if (!purchaseLink) {
+    uni.showToast({
+      title: '购买链接未配置',
+      icon: 'none'
+    })
+    return
+  }
+
+  const { url, platform } = purchaseLink
+  if (!url) {
+    uni.showToast({
+      title: '购买链接未配置',
+      icon: 'none'
+    })
+    return
+  }
+
+  const jdLaunch = resolveJdMiniProgramLaunch(purchaseLink)
+  if (jdLaunch && typeof uni.navigateToMiniProgram === 'function') {
+    uni.navigateToMiniProgram({
+      appId: jdLaunch.appId,
+      path: jdLaunch.path,
+      envVersion: 'release',
+      fail: (err: any) => {
+        const msg = String(err?.errMsg || '')
+        if (msg.toLowerCase().includes('cancel')) {
+          return
+        }
+        console.warn('[DIYSheet] 跳转京东购物小程序失败，回退复制链接:', err)
+        copyPurchaseLinkToClipboard(jdLaunch.spreadUrl, platform || 'JD', productName)
+      }
+    })
+    return
+  }
+
+  copyPurchaseLinkToClipboard(url, platform, productName)
 }
 
 function formatNutritionStateForDisplay(item: any): string {

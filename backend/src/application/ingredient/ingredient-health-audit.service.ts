@@ -862,6 +862,42 @@ export class IngredientHealthAuditService {
             message: '已开启 DIY 推荐，但缺少购买链接或商品主图',
           });
         }
+
+        const purchaseLinkObj =
+          properties.purchase_link &&
+          typeof properties.purchase_link === 'object'
+            ? (properties.purchase_link as Record<string, unknown>)
+            : null;
+        if (
+          purchaseLinkObj &&
+          String(purchaseLinkObj.platform || '').trim().toUpperCase() === 'JD'
+        ) {
+          const healthStatus = String(purchaseLinkObj.healthStatus || '')
+            .trim()
+            .toUpperCase();
+          if (healthStatus === 'OFF_SHELF') {
+            issues.push({
+              code: 'SUPPLEMENT_DIY_LINK_OFF_SHELF',
+              severity: 'WARN',
+              domain: 'SUPPLEMENT',
+              field: 'properties.purchase_link',
+              message:
+                typeof purchaseLinkObj.healthMessage === 'string' &&
+                purchaseLinkObj.healthMessage.trim()
+                  ? `DIY 推荐京东商品已下架或退出推广：${purchaseLinkObj.healthMessage.trim()}`
+                  : 'DIY 推荐京东商品已下架或退出推广，请更换在售商品链接',
+            });
+          } else if (healthStatus === 'LEGACY_JKL') {
+            issues.push({
+              code: 'SUPPLEMENT_DIY_LINK_LEGACY_JKL',
+              severity: 'INFO',
+              domain: 'SUPPLEMENT',
+              field: 'properties.purchase_link',
+              message:
+                '当前为旧版京口令（约30天会失效），建议在后台转为长期京东推广链接',
+            });
+          }
+        }
       }
     }
 

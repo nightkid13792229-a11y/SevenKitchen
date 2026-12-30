@@ -58,6 +58,7 @@ import {
   SERIES_LIFE_STAGE_LABELS,
 } from '../../domain/recipe/recipe-series';
 import { resolveMergedRecipeId } from '../../domain/recipe/merged-recipe-id-alias';
+import { enrichPurchaseLinkForPublic } from '../../application/affiliate/jd-union.service';
 import { resolveDogProfileStage } from '../../domain/dog/dog-stage.service';
 import { splitAllergyKeywords } from '../../domain/dog/allergy-keywords';
 import {
@@ -873,7 +874,9 @@ export class RecipesController {
       return undefined;
     }
 
-    const purchaseLink = ingredient.properties?.purchase_link;
+    const purchaseLink = enrichPurchaseLinkForPublic(
+      ingredient.properties?.purchase_link,
+    );
     const activeNutrients =
       ingredient.type === 'SUPPLEMENT'
         ? resolveSupplementNutrients({

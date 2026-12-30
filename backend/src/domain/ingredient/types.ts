@@ -229,8 +229,14 @@ export interface SupplementTarget {
  * 购买链接配置
  */
 export interface PurchaseLinkConfig {
-  url?: string; // 商品链接或口令，用于复制到剪贴板
+  url?: string; // 商品链接或口令，用于跳转或复制到剪贴板
   platform: 'TAOBAO' | 'JD' | 'PINDUODUO' | 'IHERB' | 'OTHER' | 'WEBVIEW'; // 平台类型
+  sourceUrl?: string; // 原始推广短链/联盟链（用于京东重新转链与巡检）
+  jdClickUrl?: string; // 京东联盟长期有效推广长链（union-click.jd.com）
+  convertedAt?: string; // 转为长期推广链接时间
+  lastCheckedAt?: string; // 最近一次自动/手动下架巡检时间
+  healthStatus?: 'OK' | 'OFF_SHELF' | 'LEGACY_JKL' | 'ERROR' | 'UNCHECKED';
+  healthMessage?: string | null;
 }
 
 /**

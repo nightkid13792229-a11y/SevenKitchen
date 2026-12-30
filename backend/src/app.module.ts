@@ -10,6 +10,8 @@ import { OrdersController } from './interfaces/controllers/orders.controller';
 import { AddressesController } from './interfaces/controllers/addresses.controller';
 import { AuthController } from './interfaces/controllers/auth.controller';
 import { AdminController } from './interfaces/controllers/admin.controller';
+import { AdminAffiliateController } from './interfaces/controllers/admin-affiliate.controller';
+import { JdUnionService } from './application/affiliate/jd-union.service';
 import { AdminFinanceController } from './interfaces/controllers/admin-finance.controller';
 import { ShippingController } from './interfaces/controllers/shipping.controller';
 import { UsersController } from './interfaces/controllers/users.controller';
@@ -482,6 +484,7 @@ validatePrismaConfig();
     IngredientToolsController,
     IngredientProposalController,
     AdminController,
+    AdminAffiliateController,
     AdminFinanceController,
     ShippingController,
     StaffKitchenController,
@@ -687,6 +690,7 @@ validatePrismaConfig();
     ImageOptimizationService,
     PdfGeneratorService,
     GlobalConfigService,
+    JdUnionService,
     PricingService,
     PackagingService,
     ShippingFeeService,

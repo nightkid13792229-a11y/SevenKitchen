@@ -440,3 +440,16 @@ export interface IngredientCostHistoryItem {
   operatorName: string | null
   createdAt: string
 }
+
+export interface JdLinkConversionResult {
+  clickUrl: string
+  sourceUrl: string
+  checkedAt: string
+}
+
+export const affiliateApi = {
+  getStatus: (): Promise<any> => api.get('/admin/affiliate/status'),
+  convertJdLink: (materialUrl: string): Promise<JdLinkConversionResult> =>
+    api.post('/admin/affiliate/jd/convert', { materialUrl }),
+  checkJdHealth: (): Promise<any> => api.post('/admin/affiliate/jd/check-health'),
+}

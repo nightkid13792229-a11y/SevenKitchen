@@ -460,25 +460,64 @@
           <div class="capability-fields">
             <el-form-item label="购买链接">
               <div style="width: 100%">
-                <el-select
-                  v-model="supplementPurchaseLink.platform"
-                  placeholder="平台类型"
-                  style="width: 180px; margin-bottom: 8px"
-                >
-                  <el-option label="淘宝/天猫" value="TAOBAO" />
-                  <el-option label="京东" value="JD" />
-                  <el-option label="拼多多" value="PINDUODUO" />
-                  <el-option label="iHerb" value="IHERB" />
-                  <el-option label="其他链接" value="OTHER" />
-                  <el-option label="网页链接" value="WEBVIEW" />
-                </el-select>
+                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px">
+                  <el-select
+                    v-model="supplementPurchaseLink.platform"
+                    placeholder="平台类型"
+                    style="width: 180px"
+                  >
+                    <el-option label="淘宝/天猫" value="TAOBAO" />
+                    <el-option label="京东" value="JD" />
+                    <el-option label="拼多多" value="PINDUODUO" />
+                    <el-option label="iHerb" value="IHERB" />
+                    <el-option label="其他链接" value="OTHER" />
+                    <el-option label="网页链接" value="WEBVIEW" />
+                  </el-select>
+                  <el-button
+                    v-if="supplementPurchaseLink.platform === 'JD'"
+                    size="small"
+                    type="primary"
+                    plain
+                    :loading="convertingJdLink"
+                    :disabled="!supplementPurchaseLink.url?.trim()"
+                    @click="handleConvertJdPurchaseLink"
+                  >
+                    转为长期推广链接
+                  </el-button>
+                  <el-tag
+                    v-if="supplementPurchaseLink.platform === 'JD' && supplementPurchaseLink.healthStatus === 'OK'"
+                    size="small"
+                    type="success"
+                  >
+                    长期有效 · 小程序直跳京东
+                  </el-tag>
+                  <el-tag
+                    v-else-if="supplementPurchaseLink.platform === 'JD' && supplementPurchaseLink.healthStatus === 'OFF_SHELF'"
+                    size="small"
+                    type="danger"
+                  >
+                    商品已下架/退出推广
+                  </el-tag>
+                  <el-tag
+                    v-else-if="supplementPurchaseLink.platform === 'JD' && supplementPurchaseLink.healthStatus === 'LEGACY_JKL'"
+                    size="small"
+                    type="warning"
+                  >
+                    旧版京口令（30天会失效）
+                  </el-tag>
+                </div>
                 <el-input
                   v-model="supplementPurchaseLink.url"
-                  placeholder="补剂产品购买链接或口令"
+                  placeholder="补剂产品购买链接或口令（京东请粘贴联盟短链/长链后点「转为长期推广链接」）"
                   style="width: 100%"
                 />
                 <div class="form-tip">
-                  用户点击“去购买”后会复制这里填写的商品链接或口令。
+                  <template v-if="supplementPurchaseLink.platform === 'JD'">
+                    京东支持粘贴联盟短链（u.jd.com）或长链并点「转为长期推广链接」：顾客在小程序点击「去购买」将一键直跳京东购物小程序，且系统每日自动巡检是否下架。
+                  </template>
+                  <template v-else>
+                    用户点击“去购买”后会复制这里填写的商品链接或口令。
+                  </template>
                 </div>
               </div>
             </el-form-item>
@@ -1543,7 +1582,7 @@ import {
   type IngredientTag,
   type CreateTagDto,
 } from '@/api/ingredientTags'
-import { ingredientApi } from '@/api/ingredients'
+import { affiliateApi, ingredientApi } from '@/api/ingredients'
 import {
   ingredientWorkbenchApi,
   type AllergenTagOption,
@@ -2145,6 +2184,36 @@ const supplementPurchaseLink = computed<PurchaseLinkConfig>({
   },
 })
 
+const convertingJdLink = ref(false)
+
+async function handleConvertJdPurchaseLink() {
+  const rawUrl = supplementPurchaseLink.value.url?.trim()
+  if (!rawUrl) {
+    ElMessage.warning('请先粘贴京东联盟短链（u.jd.com）或长链')
+    return
+  }
+  convertingJdLink.value = true
+  try {
+    const res = await affiliateApi.convertJdLink(rawUrl)
+    supplementPurchaseLink.value = {
+      ...supplementPurchaseLink.value,
+      platform: 'JD',
+      url: res.clickUrl,
+      sourceUrl: res.sourceUrl,
+      jdClickUrl: res.clickUrl,
+      convertedAt: res.checkedAt,
+      lastCheckedAt: res.checkedAt,
+      healthStatus: 'OK',
+      healthMessage: null,
+    }
+    ElMessage.success('已转为长期有效京东推广链接，请记得点击保存')
+  } catch (err: any) {
+    ElMessage.error(err?.response?.data?.message || err?.message || '京东链接转换失败')
+  } finally {
+    convertingJdLink.value = false
+  }
+}
+
 function extractIngredientDiyImageKey(imageUrl?: string | null): string | null {
   if (!imageUrl) return null
 
@@ -2500,11 +2569,23 @@ function syncProperties() {
     formData.properties = { ...foodProperties }
   } else if (formData.type === IngredientType.SUPPLEMENT) {
     const purchaseUrl = supplementProperties.purchase_link?.url?.trim()
+    const rawPurchaseLink = supplementProperties.purchase_link
     const normalizedPurchaseLink =
       purchaseUrl
         ? {
-            platform: supplementProperties.purchase_link?.platform || 'WEBVIEW',
+            platform: rawPurchaseLink?.platform || 'WEBVIEW',
             url: purchaseUrl,
+            ...(rawPurchaseLink?.platform === 'JD' &&
+            rawPurchaseLink?.jdClickUrl === purchaseUrl
+              ? {
+                  sourceUrl: rawPurchaseLink.sourceUrl,
+                  jdClickUrl: rawPurchaseLink.jdClickUrl,
+                  convertedAt: rawPurchaseLink.convertedAt,
+                  lastCheckedAt: rawPurchaseLink.lastCheckedAt,
+                  healthStatus: rawPurchaseLink.healthStatus,
+                  healthMessage: rawPurchaseLink.healthMessage ?? null,
+                }
+              : {}),
           }
         : undefined
     supplementProperties.active_nutrients =

@@ -14,6 +14,8 @@ const TAG_SEAFOOD = 'tag-seafood';
 const TAG_FISH = 'tag-fish';
 const TAG_SHELLFISH = 'tag-shellfish';
 const TAG_TUBER = 'tag-tuber';
+const TAG_MUSHROOM = 'tag-mushroom';
+const TAG_BEAN = 'tag-bean';
 const TAG_SUPP_VIT = 'tag-supp-vit';
 
 const NEED_DIGEST = 'need-digest';
@@ -32,6 +34,8 @@ const ALL_INGREDIENT_TAGS = [
   { id: TAG_FISH, name: '鱼', parentId: TAG_SEAFOOD },
   { id: TAG_SHELLFISH, name: '贝甲', parentId: TAG_SEAFOOD },
   { id: TAG_TUBER, name: '薯类', parentId: null },
+  { id: TAG_MUSHROOM, name: '菌藻', parentId: null },
+  { id: TAG_BEAN, name: '豆类', parentId: null },
   { id: TAG_SUPP_VIT, name: '维生素', parentId: null },
 ];
 
@@ -164,14 +168,44 @@ function buildMockDataset() {
       makeFoodItem('ing-beef-liver', '牛肝', [TAG_BEEF, TAG_ORGAN], 8),
       makeFoodItem('ing-beef-heart', '牛心', [TAG_BEEF, TAG_ORGAN], 8),
       makeFoodItem('ing-salmon', '三文鱼', [TAG_FISH], 10),
+      makeFoodItem('ing-morel', '羊肚菌', [TAG_MUSHROOM], 4),
     ],
   };
 
-  // Series 3: 猪肉辅鸭胸 (main protein = 猪肉, secondary muscle = 鸭胸, organ = 鸭肝)
+  // Series 3 旧版 v1（已被 v2 取代，曾含牛霖与红小豆，但仍标记为 PUBLIC —— 必须被版本去重过滤掉，不得产生幽灵食材）
+  const s3AdultOldV1 = {
+    id: 'row-s3-adult-v1',
+    recipeId: 'r-s3-adult',
+    version: 1,
+    name: '萝卜绿豆猪里脊',
+    status: 'PUBLIC',
+    isCustomRecipe: false,
+    energyDensityKcalPerKg: 1280,
+    productionLossRate: 1.07,
+    applicableLifeStages: ['HIGH_ACTIVITY_ADULT'],
+    seriesId: 'series-3',
+    seriesLifeStage: 'HIGH_ACTIVITY_ADULT',
+    createdAt: new Date('2026-10-08T00:00:00Z'),
+    viewCount: 100,
+    favoriteCount: 5,
+    diyGenCount: 1,
+    sellingPoint: '老版本',
+    series: {
+      createdAt: new Date('2026-10-08T00:00:00Z'),
+      coverBadges: [],
+    },
+    healthTagAssignments: [],
+    items: [
+      makeFoodItem('ing-beef', '牛霖', [TAG_BEEF], 40),
+      makeFoodItem('ing-red-bean', '红小豆', [TAG_BEAN], 10),
+    ],
+  };
+
+  // Series 3: 猪肉辅鸭胸 (最新 v2：main protein = 猪肉, secondary muscle = 鸭胸, organ = 鸭肝)
   const s3Adult = {
     id: 'row-s3-adult',
     recipeId: 'r-s3-adult',
-    version: 1,
+    version: 2,
     name: '萝卜绿豆猪里脊',
     status: 'PUBLIC',
     isCustomRecipe: false,
@@ -232,7 +266,7 @@ function buildMockDataset() {
     ],
   };
 
-  return [s1Adult, s1Puppy, s2Adult, s3Adult, s4Adult];
+  return [s1Adult, s1Puppy, s2Adult, s3AdultOldV1, s3Adult, s4Adult];
 }
 
 function createHarness() {
@@ -354,6 +388,31 @@ describe('食谱橱窗筛选升级 · 后端契约测试', () => {
     expect(beefLiver?.count).toBe(1);
     expect(beefLiver?.tagIds).toContain(TAG_BEEF);
     expect(beefLiver?.tagIds).toContain(TAG_ORGAN);
+
+    // P0-1 回归：羊肚菌必须归在「菌藻」，绝不能因为字面含「羊肚」误分进「内脏」
+    expect(organGroup?.items.some((i) => i.name === '羊肚菌')).toBe(false);
+    const mushroomGroup = options.avoidGroups.find((g) => g.rawLabel === '菌藻');
+    expect(mushroomGroup?.items.some((i) => i.name === '羊肚菌')).toBe(true);
+
+    // P0-2 回归：s3 被取代的旧版 v1 里的「红小豆」和「牛霖」绝不泄漏进筛选项
+    expect(options.avoidGroups.some((g) => g.rawLabel === '豆类')).toBe(false);
+    const beefOpt = options.proteinOptions.find((p) => p.value === 'meat:牛肉');
+    expect(beefOpt?.count).toBe(2); // 仅 s2 和 s4，不误算 s3 的旧版 v1
+  });
+
+  it('P0-2 回归: 历史已淘汰旧版本的幽灵食材（红小豆/牛霖）绝不参与搜索、肉类筛选或避开排除', async () => {
+    const { repo } = createHarness();
+
+    const searchRedBean = await repo.findPublicRecipesPaginated({ search: '红小豆' });
+    expect(searchRedBean.total).toBe(0);
+
+    const beefRes = await repo.findPublicRecipesPaginated({ proteinKeys: ['meat:牛肉'] });
+    expect(beefRes.data.map((r) => r.seriesId)).not.toContain('series-3');
+
+    const avoidRedBean = await repo.findPublicRecipesPaginated({
+      excludeIngredients: ['ing-red-bean'],
+    });
+    expect(avoidRedBean.data.map((r) => r.seriesId)).toContain('series-3');
   });
 
   it('findPublicRecipesPaginated: 单品避开（excludeIngredients）按系列全阶段安全排除，指定生命阶段时仅核验目标阶段', async () => {

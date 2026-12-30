@@ -453,18 +453,24 @@ describe('PrismaRecipeRepository', () => {
         findMany: jest.fn().mockResolvedValue([
           publicRecipe({
             id: 'row-pork-1',
+            recipeId: 'recipe-pork-adult',
             seriesId: 'series-pork',
+            seriesLifeStage: 'HIGH_ACTIVITY_ADULT',
             healthTagAssignments: [{ healthTagId: 'tag-low-fat' }],
           }),
           publicRecipe({
             id: 'row-pork-2',
+            recipeId: 'recipe-pork-puppy',
             seriesId: 'series-pork',
+            seriesLifeStage: 'PUPPY_14_WEEKS_PLUS',
             version: 2,
             healthTagAssignments: [{ healthTagId: 'tag-easy' }],
           }),
           publicRecipe({
             id: 'row-beef',
+            recipeId: 'recipe-beef-adult',
             seriesId: 'series-beef',
+            seriesLifeStage: 'HIGH_ACTIVITY_ADULT',
             healthTagAssignments: [{ healthTagId: 'tag-low-fat' }],
           }),
         ]),

@@ -19,7 +19,7 @@ describe('home P1 conversion and allergy filter regressions', () => {
   })
 
   it('wires dog allergen suggestions (and honest picky notes) into the shelf avoid sheet and recipe query params', () => {
-    expect(template).toContain('v-if="dogAllergyCards.length > 0 && !avoidSheetSearch.trim()"')
+    expect(template).toContain('v-if="(dogAllergyCards.length > 0 || dogPickyOnlyCards.length > 0) && !avoidSheetSearch.trim()"')
     expect(template).toContain('toggleDraftDogAllergy(dogCard)')
     expect(template).toContain('toggleDraftPickyQuickFood(foodName)')
     expect(source).toContain('matchAllergenAvoidTagIds')

@@ -250,7 +250,9 @@ export class PrismaRecipeRepository implements RecipeRepository {
     });
 
     // Filter by life stages (any match) - in-memory filtering for JSON field
-    let filteredRecipes = allRecipes;
+    // 仅在每个系列/生命阶段的最新已公开版本上做条件判定，防止被迭代淘汰的旧版“幽灵食材”污染筛选结果
+    const latestRecipes = this.dedupeLatestPublicVersions(allRecipes);
+    let filteredRecipes = latestRecipes;
     if (options?.lifeStages && options.lifeStages.length > 0) {
       filteredRecipes = allRecipes.filter((recipe) => {
         const stages = (recipe.applicableLifeStages as string[]) || [];
@@ -381,7 +383,9 @@ export class PrismaRecipeRepository implements RecipeRepository {
       orderBy: [{ createdAt: 'desc' }],
     });
 
-    let filteredRecipes = allRecipes;
+    // 仅在每个系列/生命阶段的最新已公开版本上做条件判定，防止被迭代淘汰的旧版“幽灵食材”污染筛选结果
+    const latestRecipes = this.dedupeLatestPublicVersions(allRecipes);
+    let filteredRecipes = latestRecipes;
 
     // Filter by life stages (any match) - in-memory filtering for JSON field
     const hasLifeStageFilter = Boolean(options?.lifeStages?.length);
@@ -798,13 +802,14 @@ export class PrismaRecipeRepository implements RecipeRepository {
 
   async getFilterOptions(): Promise<FilterOptions> {
     // Get all public recipes with health tag assignments & food ingredients
-    const allRecipes = await this.prisma.recipe.findMany({
+    const rawRecipes = await this.prisma.recipe.findMany({
       where: this.buildPublicRecipeWhere(),
       select: {
         recipeId: true,
         version: true,
         createdAt: true,
         seriesId: true,
+        seriesLifeStage: true,
         applicableLifeStages: true,
         healthTagAssignments: {
           select: {
@@ -827,6 +832,9 @@ export class PrismaRecipeRepository implements RecipeRepository {
         },
       },
     });
+
+    // 仅统计每个在售阶段的最新已公开版本，彻底杜绝历史旧版残留的「幽灵食材」
+    const allRecipes = this.dedupeLatestPublicVersions(rawRecipes);
 
     // Get all health tags
     const allHealthTags = await this.prisma.recipeHealthTag.findMany({
@@ -1357,6 +1365,8 @@ export class PrismaRecipeRepository implements RecipeRepository {
   private dedupeLatestPublicVersions<
     T extends {
       recipeId?: string | null;
+      seriesId?: string | null;
+      seriesLifeStage?: string | null;
       version?: number | null;
       createdAt?: Date | string | null;
     },
@@ -1364,7 +1374,12 @@ export class PrismaRecipeRepository implements RecipeRepository {
     const latest = new Map<string, T>();
     const unkeyed: T[] = [];
     for (const recipe of recipes) {
-      const key = recipe.recipeId;
+      let key = '';
+      if (recipe.seriesId && recipe.seriesLifeStage) {
+        key = `stage:${recipe.seriesId}:${recipe.seriesLifeStage}`;
+      } else if (recipe.recipeId) {
+        key = `recipe:${recipe.seriesId || ''}:${recipe.recipeId}`;
+      }
       if (!key) {
         unkeyed.push(recipe);
         continue;
@@ -1376,9 +1391,11 @@ export class PrismaRecipeRepository implements RecipeRepository {
       }
       const nextVer = Number(recipe.version ?? 0);
       const prevVer = Number(prev.version ?? 0);
-      if (nextVer !== prevVer) {
-        if (nextVer > prevVer) latest.set(key, recipe);
-        continue;
+      if (recipe.recipeId && prev.recipeId && recipe.recipeId === prev.recipeId) {
+        if (nextVer !== prevVer) {
+          if (nextVer > prevVer) latest.set(key, recipe);
+          continue;
+        }
       }
       const nextTime = recipe.createdAt
         ? recipe.createdAt instanceof Date
@@ -1390,7 +1407,11 @@ export class PrismaRecipeRepository implements RecipeRepository {
           ? prev.createdAt.getTime()
           : new Date(prev.createdAt).getTime()
         : 0;
-      if (nextTime > prevTime) latest.set(key, recipe);
+      if (nextTime !== prevTime) {
+        if (nextTime > prevTime) latest.set(key, recipe);
+      } else if (nextVer > prevVer) {
+        latest.set(key, recipe);
+      }
     }
     return [...Array.from(latest.values()), ...unkeyed];
   }
@@ -1401,8 +1422,13 @@ export class PrismaRecipeRepository implements RecipeRepository {
     organTagId: string | null,
   ): boolean {
     if (organTagId && tagIds.includes(organTagId)) return true;
+    // 已有明确非内脏分类标签（如菌藻「羊肚菌」、蔬菜等）时，不再用字面正则误覆盖
+    if (tagIds.length > 0) return false;
+    const raw = (name || '').trim();
+    if (!raw) return false;
+    if (/羊肚菌|牛油果|鸡毛菜|鸡心果|猪笼草/.test(raw)) return false;
     return /(牛|猪|鸡|鸭|羊|鹅|兔|鹿|火鸡)(肝|心|脾|胗|肾|肺|肠|肚|胃)/.test(
-      name || '',
+      raw,
     );
   }
 

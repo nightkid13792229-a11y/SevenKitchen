@@ -4,6 +4,7 @@ import {
   extractPickyMatchedFoods,
   findCoveringAvoidReason,
   normalizePersistedShowcaseAvoid,
+  pruneCoveredFoodNames,
   resolveQuickAvoidSearchCandidates,
   type AvoidGroupOption,
 } from './showcase-filter'
@@ -115,5 +116,14 @@ describe('showcase-filter helpers', () => {
       { name: '南瓜', hit: true },
     ])
     expect(view.extraMatched).toEqual(['蓝莓'])
+  })
+
+  it('pruneCoveredFoodNames 在勾选动物全源或大类后自动去重已被覆盖的单品，保留未覆盖项', () => {
+    expect(
+      pruneCoveredFoodNames(['牛肝', '牛心', '山药'], ['tag-beef'], MOCK_GROUPS),
+    ).toEqual(['山药'])
+    expect(
+      pruneCoveredFoodNames(['牛肝', '山药'], ['tag-organ'], MOCK_GROUPS),
+    ).toEqual(['山药'])
   })
 })

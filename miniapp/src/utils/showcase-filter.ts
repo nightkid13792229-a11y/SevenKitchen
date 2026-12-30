@@ -164,6 +164,40 @@ export function findCoveringAvoidReason(
 }
 
 /**
+ * 当用户选择了「大类整避」或「动物全源整避」后，剔除已经被该标签覆盖的具体单品名，
+ * 避免顶部已避开条和角标出现「牛肉(全源) + 牛肝」重复计数。
+ */
+export function pruneCoveredFoodNames(
+  foodNames: readonly string[],
+  selectedAvoidTagIds: readonly string[],
+  avoidGroups: readonly AvoidGroupOption[],
+): string[] {
+  if (!foodNames.length || !selectedAvoidTagIds.length || !avoidGroups.length) {
+    return Array.from(new Set(foodNames))
+  }
+  const foodByName = new Map<string, AvoidFoodItemOption>()
+  for (const group of avoidGroups) {
+    for (const item of group.items) {
+      if (!foodByName.has(item.name)) {
+        foodByName.set(item.name, item)
+      }
+    }
+  }
+  const kept: string[] = []
+  const seen = new Set<string>()
+  for (const name of foodNames) {
+    if (!name || seen.has(name)) continue
+    seen.add(name)
+    const food = foodByName.get(name)
+    if (food && findCoveringAvoidReason(food, selectedAvoidTagIds, avoidGroups)) {
+      continue
+    }
+    kept.push(name)
+  }
+  return kept
+}
+
+/**
  * 搜菜名或食材时，找出可一键「转为避开」的具体食物单品候选。
  */
 export function resolveQuickAvoidSearchCandidates(

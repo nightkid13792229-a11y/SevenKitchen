@@ -295,10 +295,16 @@
         </view>
       </view>
 
-      <!-- ⑤ 板块 2：库存已覆盖（紧跟今日生产采购净缺口正下方，默认折叠） -->
+      <!-- ⑤ 板块 2：库存已覆盖与补剂核对（紧跟今日生产采购净缺口正下方，默认折叠） -->
       <view v-if="coveredItems.length > 0" class="covered-card">
         <view class="covered-head" @tap="coveredExpanded = !coveredExpanded">
-          <text class="covered-title">库存已覆盖（{{ coveredItems.length }} 项 · 无需购买）</text>
+          <text class="covered-title">
+            {{
+              hasCoveredSupplement
+                ? `库存已覆盖与补剂明细（${coveredItems.length} 项 · 无需日采）`
+                : `库存已覆盖（${coveredItems.length} 项 · 无需购买）`
+            }}
+          </text>
           <text class="covered-toggle">{{ coveredExpanded ? '收起' : '展开核对' }}</text>
         </view>
 
@@ -310,7 +316,9 @@
           >
             <view class="covered-row-top">
               <text class="covered-row-name">{{ item.ingredientName }}</text>
-              <text class="status-pill done">库存足够</text>
+              <text class="status-pill" :class="getCoveredItemBadge(item).tone">
+                {{ getCoveredItemBadge(item).label }}
+              </text>
             </view>
             <view class="metrics-grid compact">
               <view class="metric-cell">
@@ -739,6 +747,10 @@ import { computed, reactive, ref } from 'vue';
 import { onLoad, onReachBottom, onShow } from '@dcloudio/uni-app';
 import { getStoredUser } from '../../utils/account';
 import {
+  getCoveredItemBadge,
+  partitionDailyPurchaseItems,
+} from './day-item-buckets';
+import {
   addOrdersToList,
   addPurchaseRecord,
   batchMarkPurchaseItemsNoPurchase,
@@ -1067,22 +1079,16 @@ const normalizedDayItems = computed<DisplayShortfallItem[]>(() => {
   });
 });
 
-const shortfallItems = computed(() =>
-  normalizedDayItems.value.filter(
-    (item) =>
-      item.shortageBaseQty > 0.001 ||
-      item.records.length > 0 ||
-      item.status === 'NO_PURCHASE',
-  ),
+const partitionedDayItems = computed(() =>
+  partitionDailyPurchaseItems(normalizedDayItems.value),
 );
 
-const coveredItems = computed(() =>
-  normalizedDayItems.value.filter(
-    (item) =>
-      item.shortageBaseQty <= 0.001 &&
-      item.records.length === 0 &&
-      item.status !== 'NO_PURCHASE',
-  ),
+const shortfallItems = computed(() => partitionedDayItems.value.shortfallItems);
+
+const coveredItems = computed(() => partitionedDayItems.value.coveredItems);
+
+const hasCoveredSupplement = computed(() =>
+  coveredItems.value.some((item) => item.type === 'SUPPLEMENT'),
 );
 
 const sourceOrders = computed<SourceOrderItem[]>(() => {
@@ -1794,7 +1800,13 @@ const executeCompleteDay = async (skipRemaining: boolean) => {
   completingDay.value = true;
   try {
     const list = await ensureActiveOrderPurchaseList();
-    if (skipRemaining) {
+    const hasHiddenPendingSupplement = coveredItems.value.some(
+      (item) =>
+        item.type === 'SUPPLEMENT' &&
+        item.status === 'PENDING' &&
+        item.shortageBaseQty > 0.001,
+    );
+    if (skipRemaining || hasHiddenPendingSupplement) {
       await batchMarkPurchaseItemsNoPurchase(list.id);
     }
     await completePurchase(list.id, {});

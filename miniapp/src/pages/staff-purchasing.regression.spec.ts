@@ -38,6 +38,8 @@ describe('staff purchasing wording', () => {
     expect(indexSource).toContain('当前库存');
     expect(indexSource).toContain('复制清单');
     expect(indexSource).toContain('确认采购到位');
+    expect(indexSource).toContain('partitionDailyPurchaseItems');
+    expect(indexSource).toContain('getCoveredItemBadge');
     expect(indexSource).not.toContain('生成采购清单');
     expect(indexSource).not.toContain('剩余无需采购');
     expect(indexSource).not.toContain('截图记采购');

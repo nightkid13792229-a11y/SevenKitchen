@@ -193,7 +193,7 @@
               class="sf-search-input"
               type="text"
               :value="searchInputText"
-              placeholder="搜菜名或具体食材，如 南瓜、山药、蓝莓…"
+              placeholder="搜菜名或食材，如南瓜、山药"
               placeholder-class="sf-search-placeholder"
               confirm-type="search"
               :focus="searchExpanded"
@@ -209,7 +209,7 @@
 
         <!-- 智能搜索辅助区：空态给热词；输入后让用户明确选择「包含」或「避开」，不再替用户默认搜索导致冲突 -->
         <view v-if="searchIntentPlan.mode === 'empty'" class="sf-search-assist">
-          <text class="sf-search-assist-tip">点选常用食材或输入关键词，自由选择包含或避开：</text>
+          <text class="sf-search-assist-tip">常用食材</text>
           <view class="sf-search-hot-row">
             <view
               v-for="term in hotSearchTerms"
@@ -222,9 +222,6 @@
           </view>
         </view>
         <view v-else-if="searchIntentPlan.mode === 'single_food'" class="sf-search-assist">
-          <view class="sf-search-assist-head">
-            <text class="sf-search-assist-tip">你想如何筛选「{{ searchIntentPlan.food.name }}」？</text>
-          </view>
           <view class="sf-intent-pair">
             <view
               :class="[
@@ -262,11 +259,8 @@
           </view>
         </view>
         <view v-else-if="searchIntentPlan.mode === 'multi_food'" class="sf-search-assist">
-          <view class="sf-search-assist-head">
-            <text class="sf-search-assist-tip">选择「{{ searchIntentPlan.trimmed }}」的筛选方式：</text>
-          </view>
           <view class="sf-intent-group">
-            <text class="sf-intent-group-label sf-intent-group-label--include">想吃 · 包含</text>
+            <text class="sf-intent-group-label sf-intent-group-label--include">包含</text>
             <view class="sf-search-hot-row">
               <view
                 v-for="opt in searchIntentPlan.includeOptions"
@@ -282,7 +276,7 @@
             </view>
           </view>
           <view class="sf-intent-group">
-            <text class="sf-intent-group-label sf-intent-group-label--avoid">不想吃 · 避开</text>
+            <text class="sf-intent-group-label sf-intent-group-label--avoid">避开</text>
             <view class="sf-search-hot-row">
               <view
                 v-for="cand in searchIntentPlan.avoidCandidates"
@@ -334,11 +328,6 @@
         </view>
         <text class="sf-active-clear" @tap="resetShelfAll()">清空</text>
       </view>
-      <view v-if="antiEmptyValveApplied" class="sf-valve-notice">
-        <text class="sf-valve-notice__text">
-          已保留主肉安全、制作时将自动换用安全补剂的食谱
-        </text>
-      </view>
     </view>
 
         <!-- 食谱列表信息流 -->
@@ -384,19 +373,12 @@
               <text class="recipe-name">{{ recipe.name || '未命名食谱' }}</text>
             </view>
             <text
-              v-if="recipe.autoSwitchedSupplementNames && recipe.autoSwitchedSupplementNames.length > 0"
-              class="recipe-allergy-pill recipe-allergy-pill--switch"
-            >自动换安全补剂</text>
-            <text
-              v-else-if="getHomeRecipeAllergyBadge(recipe)"
+              v-if="getHomeRecipeAllergyBadge(recipe)"
               class="recipe-allergy-pill recipe-allergy-pill--hit"
             >含过敏食材</text>
           </view>
           <text
-            v-if="
-              !(recipe.autoSwitchedSupplementNames && recipe.autoSwitchedSupplementNames.length > 0) &&
-              getHomeRecipeAllergyBadge(recipe)
-            "
+            v-if="getHomeRecipeAllergyBadge(recipe)"
             class="recipe-allergy-sub"
           >{{ getHomeRecipeAllergyBadge(recipe) }}</text>
 
@@ -425,7 +407,7 @@
                 <text class="recipe-price-label">参考价</text>
                 <text class="recipe-price-text">约¥{{ formatReferencePrice(referencePriceMap[recipe.id].priceByRecipeId[recipe.id] ?? referencePriceMap[recipe.id].minPricePer100g) }}/100g</text>
               </template>
-              <text v-else class="recipe-price-label">成品鲜食现做</text>
+              <text v-else class="recipe-price-label">参考价计算中</text>
             </view>
             <view class="recipe-card-icon-actions" @tap.stop>
               <view
@@ -474,7 +456,7 @@
           <view class="empty-ornament-inner"></view>
         </view>
         <view class="empty-title">当前组合下没有匹配的食谱</view>
-        <view class="empty-subtitle">可能是筛选与「避开」条件叠加较严，可点上方标签单独取消，或重置后重新挑选</view>
+        <view class="empty-subtitle">可删减部分条件，或清空后重选</view>
         <view class="empty-actions">
           <button class="btn-reset" @tap="resetFilters">一键清空筛选</button>
           <button class="btn-reset btn-reset--secondary" @tap="goToCustomRecipe">去定制专属食谱</button>
@@ -571,7 +553,7 @@
               class="sf-drawer-search-input"
               type="text"
               :value="avoidSheetSearch"
-              placeholder="输入具体食材秒找，如 山药、牛肝、牛心…"
+              placeholder="搜食材，如山药、牛肝"
               placeholder-class="sf-search-placeholder"
               @input="onAvoidSheetSearchInput"
             />
@@ -597,7 +579,6 @@
             <template v-if="dogAllergyCards.length > 0">
               <view class="sf-dog-box-head">
                 <text class="sf-dog-box-title">按狗狗过敏档案一键避开</text>
-                <text class="sf-dog-box-tip">仅自动勾过敏，挑食下方参考</text>
               </view>
               <view class="sf-dog-pills">
                 <view
@@ -619,7 +600,7 @@
                 </view>
               </view>
               <view v-if="activeDraftDogAllergy && activeDraftDogAllergy.pickyNote" class="sf-dog-picky">
-                <text class="sf-dog-picky-note">{{ activeDraftDogAllergy.dogName }}挑食备注：“{{ activeDraftDogAllergy.pickyNote }}”</text>
+                <text class="sf-dog-picky-note">{{ activeDraftDogAllergy.dogName }}挑食：“{{ activeDraftDogAllergy.pickyNote }}”</text>
                 <view v-if="activeDraftDogAllergy.pickyMatchedFoods.length > 0" class="sf-dog-picky-chips">
                   <view
                     v-for="foodName in activeDraftDogAllergy.pickyMatchedFoods"
@@ -627,7 +608,7 @@
                     :class="['sf-picky-quick', { 'is-on': isDraftFoodAvoided(foodName) }]"
                     @tap="toggleDraftPickyQuickFood(foodName)"
                   >
-                    <text>{{ isDraftFoodAvoided(foodName) ? `✓ 已避开「${foodName}」` : `+ 顺手避开「${foodName}」` }}</text>
+                    <text>{{ isDraftFoodAvoided(foodName) ? `✓ 已避开「${foodName}」` : `+ 避开「${foodName}」` }}</text>
                   </view>
                 </view>
               </view>
@@ -638,7 +619,7 @@
               :key="pickyDog.dogId"
               :class="['sf-dog-picky', { 'sf-dog-picky--solo': dogAllergyCards.length === 0 }]"
             >
-              <text class="sf-dog-picky-note">「{{ pickyDog.dogName }}」无过敏记录，挑食备注：“{{ pickyDog.pickyNote }}”</text>
+              <text class="sf-dog-picky-note">{{ pickyDog.dogName }}挑食：“{{ pickyDog.pickyNote }}”</text>
               <view v-if="pickyDog.pickyMatchedFoods.length > 0" class="sf-dog-picky-chips">
                 <view
                   v-for="foodName in pickyDog.pickyMatchedFoods"
@@ -646,7 +627,7 @@
                   :class="['sf-picky-quick', { 'is-on': isDraftFoodAvoided(foodName) }]"
                   @tap="toggleDraftPickyQuickFood(foodName)"
                 >
-                  <text>{{ isDraftFoodAvoided(foodName) ? `✓ 已避开「${foodName}」` : `+ 顺手避开「${foodName}」` }}</text>
+                  <text>{{ isDraftFoodAvoided(foodName) ? `✓ 已避开「${foodName}」` : `+ 避开「${foodName}」` }}</text>
                 </view>
               </view>
             </view>
@@ -663,7 +644,7 @@
           >
             <view class="sf-row-copy">
               <text class="sf-row-label">{{ opt.label }}</text>
-              <text class="sf-row-desc">{{ opt.desc }}</text>
+              <text v-if="opt.desc" class="sf-row-desc">{{ opt.desc }}</text>
             </view>
             <view class="sf-check">
               <text v-if="sortBy === opt.key">✓</text>
@@ -762,7 +743,7 @@
                   <text class="sf-group-count">{{ group.count }}道</text>
                   <text v-if="countDraftAvoidInGroup(group) > 0" class="sf-group-chosen">已避{{ countDraftAvoidInGroup(group) }}项</text>
                 </view>
-                <text v-if="group.disabled" class="sf-group-warn">整类会排空，请下选单品</text>
+                <text v-if="group.disabled" class="sf-group-warn">请展开单选</text>
                 <view
                   v-else
                   :class="['sf-group-all-btn', { 'is-on': shelfDraft.avoidTagIds.includes(group.tagId) }]"
@@ -773,8 +754,7 @@
               </view>
 
               <template v-if="isAvoidGroupExpanded(group.tagId)">
-                <text v-if="group.rawLabel === '肉类'" class="sf-group-hint">按动物来源整避会连带对应内脏，保护真过敏；也可展开单选具体肉块</text>
-                <text v-else-if="group.rawLabel === '内脏'" class="sf-group-hint">可直接单选牛肝、牛心等，不再一刀切排空全店</text>
+                <text v-if="group.rawLabel === '肉类'" class="sf-group-hint">勾选动物会同时避开对应内脏</text>
 
                 <!-- 动物全源/鱼贝大类芯片 -->
                 <view v-if="group.filteredSpecies.length > 0" class="sf-chips sf-chips--sub">
@@ -798,7 +778,7 @@
                 <!-- 肉类下的具体肉块默认折叠，搜索时自动展开 -->
                 <template v-if="group.rawLabel === '肉类' && !avoidSheetSearch.trim()">
                   <view class="sf-meat-cuts-toggle" @tap="toggleExpandedMeatCuts">
-                    <text>{{ expandedMeatCuts ? '收起具体肉块 ▴' : '只想避开具体肉块（如单避鸡胸/牛霖）▾' }}</text>
+                    <text>{{ expandedMeatCuts ? '收起具体部位 ▴' : '按具体部位避开 ▾' }}</text>
                   </view>
                   <view v-if="expandedMeatCuts && group.filteredItems.length > 0" class="sf-chips sf-chips--sub">
                     <view
@@ -1069,7 +1049,7 @@ function getHomeRecipeAllergyConflicts(recipe: Recipe): Array<{ dogName: string;
   )
   const conflicts: Array<{ dogName: string; ingredients: string[] }> = []
   for (const card of dogAllergyCards.value) {
-    const res = matchRecipeAllergens(card.profile, names)
+    const res = matchRecipeAllergens(names, card.profile)
     const remaining = res.matchedIngredients.filter((ing) => !autoSwitchedSet.has(ing))
     if (remaining.length > 0) {
       conflicts.push({
@@ -1104,7 +1084,7 @@ async function handleHomeCardCartTap(recipe: Recipe) {
       .join('；')
     const confirmed = await confirmAllergyModal({
       title: '含过敏食材提醒',
-      content: `「${recipe.name}」含有档案记录的过敏食材（${summary}）。如果是给其它狗狗购买或已确认可食，仍可继续加购。`,
+      content: `含档案过敏食材（${summary}），确认仍要加购吗？`,
       confirmText: '确认加购',
       cancelText: '先不加',
     })
@@ -1368,7 +1348,6 @@ const avoidSheetSearch = ref('')
 const expandedAvoidGroupIds = ref<Set<string>>(new Set())
 const expandedMeatCuts = ref(false)
 const ALL_ALLERGIC_DOGS_ID = '__ALL__'
-const antiEmptyValveApplied = ref(false)
 const dogAllergyCards = ref<DogAllergyCard[]>([])
 const dogPickyOnlyCards = ref<
   Array<{
@@ -1408,13 +1387,10 @@ const shelfSheetTitle = computed(() => {
 
 const shelfSheetSubtitle = computed(() => {
   if (shelfOpenSheet.value === 'protein') {
-    return '可多选，配方含所选任一肉类或鱼贝即展示（找其他配菜可用右上角 🔍）'
+    return '可多选，含任一所选即展示'
   }
   if (shelfOpenSheet.value === 'needs') {
     return '可多选，同时满足所选特性'
-  }
-  if (shelfOpenSheet.value === 'avoid') {
-    return '大类/动物全源整避 + 具体食材精准单选（系列全阶段安全核验）'
   }
   return ''
 })
@@ -1431,7 +1407,7 @@ const shelfPrimaryText = computed(() => {
   const total = shelfPreviewTotal.value
   if (total === null) return shelfOpenSheet.value === 'avoid' ? '确认避开' : '查看结果'
   if (shelfOpenSheet.value === 'avoid') {
-    return total > 0 ? `确认避开（还剩 ${total} 道）` : '条件过严（还剩 0 道）'
+    return total > 0 ? `确认避开（还剩 ${total} 道）` : '暂无匹配（0 道）'
   }
   return `查看 ${total} 道食谱`
 })
@@ -1544,7 +1520,7 @@ const draftSelectedAvoidChips = computed<DraftAvoidChip[]>(() => {
     const info = getAvoidTagDisplayLabel(tagId)
     chips.push({
       key: `tag:${tagId}`,
-      label: info.isGroup ? `整类：${info.label}` : `${info.label}(全源)`,
+      label: info.label,
       type: 'tag',
       value: tagId,
     })
@@ -1631,11 +1607,7 @@ const activeFilterChips = computed<ActiveFilterChip[]>(() => {
     for (const tagId of shelfSelected.avoidTagIds) {
       const info = getAvoidTagDisplayLabel(tagId)
       const src = shelfSelected.draftAvoidSources[`tag:${tagId}`]
-      const prefix = src
-        ? `${src.dogName}过敏：`
-        : info.isGroup
-          ? '避开整类：'
-          : '避开全源：'
+      const prefix = src ? `${src.dogName}过敏：` : '避开：'
       chips.push({
         key: `avoid-tag:${tagId}`,
         label: `${prefix}${info.label}`,
@@ -1940,7 +1912,7 @@ function toggleShelfAvoidTag(tagId: string, parentGroupTagId?: string): void {
   if (parentGroupTagId && shelfDraft.avoidTagIds.includes(parentGroupTagId)) {
     const parentInfo = getAvoidTagDisplayLabel(parentGroupTagId)
     uni.showToast({
-      title: `已包含在整类「${parentInfo.label}」避开范围内`,
+      title: `已在「${parentInfo.label}」避开范围`,
       icon: 'none',
     })
     return
@@ -1959,7 +1931,7 @@ function toggleShelfAvoidTag(tagId: string, parentGroupTagId?: string): void {
 
 function onShelfGroupTap(group: AvoidGroupOption): void {
   if (group.disabled) {
-    uni.showToast({ title: '整类会排空全店，请展开单选具体食材', icon: 'none' })
+    uni.showToast({ title: '该类无法全避，请展开单选', icon: 'none' })
     return
   }
   toggleShelfAvoidTag(group.tagId)
@@ -1992,7 +1964,7 @@ function getFoodAvoidChipClass(food: AvoidFoodItemOption): string {
 function onAvoidFoodChipTap(food: AvoidFoodItemOption): void {
   if (shelfOptions.total > 0 && food.count >= shelfOptions.total) {
     uni.showToast({
-      title: `全店 ${shelfOptions.total} 道食谱均含此基础食材，无法单独排空`,
+      title: '所有食谱均含此食材，无法避开',
       icon: 'none',
     })
     return
@@ -2005,7 +1977,7 @@ function onAvoidFoodChipTap(food: AvoidFoodItemOption): void {
     )
     if (reason) {
       uni.showToast({
-        title: `「${food.name}」已包含在${reason}避开范围内`,
+        title: `已包含在${reason}中`,
         icon: 'none',
       })
       return
@@ -2022,7 +1994,7 @@ function toggleDraftPickyQuickFood(foodName: string): void {
   const already = isDraftFoodAvoided(foodName)
   toggleExcludedIngredient(foodName)
   if (!already) {
-    uni.showToast({ title: `已顺手将「${foodName}」加入避开`, icon: 'none' })
+    uni.showToast({ title: `已避开「${foodName}」`, icon: 'none' })
   }
   scheduleShelfPreview()
 }
@@ -2138,9 +2110,7 @@ function toggleDraftDogAllergy(dogCard: DogAllergyCard): void {
   pruneCoveredDraftExcludedIngredients()
   scheduleShelfPreview()
   uni.showToast({
-    title: dogCard.pickyNote
-      ? `已勾选「${dogCard.dogName}」过敏项，挑食见下方参考`
-      : `已勾选「${dogCard.dogName}」过敏项`,
+    title: `已勾选「${dogCard.dogName}」过敏项`,
     icon: 'none',
   })
 }
@@ -2301,7 +2271,7 @@ function convertSearchFoodToAvoid(cand: AvoidFoodItemOption): void {
     searchQuery.value = ''
     searchExpanded.value = false
     uni.showToast({
-      title: `「${cand.name}」已在${coveringReason}避开范围内`,
+      title: `已在${coveringReason}中`,
       icon: 'none',
     })
     if (hadSearch) {
@@ -2330,8 +2300,8 @@ function convertSearchFoodToAvoid(cand: AvoidFoodItemOption): void {
   searchExpanded.value = false
   uni.showToast({
     title: alreadyAvoided
-      ? `「${cand.name}」已在避开清单中`
-      : `已将「${cand.name}」加入避开清单`,
+      ? `「${cand.name}」已在避开中`
+      : `已避开「${cand.name}」`,
     icon: 'none',
   })
   if (!alreadyAvoided || hadSearch) {
@@ -2388,7 +2358,6 @@ function removeActiveFilterChip(chip: ActiveFilterChip): void {
     if (Object.keys(shelfSelected.draftAvoidSources).length === 0) {
       shelfSelected.draftDogId = null
       shelfDraft.draftDogId = null
-      antiEmptyValveApplied.value = false
     }
     persistAvoidOnly()
     newFilters.value = shelfSnapshot()
@@ -2403,7 +2372,6 @@ function removeActiveFilterChip(chip: ActiveFilterChip): void {
     if (Object.keys(shelfSelected.draftAvoidSources).length === 0) {
       shelfSelected.draftDogId = null
       shelfDraft.draftDogId = null
-      antiEmptyValveApplied.value = false
     }
     persistAvoidOnly()
     refreshRecipesWithFilters()
@@ -2514,7 +2482,6 @@ function resetShelfAll(): void {
   shelfSelected.avoidTagIds = []
   shelfSelected.draftDogId = null
   shelfSelected.draftAvoidSources = {}
-  antiEmptyValveApplied.value = false
   persistAvoidOnly()
   newFilters.value = shelfSnapshot()
   closeShelfSheet()
@@ -2552,7 +2519,6 @@ function clearAllergenExclusion(): void {
   }
   shelfSelected.draftDogId = null
   shelfSelected.draftAvoidSources = {}
-  antiEmptyValveApplied.value = false
   persistAvoidOnly()
   newFilters.value = shelfSnapshot()
   refreshRecipesWithFilters()
@@ -2797,7 +2763,6 @@ function handleAuthExpired() {
   allergenSuggestion.value = null
   dogAllergyCards.value = []
   dogPickyOnlyCards.value = []
-  antiEmptyValveApplied.value = false
   urgentVaccineBanner.value = null
   refreshCurrentTabBar()
 }
@@ -3390,7 +3355,6 @@ async function loadAllergenSuggestion(): Promise<void> {
       shelfDraft.draftDogId = null
       shelfSelected.draftAvoidSources = {}
       shelfDraft.draftAvoidSources = {}
-      antiEmptyValveApplied.value = false
       newFilters.value = shelfSnapshot()
       if (cleared || hasMountedHome.value) {
         refreshRecipesWithFilters()
@@ -3557,12 +3521,9 @@ function loadRecipes(isRefresh = false) {
       // 拉取尚未有参考价的食谱（已有缓存价的会被 loadReferencePrices 自动跳过）
       loadReferencePrices(newRecipes.map((recipe: Recipe) => recipe.id))
 
-      // 更新分页状态与防空白保护状态
+      // 更新分页状态
       totalCount.value = res.data.total || 0
       hasMore.value = res.data.hasMore !== undefined ? res.data.hasMore : false
-      if (isRefresh || requestPage === 1) {
-        antiEmptyValveApplied.value = Boolean(res.data.antiEmptyValveApplied)
-      }
 
       if (hasMore.value) {
         currentPage.value++
@@ -5378,11 +5339,6 @@ defineOptions({
   color: #8a4520;
 }
 
-.sf-dog-box-tip {
-  font-size: 21rpx;
-  color: #a3623a;
-}
-
 .sf-dog-pills {
   display: flex;
   flex-wrap: wrap;
@@ -6092,20 +6048,6 @@ defineOptions({
   justify-content: center;
 }
 
-.sf-valve-notice {
-  margin-top: 10rpx;
-  padding: 10rpx 16rpx;
-  border-radius: 12rpx;
-  background: #f5f2e8;
-  border: 1rpx solid #e3dac0;
-}
-
-.sf-valve-notice__text {
-  font-size: 22rpx;
-  color: #7c6228;
-  line-height: 1.45;
-}
-
 .recipe-allergy-pill {
   flex-shrink: 0;
   font-size: 20rpx;
@@ -6119,12 +6061,6 @@ defineOptions({
   background: #fbeceb;
   color: #a63d33;
   border: 1rpx solid #e6b7b0;
-}
-
-.recipe-allergy-pill--switch {
-  background: #f5f2e8;
-  color: #8c6a24;
-  border: 1rpx solid #e3d6b2;
 }
 
 .recipe-allergy-sub {

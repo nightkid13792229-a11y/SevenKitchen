@@ -17,19 +17,19 @@ export interface ShowcaseSortOption {
 }
 
 export const SHOWCASE_SORT_OPTIONS: readonly ShowcaseSortOption[] = [
-  { key: 'newest', label: '最新上新', short: '排序', desc: '按食谱上新先后排序（默认）' },
-  { key: 'views', label: '最多人看', short: '热门', desc: '按全阶段汇总浏览热度从高到低' },
-  { key: 'favs', label: '最多收藏', short: '收藏', desc: '按家长收藏人气从高到低' },
-  { key: 'price_asc', label: '参考价从低到高', short: '低价', desc: '每 100g 成品参考价由低到高' },
-  { key: 'price_desc', label: '参考价从高到低', short: '高价', desc: '每 100g 成品参考价由高到低' },
+  { key: 'newest', label: '最新上新', short: '排序', desc: '' },
+  { key: 'views', label: '最多人看', short: '热门', desc: '' },
+  { key: 'favs', label: '最多收藏', short: '收藏', desc: '' },
+  { key: 'price_asc', label: '参考价从低到高', short: '低价', desc: '' },
+  { key: 'price_desc', label: '参考价从高到低', short: '高价', desc: '' },
 ]
 
 export const SHOWCASE_NEED_DESCRIPTIONS: Record<string, string> = {
-  易消化: '温和好吸收，适合肠胃敏感日常轮换',
-  适口性优先: '香气浓郁，更受爱挑嘴狗狗欢迎',
-  低脂: '脂肪控制更温和，适合体态管理或清淡期',
-  挑食友好: '丰富肉香与食材层次，提升干饭积极性',
-  单一蛋白: '仅含一种动物蛋白来源，适合过敏排查期',
+  易消化: '适合肠胃敏感',
+  适口性优先: '香气更浓',
+  低脂: '脂肪含量较低',
+  挑食友好: '食材层次丰富',
+  单一蛋白: '仅含一种动物蛋白',
 }
 
 export const SHOWCASE_HOT_SEARCH_TERMS: readonly string[] = [

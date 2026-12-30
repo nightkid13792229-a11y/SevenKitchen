@@ -403,6 +403,34 @@ describe('home runtime regressions', () => {
     expect(onInputBody).not.toContain('searchQuery.value =')
   })
 
+  it('removes internal/redundant showcase filter copy and fixes allergy matcher arg order', () => {
+    const source = readFileSync(
+      resolve(process.cwd(), 'src/pages/home/index.vue'),
+      'utf-8',
+    )
+    const showcaseUtil = readFileSync(
+      resolve(process.cwd(), 'src/utils/showcase-filter.ts'),
+      'utf-8',
+    )
+    const template = source.slice(0, source.indexOf('<script setup'))
+
+    // 黄色防空白提醒条与「自动换安全补剂」胶囊已按要求删除
+    expect(template).not.toContain('sf-valve-notice')
+    expect(template).not.toContain('自动换安全补剂')
+    expect(source).not.toContain('antiEmptyValveApplied')
+
+    // 对内口吻与重复说明不再展示
+    expect(source).not.toContain('大类/动物全源整避 + 具体食材精准单选')
+    expect(source).not.toContain('不再一刀切排空全店')
+    expect(source).not.toContain('仅自动勾过敏，挑食下方参考')
+    expect(source).not.toContain('保护真过敏')
+    expect(showcaseUtil).not.toContain('全阶段汇总浏览热度')
+
+    // 修复 matchRecipeAllergens 参数顺序：(ingredients, profile)
+    expect(source).toContain('matchRecipeAllergens(names, card.profile)')
+    expect(source).not.toContain('matchRecipeAllergens(card.profile, names)')
+  })
+
   it('renders dog profile previews as compact chips with name and weight', () => {
     const source = readFileSync(
       resolve(process.cwd(), 'src/pages/home/index.vue'),

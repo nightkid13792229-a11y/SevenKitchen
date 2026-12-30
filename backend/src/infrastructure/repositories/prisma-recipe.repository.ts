@@ -292,7 +292,12 @@ export class PrismaRecipeRepository implements RecipeRepository {
     }
 
     const hasLifeStageFilter = Boolean(options?.lifeStages?.length);
-    const seriesAggregates = this.buildPublicSeriesAggregateMap(allRecipes);
+    const distinctFavoriteCountBySeries =
+      await this.buildSeriesDistinctFavoriteCountMap(allRecipes);
+    const seriesAggregates = this.buildPublicSeriesAggregateMap(
+      allRecipes,
+      distinctFavoriteCountBySeries,
+    );
 
     return this.groupPublicRecipeRepresentatives(
       filteredRecipes,
@@ -722,7 +727,12 @@ export class PrismaRecipeRepository implements RecipeRepository {
         filteredRecipes = strictFiltered;
       }
     }
-    const seriesAggregates = this.buildPublicSeriesAggregateMap(allRecipes);
+    const distinctFavoriteCountBySeries =
+      await this.buildSeriesDistinctFavoriteCountMap(allRecipes);
+    const seriesAggregates = this.buildPublicSeriesAggregateMap(
+      allRecipes,
+      distinctFavoriteCountBySeries,
+    );
 
     const uniqueRecipes = this.groupPublicRecipeRepresentatives(
       filteredRecipes,
@@ -1589,16 +1599,89 @@ export class PrismaRecipeRepository implements RecipeRepository {
   }
 
   /**
+   * 统计每个公开系列在 favorite_recipe 明细表中的真实独立收藏家长人数（按 userId 去重）。
+   * 覆盖该系列下所有生命阶段及所有版本（含历史版本与待发布草稿版本），
+   * 既避免同一家长收藏多个阶段被重复计次，也防止历史缓存字段漂移或版本切换导致漏计。
+   * 当测试桩未提供 favoriteRecipe 模型时返回 null，回退到字段累加。
+   */
+  private async buildSeriesDistinctFavoriteCountMap(
+    recipes: Array<RecipeWithItems & { series?: { createdAt?: Date | string | null } | null }>,
+  ): Promise<Map<string, number> | null> {
+    if (typeof this.prisma.favoriteRecipe?.findMany !== 'function') {
+      return null;
+    }
+    const seriesKeyByBusinessRecipeId = new Map<string, string>();
+    for (const recipe of recipes) {
+      if (!recipe.recipeId) continue;
+      seriesKeyByBusinessRecipeId.set(
+        recipe.recipeId,
+        recipe.seriesId || recipe.recipeId,
+      );
+    }
+    const businessRecipeIds = Array.from(seriesKeyByBusinessRecipeId.keys());
+    if (businessRecipeIds.length === 0) {
+      return new Map();
+    }
+
+    const allVersionRows = await this.prisma.recipe.findMany({
+      where: { recipeId: { in: businessRecipeIds } },
+      select: { id: true, recipeId: true },
+    });
+
+    const seriesKeyByInternalId = new Map<string, string>();
+    for (const row of allVersionRows) {
+      const seriesKey = seriesKeyByBusinessRecipeId.get(row.recipeId);
+      if (seriesKey) {
+        seriesKeyByInternalId.set(row.id, seriesKey);
+      }
+    }
+    for (const recipe of recipes) {
+      const seriesKey = recipe.seriesId || recipe.recipeId;
+      if (recipe.id && !seriesKeyByInternalId.has(recipe.id)) {
+        seriesKeyByInternalId.set(recipe.id, seriesKey);
+      }
+    }
+
+    const allInternalIds = Array.from(seriesKeyByInternalId.keys());
+    if (allInternalIds.length === 0) {
+      return new Map();
+    }
+
+    const favoriteRows = await this.prisma.favoriteRecipe.findMany({
+      where: { recipeId: { in: allInternalIds } },
+      select: { userId: true, recipeId: true },
+    });
+
+    const usersBySeries = new Map<string, Set<string>>();
+    for (const row of favoriteRows) {
+      const seriesKey = seriesKeyByInternalId.get(row.recipeId);
+      if (!seriesKey || !row.userId) continue;
+      let userSet = usersBySeries.get(seriesKey);
+      if (!userSet) {
+        userSet = new Set<string>();
+        usersBySeries.set(seriesKey, userSet);
+      }
+      userSet.add(row.userId);
+    }
+
+    const distinctCounts = new Map<string, number>();
+    for (const seriesKey of new Set(seriesKeyByBusinessRecipeId.values())) {
+      distinctCounts.set(seriesKey, usersBySeries.get(seriesKey)?.size ?? 0);
+    }
+    return distinctCounts;
+  }
+
+  /**
    * 按系列（无系列则按 recipeId）聚合两项公开橱窗指标：
    *  1) 真实创建时间：取 `series.createdAt` 与该系列所有已公开版本 `createdAt` 中最早者，
    *     既保证新建系列按系列创建时间排最前，也让早期批量迁入系列表的老食谱维持最初诞生顺序，
-   *     且后续改版/新增阶段永不漂移；
+   *     且后续改版/新增阶段/替换旧版时上新顺位永不漂移；
    *  2) 全阶段热度汇总（viewCount / favoriteCount / diyGenCount）：同一阶段（同 recipeId）
-   *     只取最新已公开版本避免跨版本重复累加，再将同一系列不同生命阶段累加，
-   *     解决新增普通成犬代表阶段后老阶段历史浏览量被清零的问题。
+   *     浏览量与制作单数只取最新已公开版本再跨阶段累加；收藏数优先使用按家长去重后的真实明细人数。
    */
   private buildPublicSeriesAggregateMap(
     recipes: Array<RecipeWithItems & { series?: { createdAt?: Date | string | null } | null }>,
+    distinctFavoriteCountBySeries?: Map<string, number> | null,
   ): Map<
     string,
     {
@@ -1667,10 +1750,13 @@ export class PrismaRecipeRepository implements RecipeRepository {
         favoriteCount += Number(latestStageRecipe.favoriteCount ?? 0);
         diyGenCount += Number(latestStageRecipe.diyGenCount ?? 0);
       }
+      const resolvedFavoriteCount = distinctFavoriteCountBySeries
+        ? (distinctFavoriteCountBySeries.get(groupKey) ?? 0)
+        : favoriteCount;
       result.set(groupKey, {
         sortCreatedAtMs: entry.sortCreatedAtMs,
         viewCount,
-        favoriteCount,
+        favoriteCount: resolvedFavoriteCount,
         diyGenCount,
       });
     }

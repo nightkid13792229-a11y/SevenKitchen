@@ -843,18 +843,27 @@ export class RecipesController {
   }
 
   private async incrementRecipeViewCount(id: string): Promise<void> {
-    const latestRecipe = await this.prisma.recipe.findFirst({
-      where: { recipeId: id },
+    // 优先累加在最新已公开版本上，避免存在未发布草稿修订版时把公开橱窗浏览量记到草稿上
+    const latestPublic = await this.prisma.recipe.findFirst({
+      where: { recipeId: id, status: RecipeStatus.PUBLIC },
       orderBy: { version: 'desc' },
       select: { id: true },
     });
 
-    if (!latestRecipe) {
+    const targetRecipe =
+      latestPublic ??
+      (await this.prisma.recipe.findFirst({
+        where: { recipeId: id },
+        orderBy: { version: 'desc' },
+        select: { id: true },
+      }));
+
+    if (!targetRecipe) {
       return;
     }
 
     await this.prisma.recipe.update({
-      where: { id: latestRecipe.id },
+      where: { id: targetRecipe.id },
       data: { viewCount: { increment: 1 } },
     });
   }
@@ -1157,7 +1166,7 @@ export class RecipesController {
         excludeIngredientNames: excludeIngredientNameArray,
         autoAvoidFallback: enableAutoAvoidFallback,
         page: isPriceSort ? 1 : parsedPage,
-        pageSize: isPriceSort ? 500 : parsedPageSize,
+        pageSize: isPriceSort ? Number.MAX_SAFE_INTEGER : parsedPageSize,
       });
 
     let workingData = paginatedResult.data;

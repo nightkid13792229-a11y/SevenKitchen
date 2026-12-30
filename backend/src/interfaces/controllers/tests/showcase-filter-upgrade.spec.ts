@@ -531,4 +531,213 @@ describe('食谱橱窗筛选升级 · 后端契约测试', () => {
       callsAfterFirstSort,
     );
   });
+
+  it('findPublicRecipesPaginated: favs 按系列真实独立收藏家长去重，且涵盖旧版本/草稿版本上的收藏记录', async () => {
+    const dataset = [
+      {
+        id: 'row-a-adult-v2',
+        recipeId: 'r-a-adult',
+        version: 2,
+        name: '食谱A',
+        status: 'PUBLIC',
+        isCustomRecipe: false,
+        energyDensityKcalPerKg: 1200,
+        productionLossRate: 1.07,
+        applicableLifeStages: ['HIGH_ACTIVITY_ADULT'],
+        seriesId: 'series-a',
+        seriesLifeStage: 'HIGH_ACTIVITY_ADULT',
+        createdAt: new Date('2026-10-05T00:00:00Z'),
+        viewCount: 100,
+        favoriteCount: 9, // 历史脏值，不应压过真实明细
+        diyGenCount: 0,
+        series: { createdAt: new Date('2026-10-05T00:00:00Z'), coverBadges: [] },
+        healthTagAssignments: [],
+        items: [],
+      },
+      {
+        id: 'row-a-puppy-v1',
+        recipeId: 'r-a-puppy',
+        version: 1,
+        name: '食谱A',
+        status: 'PUBLIC',
+        isCustomRecipe: false,
+        energyDensityKcalPerKg: 1200,
+        productionLossRate: 1.07,
+        applicableLifeStages: ['PUPPY_UNDER_14_WEEKS'],
+        seriesId: 'series-a',
+        seriesLifeStage: 'PUPPY_UNDER_14_WEEKS',
+        createdAt: new Date('2026-10-05T00:00:00Z'),
+        viewCount: 20,
+        favoriteCount: 3, // 历史脏值
+        diyGenCount: 0,
+        series: { createdAt: new Date('2026-10-05T00:00:00Z'), coverBadges: [] },
+        healthTagAssignments: [],
+        items: [],
+      },
+      {
+        id: 'row-b-adult-v1',
+        recipeId: 'r-b-adult',
+        version: 1,
+        name: '食谱B',
+        status: 'PUBLIC',
+        isCustomRecipe: false,
+        energyDensityKcalPerKg: 1200,
+        productionLossRate: 1.07,
+        applicableLifeStages: ['HIGH_ACTIVITY_ADULT'],
+        seriesId: 'series-b',
+        seriesLifeStage: 'HIGH_ACTIVITY_ADULT',
+        createdAt: new Date('2026-10-01T00:00:00Z'),
+        viewCount: 100,
+        favoriteCount: 2,
+        diyGenCount: 0,
+        series: { createdAt: new Date('2026-10-01T00:00:00Z'), coverBadges: [] },
+        healthTagAssignments: [],
+        items: [],
+      },
+      {
+        id: 'row-b-adult-v2',
+        recipeId: 'r-b-adult',
+        version: 2,
+        name: '食谱B',
+        status: 'PUBLIC',
+        isCustomRecipe: false,
+        energyDensityKcalPerKg: 1200,
+        productionLossRate: 1.07,
+        applicableLifeStages: ['HIGH_ACTIVITY_ADULT'],
+        seriesId: 'series-b',
+        seriesLifeStage: 'HIGH_ACTIVITY_ADULT',
+        createdAt: new Date('2026-10-06T00:00:00Z'),
+        viewCount: 110,
+        favoriteCount: 1,
+        diyGenCount: 0,
+        series: { createdAt: new Date('2026-10-01T00:00:00Z'), coverBadges: [] },
+        healthTagAssignments: [],
+        items: [],
+      },
+    ];
+    // 所有版本（含草稿版本 row-b-adult-v3-draft）
+    const allVersions = [
+      ...dataset.map((r) => ({ id: r.id, recipeId: r.recipeId })),
+      { id: 'row-b-adult-v3-draft', recipeId: 'r-b-adult' },
+    ];
+    // 真实收藏明细：
+    // - series-a：u1 同时收藏了成犬和幼犬（应去重计 1 人），u2 收藏了成犬 -> 共 2 人
+    // - series-b：u3/u4 留在旧版 v1，u5 在 v3 草稿 -> 共 3 人
+    const favoriteRows = [
+      { userId: 'u1', recipeId: 'row-a-adult-v2' },
+      { userId: 'u1', recipeId: 'row-a-puppy-v1' },
+      { userId: 'u2', recipeId: 'row-a-adult-v2' },
+      { userId: 'u3', recipeId: 'row-b-adult-v1' },
+      { userId: 'u4', recipeId: 'row-b-adult-v1' },
+      { userId: 'u5', recipeId: 'row-b-adult-v3-draft' },
+    ];
+
+    const prisma: any = {
+      recipe: {
+        findMany: jest.fn().mockImplementation(async ({ select }: any = {}) => {
+          if (select?.id && select?.recipeId) {
+            return allVersions;
+          }
+          return dataset;
+        }),
+      },
+      favoriteRecipe: {
+        findMany: jest.fn().mockResolvedValue(favoriteRows),
+      },
+    };
+
+    const repo = new PrismaRecipeRepository(prisma);
+    const byFavs = await repo.findPublicRecipesPaginated({ sortBy: 'favs' });
+
+    expect(byFavs.data.map((r) => r.seriesId)).toEqual(['series-b', 'series-a']);
+    expect(byFavs.data.map((r) => r.favoriteCount)).toEqual([3, 2]);
+  });
+
+  it('RecipesController.trackRecipeView: 存在未发布草稿修订版时，浏览量仍累加在最新已公开版本上', async () => {
+    const publicV1 = {
+      id: 'row-v1-public',
+      recipeId: 'r-view-test',
+      version: 1,
+      status: 'PUBLIC',
+    };
+    const draftV2 = {
+      id: 'row-v2-draft',
+      recipeId: 'r-view-test',
+      version: 2,
+      status: 'DRAFT',
+    };
+    const allRows = [draftV2, publicV1];
+    const updateMock = jest.fn().mockResolvedValue({});
+    const prisma: any = {
+      recipe: {
+        findFirst: jest.fn().mockImplementation(async ({ where }: any) => {
+          return (
+            allRows.find(
+              (r) =>
+                r.recipeId === where?.recipeId &&
+                (!where?.status || r.status === where.status),
+            ) ?? null
+          );
+        }),
+        update: updateMock,
+      },
+    };
+    const repo: any = {
+      findLatestPublicById: jest.fn().mockResolvedValue({
+        id: 'r-view-test',
+        status: 'PUBLIC',
+      }),
+      findById: jest.fn().mockResolvedValue({
+        id: 'r-view-test',
+        status: 'PUBLIC',
+      }),
+    };
+    const controller = new RecipesController(
+      repo,
+      {} as any,
+      prisma,
+      { verifyToken: jest.fn() } as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+    );
+
+    await controller.trackRecipeView('r-view-test');
+
+    expect(updateMock).toHaveBeenCalledWith({
+      where: { id: 'row-v1-public' },
+      data: { viewCount: { increment: 1 } },
+    });
+  });
+
+  it('RecipesController.listRecipes: 参考价排序拉取全量候选系列，不受 500 条硬上限截断', async () => {
+    const { controller, repo } = createHarness();
+    const spy = jest.spyOn(repo, 'findPublicRecipesPaginated');
+
+    await controller.listRecipes(
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      'price_asc',
+      undefined,
+      undefined,
+      '1',
+      '10',
+    );
+
+    expect(spy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        page: 1,
+        pageSize: Number.MAX_SAFE_INTEGER,
+      }),
+    );
+  });
 });

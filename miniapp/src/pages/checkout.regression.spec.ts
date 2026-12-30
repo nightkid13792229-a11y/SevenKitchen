@@ -232,4 +232,16 @@ describe('checkout direct-buy storage contract', () => {
     expect(source).toContain('repricing.value || submitting.value')
     expect(source).not.toContain('cartItems')
   })
+
+  it('食谱封面缩略图与占位图显式声明 16:9 宽高，避免小程序 image 默认 240px 高度拉成长条', () => {
+    const coverBlock = source.match(/\.recipe-cover-small\s*\{([\s\S]*?)\}/)?.[1] ?? ''
+    const placeholderBlock = source.match(/\.recipe-cover-placeholder\s*\{([\s\S]*?)\}/)?.[1] ?? ''
+
+    expect(coverBlock).toContain('width: 144rpx;')
+    expect(coverBlock).toContain('height: 81rpx;')
+    expect(coverBlock).toContain('aspect-ratio: 16 / 9;')
+    expect(placeholderBlock).toContain('width: 144rpx;')
+    expect(placeholderBlock).toContain('height: 81rpx;')
+    expect(placeholderBlock).toContain('aspect-ratio: 16 / 9;')
+  })
 })

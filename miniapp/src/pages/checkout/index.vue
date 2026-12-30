@@ -3605,7 +3605,9 @@ function goToEditAddress(addressId: string) {
 }
 
 .recipe-cover-small {
+  display: block;
   width: 144rpx;
+  height: 81rpx;
   aspect-ratio: 16 / 9;
   border-radius: 12rpx;
   flex-shrink: 0;
@@ -3613,6 +3615,7 @@ function goToEditAddress(addressId: string) {
 
 .recipe-cover-placeholder {
   width: 144rpx;
+  height: 81rpx;
   aspect-ratio: 16 / 9;
   border-radius: 12rpx;
   background: linear-gradient(135deg, #274d3d 0%, #1e3a2f 100%);

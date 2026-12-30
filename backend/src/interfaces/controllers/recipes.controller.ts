@@ -1109,6 +1109,8 @@ export class RecipesController {
     @Query('autoAvoidFallback') autoAvoidFallback?: string,
     @Query('page') page?: string,
     @Query('pageSize') pageSize?: string,
+    @Query('includeIngredientNames') includeIngredientNames?: string,
+    @Query('includeTagIds') includeTagIds?: string,
   ): Promise<ApiResponseDto<any>> {
     // Parse pagination parameters
     const parsedPage = page ? parseInt(page, 10) : 1;
@@ -1132,6 +1134,18 @@ export class RecipesController {
       : [];
     const avoidTagIdArray = avoidTagIds
       ? avoidTagIds.split(',').filter(Boolean)
+      : [];
+    const includeIngredientNameArray = includeIngredientNames
+      ? includeIngredientNames
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [];
+    const includeTagIdArray = includeTagIds
+      ? includeTagIds
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
       : [];
     const normalizedSearch = (search || '').trim();
     const normalizedSortBy: ShowcaseSortBy = ALLOWED_SHOWCASE_SORTS.has(
@@ -1161,6 +1175,8 @@ export class RecipesController {
         proteinKeys: proteinKeyArray,
         needTagIds: needTagIdArray,
         avoidTagIds: avoidTagIdArray,
+        includeIngredientNames: includeIngredientNameArray,
+        includeTagIds: includeTagIdArray,
         search: normalizedSearch || undefined,
         sortBy: normalizedSortBy,
         excludeIngredientNames: excludeIngredientNameArray,

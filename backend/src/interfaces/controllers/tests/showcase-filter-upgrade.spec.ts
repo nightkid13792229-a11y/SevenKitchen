@@ -740,4 +740,116 @@ describe('食谱橱窗筛选升级 · 后端契约测试', () => {
       }),
     );
   });
+
+  it('includeIngredientNames 精确按食材名等值匹配，不误召回卖点/子串食材并支持多食材 AND 与高亮', async () => {
+    const { repo } = createHarness();
+
+    // 精确包含「三文鱼」只命中含三文鱼的 series-2，且写入 matchedIngredients
+    const salmonRes = await repo.findPublicRecipesPaginated({
+      includeIngredientNames: ['三文鱼'],
+    });
+    expect(salmonRes.data.map((r) => r.seriesId)).toEqual(['series-2']);
+    expect(salmonRes.data[0].matchedIngredients).toContain('三文鱼');
+
+    // 子串「三文」或卖点词「鲜香浓郁」不得被 includeIngredientNames 误召回
+    const partialRes = await repo.findPublicRecipesPaginated({
+      includeIngredientNames: ['三文'],
+    });
+    expect(partialRes.data).toHaveLength(0);
+
+    const sellingPointRes = await repo.findPublicRecipesPaginated({
+      includeIngredientNames: ['鲜香浓郁'],
+    });
+    expect(sellingPointRes.data).toHaveLength(0);
+
+    // 多食材 AND：同时含「牛肝」与「三文鱼」命中 series-2；同时含「山药」与「三文鱼」无命中
+    const andHit = await repo.findPublicRecipesPaginated({
+      includeIngredientNames: ['牛肝', '三文鱼'],
+    });
+    expect(andHit.data.map((r) => r.seriesId)).toEqual(['series-2']);
+
+    const andMiss = await repo.findPublicRecipesPaginated({
+      includeIngredientNames: ['山药', '三文鱼'],
+    });
+    expect(andMiss.data).toHaveLength(0);
+
+    // 仅匹配 FOOD，补剂（维生素E）不参与精确食材包含
+    const suppMiss = await repo.findPublicRecipesPaginated({
+      includeIngredientNames: ['维生素E'],
+    });
+    expect(suppMiss.data).toHaveLength(0);
+  });
+
+  it('includeTagIds 按原料标签精确包含并展开子标签，多个标签按 AND 处理且与避开/生命阶段协同', async () => {
+    const { repo } = createHarness();
+
+    // 包含整类「内脏」：命中含牛肝/牛心的 series-2、含鸭肝的 series-3、series-4（不含无内脏的 series-1）
+    const organRes = await repo.findPublicRecipesPaginated({
+      includeTagIds: [TAG_ORGAN],
+    });
+    expect(organRes.data.map((r) => r.seriesId).sort()).toEqual([
+      'series-2',
+      'series-3',
+      'series-4',
+    ]);
+
+    // 父标签展开：「水产」应展开命中「鱼」（series-2）与「贝甲」（series-1）
+    const seafoodRes = await repo.findPublicRecipesPaginated({
+      includeTagIds: [TAG_SEAFOOD],
+    });
+    expect(seafoodRes.data.map((r) => r.seriesId).sort()).toEqual([
+      'series-1',
+      'series-2',
+    ]);
+
+    // 多标签 AND：「水产」AND「内脏」仅命中同时含鱼和内脏的 series-2
+    const bothRes = await repo.findPublicRecipesPaginated({
+      includeTagIds: [TAG_SEAFOOD, TAG_ORGAN],
+    });
+    expect(bothRes.data.map((r) => r.seriesId)).toEqual(['series-2']);
+
+    // 补剂标签不参与 includeTagIds 正向命中
+    const suppTagMiss = await repo.findPublicRecipesPaginated({
+      includeTagIds: [TAG_SUPP_VIT],
+    });
+    expect(suppTagMiss.data).toHaveLength(0);
+
+    // 与 avoidTagIds 交集（避开优先）：包含「水产」但避开「鱼」只剩含生蚝的 series-1
+    const includeAndAvoid = await repo.findPublicRecipesPaginated({
+      includeTagIds: [TAG_SEAFOOD],
+      avoidTagIds: [TAG_FISH],
+    });
+    expect(includeAndAvoid.data.map((r) => r.seriesId)).toEqual(['series-1']);
+  });
+
+  it('RecipesController.listRecipes 正确解析并透传 includeIngredientNames 与 includeTagIds', async () => {
+    const { controller, repo } = createHarness();
+    const spy = jest.spyOn(repo, 'findPublicRecipesPaginated');
+
+    await controller.listRecipes(
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      'newest',
+      undefined,
+      undefined,
+      '1',
+      '10',
+      ' 三文鱼 , 山药 ',
+      ` ${TAG_ORGAN} , ${TAG_TUBER} `,
+    );
+
+    expect(spy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        includeIngredientNames: ['三文鱼', '山药'],
+        includeTagIds: [TAG_ORGAN, TAG_TUBER],
+      }),
+    );
+  });
 });

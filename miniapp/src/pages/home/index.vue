@@ -168,11 +168,11 @@
         <!-- 右侧常驻工具：搜索图标 + 排序 ⇅ -->
         <view class="sf-tools">
           <view
-            :class="['sf-tool-btn', 'sf-tool-btn--icon', { 'is-lit': searchExpanded || Boolean(searchQuery.trim()) }]"
+            :class="['sf-tool-btn', 'sf-tool-btn--icon', { 'is-lit': searchExpanded || hasActiveSearchFilter }]"
             @tap="toggleSearchExpand"
           >
             <view class="sf-icon-search" aria-hidden="true"></view>
-            <view v-if="searchQuery.trim() && !searchExpanded" class="sf-tool-dot"></view>
+            <view v-if="hasActiveSearchFilter && !searchExpanded" class="sf-tool-dot"></view>
           </view>
           <view
             :class="['sf-tool-btn', 'sf-tool-btn--sort', { 'is-lit': sortBy !== 'newest' }]"
@@ -193,9 +193,10 @@
               class="sf-search-input"
               type="text"
               :value="searchInputText"
-              placeholder="搜菜名或食材，如南瓜、山药"
+              placeholder="搜菜名、食材或肉类，如三文鱼、牛肉、内脏"
               placeholder-class="sf-search-placeholder"
               confirm-type="search"
+              :cursor-spacing="180"
               :focus="searchExpanded"
               @input="onSearchInput"
               @confirm="onSearchConfirm"
@@ -207,7 +208,7 @@
           <text class="sf-search-collapse" @tap="collapseHomeSearch">收起</text>
         </view>
 
-        <!-- 智能搜索辅助区：空态给热词；输入后让用户明确选择「包含」或「避开」，不再替用户默认搜索导致冲突 -->
+        <!-- 智能搜索辅助区：空态给热词；加载食材清单时等待识别；输入后让用户明确选择「包含」或「避开」 -->
         <view v-if="searchIntentPlan.mode === 'empty'" class="sf-search-assist">
           <text class="sf-search-assist-tip">常用食材</text>
           <view class="sf-search-hot-row">
@@ -221,18 +222,24 @@
             </view>
           </view>
         </view>
-        <view v-else-if="searchIntentPlan.mode === 'single_food'" class="sf-search-assist">
+        <view
+          v-else-if="shelfOptionsLoading && shelfOptions.avoidGroups.length === 0"
+          class="sf-search-assist"
+        >
+          <text class="sf-search-assist-tip">正在识别「{{ searchIntentPlan.trimmed }}」的筛选选项…</text>
+        </view>
+        <view v-else-if="searchIntentPlan.mode === 'exact_food'" class="sf-search-assist">
           <view class="sf-intent-pair">
             <view
               :class="[
                 'sf-intent-btn',
                 'sf-intent-btn--include',
-                { 'is-active': isSearchQueryActive(searchIntentPlan.food.name) }
+                { 'is-active': isSearchFoodIncluded(searchIntentPlan.food) }
               ]"
               @tap="applySearchInclude(searchIntentPlan.food.name, searchIntentPlan.food)"
             >
               <text class="sf-intent-btn-text">{{
-                isSearchQueryActive(searchIntentPlan.food.name)
+                isSearchFoodIncluded(searchIntentPlan.food)
                   ? `✓ 已包含「${searchIntentPlan.food.name}」`
                   : `包含「${searchIntentPlan.food.name}」`
               }}</text>
@@ -258,34 +265,88 @@
             </view>
           </view>
         </view>
-        <view v-else-if="searchIntentPlan.mode === 'multi_food'" class="sf-search-assist">
+        <view v-else-if="searchIntentPlan.mode === 'exact_tag'" class="sf-search-assist">
+          <view class="sf-intent-pair">
+            <view
+              :class="[
+                'sf-intent-btn',
+                'sf-intent-btn--include',
+                { 'is-active': isSearchTagIncluded(searchIntentPlan.tag) }
+              ]"
+              @tap="applySearchIncludeTag(searchIntentPlan.tag)"
+            >
+              <text class="sf-intent-btn-text">{{
+                isSearchTagIncluded(searchIntentPlan.tag)
+                  ? `✓ 已包含「${searchIntentPlan.tag.rawLabel}」`
+                  : searchIntentPlan.tag.kind === 'group'
+                    ? `包含整类「${searchIntentPlan.tag.rawLabel}」`
+                    : `包含「${searchIntentPlan.tag.rawLabel}」`
+              }}</text>
+            </view>
+            <view
+              :class="[
+                'sf-intent-btn',
+                'sf-intent-btn--avoid',
+                {
+                  'is-done': !searchIntentPlan.tag.avoidDisabled && isSearchTagAvoided(searchIntentPlan.tag),
+                  'is-disabled': searchIntentPlan.tag.avoidDisabled
+                }
+              ]"
+              @tap="convertSearchTagToAvoid(searchIntentPlan.tag)"
+            >
+              <view
+                v-if="!searchIntentPlan.tag.avoidDisabled && !isSearchTagAvoided(searchIntentPlan.tag)"
+                class="sf-icon-ban"
+                aria-hidden="true"
+              ></view>
+              <text class="sf-intent-btn-text">{{
+                searchIntentPlan.tag.avoidDisabled
+                  ? `整类「${searchIntentPlan.tag.rawLabel}」不可整避`
+                  : isSearchTagAvoided(searchIntentPlan.tag)
+                    ? `✓ 已避开「${searchIntentPlan.tag.rawLabel}」`
+                    : searchIntentPlan.tag.kind === 'group'
+                      ? `避开${searchIntentPlan.tag.avoidLabel}`
+                      : `避开「${searchIntentPlan.tag.avoidLabel}」`
+              }}</text>
+            </view>
+          </view>
+        </view>
+        <view v-else-if="searchIntentPlan.mode === 'ambiguous'" class="sf-search-assist">
           <view class="sf-intent-group">
             <text class="sf-intent-group-label sf-intent-group-label--include">包含</text>
             <view class="sf-search-hot-row">
               <view
                 v-for="opt in searchIntentPlan.includeOptions"
-                :key="opt.query"
+                :key="opt.key"
                 :class="[
                   'sf-quick-include-btn',
-                  { 'is-active': isSearchQueryActive(opt.query) }
+                  { 'is-active': isSearchIncludeOptionActive(opt) }
                 ]"
-                @tap="applySearchInclude(opt.query, opt.food)"
+                @tap="onSearchIncludeOptionTap(opt)"
               >
-                <text>{{ isSearchQueryActive(opt.query) ? `✓ 已含「${opt.query}」` : opt.label }}</text>
+                <text>{{
+                  isSearchIncludeOptionActive(opt)
+                    ? `✓ ${opt.label}`
+                    : opt.label
+                }}</text>
               </view>
             </view>
           </view>
-          <view class="sf-intent-group">
+          <view v-if="searchIntentPlan.avoidOptions.length > 0" class="sf-intent-group">
             <text class="sf-intent-group-label sf-intent-group-label--avoid">避开</text>
             <view class="sf-search-hot-row">
               <view
-                v-for="cand in searchIntentPlan.avoidCandidates"
-                :key="cand.name"
-                :class="['sf-quick-avoid-btn', { 'is-done': isSearchFoodAvoided(cand) }]"
-                @tap="convertSearchFoodToAvoid(cand)"
+                v-for="opt in searchIntentPlan.avoidOptions"
+                :key="opt.key"
+                :class="['sf-quick-avoid-btn', { 'is-done': isSearchAvoidOptionDone(opt) }]"
+                @tap="onSearchAvoidOptionTap(opt)"
               >
-                <view v-if="!isSearchFoodAvoided(cand)" class="sf-icon-ban" aria-hidden="true"></view>
-                <text>{{ isSearchFoodAvoided(cand) ? `✓ 已避开「${cand.name}」` : `避开「${cand.name}」` }}</text>
+                <view v-if="!isSearchAvoidOptionDone(opt)" class="sf-icon-ban" aria-hidden="true"></view>
+                <text>{{
+                  isSearchAvoidOptionDone(opt)
+                    ? `✓ 已${opt.label}`
+                    : opt.label
+                }}</text>
               </view>
             </view>
           </view>
@@ -873,16 +934,25 @@ import {
   SHOWCASE_HOT_SEARCH_TERMS,
   SHOWCASE_NEED_DESCRIPTIONS,
   SHOWCASE_SORT_OPTIONS,
+  applyShowcaseSearchAvoidFood,
+  applyShowcaseSearchAvoidTag,
+  applyShowcaseSearchIncludeFood,
+  applyShowcaseSearchIncludeTag,
   buildCardIngredientSegments,
   extractPickyMatchedFoods,
   findCoveringAvoidReason,
-  isExactFoodSearchTerm,
   normalizePersistedShowcaseAvoid,
   pruneCoveredFoodNames,
+  reconcileShowcaseIncludesWithShelfFilters,
+  resolveEffectiveDogExcludeNames,
   resolveSearchIntentPlan,
   type AvoidFoodItemOption,
   type AvoidGroupOption,
   type ProteinFilterOption,
+  type SearchIntentAvoidOption,
+  type SearchIntentIncludeOption,
+  type SearchIntentTagCandidate,
+  type ShowcaseSearchFilterSnapshot,
   type ShowcaseSortKey,
 } from '../../utils/showcase-filter'
 import { CURRENT_SHARE_CONFIG } from '@/config/share.config'
@@ -1218,6 +1288,8 @@ interface ShelfFilters {
   mainProteinNodeIds: string[]
   needTagIds: string[]
   avoidTagIds: string[]
+  includeIngredientNames: string[]
+  includeTagIds: string[]
 }
 
 const persistedExcludedIngredientNames = ref<string[]>([])
@@ -1247,6 +1319,8 @@ const newFilters = ref<ShelfFilters>({
   mainProteinNodeIds: [],
   needTagIds: [],
   avoidTagIds: [...initialAvoid.avoidTagIds],
+  includeIngredientNames: [],
+  includeTagIds: [],
 })
 const searchExpanded = ref(false)
 const searchInputText = ref('')
@@ -1292,13 +1366,18 @@ interface ShelfFilterOptions {
   total: number
 }
 
-interface ShelfFilterState {
+interface ShelfDrawerState {
   proteinKeys: string[]
   mainProteinNodeIds: string[]
   needTagIds: string[]
   avoidTagIds: string[]
   draftDogIds: string[]
   draftAvoidSources: Record<string, string[]>
+}
+
+interface ShelfFilterState extends ShelfDrawerState {
+  includeIngredientNames: string[]
+  includeTagIds: string[]
 }
 
 interface DogAllergyCard {
@@ -1318,7 +1397,17 @@ interface ActiveFilterChip {
   key: string
   label: string
   kind: 'pos' | 'avoid' | 'stage'
-  type: 'stage' | 'search' | 'protein' | 'mainProtein' | 'need' | 'avoidTag' | 'avoidFood' | 'pendingAllergen'
+  type:
+    | 'stage'
+    | 'search'
+    | 'includeFood'
+    | 'includeTag'
+    | 'protein'
+    | 'mainProtein'
+    | 'need'
+    | 'avoidTag'
+    | 'avoidFood'
+    | 'pendingAllergen'
   value: string
 }
 
@@ -1343,11 +1432,13 @@ const shelfSelected = reactive<ShelfFilterState>({
   mainProteinNodeIds: [],
   needTagIds: [],
   avoidTagIds: [...initialAvoid.avoidTagIds],
+  includeIngredientNames: [],
+  includeTagIds: [],
   draftDogIds: [],
   draftAvoidSources: {},
 })
 
-const shelfDraft = reactive<ShelfFilterState>({
+const shelfDraft = reactive<ShelfDrawerState>({
   proteinKeys: [],
   mainProteinNodeIds: [],
   needTagIds: [],
@@ -1477,12 +1568,20 @@ const needsPillText = computed(() => {
   return `特性 ${ids.length}`
 })
 
+const hasActiveSearchFilter = computed(
+  () =>
+    Boolean(searchQuery.value.trim()) ||
+    shelfSelected.includeIngredientNames.length > 0 ||
+    shelfSelected.includeTagIds.length > 0,
+)
+
 const searchIntentPlan = computed(() =>
   resolveSearchIntentPlan(
     searchInputText.value,
     shelfOptions.avoidGroups,
     shelfOptions.total,
     4,
+    shelfOptions.proteinOptions,
   ),
 )
 
@@ -1628,15 +1727,31 @@ const activeFilterChips = computed<ActiveFilterChip[]>(() => {
   }
   if (searchQuery.value.trim()) {
     const trimmedSearch = searchQuery.value.trim()
-    const prefix = isExactFoodSearchTerm(trimmedSearch, shelfOptions.avoidGroups)
-      ? '含：'
-      : '搜：'
     chips.push({
       key: 'search',
-      label: `${prefix}${trimmedSearch}`,
+      label: `搜：${trimmedSearch}`,
       kind: 'pos',
       type: 'search',
       value: trimmedSearch,
+    })
+  }
+  for (const foodName of shelfSelected.includeIngredientNames) {
+    chips.push({
+      key: `include-food:${foodName}`,
+      label: `含食材：${foodName}`,
+      kind: 'pos',
+      type: 'includeFood',
+      value: foodName,
+    })
+  }
+  for (const tagId of shelfSelected.includeTagIds) {
+    const info = getAvoidTagDisplayLabel(tagId)
+    chips.push({
+      key: `include-tag:${tagId}`,
+      label: info.isGroup ? `含整类：${info.label}` : `含：${info.label}`,
+      kind: 'pos',
+      type: 'includeTag',
+      value: tagId,
     })
   }
   for (const pKey of shelfSelected.proteinKeys) {
@@ -1757,13 +1872,16 @@ function shelfHasSelection(key: ShelfSheetKey): boolean {
 function resolveDogExcludeIngredientNames(targetDogIds: string[]): string[] {
   if (!targetDogIds.length) return []
   const targetSet = new Set(targetDogIds)
-  return Array.from(
-    new Set(
-      dogAllergyCards.value
-        .filter((card) => targetSet.has(card.dogId))
-        .flatMap((card) => card.matchedIngredientNames || []),
-    ),
-  )
+  const rawNames = dogAllergyCards.value
+    .filter((card) => targetSet.has(card.dogId))
+    .flatMap((card) => card.matchedIngredientNames || [])
+  return resolveEffectiveDogExcludeNames(rawNames, {
+    includeIngredientNames: shelfSelected.includeIngredientNames,
+    includeTagIds: shelfSelected.includeTagIds,
+    proteinKeys: shelfSelected.proteinKeys,
+    avoidGroups: shelfOptions.avoidGroups,
+    proteinOptions: shelfOptions.proteinOptions,
+  })
 }
 
 function buildShelfParams(
@@ -1786,6 +1904,27 @@ function buildShelfParams(
   }
   if (filters.avoidTagIds.length) {
     params.avoidTagIds = filters.avoidTagIds.join(',')
+  }
+  const previewIncludes = reconcileShowcaseIncludesWithShelfFilters(
+    {
+      proteinKeys: filters.proteinKeys,
+      includeIngredientNames: shelfSelected.includeIngredientNames,
+      includeTagIds: shelfSelected.includeTagIds,
+      avoidTagIds: filters.avoidTagIds,
+      excludedIngredients: excludedIngredientIds,
+    },
+    {
+      avoidGroups: shelfOptions.avoidGroups,
+      proteinOptions: shelfOptions.proteinOptions,
+      ingredientNameToIds: ingredientNameToIds.value,
+      ingredientIdToName: ingredientNameMap.value,
+    },
+  )
+  if (previewIncludes.includeIngredientNames.length) {
+    params.includeIngredientNames = previewIncludes.includeIngredientNames.join(',')
+  }
+  if (previewIncludes.includeTagIds.length) {
+    params.includeTagIds = previewIncludes.includeTagIds.join(',')
   }
   if (excludedIngredientIds.length) {
     params.excludeIngredients = excludedIngredientIds.join(',')
@@ -1813,6 +1952,8 @@ function shelfSnapshot(): ShelfFilters {
     mainProteinNodeIds: [...shelfSelected.mainProteinNodeIds],
     needTagIds: [...shelfSelected.needTagIds],
     avoidTagIds: [...shelfSelected.avoidTagIds],
+    includeIngredientNames: [...shelfSelected.includeIngredientNames],
+    includeTagIds: [...shelfSelected.includeTagIds],
   }
 }
 
@@ -1864,6 +2005,9 @@ function syncShelfDraft(): void {
 }
 
 function openShelfSheet(key: ShelfSheetKey): void {
+  if (searchExpanded.value) {
+    collapseHomeSearch()
+  }
   shelfOpenSheet.value = key
   setCurrentTabBarHidden(true)
   avoidSheetSearch.value = ''
@@ -2018,8 +2162,13 @@ function onShelfGroupTap(group: AvoidGroupOption): void {
   toggleShelfAvoidTag(group.tagId)
 }
 
-function isFoodAlreadyAvoided(foodName: string): boolean {
-  const ids = ingredientNameToIds.value[foodName] || []
+function isFoodAlreadyAvoided(foodNameOrItem: string | AvoidFoodItemOption): boolean {
+  const ids =
+    typeof foodNameOrItem === 'string'
+      ? ingredientNameToIds.value[foodNameOrItem] || []
+      : foodNameOrItem.ingredientIds.length > 0
+        ? foodNameOrItem.ingredientIds
+        : ingredientNameToIds.value[foodNameOrItem.name] || []
   return ids.some((id) => filterState.value.excludedIngredients.includes(id))
 }
 
@@ -2308,10 +2457,39 @@ function clearAvoidSheetSearch(): void {
 }
 
 function isSearchFoodAvoided(cand: AvoidFoodItemOption): boolean {
-  if (isFoodAlreadyAvoided(cand.name)) return true
+  if (isFoodAlreadyAvoided(cand)) return true
   return Boolean(
     findCoveringAvoidReason(cand, shelfSelected.avoidTagIds, shelfOptions.avoidGroups),
   )
+}
+
+function isSearchFoodIncluded(cand: AvoidFoodItemOption): boolean {
+  if (
+    shelfSelected.includeIngredientNames.some(
+      (n) => n.toLowerCase() === cand.name.toLowerCase(),
+    )
+  ) {
+    return true
+  }
+  const proteinHit = shelfOptions.proteinOptions.find(
+    (opt) => opt.label.trim().toLowerCase() === cand.name.toLowerCase(),
+  )
+  return Boolean(proteinHit && shelfSelected.proteinKeys.includes(proteinHit.value))
+}
+
+function isSearchTagIncluded(tag: SearchIntentTagCandidate): boolean {
+  if (tag.proteinKey) {
+    return shelfSelected.proteinKeys.includes(tag.proteinKey)
+  }
+  return shelfSelected.includeTagIds.includes(tag.tagId)
+}
+
+function isSearchTagAvoided(tag: SearchIntentTagCandidate): boolean {
+  if (shelfSelected.avoidTagIds.includes(tag.tagId)) return true
+  if (tag.kind === 'species' && tag.groupTagId && shelfSelected.avoidTagIds.includes(tag.groupTagId)) {
+    return true
+  }
+  return false
 }
 
 function isSearchQueryActive(term: string): boolean {
@@ -2320,10 +2498,75 @@ function isSearchQueryActive(term: string): boolean {
   return Boolean(current && target && current === target)
 }
 
+function isSearchIncludeOptionActive(opt: SearchIntentIncludeOption): boolean {
+  if (opt.kind === 'food') return isSearchFoodIncluded(opt.food)
+  if (opt.kind === 'tag') return isSearchTagIncluded(opt.tag)
+  return isSearchQueryActive(opt.query)
+}
+
+function isSearchAvoidOptionDone(opt: SearchIntentAvoidOption): boolean {
+  if (opt.kind === 'food') return isSearchFoodAvoided(opt.food)
+  return isSearchTagAvoided(opt.tag)
+}
+
+function readSearchFilterSnapshot(): ShowcaseSearchFilterSnapshot {
+  const clonedSources: Record<string, string[]> = {}
+  for (const [k, list] of Object.entries(shelfSelected.draftAvoidSources)) {
+    clonedSources[k] = Array.isArray(list) ? [...list] : []
+  }
+  return {
+    proteinKeys: [...shelfSelected.proteinKeys],
+    includeIngredientNames: [...shelfSelected.includeIngredientNames],
+    includeTagIds: [...shelfSelected.includeTagIds],
+    searchQuery: searchQuery.value,
+    avoidTagIds: [...shelfSelected.avoidTagIds],
+    excludedIngredients: [...filterState.value.excludedIngredients],
+    draftDogIds: [...shelfSelected.draftDogIds],
+    draftAvoidSources: clonedSources,
+    pendingAvoidAllergenLabel: pendingAvoidAllergenLabel.value,
+  }
+}
+
+function commitSearchFilterSnapshot(
+  next: ShowcaseSearchFilterSnapshot,
+  avoidChanged: boolean,
+): void {
+  shelfSelected.proteinKeys = [...next.proteinKeys]
+  shelfSelected.includeIngredientNames = [...next.includeIngredientNames]
+  shelfSelected.includeTagIds = [...next.includeTagIds]
+  searchQuery.value = next.searchQuery
+  shelfSelected.avoidTagIds = [...next.avoidTagIds]
+  filterState.value.excludedIngredients = [...next.excludedIngredients]
+  draftFilterState.value.excludedIngredients = [...next.excludedIngredients]
+  shelfSelected.draftDogIds = [...next.draftDogIds]
+  shelfDraft.draftDogIds = [...next.draftDogIds]
+  const nextSelectedSources: Record<string, string[]> = {}
+  const nextDraftSources: Record<string, string[]> = {}
+  for (const [k, list] of Object.entries(next.draftAvoidSources)) {
+    nextSelectedSources[k] = [...list]
+    nextDraftSources[k] = [...list]
+  }
+  shelfSelected.draftAvoidSources = nextSelectedSources
+  shelfDraft.draftAvoidSources = nextDraftSources
+  if (!next.pendingAvoidAllergenLabel && pendingAvoidAllergenLabel.value) {
+    pendingAvoidAllergenLabel.value = ''
+    pendingAvoidAllergenTerms.value = []
+    pendingAvoidAddedTagIds.value = []
+  }
+  if (avoidChanged) {
+    excludedFilterTouchedByUser.value = true
+    persistAvoidOnly()
+  }
+  newFilters.value = shelfSnapshot()
+}
+
 function toggleSearchExpand(): void {
   searchExpanded.value = !searchExpanded.value
   if (searchExpanded.value) {
     searchInputText.value = searchQuery.value
+    if (shelfOptions.avoidGroups.length === 0 && !shelfOptionsLoading.value) {
+      void loadShelfOptions()
+    }
   }
 }
 
@@ -2337,16 +2580,25 @@ function onSearchInput(e: any): void {
 }
 
 function onSearchConfirm(): void {
+  if (shelfOptionsLoading.value && shelfOptions.avoidGroups.length === 0) {
+    uni.showToast({ title: '正在识别食材选项，请稍候', icon: 'none' })
+    return
+  }
   const plan = searchIntentPlan.value
   if (plan.mode === 'empty') {
     clearHomeSearch()
     searchExpanded.value = false
     return
   }
-  if (plan.mode === 'single_food') {
+  if (plan.mode === 'exact_food') {
     applySearchInclude(plan.food.name, plan.food)
     return
   }
+  if (plan.mode === 'exact_tag') {
+    applySearchIncludeTag(plan.tag)
+    return
+  }
+  // ambiguous 或 keyword_only 始终尊重用户原始输入词，绝不擅自改写为单个候选
   applySearchInclude(plan.trimmed)
 }
 
@@ -2360,17 +2612,30 @@ function clearHomeSearch(): void {
 
 function applyHotSearchTerm(term: string): void {
   searchInputText.value = term
-  const plan = resolveSearchIntentPlan(
-    term,
-    shelfOptions.avoidGroups,
-    shelfOptions.total,
-    4,
-  )
-  if (plan.mode === 'single_food' || plan.mode === 'multi_food') {
-    searchExpanded.value = true
+  searchExpanded.value = true
+  if (shelfOptions.avoidGroups.length === 0 && !shelfOptionsLoading.value) {
+    void loadShelfOptions()
+  }
+}
+
+function onSearchIncludeOptionTap(opt: SearchIntentIncludeOption): void {
+  if (opt.kind === 'food') {
+    applySearchInclude(opt.food.name, opt.food)
     return
   }
-  applySearchInclude(term)
+  if (opt.kind === 'tag') {
+    applySearchIncludeTag(opt.tag)
+    return
+  }
+  applySearchInclude(opt.query)
+}
+
+function onSearchAvoidOptionTap(opt: SearchIntentAvoidOption): void {
+  if (opt.kind === 'food') {
+    convertSearchFoodToAvoid(opt.food)
+    return
+  }
+  convertSearchTagToAvoid(opt.tag)
 }
 
 function applySearchInclude(
@@ -2384,103 +2649,90 @@ function applySearchInclude(
     return
   }
 
-  const foodTarget = matchedFood || findAvoidFoodByName(next)
-  let removedFromAvoid = false
-  let coveringReason = ''
-
-  if (foodTarget) {
-    const ids =
-      foodTarget.ingredientIds.length > 0
-        ? foodTarget.ingredientIds
-        : ingredientNameToIds.value[foodTarget.name] || []
-    if (
-      ids.length > 0 &&
-      ids.some((id) => filterState.value.excludedIngredients.includes(id))
-    ) {
-      const idSet = new Set(ids)
-      filterState.value.excludedIngredients =
-        filterState.value.excludedIngredients.filter((id) => !idSet.has(id))
-      draftFilterState.value.excludedIngredients = [
-        ...filterState.value.excludedIngredients,
-      ]
-      excludedFilterTouchedByUser.value = true
-      persistAvoidOnly()
-      removedFromAvoid = true
-    } else {
-      coveringReason = findCoveringAvoidReason(
-        foodTarget,
-        shelfSelected.avoidTagIds,
-        shelfOptions.avoidGroups,
-      )
-    }
-  }
-
-  const queryChanged = next !== searchQuery.value
-  searchInputText.value = next
-  searchQuery.value = next
-  searchExpanded.value = false
-
-  if (removedFromAvoid) {
-    uni.showToast({ title: `已移出避开，改为包含「${next}」`, icon: 'none' })
-  } else if (coveringReason) {
-    uni.showToast({
-      title: `当前已避开${coveringReason}，可在「避开」中取消`,
-      icon: 'none',
-    })
-  }
-
-  if (queryChanged || removedFromAvoid) {
-    refreshRecipesWithFilters()
-  }
-}
-
-function convertSearchFoodToAvoid(cand: AvoidFoodItemOption): void {
-  const coveringReason = findCoveringAvoidReason(
-    cand,
-    shelfSelected.avoidTagIds,
-    shelfOptions.avoidGroups,
-  )
-  const hadSearch = Boolean(searchQuery.value.trim())
-
-  if (coveringReason) {
-    searchInputText.value = ''
-    searchQuery.value = ''
+  // 精确包含具体食材：走后端 includeIngredientNames 精确等值匹配
+  if (matchedFood) {
+    const res = applyShowcaseSearchIncludeFood(
+      readSearchFilterSnapshot(),
+      matchedFood,
+      {
+        avoidGroups: shelfOptions.avoidGroups,
+        proteinOptions: shelfOptions.proteinOptions,
+        ingredientNameToIds: ingredientNameToIds.value,
+        ingredientIdToName: ingredientNameMap.value,
+      },
+    )
+    commitSearchFilterSnapshot(res.nextState, res.avoidChanged)
+    searchInputText.value = res.nextState.searchQuery
     searchExpanded.value = false
-    uni.showToast({
-      title: `已在${coveringReason}中`,
-      icon: 'none',
-    })
-    if (hadSearch) {
+    if (res.toast) {
+      uni.showToast({ title: res.toast, icon: 'none' })
+    }
+    if (res.changed) {
       refreshRecipesWithFilters()
     }
     return
   }
 
-  excludedFilterTouchedByUser.value = true
-  const alreadyAvoided = isFoodAlreadyAvoided(cand.name)
-  const ids =
-    cand.ingredientIds.length > 0
-      ? cand.ingredientIds
-      : ingredientNameToIds.value[cand.name] || []
-  if (ids.length > 0 && !alreadyAvoided) {
-    filterState.value.excludedIngredients = Array.from(
-      new Set([...filterState.value.excludedIngredients, ...ids]),
-    )
-    draftFilterState.value.excludedIngredients = [
-      ...filterState.value.excludedIngredients,
-    ]
-    persistAvoidOnly()
-  }
-  searchInputText.value = ''
-  searchQuery.value = ''
+  // 纯菜名/关键词模糊搜索
+  const queryChanged = next !== searchQuery.value
+  searchInputText.value = next
+  searchQuery.value = next
   searchExpanded.value = false
-  uni.showToast({
-    title: alreadyAvoided
-      ? `「${cand.name}」已在避开中`
-      : `已避开「${cand.name}」`,
-    icon: 'none',
+  if (queryChanged) {
+    refreshRecipesWithFilters()
+  }
+}
+
+function applySearchIncludeTag(tag: SearchIntentTagCandidate): void {
+  const res = applyShowcaseSearchIncludeTag(readSearchFilterSnapshot(), tag, {
+    avoidGroups: shelfOptions.avoidGroups,
+    proteinOptions: shelfOptions.proteinOptions,
+    ingredientNameToIds: ingredientNameToIds.value,
+    ingredientIdToName: ingredientNameMap.value,
   })
-  if (!alreadyAvoided || hadSearch) {
+  commitSearchFilterSnapshot(res.nextState, res.avoidChanged)
+  searchInputText.value = res.nextState.searchQuery
+  searchExpanded.value = false
+  if (res.toast) {
+    uni.showToast({ title: res.toast, icon: 'none' })
+  }
+  if (res.changed) {
+    refreshRecipesWithFilters()
+  }
+}
+
+function convertSearchFoodToAvoid(cand: AvoidFoodItemOption): void {
+  const res = applyShowcaseSearchAvoidFood(readSearchFilterSnapshot(), cand, {
+    avoidGroups: shelfOptions.avoidGroups,
+    proteinOptions: shelfOptions.proteinOptions,
+    ingredientNameToIds: ingredientNameToIds.value,
+    ingredientIdToName: ingredientNameMap.value,
+  })
+  commitSearchFilterSnapshot(res.nextState, res.avoidChanged)
+  searchInputText.value = res.nextState.searchQuery
+  searchExpanded.value = false
+  if (res.toast) {
+    uni.showToast({ title: res.toast, icon: 'none' })
+  }
+  if (res.changed) {
+    refreshRecipesWithFilters()
+  }
+}
+
+function convertSearchTagToAvoid(tag: SearchIntentTagCandidate): void {
+  const res = applyShowcaseSearchAvoidTag(readSearchFilterSnapshot(), tag, {
+    avoidGroups: shelfOptions.avoidGroups,
+    proteinOptions: shelfOptions.proteinOptions,
+    ingredientNameToIds: ingredientNameToIds.value,
+    ingredientIdToName: ingredientNameMap.value,
+  })
+  commitSearchFilterSnapshot(res.nextState, res.avoidChanged)
+  searchInputText.value = res.nextState.searchQuery
+  searchExpanded.value = false
+  if (res.toast) {
+    uni.showToast({ title: res.toast, icon: 'none' })
+  }
+  if (res.changed) {
     refreshRecipesWithFilters()
   }
 }
@@ -2501,6 +2753,22 @@ function removeActiveFilterChip(chip: ActiveFilterChip): void {
   }
   if (chip.type === 'search') {
     clearHomeSearch()
+    return
+  }
+  if (chip.type === 'includeFood') {
+    shelfSelected.includeIngredientNames = shelfSelected.includeIngredientNames.filter(
+      (n) => n !== chip.value,
+    )
+    newFilters.value = shelfSnapshot()
+    refreshRecipesWithFilters()
+    return
+  }
+  if (chip.type === 'includeTag') {
+    shelfSelected.includeTagIds = shelfSelected.includeTagIds.filter(
+      (id) => id !== chip.value,
+    )
+    newFilters.value = shelfSnapshot()
+    refreshRecipesWithFilters()
     return
   }
   if (chip.type === 'protein') {
@@ -2623,6 +2891,25 @@ function applyShelfDraft(): void {
   shelfSelected.draftDogIds = [...shelfDraft.draftDogIds]
   shelfSelected.draftAvoidSources = cloneAvoidSources(shelfDraft.draftAvoidSources)
   filterState.value.excludedIngredients = [...draftFilterState.value.excludedIngredients]
+  const reconciled = reconcileShowcaseIncludesWithShelfFilters(
+    {
+      proteinKeys: shelfSelected.proteinKeys,
+      includeIngredientNames: shelfSelected.includeIngredientNames,
+      includeTagIds: shelfSelected.includeTagIds,
+      avoidTagIds: shelfSelected.avoidTagIds,
+      excludedIngredients: filterState.value.excludedIngredients,
+    },
+    {
+      avoidGroups: shelfOptions.avoidGroups,
+      proteinOptions: shelfOptions.proteinOptions,
+      ingredientNameToIds: ingredientNameToIds.value,
+      ingredientIdToName: ingredientNameMap.value,
+    },
+  )
+  if (reconciled.changed) {
+    shelfSelected.includeIngredientNames = reconciled.includeIngredientNames
+    shelfSelected.includeTagIds = reconciled.includeTagIds
+  }
   persistAvoidOnly()
   const nextFilters = shelfSnapshot()
   const nextDogIdsKey = [...shelfSelected.draftDogIds].sort().join(',')
@@ -2653,6 +2940,8 @@ function resetShelfAll(): void {
   shelfSelected.mainProteinNodeIds = []
   shelfSelected.needTagIds = []
   shelfSelected.avoidTagIds = []
+  shelfSelected.includeIngredientNames = []
+  shelfSelected.includeTagIds = []
   shelfSelected.draftDogIds = []
   shelfSelected.draftAvoidSources = {}
   persistAvoidOnly()
@@ -2799,8 +3088,30 @@ function applyPendingAvoidAllergenTerms(): boolean {
       shelfSelected.avoidTagIds = mergedTags
       shelfDraft.avoidTagIds = [...mergedTags]
       persistAvoidOnly()
-      newFilters.value = shelfSnapshot()
     }
+  }
+
+  if (changed) {
+    const reconciled = reconcileShowcaseIncludesWithShelfFilters(
+      {
+        proteinKeys: shelfSelected.proteinKeys,
+        includeIngredientNames: shelfSelected.includeIngredientNames,
+        includeTagIds: shelfSelected.includeTagIds,
+        avoidTagIds: shelfSelected.avoidTagIds,
+        excludedIngredients: filterState.value.excludedIngredients,
+      },
+      {
+        avoidGroups: shelfOptions.avoidGroups,
+        proteinOptions: shelfOptions.proteinOptions,
+        ingredientNameToIds: ingredientNameToIds.value,
+        ingredientIdToName: ingredientNameMap.value,
+      },
+    )
+    if (reconciled.changed) {
+      shelfSelected.includeIngredientNames = reconciled.includeIngredientNames
+      shelfSelected.includeTagIds = reconciled.includeTagIds
+    }
+    newFilters.value = shelfSnapshot()
   }
 
   return changed
@@ -3043,6 +3354,9 @@ onUnmounted(() => {
 })
 
 onHide(() => {
+  if (searchExpanded.value) {
+    collapseHomeSearch()
+  }
   if (showQuickCartSheet.value) {
     closeQuickCartSheet()
   }
@@ -3053,7 +3367,10 @@ onHide(() => {
 
 // 页面显示时重新检查登录状态（解决switchTab后不更新的问题）
 onShow(() => {
-  // 从后台/其它页面回到首页时，筛选弹层与购物车弹层不应保持打开
+  // 从后台/其它页面回到首页时，搜索栏、筛选弹层与购物车弹层不应保持打开
+  if (searchExpanded.value) {
+    collapseHomeSearch()
+  }
   if (shelfOpenSheet.value) {
     closeShelfSheet()
   }
@@ -3647,6 +3964,12 @@ function loadRecipes(isRefresh = false) {
   }
   if (newFilters.value.avoidTagIds.length > 0) {
     params.avoidTagIds = newFilters.value.avoidTagIds.join(',')
+  }
+  if (newFilters.value.includeIngredientNames.length > 0) {
+    params.includeIngredientNames = newFilters.value.includeIngredientNames.join(',')
+  }
+  if (newFilters.value.includeTagIds.length > 0) {
+    params.includeTagIds = newFilters.value.includeTagIds.join(',')
   }
   if (filterState.value.excludedIngredients.length > 0) {
     params.excludeIngredients = filterState.value.excludedIngredients.join(',')
@@ -5107,6 +5430,8 @@ defineOptions({
 }
 
 .sf-intent-btn-text {
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -5134,6 +5459,13 @@ defineOptions({
   background: #f4eee9;
   border-color: #e2c2b2;
   color: #a5664c;
+  font-weight: 500;
+}
+
+.sf-intent-btn--avoid.is-disabled {
+  background: #f2f1eb;
+  border-color: #dddad0;
+  color: #9e9a8c;
   font-weight: 500;
 }
 

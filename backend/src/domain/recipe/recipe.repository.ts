@@ -140,6 +140,10 @@ export interface FindRecipesOptions {
   needTagIds?: string[];
   /** 要避开的原料标签（父标签自动包含子标签）；含任一的系列整道排除 */
   avoidTagIds?: string[];
+  /** 精确包含具体食物食材名称（按 ing.type === 'FOOD' 且名称精确等值匹配；多个按「并且」处理） */
+  includeIngredientNames?: string[];
+  /** 精确包含原料标签（父标签自动展开子标签；每个标签组至少含 1 个 FOOD 食材，多个按「并且」处理） */
+  includeTagIds?: string[];
   /** 关键词搜索：匹配菜名、卖点、具体食物原料名、合规特性标签 */
   search?: string;
   /** 排序方式：默认 newest */

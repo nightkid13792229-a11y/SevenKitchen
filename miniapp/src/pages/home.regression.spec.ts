@@ -367,19 +367,21 @@ describe('home runtime regressions', () => {
 
     const resetStart = source.indexOf('function resetShelfAll()')
     expect(resetStart).toBeGreaterThan(-1)
-    const resetBlock = source.slice(resetStart, resetStart + 900)
+    const resetBlock = source.slice(resetStart, resetStart + 1200)
 
     expect(resetBlock).toContain('shelfSelected.proteinKeys = []')
     expect(resetBlock).toContain('shelfSelected.mainProteinNodeIds = []')
     expect(resetBlock).toContain('shelfSelected.needTagIds = []')
     expect(resetBlock).toContain('shelfSelected.avoidTagIds = []')
+    expect(resetBlock).toContain('shelfSelected.includeIngredientNames = []')
+    expect(resetBlock).toContain('shelfSelected.includeTagIds = []')
     expect(resetBlock).toContain("searchQuery.value = ''")
     expect(resetBlock).toContain("sortBy.value = 'newest'")
     expect(resetBlock).toContain('persistAvoidOnly()')
     expect(resetBlock).toContain('refreshRecipesWithFilters()')
   })
 
-  it('provides sticky expandable search with explicit include/avoid intent selection without premature search chips', () => {
+  it('provides sticky expandable search with explicit include/avoid intent selection for foods and tags', () => {
     const source = readFileSync(
       resolve(process.cwd(), 'src/pages/home/index.vue'),
       'utf-8',
@@ -388,8 +390,14 @@ describe('home runtime regressions', () => {
 
     expect(template).toContain('sf-search-wrap')
     expect(template).toContain('sf-intent-pair')
+    expect(template).toContain(':cursor-spacing="180"')
     expect(template).toContain('applySearchInclude')
+    expect(template).toContain('applySearchIncludeTag')
     expect(template).toContain('convertSearchFoodToAvoid')
+    expect(template).toContain('convertSearchTagToAvoid')
+    expect(source).toContain('params.includeIngredientNames')
+    expect(source).toContain('params.includeTagIds')
+    expect(source).toContain('resolveEffectiveDogExcludeNames')
     expect(source).toContain("const SHELF_AVOID_STORAGE_KEY = 'home_shelf_avoid_v2'")
     expect(source).toContain('function persistAvoidOnly(): void')
 

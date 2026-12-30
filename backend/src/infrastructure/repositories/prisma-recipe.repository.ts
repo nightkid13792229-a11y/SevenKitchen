@@ -454,10 +454,11 @@ export class PrismaRecipeRepository implements RecipeRepository {
       );
     }
 
-    // 加载标签字典（用于 proteinKeys 肌肉/鱼贝判定、avoidTagIds 父子展开）
+    // 加载标签字典（用于 proteinKeys 肌肉/鱼贝判定、avoidTagIds / includeTagIds 父子展开）
     const needTagRows =
       (options?.proteinKeys && options.proteinKeys.length > 0) ||
-      (options?.avoidTagIds && options.avoidTagIds.length > 0);
+      (options?.avoidTagIds && options.avoidTagIds.length > 0) ||
+      (options?.includeTagIds && options.includeTagIds.length > 0);
     const allTagRows = needTagRows
       ? await this.prisma.ingredientTag.findMany({
           select: { id: true, name: true, parentId: true },
@@ -602,6 +603,105 @@ export class PrismaRecipeRepository implements RecipeRepository {
       }
       filteredRecipes = filteredRecipes.filter(
         (recipe) => !affectedSeries.has(recipe.seriesId || recipe.recipeId),
+      );
+    }
+
+    // 精确包含具体食物食材：仅匹配 ing.type === 'FOOD' 且名称精确等值（不走菜名/卖点模糊子串）；多个按「并且」处理
+    const normalizedIncludeNames = Array.from(
+      new Set(
+        (options?.includeIngredientNames ?? [])
+          .map((n) => String(n || '').replace(/[\u3000\s]+/g, '').trim().toLowerCase())
+          .filter(Boolean),
+      ),
+    );
+    if (normalizedIncludeNames.length > 0) {
+      const normalizedIncludeNameSet = new Set(normalizedIncludeNames);
+      const matchedSeriesKeys = new Set<string>();
+      for (const [seriesKey, stageRecipes] of seriesScopeMap.entries()) {
+        const hitNameKeys = new Set<string>();
+        const hitDisplayNames: string[] = [];
+        for (const recipe of stageRecipes) {
+          for (const item of recipe.items ?? []) {
+            const ing = item.ingredient;
+            if (!ing || ing.type !== 'FOOD' || !ing.name) continue;
+            const norm = String(ing.name)
+              .replace(/[\u3000\s]+/g, '')
+              .trim()
+              .toLowerCase();
+            if (normalizedIncludeNameSet.has(norm)) {
+              hitNameKeys.add(norm);
+              hitDisplayNames.push(ing.name);
+            }
+          }
+        }
+        if (normalizedIncludeNames.every((req) => hitNameKeys.has(req))) {
+          matchedSeriesKeys.add(seriesKey);
+          for (const displayName of hitDisplayNames) {
+            recordMatchedIngredient(seriesKey, displayName);
+          }
+        }
+      }
+      filteredRecipes = filteredRecipes.filter((recipe) =>
+        matchedSeriesKeys.has(recipe.seriesId || recipe.recipeId),
+      );
+    }
+
+    // 精确包含原料标签（大类/物种）：父标签展开到子标签；每个标签组至少命中 1 个 FOOD 食材，多个按「并且」处理
+    if (options?.includeTagIds && options.includeTagIds.length > 0) {
+      const children = new Map<string, string[]>();
+      for (const tag of allTagRows) {
+        if (!tag.parentId) continue;
+        const list = children.get(tag.parentId) ?? [];
+        list.push(tag.id);
+        children.set(tag.parentId, list);
+      }
+      const expandTagGroup = (rootId: string): Set<string> => {
+        const expanded = new Set<string>();
+        const stack = [rootId];
+        while (stack.length > 0) {
+          const current = stack.pop() as string;
+          if (expanded.has(current)) continue;
+          expanded.add(current);
+          stack.push(...(children.get(current) ?? []));
+        }
+        return expanded;
+      };
+      const requiredGroups = Array.from(new Set(options.includeTagIds)).map(
+        (id) => expandTagGroup(id),
+      );
+      const matchedSeriesKeys = new Set<string>();
+      for (const [seriesKey, stageRecipes] of seriesScopeMap.entries()) {
+        const hitDisplayNames: string[] = [];
+        let allMatched = true;
+        for (const groupTagSet of requiredGroups) {
+          let groupHit = false;
+          for (const recipe of stageRecipes) {
+            for (const item of recipe.items ?? []) {
+              const ing = item.ingredient;
+              if (!ing || ing.type !== 'FOOD') continue;
+              const hasTag = (ing.tags ?? []).some((a) =>
+                groupTagSet.has(a.tagId),
+              );
+              if (hasTag) {
+                groupHit = true;
+                if (ing.name) hitDisplayNames.push(ing.name);
+              }
+            }
+          }
+          if (!groupHit) {
+            allMatched = false;
+            break;
+          }
+        }
+        if (allMatched) {
+          matchedSeriesKeys.add(seriesKey);
+          for (const displayName of hitDisplayNames) {
+            recordMatchedIngredient(seriesKey, displayName);
+          }
+        }
+      }
+      filteredRecipes = filteredRecipes.filter((recipe) =>
+        matchedSeriesKeys.has(recipe.seriesId || recipe.recipeId),
       );
     }
 

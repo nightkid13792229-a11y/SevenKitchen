@@ -1191,13 +1191,33 @@ function boostRowToMinWeight(rowIdx: number) {
 function removeRecipe(index: number) {
   const row = recipeRows.value[index];
   if (!row) return;
-  recipeRows.value.splice(index, 1);
-  removeFreshCartItem(row.baseRecipeId, row.seriesId);
-  if (recipeRows.value.length > 0 && selectedDogId.value) {
-    void refreshQuote();
-  } else {
-    quoteResult.value = null;
-  }
+  const targetBaseRecipeId = row.baseRecipeId;
+  const targetSeriesId = row.seriesId;
+  const targetName = row.name || '该食谱';
+  uni.showModal({
+    title: '移除食谱',
+    content: `确认从鲜食购物车中移除「${targetName}」吗？`,
+    confirmText: '确认移除',
+    confirmColor: '#c55a36',
+    cancelText: '取消',
+    success: (res) => {
+      if (!res.confirm) return;
+      const currentIndex = recipeRows.value.findIndex(
+        (item) =>
+          item.baseRecipeId === targetBaseRecipeId &&
+          item.seriesId === targetSeriesId,
+      );
+      if (currentIndex === -1) return;
+      const [removed] = recipeRows.value.splice(currentIndex, 1);
+      if (!removed) return;
+      removeFreshCartItem(removed.baseRecipeId, removed.seriesId);
+      if (recipeRows.value.length > 0 && selectedDogId.value) {
+        void refreshQuote();
+      } else {
+        quoteResult.value = null;
+      }
+    },
+  });
 }
 
 function clearUnavailableItems() {

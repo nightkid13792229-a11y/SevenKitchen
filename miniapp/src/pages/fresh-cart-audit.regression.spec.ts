@@ -160,4 +160,20 @@ describe('MiniApp 鲜食购物车与局部售后全面审核修复回归', () =>
     // 5. 加购按钮已加购态采用深绿实底 + 浅米金对勾图标
     expect(homeVue).toContain('/static/ui-icons/cart-checked-light.png')
   })
+
+  it('鲜食购物车移除单道食谱前弹出二次确认提醒，且按钮文案符合微信 4 字上限', () => {
+    const cartVue = readMiniappFile('src/pages/fresh-cart/index.vue')
+    const fnStart = cartVue.indexOf('function removeRecipe(index: number)')
+    const fnEnd = cartVue.indexOf('function clearUnavailableItems()')
+    expect(fnStart).toBeGreaterThan(-1)
+    expect(fnEnd).toBeGreaterThan(fnStart)
+
+    const removeBody = cartVue.slice(fnStart, fnEnd)
+    expect(removeBody).toContain('uni.showModal(')
+    expect(removeBody).toContain("title: '移除食谱'")
+    expect(removeBody).toContain("confirmText: '确认移除'")
+    expect(removeBody).toContain("cancelText: '取消'")
+    expect(removeBody).toContain('if (!res.confirm) return;')
+    expect(removeBody).toContain('removeFreshCartItem(removed.baseRecipeId, removed.seriesId)')
+  })
 })

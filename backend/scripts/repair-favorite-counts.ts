@@ -1,8 +1,8 @@
 import { PrismaClient } from '@prisma/client';
 import { config as loadEnv } from 'dotenv';
 import {
-  buildFavoriteRepairPlan,
-  type FavoriteFamilyVersion,
+  buildSeriesFavoriteRepairPlan,
+  type SeriesFavoriteFamilyVersion,
   type FavoriteRecord,
 } from '../src/support/favorite-recipe-repair';
 
@@ -19,11 +19,24 @@ async function main() {
     );
   }
 
+  let versionWhere: Record<string, unknown> | undefined;
+  if (args.recipeId) {
+    const sample = await prisma.recipe.findFirst({
+      where: { recipeId: args.recipeId },
+      select: { seriesId: true },
+    });
+    versionWhere = sample?.seriesId
+      ? { seriesId: sample.seriesId }
+      : { recipeId: args.recipeId };
+  }
+
   const versions = await prisma.recipe.findMany({
-    where: args.recipeId ? { recipeId: args.recipeId } : undefined,
+    where: versionWhere,
     select: {
       id: true,
       recipeId: true,
+      seriesId: true,
+      seriesLifeStage: true,
       version: true,
       status: true,
       name: true,
@@ -37,16 +50,17 @@ async function main() {
     return;
   }
 
-  const versionsByBusinessId = new Map<string, typeof versions>();
+  const versionsByGroupKey = new Map<string, typeof versions>();
   for (const version of versions) {
-    const existing = versionsByBusinessId.get(version.recipeId) ?? [];
+    const groupKey = version.seriesId || version.recipeId;
+    const existing = versionsByGroupKey.get(groupKey) ?? [];
     existing.push(version);
-    versionsByBusinessId.set(version.recipeId, existing);
+    versionsByGroupKey.set(groupKey, existing);
   }
 
   const summaries: RepairSummary[] = [];
 
-  for (const [businessRecipeId, familyVersions] of versionsByBusinessId.entries()) {
+  for (const [groupKey, familyVersions] of versionsByGroupKey.entries()) {
     const versionIds = familyVersions.map((version) => version.id);
     const favorites = await prisma.favoriteRecipe.findMany({
       where: {
@@ -63,11 +77,13 @@ async function main() {
       orderBy: [{ userId: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
     });
 
-    const plan = buildFavoriteRepairPlan(
+    const plan = buildSeriesFavoriteRepairPlan(
       familyVersions.map(
-        (version): FavoriteFamilyVersion => ({
+        (version): SeriesFavoriteFamilyVersion => ({
           id: version.id,
           businessRecipeId: version.recipeId,
+          seriesId: version.seriesId,
+          seriesLifeStage: version.seriesLifeStage,
           version: version.version,
           status: version.status,
         }),
@@ -100,9 +116,13 @@ async function main() {
     }
 
     summaries.push({
-      businessRecipeId,
+      businessRecipeId: groupKey,
       name: familyVersions[0].name,
-      targetRecipeId: plan.targetRecipeId,
+      targetRecipeId:
+        Object.entries(plan.expectedCounts)
+          .filter(([, cnt]) => cnt > 0)
+          .map(([id, cnt]) => `${id}(${cnt})`)
+          .join(',') || familyVersions[0].id,
       moveOperations: plan.moveOperations,
       deleteFavoriteIds: plan.deleteFavoriteIds,
       countChanges,

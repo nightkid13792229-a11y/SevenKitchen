@@ -647,4 +647,16 @@ describe('home recipe card ingredients layout', () => {
     expect(ingBlock).not.toContain('class="ingredients-list">、</text>')
     expect(ingBlock).not.toContain("seg.hit ? 'ing-hit' : 'ingredients-list'")
   })
+
+  it('筛选抽屉实时预览仅统计命中数量，必须剥离 sortBy 避免触发全量参考价计算', () => {
+    const source = readFileSync(
+      resolve(process.cwd(), 'src/pages/home/index.vue'),
+      'utf-8',
+    )
+    const fnStart = source.indexOf('async function fetchShelfPreview()')
+    expect(fnStart).toBeGreaterThan(-1)
+    const fnBlock = source.slice(fnStart, fnStart + 700)
+
+    expect(fnBlock).toContain('delete previewParams.sortBy')
+  })
 })

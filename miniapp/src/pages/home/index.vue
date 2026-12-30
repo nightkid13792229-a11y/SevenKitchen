@@ -2852,15 +2852,20 @@ function scheduleShelfPreview(): void {
 async function fetchShelfPreview(): Promise<void> {
   const seq = ++shelfPreviewSeq
   try {
+    // 筛选抽屉预览仅需要命中总数 total，剥离 sortBy 避免在「按参考价排序」下每点一次筛选都触发全量算价
+    const previewParams = {
+      ...buildShelfParams(
+        shelfDraft,
+        draftFilterState.value.excludedIngredients,
+        shelfDraft.draftDogIds,
+      ),
+    }
+    delete previewParams.sortBy
     const res: any = await request({
       url: '/recipes',
       method: 'GET',
       data: {
-        ...buildShelfParams(
-          shelfDraft,
-          draftFilterState.value.excludedIngredients,
-          shelfDraft.draftDogIds,
-        ),
+        ...previewParams,
         page: 1,
         pageSize: 1
       },

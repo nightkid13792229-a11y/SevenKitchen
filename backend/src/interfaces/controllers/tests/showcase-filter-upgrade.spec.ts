@@ -653,7 +653,7 @@ describe('食谱橱窗筛选升级 · 后端契约测试', () => {
     expect(byFavs.data.map((r) => r.favoriteCount)).toEqual([3, 2]);
   });
 
-  it('RecipesController.trackRecipeView: 存在未发布草稿修订版时，浏览量仍累加在最新已公开版本上', async () => {
+  it('RecipesController.trackRecipeView: 存在未发布草稿修订版时，走真实 DRAFT 回退路径并把浏览量累加在最新已公开版本上', async () => {
     const publicV1 = {
       id: 'row-v1-public',
       recipeId: 'r-view-test',
@@ -682,13 +682,16 @@ describe('食谱橱窗筛选升级 · 后端契约测试', () => {
         update: updateMock,
       },
     };
+    // 模拟真实运行时：findById 返回最新版本(DRAFT v2)，getAccessibleRecipe 再经 findLatestPublishedRecipe + findByIdAndVersion 回退到 PUBLIC v1
     const repo: any = {
-      findLatestPublicById: jest.fn().mockResolvedValue({
-        id: 'r-view-test',
-        status: 'PUBLIC',
-      }),
       findById: jest.fn().mockResolvedValue({
         id: 'r-view-test',
+        version: 2,
+        status: 'DRAFT',
+      }),
+      findByIdAndVersion: jest.fn().mockResolvedValue({
+        id: 'r-view-test',
+        version: 1,
         status: 'PUBLIC',
       }),
     };
@@ -706,10 +709,174 @@ describe('食谱橱窗筛选升级 · 后端契约测试', () => {
 
     await controller.trackRecipeView('r-view-test');
 
+    expect(repo.findByIdAndVersion).toHaveBeenCalledWith('r-view-test', 1);
     expect(updateMock).toHaveBeenCalledWith({
       where: { id: 'row-v1-public' },
       data: { viewCount: { increment: 1 } },
     });
+  });
+
+  it('findPublicRecipesPaginated: 真实收藏明细为 0 时覆盖历史脏正值，且独立食谱(seriesId=null)与 SQL 聚合按需只查当页', async () => {
+    const dataset = [
+      {
+        id: 'row-standalone-v1',
+        recipeId: 'r-standalone',
+        version: 1,
+        name: '独立食谱',
+        status: 'PUBLIC',
+        isCustomRecipe: false,
+        energyDensityKcalPerKg: 1200,
+        productionLossRate: 1.07,
+        applicableLifeStages: ['HIGH_ACTIVITY_ADULT'],
+        seriesId: null,
+        seriesLifeStage: null,
+        createdAt: new Date('2026-10-10T00:00:00Z'),
+        viewCount: 50,
+        favoriteCount: 8, // 历史脏正值，明细为 0 时必须归 0
+        diyGenCount: 0,
+        series: null,
+        healthTagAssignments: [],
+        items: [],
+      },
+      {
+        id: 'row-older-v1',
+        recipeId: 'r-older',
+        version: 1,
+        name: '旧食谱',
+        status: 'PUBLIC',
+        isCustomRecipe: false,
+        energyDensityKcalPerKg: 1200,
+        productionLossRate: 1.07,
+        applicableLifeStages: ['HIGH_ACTIVITY_ADULT'],
+        seriesId: 'series-older',
+        seriesLifeStage: 'HIGH_ACTIVITY_ADULT',
+        createdAt: new Date('2026-10-01T00:00:00Z'),
+        viewCount: 10,
+        favoriteCount: 5,
+        diyGenCount: 0,
+        series: { createdAt: new Date('2026-10-01T00:00:00Z'), coverBadges: [] },
+        healthTagAssignments: [],
+        items: [],
+      },
+    ];
+    const queryRawMock = jest.fn().mockResolvedValue([]);
+    const prisma: any = {
+      recipe: {
+        findMany: jest.fn().mockResolvedValue(dataset),
+      },
+      favoriteRecipe: {
+        findMany: jest.fn().mockResolvedValue([]),
+      },
+      $queryRaw: queryRawMock,
+    };
+    const repo = new PrismaRecipeRepository(prisma);
+    const res = await repo.findPublicRecipesPaginated({
+      sortBy: 'newest',
+      page: 1,
+      pageSize: 1,
+    });
+
+    expect(res.data).toHaveLength(1);
+    expect(res.data[0].id).toBe('r-standalone');
+    expect(res.data[0].favoriteCount).toBe(0);
+    // 走了单次 SQL COUNT(DISTINCT) 聚合，且非 favs 排序仅查当页 1 条，不再拉明细回内存
+    expect(queryRawMock).toHaveBeenCalledTimes(1);
+    expect(prisma.favoriteRecipe.findMany).not.toHaveBeenCalled();
+  });
+
+  it('RecipesController.generateDiySheet: 不带 orderId 且存在草稿修订版时，diyGenCount 累加在最新已公开版本上', async () => {
+    const publicV1 = { id: 'row-diy-v1', recipeId: 'r-diy', version: 1, status: 'PUBLIC' };
+    const draftV2 = { id: 'row-diy-v2', recipeId: 'r-diy', version: 2, status: 'DRAFT' };
+    const allRows = [draftV2, publicV1];
+    const updateMock = jest.fn().mockResolvedValue({});
+    const prisma: any = {
+      recipe: {
+        findFirst: jest.fn().mockImplementation(async ({ where }: any) => {
+          return (
+            allRows.find(
+              (r) =>
+                r.recipeId === where?.recipeId &&
+                (!where?.status || r.status === where.status) &&
+                (!where?.version || r.version === where.version),
+            ) ?? null
+          );
+        }),
+        update: updateMock,
+      },
+    };
+    const repo: any = {
+      findById: jest.fn().mockResolvedValue({ id: 'r-diy', version: 1, status: 'PUBLIC' }),
+    };
+    const diySheetService: any = {
+      generateDiySheet: jest.fn().mockResolvedValue({
+        recipeId: 'r-diy',
+        recipeName: '测试食谱',
+        steps: [],
+        recommendedDailyIntakeG: 200,
+      }),
+    };
+    const controller = new RecipesController(
+      repo,
+      diySheetService,
+      prisma,
+      { verifyToken: jest.fn() } as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+    );
+
+    await controller.generateDiySheet('r-diy', { dogId: 'dog-1' } as any);
+
+    expect(updateMock).toHaveBeenCalledWith({
+      where: { id: 'row-diy-v1' },
+      data: { diyGenCount: { increment: 1 } },
+    });
+  });
+
+  it('RecipesController.listRecipes: 参考价缓存按同系列所有生命阶段回填，切换生命阶段排序不重复算价', async () => {
+    const { controller, orderService } = createHarness();
+
+    await controller.listRecipes(
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      'price_asc',
+      undefined,
+      undefined,
+      '1',
+      '10',
+    );
+    const callsAfterDefault = orderService.computeRecipeReferencePrice.mock.calls.length;
+    expect(callsAfterDefault).toBeGreaterThan(0);
+
+    // 切换到幼犬阶段按价格排序：series-1 的 r-s1-puppy 已在上一轮算过并回填缓存，不应再触发算价
+    await controller.listRecipes(
+      'PUPPY_UNDER_14_WEEKS',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      'price_asc',
+      undefined,
+      undefined,
+      '1',
+      '10',
+    );
+    expect(orderService.computeRecipeReferencePrice.mock.calls.length).toBe(
+      callsAfterDefault,
+    );
   });
 
   it('RecipesController.listRecipes: 参考价排序拉取全量候选系列，不受 500 条硬上限截断', async () => {

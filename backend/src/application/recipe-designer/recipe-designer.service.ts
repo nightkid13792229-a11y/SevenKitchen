@@ -1,4 +1,5 @@
 import { CoverTrashService } from './cover-trash.service';
+import { syncRecipeCountersOnPublish } from '../../support/recipe-publish-sync';
 import {
   DEFAULT_DESIGN_RATIONALE_FORBIDDEN_CLAIMS,
   mergeDesignRationaleForbiddenClaims,
@@ -5402,6 +5403,7 @@ export class RecipeDesignerService {
         },
         data: { ...presentationData, status: RecipeStatus.PUBLIC },
       });
+      await syncRecipeCountersOnPublish(tx as any, releaseTargetIds);
       const refreshedRecipes = await tx.recipe.updateMany({
         where: {
           seriesId,
@@ -11306,12 +11308,9 @@ export class RecipeDesignerService {
         },
       });
 
-      if (inheritance.previousVersion) {
-        await tx.favoriteRecipe.updateMany({
-          where: { recipeId: inheritance.previousVersion.id },
-          data: { recipeId: recipe.id },
-        });
-      }
+      // 注意：设计器发布到食谱仓库此时生成的仍是 DRAFT 草稿，严禁提前把在线 PUBLIC 版的
+      // favoriteRecipe 挪到草稿上（否则草稿期会发生收藏分裂与计数漂移）。
+      // 收藏迁移与浏览量/制作单数单调继承统一在 DRAFT -> PUBLIC 正式上架时由 syncRecipeCountersOnPublish 原子完成。
 
       const reviewStatus =
         assessment.overallStatus === 'COMPLIANT'
@@ -11640,6 +11639,41 @@ export class RecipeDesignerService {
           })) as PublishedRecipeVersionInheritance | null)
         : null;
 
+    const latestPublicVersion =
+      publishTarget.version > 1
+        ? ((await this.prisma.recipe.findFirst({
+            where: {
+              recipeId: publishTarget.recipeId,
+              status: RecipeStatus.PUBLIC,
+            },
+            orderBy: { version: 'desc' },
+            select: RECIPE_VERSION_INHERITANCE_SELECT,
+          })) as PublishedRecipeVersionInheritance | null)
+        : null;
+
+    const mergedOperationalSource =
+      previousVersion || latestPublicVersion
+        ? {
+            ...(previousVersion ?? latestPublicVersion!),
+            viewCount: Math.max(
+              previousVersion?.viewCount ?? 0,
+              latestPublicVersion?.viewCount ?? 0,
+            ),
+            diyGenCount: Math.max(
+              previousVersion?.diyGenCount ?? 0,
+              latestPublicVersion?.diyGenCount ?? 0,
+            ),
+            likeCount: Math.max(
+              previousVersion?.likeCount ?? 0,
+              latestPublicVersion?.likeCount ?? 0,
+            ),
+            salesCount: Math.max(
+              previousVersion?.salesCount ?? 0,
+              latestPublicVersion?.salesCount ?? 0,
+            ),
+          }
+        : null;
+
     const seriesFallbackMedia =
       draft.seriesId && !previousVersion?.coverImageUrl
         ? ((await this.prisma.recipe.findFirst({
@@ -11657,7 +11691,9 @@ export class RecipeDesignerService {
         previousVersion,
         seriesFallbackMedia,
       ),
-      previousVersion: previousVersion?.id ? previousVersion : null,
+      previousVersion: mergedOperationalSource?.id
+        ? mergedOperationalSource
+        : null,
     };
   }
 
@@ -11718,7 +11754,8 @@ export class RecipeDesignerService {
 
     return {
       viewCount: previousVersion.viewCount ?? 0,
-      favoriteCount: previousVersion.favoriteCount ?? 0,
+      // 新建草稿不提前复制 favoriteCount，待正式转 PUBLIC 时由 syncRecipeCountersOnPublish 从明细表原子迁移并回填
+      favoriteCount: 0,
       diyGenCount: previousVersion.diyGenCount ?? 0,
       likeCount: previousVersion.likeCount ?? 0,
       salesCount: previousVersion.salesCount ?? 0,

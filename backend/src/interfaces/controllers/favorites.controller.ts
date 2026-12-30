@@ -27,6 +27,7 @@ import type { RequestUser } from '../auth';
 type FavoriteRecipeRecord = {
   id: string;
   recipeId: string;
+  seriesId?: string | null;
   version: number;
   status: string;
 };
@@ -45,6 +46,7 @@ export class FavoritesController {
     recipeId: string,
   ): Promise<{
     businessRecipeId: string;
+    seriesId: string | null;
     versions: FavoriteRecipeRecord[];
     target: FavoriteRecipeRecord;
   } | null> {
@@ -53,31 +55,60 @@ export class FavoritesController {
       select: {
         id: true,
         recipeId: true,
+        seriesId: true,
         version: true,
         status: true,
       },
     });
 
     const businessRecipeId = exactRecipe?.recipeId ?? recipeId;
-    const versions = await prisma.recipe.findMany({
+    const stageVersions = await prisma.recipe.findMany({
       where: { recipeId: businessRecipeId },
       select: {
         id: true,
         recipeId: true,
+        seriesId: true,
         version: true,
         status: true,
       },
       orderBy: [{ version: 'desc' }],
     });
 
-    if (versions.length === 0) {
+    if (stageVersions.length === 0) {
       return null;
     }
 
+    const seriesId =
+      exactRecipe?.seriesId ??
+      stageVersions.find((v) => v.seriesId)?.seriesId ??
+      null;
+
+    // 同一食谱系列下所有生命阶段共用一个收藏家族，保证首页卡片红心、详情页收藏和计数口径完全一致
+    const versions = seriesId
+      ? await prisma.recipe.findMany({
+          where: { seriesId },
+          select: {
+            id: true,
+            recipeId: true,
+            seriesId: true,
+            version: true,
+            status: true,
+          },
+          orderBy: [{ version: 'desc' }],
+        })
+      : stageVersions;
+
+    const effectiveVersions = versions.length > 0 ? versions : stageVersions;
+    const target =
+      stageVersions.find((version) => version.status === 'PUBLIC') ??
+      effectiveVersions.find((version) => version.status === 'PUBLIC') ??
+      stageVersions[0];
+
     return {
       businessRecipeId,
-      versions,
-      target: versions.find((version) => version.status === 'PUBLIC') ?? versions[0],
+      seriesId,
+      versions: effectiveVersions,
+      target,
     };
   }
 
@@ -242,19 +273,49 @@ export class FavoritesController {
 
       const recipes = await this.prisma.recipe.findMany({
         where: { id: { in: favoriteRecordIds } },
-        select: { id: true, recipeId: true },
+        select: { id: true, recipeId: true, seriesId: true },
       });
 
-      const businessRecipeIds = Array.from(
+      const directBusinessRecipeIds = Array.from(
         new Set(recipes.map((r) => r.recipeId).filter(Boolean)),
       );
+      const seriesIds = Array.from(
+        new Set(
+          recipes
+            .map((r) => r.seriesId)
+            .filter((seriesId): seriesId is string => Boolean(seriesId)),
+        ),
+      );
+
+      const siblingOrConditions: Array<Record<string, unknown>> = [];
+      if (directBusinessRecipeIds.length > 0) {
+        siblingOrConditions.push({
+          recipeId: { in: directBusinessRecipeIds },
+        });
+      }
+      if (seriesIds.length > 0) {
+        siblingOrConditions.push({
+          seriesId: { in: seriesIds },
+        });
+      }
+
       const siblingVersions =
-        businessRecipeIds.length > 0
+        siblingOrConditions.length > 0
           ? await this.prisma.recipe.findMany({
-              where: { recipeId: { in: businessRecipeIds } },
-              select: { id: true, recipeId: true },
+              where:
+                siblingOrConditions.length === 1
+                  ? siblingOrConditions[0]
+                  : { OR: siblingOrConditions },
+              select: { id: true, recipeId: true, seriesId: true },
             })
           : [];
+
+      const businessRecipeIds = Array.from(
+        new Set([
+          ...directBusinessRecipeIds,
+          ...siblingVersions.map((r) => r.recipeId).filter(Boolean),
+        ]),
+      );
 
       const allVersionIds = Array.from(
         new Set([
@@ -328,94 +389,130 @@ export class FavoritesController {
       const skip = (Number(page) - 1) * Number(pageSize);
       const take = Number(pageSize);
 
-      // 查询收藏记录
-      const [favorites, total] = await Promise.all([
-        this.prisma.favoriteRecipe.findMany({
-          where: {
-            userId: user.customerId,
-          },
-          include: {
-            user: {
-              select: {
-                id: true,
-                nickname: true,
-              },
-            },
-          },
-          orderBy: {
-            createdAt: 'desc',
-          },
-          skip,
-          take,
-        }),
-        this.prisma.favoriteRecipe.count({
-          where: {
-            userId: user.customerId,
-          },
-        }),
-      ]);
-
-      // 获取食谱详细信息
-      const recipeIds = favorites.map((f) => f.recipeId);
-      const recipes = await this.prisma.recipe.findMany({
+      // 查询该用户的收藏记录并按系列去重（保留同系列最新一条，避免跨阶段历史重复项在「我的收藏」出现双卡片）
+      const allUserFavorites = await this.prisma.favoriteRecipe.findMany({
         where: {
-          id: {
-            in: recipeIds,
+          userId: user.customerId,
+        },
+        include: {
+          user: {
+            select: {
+              id: true,
+              nickname: true,
+            },
           },
         },
-        select: {
-          id: true,
-          recipeId: true,
-          version: true,
-          status: true,
-          isCustomRecipe: true,
-          name: true,
-          coverImageUrl: true,
-          description: true,
-          energyDensityKcalPerKg: true,
-          applicableLifeStages: true,
-          items: {
-            select: {
-              ingredient: { select: { name: true } },
-            },
-          },
-          series: {
-            select: {
-              status: true,
-              businessStatus: true,
-              deletedAt: true,
-            },
-          },
+        orderBy: {
+          createdAt: 'desc',
         },
       });
 
-      // 检查同一业务食谱编号是否有任一已公开版本（收藏旧版本时，只要有新版上架就不算下架）
-      const bizRecipeIds = Array.from(
-        new Set(recipes.map((r) => r.recipeId).filter(Boolean)),
-      );
-      const publishedBizIdSet = new Set<string>();
-      if (bizRecipeIds.length > 0) {
-        const publishedSiblings = await this.prisma.recipe.findMany({
-          where: {
-            recipeId: { in: bizRecipeIds },
-            status: 'PUBLIC',
-            OR: [
-              { seriesId: null },
-              {
+      const allRecipeIds = allUserFavorites.map((f) => f.recipeId);
+      const allRecipes =
+        allRecipeIds.length > 0
+          ? await this.prisma.recipe.findMany({
+              where: {
+                id: {
+                  in: allRecipeIds,
+                },
+              },
+              select: {
+                id: true,
+                recipeId: true,
+                seriesId: true,
+                version: true,
+                status: true,
+                isCustomRecipe: true,
+                name: true,
+                coverImageUrl: true,
+                description: true,
+                energyDensityKcalPerKg: true,
+                applicableLifeStages: true,
+                items: {
+                  select: {
+                    ingredient: { select: { name: true } },
+                  },
+                },
                 series: {
-                  is: {
-                    status: 'ACTIVE',
-                    businessStatus: 'PUBLIC',
-                    deletedAt: null,
+                  select: {
+                    status: true,
+                    businessStatus: true,
+                    deletedAt: true,
                   },
                 },
               },
+            })
+          : [];
+
+      const recipeByInternalId = new Map(allRecipes.map((r) => [r.id, r]));
+      const seenSeriesKeys = new Set<string>();
+      const dedupedFavorites = allUserFavorites.filter((fav) => {
+        const rec = recipeByInternalId.get(fav.recipeId);
+        const key = rec?.seriesId || rec?.recipeId || fav.recipeId;
+        if (seenSeriesKeys.has(key)) {
+          return false;
+        }
+        seenSeriesKeys.add(key);
+        return true;
+      });
+
+      const total = dedupedFavorites.length;
+      const favorites = dedupedFavorites.slice(skip, skip + take);
+      const recipes = favorites
+        .map((f) => recipeByInternalId.get(f.recipeId))
+        .filter((r): r is NonNullable<typeof r> => Boolean(r));
+
+      // 检查同一业务食谱编号或同一系列是否有任一已公开版本（收藏旧版本或已下架阶段时，只要同系列仍在售就不算下架）
+      const bizRecipeIds = Array.from(
+        new Set(recipes.map((r) => r.recipeId).filter(Boolean)),
+      );
+      const seriesIds = Array.from(
+        new Set(
+          recipes
+            .map((r) => r.seriesId)
+            .filter((seriesId): seriesId is string => Boolean(seriesId)),
+        ),
+      );
+      const publishedBizIdSet = new Set<string>();
+      const publishedSeriesIdSet = new Set<string>();
+      if (bizRecipeIds.length > 0 || seriesIds.length > 0) {
+        const siblingMatchOr: Array<Record<string, unknown>> = [];
+        if (bizRecipeIds.length > 0) {
+          siblingMatchOr.push({ recipeId: { in: bizRecipeIds } });
+        }
+        if (seriesIds.length > 0) {
+          siblingMatchOr.push({ seriesId: { in: seriesIds } });
+        }
+        const publishedSiblings = await this.prisma.recipe.findMany({
+          where: {
+            AND: [
+              siblingMatchOr.length === 1
+                ? siblingMatchOr[0]
+                : { OR: siblingMatchOr },
+              { status: 'PUBLIC' },
+              {
+                OR: [
+                  { seriesId: null },
+                  {
+                    series: {
+                      is: {
+                        status: 'ACTIVE',
+                        businessStatus: 'PUBLIC',
+                        deletedAt: null,
+                      },
+                    },
+                  },
+                ],
+              },
             ],
           },
-          select: { recipeId: true },
+          select: { recipeId: true, seriesId: true },
         });
         for (const sibling of publishedSiblings) {
           publishedBizIdSet.add(sibling.recipeId);
+          if (sibling.seriesId) {
+            publishedSeriesIdSet.add(sibling.seriesId);
+          }
         }
       }
 
@@ -427,6 +524,7 @@ export class FavoritesController {
               recipe.isCustomRecipe ||
                 recipe.status === 'PRIVATE_CUSTOM' ||
                 publishedBizIdSet.has(recipe.recipeId) ||
+                (recipe.seriesId && publishedSeriesIdSet.has(recipe.seriesId)) ||
                 (recipe.status === 'PUBLIC' &&
                   (!recipe.series ||
                     (recipe.series.status === 'ACTIVE' &&

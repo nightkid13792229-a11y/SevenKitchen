@@ -180,4 +180,110 @@ describe('FavoritesController', () => {
       },
     });
   });
+
+  it('treats a favorite on puppy stage as already favorited when checking or adding adult stage in the same series', async () => {
+    const seriesRecipes = [
+      {
+        id: 'row-adult-v2',
+        recipeId: 'r-adult',
+        seriesId: 'series-1',
+        version: 2,
+        status: 'PUBLIC',
+      },
+      {
+        id: 'row-puppy-v1',
+        recipeId: 'r-puppy',
+        seriesId: 'series-1',
+        version: 1,
+        status: 'PUBLIC',
+      },
+    ];
+    prisma.recipe.findUnique.mockResolvedValue(null);
+    prisma.recipe.findMany.mockImplementation(async ({ where }: any) => {
+      if (where?.seriesId === 'series-1') return seriesRecipes;
+      if (where?.recipeId === 'r-adult') return [seriesRecipes[0]];
+      return [];
+    });
+    prisma.favoriteRecipe.findMany.mockImplementation(async ({ where }: any) => {
+      const ids: string[] = where?.recipeId?.in || [];
+      return ids.includes('row-puppy-v1')
+        ? [{ id: 'fav-puppy', userId: 'user-1', recipeId: 'row-puppy-v1' }]
+        : [];
+    });
+
+    const checkRes = await controller.checkFavorite(user, 'r-adult');
+    expect(checkRes.data).toEqual({ isFavorite: true });
+
+    const addRes = await controller.addFavorite(user, 'r-adult');
+    expect(addRes.code).toBe(400);
+    expect(prisma.favoriteRecipe.create).not.toHaveBeenCalled();
+  });
+
+  it('removes cross-stage favorite in the same series when unfavoriting from homepage adult card', async () => {
+    const seriesRecipes = [
+      {
+        id: 'row-adult-v2',
+        recipeId: 'r-adult',
+        seriesId: 'series-1',
+        version: 2,
+        status: 'PUBLIC',
+      },
+      {
+        id: 'row-puppy-v1',
+        recipeId: 'r-puppy',
+        seriesId: 'series-1',
+        version: 1,
+        status: 'PUBLIC',
+      },
+    ];
+    prisma.recipe.findUnique.mockResolvedValue(null);
+    prisma.recipe.findMany.mockImplementation(async ({ where }: any) => {
+      if (where?.seriesId === 'series-1') return seriesRecipes;
+      if (where?.recipeId === 'r-adult') return [seriesRecipes[0]];
+      return [];
+    });
+    prisma.favoriteRecipe.findMany.mockImplementation(async ({ where }: any) => {
+      const ids: string[] = where?.recipeId?.in || [];
+      return ids.includes('row-puppy-v1')
+        ? [{ id: 'fav-puppy', userId: 'user-1', recipeId: 'row-puppy-v1' }]
+        : [];
+    });
+    prisma.favoriteRecipe.groupBy.mockResolvedValue([]);
+
+    const res = await controller.removeFavorite(user, 'r-adult');
+
+    expect(res.code).toBe(0);
+    expect(prisma.favoriteRecipe.deleteMany).toHaveBeenCalledWith({
+      where: {
+        userId: 'user-1',
+        recipeId: {
+          in: ['row-adult-v2', 'row-puppy-v1'],
+        },
+      },
+    });
+  });
+
+  it('getFavoriteIds expands sibling life stages in the same series so homepage card heart stays lit', async () => {
+    prisma.favoriteRecipe.findMany.mockResolvedValueOnce([
+      { recipeId: 'row-puppy-v1' },
+    ]);
+    prisma.recipe.findMany
+      .mockResolvedValueOnce([
+        { id: 'row-puppy-v1', recipeId: 'r-puppy', seriesId: 'series-1' },
+      ])
+      .mockResolvedValueOnce([
+        { id: 'row-adult-v2', recipeId: 'r-adult', seriesId: 'series-1' },
+        { id: 'row-puppy-v1', recipeId: 'r-puppy', seriesId: 'series-1' },
+      ]);
+
+    const res = await controller.getFavoriteIds(user);
+
+    expect(res.code).toBe(0);
+    expect(res.data.businessRecipeIds).toEqual(
+      expect.arrayContaining(['r-adult', 'r-puppy']),
+    );
+    expect(res.data.recipeIds).toEqual(
+      expect.arrayContaining(['row-adult-v2', 'row-puppy-v1']),
+    );
+  });
 });

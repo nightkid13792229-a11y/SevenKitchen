@@ -39,6 +39,7 @@ import { AuthGuard, CurrentUser, isDevAuthEnabled } from '../auth';
 import type { RequestUser } from '../auth';
 import { AdminGuard } from '../guards/role.guard';
 import { randomBytes } from 'crypto';
+import { mergeUserFavoritesInTx } from '../../support/favorite-recipe-repair';
 
 export class LoginRequestDto {
   @ApiProperty({
@@ -1545,19 +1546,7 @@ export class AuthController {
         targetUser.role,
       );
 
-      const targetFavorites = await tx.favoriteRecipe.findMany({
-        where: { userId: targetUserId },
-        select: { recipeId: true },
-      });
-      const targetFavoriteIds = targetFavorites.map((item) => item.recipeId);
-      if (targetFavoriteIds.length > 0) {
-        await tx.favoriteRecipe.deleteMany({
-          where: {
-            userId: sourceUserId,
-            recipeId: { in: targetFavoriteIds },
-          },
-        });
-      }
+      await mergeUserFavoritesInTx(tx as any, sourceUserId, targetUserId);
 
       await Promise.all([
         tx.dog.updateMany({
@@ -1583,10 +1572,6 @@ export class AuthController {
         tx.customRecipeOrder.updateMany({
           where: { customerId: sourceUserId },
           data: { customerId: targetUserId },
-        }),
-        tx.favoriteRecipe.updateMany({
-          where: { userId: sourceUserId },
-          data: { userId: targetUserId },
         }),
         tx.recipeReview.updateMany({
           where: { userId: sourceUserId },

@@ -42,6 +42,7 @@ import {
   resolvePreparationMethodText,
 } from './preparation-method-text.util';
 import { readProductionSteps } from '../../domain/recipe-designer/production-steps';
+import { syncRecipeCountersOnPublish } from '../../support/recipe-publish-sync';
 import type { RecipeQueryDto } from '../../interfaces/dto/recipes/admin-recipe.dto';
 import type {
   IngredientPreparationMethodHistoryDto,
@@ -1594,6 +1595,19 @@ export class RecipeService {
     // 并会同步到该系列下所有正式食谱版本。
     // 不属于系列的独立食谱改名不受影响（走上面的 name 字段）。
 
+    if (
+      existing.status !== RecipeStatus.PUBLIC &&
+      recipe.status === RecipeStatus.PUBLIC
+    ) {
+      if (typeof (this.prisma as any).$transaction === 'function') {
+        await this.prisma.$transaction(async (tx) => {
+          await syncRecipeCountersOnPublish(tx as any, [id]);
+        });
+      } else {
+        await syncRecipeCountersOnPublish(this.prisma as any, [id]);
+      }
+    }
+
     // 系列状态是权威值，只在显式状态变更时设定：
     //   设为公开 / 私密定制 → 直接设定系列状态
     //   改回草稿           → 重算（若无公开版本则系列回草稿；私密定制系列不动）
@@ -1764,11 +1778,33 @@ export class RecipeService {
         : {}),
     };
 
-    const updated = await this.prisma.recipe.update({
-      where: { id },
-      data: publishData,
-      include: this.recipeDetailInclude,
-    });
+    const runPublishAndSync = async (tx: any) => {
+      const published = await tx.recipe.update({
+        where: { id },
+        data: publishData,
+        include: this.recipeDetailInclude,
+      });
+      await syncRecipeCountersOnPublish(tx, [id]);
+      const refreshed =
+        typeof tx.recipe?.findUnique === 'function'
+          ? await tx.recipe.findUnique({
+              where: { id },
+              select: {
+                viewCount: true,
+                diyGenCount: true,
+                likeCount: true,
+                salesCount: true,
+                favoriteCount: true,
+              },
+            })
+          : null;
+      return refreshed ? { ...published, ...refreshed } : published;
+    };
+
+    const updated =
+      typeof (this.prisma as any).$transaction === 'function'
+        ? await this.prisma.$transaction((tx) => runPublishAndSync(tx))
+        : await runPublishAndSync(this.prisma);
 
     // 「发布」是显式动作 → 系列状态直接设为公开
     const businessStatus = await this.setSeriesBusinessStatus(

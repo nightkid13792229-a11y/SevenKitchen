@@ -1191,6 +1191,11 @@ export class RecipesController {
     if (isPriceSort && workingData.length > 0) {
       const priceEntries = await this.getCachedReferencePricesForIds(
         workingData.map((r) => r.id),
+        new Map(
+          workingData
+            .filter((r) => Boolean(r.seriesId))
+            .map((r) => [r.id, r.seriesId as string]),
+        ),
       );
       for (const entry of priceEntries) {
         const matched = entry.lifeStagePrices.find(
@@ -1400,6 +1405,62 @@ export class RecipesController {
       recipes,
       seriesRecipes,
     );
+
+    // 与首页橱窗保持统一口径：按系列真实独立收藏家长人数回填 favoriteCount（按 series_id / recipe_id 覆盖全部阶段与版本）
+    if (
+      recommendationCandidates.length > 0 &&
+      typeof (this.prisma as any).$queryRaw === 'function'
+    ) {
+      const recSeriesIds = Array.from(
+        new Set(
+          recommendationCandidates
+            .map((r) => r.seriesId)
+            .filter((id): id is string => Boolean(id)),
+        ),
+      );
+      const recStandaloneBizIds = Array.from(
+        new Set(
+          recommendationCandidates
+            .filter((r) => !r.seriesId && Boolean(r.recipeId))
+            .map((r) => r.recipeId as string),
+        ),
+      );
+      const whereParts: Prisma.Sql[] = [];
+      if (recSeriesIds.length > 0) {
+        whereParts.push(Prisma.sql`r.series_id IN (${Prisma.join(recSeriesIds)})`);
+      }
+      if (recStandaloneBizIds.length > 0) {
+        whereParts.push(
+          Prisma.sql`(r.series_id IS NULL AND r.recipe_id IN (${Prisma.join(recStandaloneBizIds)}))`,
+        );
+      }
+      if (whereParts.length > 0) {
+        const whereSql = Prisma.join(whereParts, ' OR ');
+        const favRows =
+          (await this.prisma.$queryRaw<
+            Array<{ series_key: string; cnt: number | bigint }>
+          >(
+            Prisma.sql`
+              SELECT COALESCE(r.series_id, r.recipe_id) AS series_key,
+                     COUNT(DISTINCT f.user_id)::int AS cnt
+              FROM favorite_recipe f
+              INNER JOIN recipe r ON r.id = f.recipe_id
+              WHERE ${whereSql}
+              GROUP BY COALESCE(r.series_id, r.recipe_id)
+            `,
+          )) ?? [];
+        const favBySeries = new Map<string, number>();
+        for (const row of favRows) {
+          if (row?.series_key) {
+            favBySeries.set(row.series_key, Number(row.cnt ?? 0));
+          }
+        }
+        for (const candidate of recommendationCandidates) {
+          const seriesKey = candidate.seriesId || candidate.recipeId;
+          candidate.favoriteCount = favBySeries.get(seriesKey) ?? 0;
+        }
+      }
+    }
 
     const allergenProfile = this.buildDogAllergenProfile(dogWithBreed);
     const allergyByRecipeKey = await this.evaluateRecipeAllergens(
@@ -2108,10 +2169,11 @@ export class RecipesController {
    */
   private async resolveReferencePriceLifeStageVersions(
     id: string,
+    knownSeriesId?: string | null,
   ): Promise<
     Array<{ recipeId: string; version: number | null; lifeStage: string | null }>
   > {
-    const candidates = await this.loadPublicSeriesRecipes(id);
+    const candidates = await this.loadPublicSeriesRecipes(knownSeriesId || id);
     const seriesRecipes = this.latestPublicVersionBySeriesStage(candidates);
 
     if (seriesRecipes.length > 0) {
@@ -2147,6 +2209,7 @@ export class RecipesController {
 
   private async computeAndCacheReferencePrice(
     id: string,
+    knownSeriesId?: string | null,
   ): Promise<CachedReferencePriceEntry | null> {
     const cache = this.getReferencePriceCache();
     const inflight = this.getReferencePriceInflight();
@@ -2163,7 +2226,10 @@ export class RecipesController {
 
     const promise = (async (): Promise<CachedReferencePriceEntry | null> => {
       try {
-        const versions = await this.resolveReferencePriceLifeStageVersions(id);
+        const versions = await this.resolveReferencePriceLifeStageVersions(
+          id,
+          knownSeriesId,
+        );
         const lifeStagePrices = await Promise.all(
           versions.map(async (version) => {
             const price = await this.orderService.computeRecipeReferencePrice(
@@ -2180,13 +2246,25 @@ export class RecipesController {
 
         const prices = lifeStagePrices.map((item) => item.pricePer100g);
         const minPricePer100g = prices.length > 0 ? Math.min(...prices) : null;
+        const cachedAt = Date.now();
         const entry: CachedReferencePriceEntry = {
           recipeId: id,
           minPricePer100g,
           lifeStagePrices,
-          cachedAt: Date.now(),
+          cachedAt,
         };
         cache.set(id, entry);
+        // 同步按同系列每个生命阶段的 recipeId 回填短缓存，切换生命阶段排序/展示直接命中，不再重复算价
+        for (const stage of lifeStagePrices) {
+          if (stage.recipeId && stage.recipeId !== id) {
+            cache.set(stage.recipeId, {
+              recipeId: stage.recipeId,
+              minPricePer100g,
+              lifeStagePrices,
+              cachedAt,
+            });
+          }
+        }
         return entry;
       } catch (error) {
         console.warn(
@@ -2209,6 +2287,7 @@ export class RecipesController {
    */
   private async getCachedReferencePricesForIds(
     ids: readonly string[],
+    seriesIdByRecipeId?: ReadonlyMap<string, string>,
   ): Promise<CachedReferencePriceEntry[]> {
     const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
     const results: CachedReferencePriceEntry[] = [];
@@ -2217,7 +2296,9 @@ export class RecipesController {
     for (let i = 0; i < uniqueIds.length; i += CONCURRENCY) {
       const batch = uniqueIds.slice(i, i + CONCURRENCY);
       const batchResults = await Promise.all(
-        batch.map((id) => this.computeAndCacheReferencePrice(id)),
+        batch.map((id) =>
+          this.computeAndCacheReferencePrice(id, seriesIdByRecipeId?.get(id)),
+        ),
       );
       for (const item of batchResults) {
         if (item) results.push(item);
@@ -2661,7 +2742,7 @@ export class RecipesController {
       return ApiResponseDto.error(404, 'Recipe not found');
     }
 
-    await this.incrementRecipeViewCount(id);
+    await this.incrementRecipeViewCount(recipe.id);
     return ApiResponseDto.success(null);
   }
 
@@ -2746,14 +2827,28 @@ export class RecipesController {
        * 不带时才是最新版。计数错了不影响顾客，但运营看到的「生成次数」
        * 会跑到一个没被用过的版本上。
        */
-      const countedRecipe = await this.prisma.recipe.findFirst({
-        where: {
-          recipeId,
-          ...(pinnedOrderId ? { version: accessibleRecipe.version } : {}),
-        },
-        orderBy: { version: 'desc' },
-        select: { id: true },
-      });
+      const countedRecipe = pinnedOrderId
+        ? await this.prisma.recipe.findFirst({
+            where: {
+              recipeId: accessibleRecipe.id,
+              version: accessibleRecipe.version,
+            },
+            orderBy: { version: 'desc' },
+            select: { id: true },
+          })
+        : (await this.prisma.recipe.findFirst({
+            where: {
+              recipeId: accessibleRecipe.id,
+              status: RecipeStatus.PUBLIC,
+            },
+            orderBy: { version: 'desc' },
+            select: { id: true },
+          })) ??
+          (await this.prisma.recipe.findFirst({
+            where: { recipeId: accessibleRecipe.id },
+            orderBy: { version: 'desc' },
+            select: { id: true },
+          }));
       if (countedRecipe) {
         await this.prisma.recipe.update({
           where: { id: countedRecipe.id },

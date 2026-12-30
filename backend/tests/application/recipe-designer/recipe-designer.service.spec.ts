@@ -4542,7 +4542,7 @@ describe('RecipeDesignerService', () => {
         version: 6,
         name: '燕麦鳕鱼猪肉',
         viewCount: 231,
-        favoriteCount: 20,
+        favoriteCount: 0,
         diyGenCount: 26,
         likeCount: 3,
         salesCount: 7,
@@ -4570,10 +4570,8 @@ describe('RecipeDesignerService', () => {
     expect(
       prisma.designRecipe.update.mock.calls[0][0].data.name,
     ).toBeUndefined();
-    expect(prisma.favoriteRecipe.updateMany).toHaveBeenCalledWith({
-      where: { recipeId: 'recipe-row-adult-v5' },
-      data: { recipeId: 'recipe-row-adult-v6' },
-    });
+    // 新建的 v6 此时仍是 DRAFT，不得提前把在线 PUBLIC v5 的收藏记录挪到草稿上
+    expect(prisma.favoriteRecipe.updateMany).not.toHaveBeenCalled();
   });
 
   it('inherits series presentation media when publishing a new life-stage recipe', async () => {

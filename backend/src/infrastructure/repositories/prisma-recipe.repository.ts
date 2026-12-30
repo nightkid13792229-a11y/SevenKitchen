@@ -827,8 +827,13 @@ export class PrismaRecipeRepository implements RecipeRepository {
         filteredRecipes = strictFiltered;
       }
     }
+    const sortBy = options?.sortBy || 'newest';
+    // 按需统计收藏人数：仅「按收藏排序」才在排序前对全量候选做聚合；
+    // 其它排序（最新/浏览/价格/筛选预览）只在分页切出当页 1~10 条后再查当页系列，减少不必要查询。
     const distinctFavoriteCountBySeries =
-      await this.buildSeriesDistinctFavoriteCountMap(allRecipes);
+      sortBy === 'favs'
+        ? await this.buildSeriesDistinctFavoriteCountMap(allRecipes)
+        : null;
     const seriesAggregates = this.buildPublicSeriesAggregateMap(
       allRecipes,
       distinctFavoriteCountBySeries,
@@ -841,7 +846,6 @@ export class PrismaRecipeRepository implements RecipeRepository {
     );
 
     // 排序（views / favs 在仓储层直接按系列全阶段汇总热度排；newest 已在 groupPublicRecipeRepresentatives 排好）
-    const sortBy = options?.sortBy || 'newest';
     if (sortBy === 'views' || sortBy === 'favs') {
       uniqueRecipes.sort((a, b) => {
         const aggA = seriesAggregates.get(a.seriesId || a.recipeId);
@@ -870,6 +874,25 @@ export class PrismaRecipeRepository implements RecipeRepository {
     // Get paginated slice
     const paginatedRecipes = uniqueRecipes.slice(skip, skip + take);
     const hasMore = skip + take < total;
+
+    if (sortBy !== 'favs' && paginatedRecipes.length > 0) {
+      const pageSeriesKeys = new Set(
+        paginatedRecipes.map((r) => r.seriesId || r.recipeId),
+      );
+      const pageDistinctFavorites =
+        await this.buildSeriesDistinctFavoriteCountMap(
+          allRecipes,
+          pageSeriesKeys,
+        );
+      if (pageDistinctFavorites) {
+        for (const seriesKey of pageSeriesKeys) {
+          const agg = seriesAggregates.get(seriesKey);
+          if (agg) {
+            agg.favoriteCount = pageDistinctFavorites.get(seriesKey) ?? 0;
+          }
+        }
+      }
+    }
 
     return {
       // mapToDomain 只输出领域字段、不保留 series，
@@ -1700,43 +1723,101 @@ export class PrismaRecipeRepository implements RecipeRepository {
 
   /**
    * 统计每个公开系列在 favorite_recipe 明细表中的真实独立收藏家长人数（按 userId 去重）。
-   * 覆盖该系列下所有生命阶段及所有版本（含历史版本与待发布草稿版本），
-   * 既避免同一家长收藏多个阶段被重复计次，也防止历史缓存字段漂移或版本切换导致漏计。
-   * 当测试桩未提供 favoriteRecipe 模型时返回 null，回退到字段累加。
+   * 覆盖该系列下所有生命阶段及所有版本（含历史版本与待发布草稿版本）：
+   *  - 优先在数据库层用单条 SQL `COUNT(DISTINCT f.user_id)` 分组聚合，避免把全量明细拉回内存；
+   *  - 若处于未 mock `$queryRaw` 的单测环境，回退到 Prisma `findMany` + `Set` 去重；
+   *  - 当测试桩连 `favoriteRecipe` 都未提供时返回 null，回退到字段累加。
    */
   private async buildSeriesDistinctFavoriteCountMap(
     recipes: Array<RecipeWithItems & { series?: { createdAt?: Date | string | null } | null }>,
+    targetSeriesKeys?: ReadonlySet<string>,
   ): Promise<Map<string, number> | null> {
-    if (typeof this.prisma.favoriteRecipe?.findMany !== 'function') {
+    const hasQueryRaw = typeof (this.prisma as any).$queryRaw === 'function';
+    const hasFindMany =
+      typeof this.prisma.favoriteRecipe?.findMany === 'function';
+    if (!hasQueryRaw && !hasFindMany) {
       return null;
     }
+
+    const seriesIds = new Set<string>();
+    const standaloneBizIds = new Set<string>();
     const seriesKeyByBusinessRecipeId = new Map<string, string>();
     for (const recipe of recipes) {
       if (!recipe.recipeId) continue;
-      seriesKeyByBusinessRecipeId.set(
-        recipe.recipeId,
-        recipe.seriesId || recipe.recipeId,
-      );
+      const seriesKey = recipe.seriesId || recipe.recipeId;
+      if (targetSeriesKeys && !targetSeriesKeys.has(seriesKey)) continue;
+      seriesKeyByBusinessRecipeId.set(recipe.recipeId, seriesKey);
+      if (recipe.seriesId) {
+        seriesIds.add(recipe.seriesId);
+      } else {
+        standaloneBizIds.add(recipe.recipeId);
+      }
     }
-    const businessRecipeIds = Array.from(seriesKeyByBusinessRecipeId.keys());
-    if (businessRecipeIds.length === 0) {
+    const seriesIdList = Array.from(seriesIds);
+    const standaloneBizIdList = Array.from(standaloneBizIds);
+    if (seriesIdList.length === 0 && standaloneBizIdList.length === 0) {
       return new Map();
     }
 
+    const distinctCounts = new Map<string, number>();
+    for (const seriesKey of new Set(seriesKeyByBusinessRecipeId.values())) {
+      distinctCounts.set(seriesKey, 0);
+    }
+
+    if (hasQueryRaw) {
+      const whereParts: Prisma.Sql[] = [];
+      if (seriesIdList.length > 0) {
+        whereParts.push(Prisma.sql`r.series_id IN (${Prisma.join(seriesIdList)})`);
+      }
+      if (standaloneBizIdList.length > 0) {
+        whereParts.push(
+          Prisma.sql`(r.series_id IS NULL AND r.recipe_id IN (${Prisma.join(standaloneBizIdList)}))`,
+        );
+      }
+      const whereSql = Prisma.join(whereParts, ' OR ');
+      const rows = (await this.prisma.$queryRaw<
+        Array<{ series_key: string; cnt: number | bigint }>
+      >(
+        Prisma.sql`
+          SELECT COALESCE(r.series_id, r.recipe_id) AS series_key,
+                 COUNT(DISTINCT f.user_id)::int AS cnt
+          FROM favorite_recipe f
+          INNER JOIN recipe r ON r.id = f.recipe_id
+          WHERE ${whereSql}
+          GROUP BY COALESCE(r.series_id, r.recipe_id)
+        `,
+      )) ?? [];
+      for (const row of rows) {
+        if (row?.series_key) {
+          distinctCounts.set(row.series_key, Number(row.cnt ?? 0));
+        }
+      }
+      return distinctCounts;
+    }
+
+    const orClauses: Prisma.RecipeWhereInput[] = [];
+    if (seriesIdList.length > 0) {
+      orClauses.push({ seriesId: { in: seriesIdList } });
+    }
+    if (standaloneBizIdList.length > 0) {
+      orClauses.push({ recipeId: { in: standaloneBizIdList } });
+    }
     const allVersionRows = await this.prisma.recipe.findMany({
-      where: { recipeId: { in: businessRecipeIds } },
-      select: { id: true, recipeId: true },
+      where: orClauses.length === 1 ? orClauses[0] : { OR: orClauses },
+      select: { id: true, recipeId: true, seriesId: true },
     });
 
     const seriesKeyByInternalId = new Map<string, string>();
     for (const row of allVersionRows) {
-      const seriesKey = seriesKeyByBusinessRecipeId.get(row.recipeId);
+      const seriesKey =
+        row.seriesId || seriesKeyByBusinessRecipeId.get(row.recipeId);
       if (seriesKey) {
         seriesKeyByInternalId.set(row.id, seriesKey);
       }
     }
     for (const recipe of recipes) {
       const seriesKey = recipe.seriesId || recipe.recipeId;
+      if (targetSeriesKeys && !targetSeriesKeys.has(seriesKey)) continue;
       if (recipe.id && !seriesKeyByInternalId.has(recipe.id)) {
         seriesKeyByInternalId.set(recipe.id, seriesKey);
       }
@@ -1744,7 +1825,7 @@ export class PrismaRecipeRepository implements RecipeRepository {
 
     const allInternalIds = Array.from(seriesKeyByInternalId.keys());
     if (allInternalIds.length === 0) {
-      return new Map();
+      return distinctCounts;
     }
 
     const favoriteRows = await this.prisma.favoriteRecipe.findMany({
@@ -1764,9 +1845,8 @@ export class PrismaRecipeRepository implements RecipeRepository {
       userSet.add(row.userId);
     }
 
-    const distinctCounts = new Map<string, number>();
-    for (const seriesKey of new Set(seriesKeyByBusinessRecipeId.values())) {
-      distinctCounts.set(seriesKey, usersBySeries.get(seriesKey)?.size ?? 0);
+    for (const [seriesKey, userSet] of usersBySeries.entries()) {
+      distinctCounts.set(seriesKey, userSet.size);
     }
     return distinctCounts;
   }

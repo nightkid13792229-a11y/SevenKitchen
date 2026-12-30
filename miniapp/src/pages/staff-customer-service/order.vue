@@ -895,8 +895,10 @@ button[disabled] {
 }
 
 .product-image {
-  width: 118rpx;
-  height: 118rpx;
+  display: block;
+  width: 160rpx;
+  height: 90rpx;
+  aspect-ratio: 16 / 9;
   border-radius: 10rpx;
   background: #eef2e4;
   flex-shrink: 0;

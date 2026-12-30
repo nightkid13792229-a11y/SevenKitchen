@@ -1648,8 +1648,9 @@ onShow(async () => {
 }
 
 .recipe-thumb-wrap {
-  width: 124rpx;
-  height: 124rpx;
+  width: 176rpx;
+  height: 99rpx;
+  aspect-ratio: 16 / 9;
   border-radius: 14rpx;
   overflow: hidden;
   background: #eef2e8;
@@ -1657,6 +1658,7 @@ onShow(async () => {
 }
 
 .recipe-thumb {
+  display: block;
   width: 100%;
   height: 100%;
 }

@@ -163,8 +163,10 @@ function goHome() {
 }
 
 .cover {
-  width: 180rpx;
-  height: 180rpx;
+  display: block;
+  width: 224rpx;
+  height: 126rpx;
+  aspect-ratio: 16 / 9;
   border-radius: 12rpx;
   background: #eef2e4;
   flex-shrink: 0;

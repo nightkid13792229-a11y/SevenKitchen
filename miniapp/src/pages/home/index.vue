@@ -6032,8 +6032,10 @@ defineOptions({
 }
 
 .qc-item-thumb {
-  width: 88rpx;
-  height: 88rpx;
+  display: block;
+  width: 128rpx;
+  height: 72rpx;
+  aspect-ratio: 16 / 9;
   border-radius: 14rpx;
   flex-shrink: 0;
   background: #eef2e8;

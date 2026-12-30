@@ -309,7 +309,7 @@ function goConfirm() {
 .dog-allergy-strip__label { font-size: 23rpx; font-weight: 700; color: #9c4531; }
 .dog-allergy-strip__value { font-size: 23rpx; color: #6b6653; }
 .recipe-top { display: flex; gap: 16rpx; align-items: flex-start; }
-.recipe-cover { width: 120rpx; height: 120rpx; border-radius: 10rpx; background: #dfe6dc; flex: none; }
+.recipe-cover { display: block; width: 176rpx; height: 99rpx; aspect-ratio: 16 / 9; border-radius: 10rpx; background: #dfe6dc; flex: none; }
 .recipe-cover-empty { display: flex; align-items: center; justify-content: center; font-size: 40rpx; }
 .recipe-main { flex: 1; min-width: 0; }
 .recipe-name { display: block; font-size: 29rpx; font-weight: 800; color: #1e3a2f; }

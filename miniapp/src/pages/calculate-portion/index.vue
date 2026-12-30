@@ -1791,8 +1791,10 @@ function calculateDER(): number {
 
 .pl-recipe-item__img,
 .pl-recipe-item__placeholder {
-  width: 72rpx;
-  height: 72rpx;
+  display: block;
+  width: 112rpx;
+  height: 63rpx;
+  aspect-ratio: 16 / 9;
   border-radius: 14rpx;
   flex-shrink: 0;
 }

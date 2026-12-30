@@ -431,6 +431,32 @@ describe('home runtime regressions', () => {
     expect(source).not.toContain('matchRecipeAllergens(card.profile, names)')
   })
 
+  it('uses compact multi-select dog allergy pills and collapsible avoid summary (>4 items)', () => {
+    const source = readFileSync(
+      resolve(process.cwd(), 'src/pages/home/index.vue'),
+      'utf-8',
+    )
+    const template = source.slice(0, source.indexOf('<script setup'))
+
+    // 按钮不再拼入全部过敏原名称，改用头像 + 狗名 + N项，并支持自由多选与轻量全选
+    expect(template).not.toContain('allergenLabels.join')
+    expect(template).toContain('sf-dog-pill-avatar')
+    expect(template).toContain('sf-dog-pill-name')
+    expect(template).toContain('sf-dog-pill-count')
+    expect(template).toContain('toggleSelectAllAllergicDogs')
+    expect(source).not.toContain('ALL_ALLERGIC_DOGS_ID')
+    expect(source).toContain('draftDogIds: string[]')
+
+    // 选中的过敏狗挑食备注逐一保留，无过敏挑食狗保留在下方轻提示
+    expect(template).toContain('selectedDraftDogsWithPickyNote')
+    expect(template).toContain('dogPickyOnlyCards')
+
+    // 顶部「已避开」汇总条超过 4 项默认折叠
+    expect(source).toContain('const DRAFT_AVOID_CHIPS_COLLAPSE_LIMIT = 4')
+    expect(template).toContain('visibleDraftSelectedAvoidChips')
+    expect(template).toContain('toggleDraftAvoidChipsExpand')
+  })
+
   it('renders dog profile previews as compact chips with name and weight', () => {
     const source = readFileSync(
       resolve(process.cwd(), 'src/pages/home/index.vue'),

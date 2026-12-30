@@ -565,7 +565,7 @@
           <view v-if="draftSelectedAvoidChips.length > 0" class="sf-draft-selected">
             <text class="sf-draft-selected-label">已避开({{ draftSelectedAvoidChips.length }})：</text>
             <view
-              v-for="chip in draftSelectedAvoidChips"
+              v-for="chip in visibleDraftSelectedAvoidChips"
               :key="chip.key"
               class="sf-draft-chip"
               @tap="removeDraftAvoidChip(chip)"
@@ -573,37 +573,51 @@
               <text>{{ chip.label }}</text>
               <text class="sf-draft-chip-x">×</text>
             </view>
+            <view
+              v-if="draftSelectedAvoidChips.length > DRAFT_AVOID_CHIPS_COLLAPSE_LIMIT"
+              class="sf-draft-toggle"
+              @tap="toggleDraftAvoidChipsExpand"
+            >
+              <text>{{ avoidChipsExpanded ? '收起 ▴' : `展开全部(${draftSelectedAvoidChips.length}) ▾` }}</text>
+            </view>
           </view>
 
           <view v-if="(dogAllergyCards.length > 0 || dogPickyOnlyCards.length > 0) && !avoidSheetSearch.trim()" class="sf-dog-box">
             <template v-if="dogAllergyCards.length > 0">
               <view class="sf-dog-box-head">
                 <text class="sf-dog-box-title">按狗狗过敏档案一键避开</text>
+                <text
+                  v-if="dogAllergyCards.length > 1"
+                  class="sf-dog-select-all"
+                  @tap="toggleSelectAllAllergicDogs"
+                >{{ isAllAllergicDogsSelected ? '取消全选' : '全选' }}</text>
               </view>
               <view class="sf-dog-pills">
                 <view
-                  v-if="dogAllergyCards.length > 1"
-                  :class="['sf-dog-pill', { 'is-on': shelfDraft.draftDogId === ALL_ALLERGIC_DOGS_ID }]"
-                  @tap="toggleDraftAllDogsAllergy()"
-                >
-                  <text>全部过敏狗狗</text>
-                  <text v-if="shelfDraft.draftDogId === ALL_ALLERGIC_DOGS_ID" class="sf-dog-pill-check"> ✓</text>
-                </view>
-                <view
                   v-for="dogCard in dogAllergyCards"
                   :key="dogCard.dogId"
-                  :class="['sf-dog-pill', { 'is-on': shelfDraft.draftDogId === dogCard.dogId }]"
+                  :class="['sf-dog-pill', { 'is-on': shelfDraft.draftDogIds.includes(dogCard.dogId) }]"
                   @tap="toggleDraftDogAllergy(dogCard)"
                 >
-                  <text>{{ dogCard.dogName }}过敏：{{ dogCard.allergenLabels.join('、') || '已记录' }}</text>
-                  <text v-if="shelfDraft.draftDogId === dogCard.dogId" class="sf-dog-pill-check"> ✓</text>
+                  <image
+                    class="sf-dog-pill-avatar"
+                    :src="resolveDogAvatarSrc(dogCard.avatarUrl)"
+                    mode="aspectFill"
+                  />
+                  <text class="sf-dog-pill-name">{{ dogCard.dogName }}</text>
+                  <text v-if="dogCard.allergenCount > 0" class="sf-dog-pill-count">{{ dogCard.allergenCount }}项</text>
+                  <text v-if="shelfDraft.draftDogIds.includes(dogCard.dogId)" class="sf-dog-pill-check">✓</text>
                 </view>
               </view>
-              <view v-if="activeDraftDogAllergy && activeDraftDogAllergy.pickyNote" class="sf-dog-picky">
-                <text class="sf-dog-picky-note">{{ activeDraftDogAllergy.dogName }}挑食：“{{ activeDraftDogAllergy.pickyNote }}”</text>
-                <view v-if="activeDraftDogAllergy.pickyMatchedFoods.length > 0" class="sf-dog-picky-chips">
+              <view
+                v-for="dogCard in selectedDraftDogsWithPickyNote"
+                :key="'picky-' + dogCard.dogId"
+                class="sf-dog-picky"
+              >
+                <text class="sf-dog-picky-note">{{ dogCard.dogName }}挑食：“{{ dogCard.pickyNote }}”</text>
+                <view v-if="dogCard.pickyMatchedFoods.length > 0" class="sf-dog-picky-chips">
                   <view
-                    v-for="foodName in activeDraftDogAllergy.pickyMatchedFoods"
+                    v-for="foodName in dogCard.pickyMatchedFoods"
                     :key="foodName"
                     :class="['sf-picky-quick', { 'is-on': isDraftFoodAvoided(foodName) }]"
                     @tap="toggleDraftPickyQuickFood(foodName)"
@@ -1283,13 +1297,15 @@ interface ShelfFilterState {
   mainProteinNodeIds: string[]
   needTagIds: string[]
   avoidTagIds: string[]
-  draftDogId: string | null
-  draftAvoidSources: Record<string, { dogName: string }>
+  draftDogIds: string[]
+  draftAvoidSources: Record<string, string[]>
 }
 
 interface DogAllergyCard {
   dogId: string
   dogName: string
+  avatarUrl?: string
+  allergenCount: number
   allergenLabels: string[]
   matchedTagIds: string[]
   matchedIngredientNames: string[]
@@ -1327,7 +1343,7 @@ const shelfSelected = reactive<ShelfFilterState>({
   mainProteinNodeIds: [],
   needTagIds: [],
   avoidTagIds: [...initialAvoid.avoidTagIds],
-  draftDogId: null,
+  draftDogIds: [],
   draftAvoidSources: {},
 })
 
@@ -1336,7 +1352,7 @@ const shelfDraft = reactive<ShelfFilterState>({
   mainProteinNodeIds: [],
   needTagIds: [],
   avoidTagIds: [],
-  draftDogId: null,
+  draftDogIds: [],
   draftAvoidSources: {},
 })
 
@@ -1345,9 +1361,10 @@ const shelfPreviewTotal = ref<number | null>(null)
 const shelfOptionsLoading = ref(false)
 const shelfOptionsError = ref(false)
 const avoidSheetSearch = ref('')
+const avoidChipsExpanded = ref(false)
+const DRAFT_AVOID_CHIPS_COLLAPSE_LIMIT = 4
 const expandedAvoidGroupIds = ref<Set<string>>(new Set())
 const expandedMeatCuts = ref(false)
-const ALL_ALLERGIC_DOGS_ID = '__ALL__'
 const dogAllergyCards = ref<DogAllergyCard[]>([])
 const dogPickyOnlyCards = ref<
   Array<{
@@ -1469,10 +1486,72 @@ const searchIntentPlan = computed(() =>
   ),
 )
 
-const activeDraftDogAllergy = computed(
-  () =>
-    dogAllergyCards.value.find((d) => d.dogId === shelfDraft.draftDogId) || null,
+const activeDraftDogAllergies = computed(() =>
+  dogAllergyCards.value.filter((d) => shelfDraft.draftDogIds.includes(d.dogId)),
 )
+
+const selectedDraftDogsWithPickyNote = computed(() =>
+  activeDraftDogAllergies.value.filter((d) => Boolean(d.pickyNote)),
+)
+
+const isAllAllergicDogsSelected = computed(
+  () =>
+    dogAllergyCards.value.length > 0 &&
+    dogAllergyCards.value.every((d) => shelfDraft.draftDogIds.includes(d.dogId)),
+)
+
+const visibleDraftSelectedAvoidChips = computed<DraftAvoidChip[]>(() => {
+  if (
+    avoidChipsExpanded.value ||
+    draftSelectedAvoidChips.value.length <= DRAFT_AVOID_CHIPS_COLLAPSE_LIMIT
+  ) {
+    return draftSelectedAvoidChips.value
+  }
+  return draftSelectedAvoidChips.value.slice(0, DRAFT_AVOID_CHIPS_COLLAPSE_LIMIT)
+})
+
+function toggleDraftAvoidChipsExpand(): void {
+  avoidChipsExpanded.value = !avoidChipsExpanded.value
+}
+
+function cloneAvoidSources(
+  sources: Record<string, string[]>,
+): Record<string, string[]> {
+  const next: Record<string, string[]> = {}
+  for (const [k, list] of Object.entries(sources)) {
+    if (Array.isArray(list) && list.length > 0) {
+      next[k] = [...list]
+    }
+  }
+  return next
+}
+
+function formatAvoidSourcePrefix(key: string): string {
+  const dogIds = shelfSelected.draftAvoidSources[key]
+  if (!Array.isArray(dogIds) || dogIds.length === 0) return '避开：'
+  const names = Array.from(
+    new Set(
+      dogIds
+        .map((id) => dogAllergyCards.value.find((d) => d.dogId === id)?.dogName || '')
+        .filter(Boolean),
+    ),
+  )
+  if (names.length === 0) return '避开：'
+  if (names.length === 1) return `${names[0]}过敏：`
+  if (names.length === 2) return `${names[0]}、${names[1]}过敏：`
+  return `${names[0]}等${names.length}只过敏：`
+}
+
+function addSourceDog(
+  sources: Record<string, string[]>,
+  key: string,
+  dogId: string,
+): void {
+  const current = sources[key] || []
+  if (!current.includes(dogId)) {
+    sources[key] = [...current, dogId]
+  }
+}
 
 const filteredAvoidGroups = computed(() => {
   const sq = avoidSheetSearch.value.trim().toLowerCase()
@@ -1606,8 +1685,7 @@ const activeFilterChips = computed<ActiveFilterChip[]>(() => {
   } else {
     for (const tagId of shelfSelected.avoidTagIds) {
       const info = getAvoidTagDisplayLabel(tagId)
-      const src = shelfSelected.draftAvoidSources[`tag:${tagId}`]
-      const prefix = src ? `${src.dogName}过敏：` : '避开：'
+      const prefix = formatAvoidSourcePrefix(`tag:${tagId}`)
       chips.push({
         key: `avoid-tag:${tagId}`,
         label: `${prefix}${info.label}`,
@@ -1617,8 +1695,7 @@ const activeFilterChips = computed<ActiveFilterChip[]>(() => {
       })
     }
     for (const name of getExcludedIngredientNames()) {
-      const src = shelfSelected.draftAvoidSources[`food:${name}`]
-      const prefix = src ? `${src.dogName}过敏：` : '避开：'
+      const prefix = formatAvoidSourcePrefix(`food:${name}`)
       chips.push({
         key: `avoid-food:${name}`,
         label: `${prefix}${name}`,
@@ -1628,20 +1705,23 @@ const activeFilterChips = computed<ActiveFilterChip[]>(() => {
       })
     }
     if (
-      shelfSelected.draftDogId &&
+      shelfSelected.draftDogIds.length > 0 &&
       Object.keys(shelfSelected.draftAvoidSources).length === 0 &&
-      resolveDogExcludeIngredientNames(shelfSelected.draftDogId).length > 0
+      resolveDogExcludeIngredientNames(shelfSelected.draftDogIds).length > 0
     ) {
+      const selectedNames = shelfSelected.draftDogIds
+        .map((id) => dogAllergyCards.value.find((d) => d.dogId === id)?.dogName || '')
+        .filter(Boolean)
       const targetName =
-        shelfSelected.draftDogId === ALL_ALLERGIC_DOGS_ID
-          ? '全部过敏狗狗'
-          : dogAllergyCards.value.find((d) => d.dogId === shelfSelected.draftDogId)?.dogName || '狗狗'
+        selectedNames.length > 1
+          ? `${selectedNames[0]}等${selectedNames.length}只`
+          : selectedNames[0] || '狗狗'
       chips.push({
         key: 'dog-allergen-only',
         label: `避开${targetName}过敏项`,
         kind: 'avoid',
         type: 'pendingAllergen',
-        value: shelfSelected.draftDogId,
+        value: shelfSelected.draftDogIds.join(','),
       })
     }
   }
@@ -1660,8 +1740,8 @@ function shelfSelectionCount(key: ShelfSheetKey): number {
       shelfSelected.avoidTagIds.length + getExcludedIngredientNames().length
     if (
       baseCount === 0 &&
-      shelfSelected.draftDogId &&
-      resolveDogExcludeIngredientNames(shelfSelected.draftDogId).length > 0
+      shelfSelected.draftDogIds.length > 0 &&
+      resolveDogExcludeIngredientNames(shelfSelected.draftDogIds).length > 0
     ) {
       return 1
     }
@@ -1674,17 +1754,16 @@ function shelfHasSelection(key: ShelfSheetKey): boolean {
   return shelfSelectionCount(key) > 0
 }
 
-function resolveDogExcludeIngredientNames(targetDogId: string | null): string[] {
-  if (!targetDogId) return []
-  if (targetDogId === ALL_ALLERGIC_DOGS_ID) {
-    return Array.from(
-      new Set(
-        dogAllergyCards.value.flatMap((card) => card.matchedIngredientNames || []),
-      ),
-    )
-  }
-  const card = dogAllergyCards.value.find((d) => d.dogId === targetDogId)
-  return card ? Array.from(new Set(card.matchedIngredientNames || [])) : []
+function resolveDogExcludeIngredientNames(targetDogIds: string[]): string[] {
+  if (!targetDogIds.length) return []
+  const targetSet = new Set(targetDogIds)
+  return Array.from(
+    new Set(
+      dogAllergyCards.value
+        .filter((card) => targetSet.has(card.dogId))
+        .flatMap((card) => card.matchedIngredientNames || []),
+    ),
+  )
 }
 
 function buildShelfParams(
@@ -1693,7 +1772,7 @@ function buildShelfParams(
     'proteinKeys' | 'mainProteinNodeIds' | 'needTagIds' | 'avoidTagIds'
   >,
   excludedIngredientIds: string[] = filterState.value.excludedIngredients,
-  targetDogId: string | null = shelfSelected.draftDogId,
+  targetDogIds: string[] = shelfSelected.draftDogIds,
 ): Record<string, string> {
   const params: Record<string, string> = {}
   if (filters.proteinKeys.length) {
@@ -1711,7 +1790,7 @@ function buildShelfParams(
   if (excludedIngredientIds.length) {
     params.excludeIngredients = excludedIngredientIds.join(',')
   }
-  const dogExcludeNames = resolveDogExcludeIngredientNames(targetDogId)
+  const dogExcludeNames = resolveDogExcludeIngredientNames(targetDogIds)
   if (dogExcludeNames.length > 0) {
     params.excludeIngredientNames = dogExcludeNames.join(',')
     params.autoAvoidFallback = '1'
@@ -1779,8 +1858,8 @@ function syncShelfDraft(): void {
   shelfDraft.mainProteinNodeIds = [...shelfSelected.mainProteinNodeIds]
   shelfDraft.needTagIds = [...shelfSelected.needTagIds]
   shelfDraft.avoidTagIds = [...shelfSelected.avoidTagIds]
-  shelfDraft.draftDogId = shelfSelected.draftDogId
-  shelfDraft.draftAvoidSources = { ...shelfSelected.draftAvoidSources }
+  shelfDraft.draftDogIds = [...shelfSelected.draftDogIds]
+  shelfDraft.draftAvoidSources = cloneAvoidSources(shelfSelected.draftAvoidSources)
   draftFilterState.value.excludedIngredients = [...filterState.value.excludedIngredients]
 }
 
@@ -1788,6 +1867,7 @@ function openShelfSheet(key: ShelfSheetKey): void {
   shelfOpenSheet.value = key
   setCurrentTabBarHidden(true)
   avoidSheetSearch.value = ''
+  avoidChipsExpanded.value = false
   if (
     !shelfOptions.avoidGroups.length &&
     !shelfOptions.proteinOptions.length &&
@@ -1926,6 +2006,7 @@ function toggleShelfAvoidTag(tagId: string, parentGroupTagId?: string): void {
   }
   shelfDraft.avoidTagIds = Array.from(set)
   pruneCoveredDraftExcludedIngredients()
+  reconcileDraftDogSelection()
   scheduleShelfPreview()
 }
 
@@ -1987,6 +2068,7 @@ function onAvoidFoodChipTap(food: AvoidFoodItemOption): void {
   if (!isDraftFoodAvoided(food.name)) {
     delete shelfDraft.draftAvoidSources[`food:${food.name}`]
   }
+  reconcileDraftDogSelection()
   scheduleShelfPreview()
 }
 
@@ -2007,93 +2089,119 @@ function removeDraftAvoidChip(chip: DraftAvoidChip): void {
     removeDraftExcludedIngredient(chip.value)
     delete shelfDraft.draftAvoidSources[`food:${chip.value}`]
   }
+  if (draftSelectedAvoidChips.value.length <= DRAFT_AVOID_CHIPS_COLLAPSE_LIMIT) {
+    avoidChipsExpanded.value = false
+  }
+  reconcileDraftDogSelection()
   scheduleShelfPreview()
 }
 
-function toggleDraftAllDogsAllergy(): void {
-  const prevSources = shelfDraft.draftAvoidSources
-  shelfDraft.avoidTagIds = shelfDraft.avoidTagIds.filter(
-    (id) => !prevSources[`tag:${id}`],
-  )
-  for (const key of Object.keys(prevSources)) {
-    if (key.startsWith('food:')) {
-      removeDraftExcludedIngredient(key.slice(5))
-    }
+function isDogCardFullyAppliedInDraft(dogCard: DogAllergyCard): boolean {
+  if (!dogCard.matchedTagIds.length && !dogCard.matchedIngredientNames.length) {
+    return true
   }
-  shelfDraft.draftAvoidSources = {}
-
-  if (shelfDraft.draftDogId === ALL_ALLERGIC_DOGS_ID) {
-    shelfDraft.draftDogId = null
-    scheduleShelfPreview()
-    uni.showToast({ title: '已取消按狗狗过敏避开', icon: 'none' })
-    return
-  }
-
-  shelfDraft.draftDogId = ALL_ALLERGIC_DOGS_ID
-  for (const dogCard of dogAllergyCards.value) {
-    for (const tagId of dogCard.matchedTagIds) {
-      if (!shelfDraft.avoidTagIds.includes(tagId)) {
-        shelfDraft.avoidTagIds.push(tagId)
-      }
-      if (!shelfDraft.draftAvoidSources[`tag:${tagId}`]) {
-        shelfDraft.draftAvoidSources[`tag:${tagId}`] = { dogName: dogCard.dogName }
-      }
-    }
-    for (const foodName of dogCard.matchedIngredientNames) {
-      const ids = ingredientNameToIds.value[foodName] || []
-      if (ids.length === 0) continue
-      const foodObj = findAvoidFoodByName(foodName)
-      if (
-        foodObj &&
-        findCoveringAvoidReason(foodObj, shelfDraft.avoidTagIds, shelfOptions.avoidGroups)
-      ) {
-        continue
-      }
-      draftFilterState.value.excludedIngredients = Array.from(
-        new Set([...draftFilterState.value.excludedIngredients, ...ids]),
-      )
-      if (!shelfDraft.draftAvoidSources[`food:${foodName}`]) {
-        shelfDraft.draftAvoidSources[`food:${foodName}`] = { dogName: dogCard.dogName }
-      }
-    }
-  }
-  excludedFilterTouchedByUser.value = true
-  pruneCoveredDraftExcludedIngredients()
-  scheduleShelfPreview()
-  uni.showToast({ title: '已勾选全部狗狗过敏项', icon: 'none' })
-}
-
-function toggleDraftDogAllergy(dogCard: DogAllergyCard): void {
-  // 先清除上一只狗带入的过敏项（保留顾客自己手动选的避开项）
-  const prevSources = shelfDraft.draftAvoidSources
-  shelfDraft.avoidTagIds = shelfDraft.avoidTagIds.filter(
-    (id) => !prevSources[`tag:${id}`],
-  )
-  for (const key of Object.keys(prevSources)) {
-    if (key.startsWith('food:')) {
-      removeDraftExcludedIngredient(key.slice(5))
-    }
-  }
-  shelfDraft.draftAvoidSources = {}
-
-  if (shelfDraft.draftDogId === dogCard.dogId) {
-    shelfDraft.draftDogId = null
-    scheduleShelfPreview()
-    uni.showToast({ title: '已取消按狗狗过敏避开', icon: 'none' })
-    return
-  }
-
-  shelfDraft.draftDogId = dogCard.dogId
   for (const tagId of dogCard.matchedTagIds) {
-    if (!shelfDraft.avoidTagIds.includes(tagId)) {
-      shelfDraft.avoidTagIds.push(tagId)
-    }
-    shelfDraft.draftAvoidSources[`tag:${tagId}`] = { dogName: dogCard.dogName }
+    if (!shelfDraft.avoidTagIds.includes(tagId)) return false
   }
   for (const foodName of dogCard.matchedIngredientNames) {
     const ids = ingredientNameToIds.value[foodName] || []
     if (ids.length === 0) continue
-    // 如果已经被刚勾上的动物全源 tag 覆盖，就不再重复塞单品 chip
+    const foodObj = findAvoidFoodByName(foodName)
+    if (
+      foodObj &&
+      findCoveringAvoidReason(foodObj, shelfDraft.avoidTagIds, shelfOptions.avoidGroups)
+    ) {
+      continue
+    }
+    if (!ids.some((id) => draftFilterState.value.excludedIngredients.includes(id))) {
+      return false
+    }
+  }
+  return true
+}
+
+function reconcileDraftDogSelection(): void {
+  if (!shelfDraft.draftDogIds.length) return
+  const kept: string[] = []
+  for (const dogId of shelfDraft.draftDogIds) {
+    const card = dogAllergyCards.value.find((d) => d.dogId === dogId)
+    if (card && isDogCardFullyAppliedInDraft(card)) {
+      kept.push(dogId)
+    } else {
+      for (const [key, list] of Object.entries(shelfDraft.draftAvoidSources)) {
+        const nextList = list.filter((id) => id !== dogId)
+        if (nextList.length > 0) {
+          shelfDraft.draftAvoidSources[key] = nextList
+        } else {
+          delete shelfDraft.draftAvoidSources[key]
+        }
+      }
+    }
+  }
+  shelfDraft.draftDogIds = kept
+}
+
+function reconcileSelectedDogSelection(): void {
+  if (!shelfSelected.draftDogIds.length) return
+  const kept: string[] = []
+  for (const dogId of shelfSelected.draftDogIds) {
+    const card = dogAllergyCards.value.find((d) => d.dogId === dogId)
+    if (!card) continue
+    if (!card.matchedTagIds.length && !card.matchedIngredientNames.length) {
+      kept.push(dogId)
+      continue
+    }
+    let complete = true
+    for (const tagId of card.matchedTagIds) {
+      if (!shelfSelected.avoidTagIds.includes(tagId)) {
+        complete = false
+        break
+      }
+    }
+    if (complete) {
+      for (const foodName of card.matchedIngredientNames) {
+        const ids = ingredientNameToIds.value[foodName] || []
+        if (ids.length === 0) continue
+        const foodObj = findAvoidFoodByName(foodName)
+        if (
+          foodObj &&
+          findCoveringAvoidReason(foodObj, shelfSelected.avoidTagIds, shelfOptions.avoidGroups)
+        ) {
+          continue
+        }
+        if (!ids.some((id) => filterState.value.excludedIngredients.includes(id))) {
+          complete = false
+          break
+        }
+      }
+    }
+    if (complete) {
+      kept.push(dogId)
+    } else {
+      for (const [key, list] of Object.entries(shelfSelected.draftAvoidSources)) {
+        const nextList = list.filter((id) => id !== dogId)
+        if (nextList.length > 0) {
+          shelfSelected.draftAvoidSources[key] = nextList
+        } else {
+          delete shelfSelected.draftAvoidSources[key]
+        }
+      }
+    }
+  }
+  shelfSelected.draftDogIds = kept
+  shelfDraft.draftDogIds = [...kept]
+}
+
+function applyDogCardToDraft(dogCard: DogAllergyCard): void {
+  for (const tagId of dogCard.matchedTagIds) {
+    if (!shelfDraft.avoidTagIds.includes(tagId)) {
+      shelfDraft.avoidTagIds.push(tagId)
+    }
+    addSourceDog(shelfDraft.draftAvoidSources, `tag:${tagId}`, dogCard.dogId)
+  }
+  for (const foodName of dogCard.matchedIngredientNames) {
+    const ids = ingredientNameToIds.value[foodName] || []
+    if (ids.length === 0) continue
     const foodObj = findAvoidFoodByName(foodName)
     if (
       foodObj &&
@@ -2104,8 +2212,76 @@ function toggleDraftDogAllergy(dogCard: DogAllergyCard): void {
     draftFilterState.value.excludedIngredients = Array.from(
       new Set([...draftFilterState.value.excludedIngredients, ...ids]),
     )
-    shelfDraft.draftAvoidSources[`food:${foodName}`] = { dogName: dogCard.dogName }
+    addSourceDog(shelfDraft.draftAvoidSources, `food:${foodName}`, dogCard.dogId)
   }
+}
+
+function removeDogsFromDraft(removedDogIds: string[]): void {
+  const removeSet = new Set(removedDogIds)
+  const nextSources: Record<string, string[]> = {}
+  const removedKeys: string[] = []
+
+  for (const [key, list] of Object.entries(shelfDraft.draftAvoidSources)) {
+    const remaining = list.filter((id) => !removeSet.has(id))
+    if (remaining.length > 0) {
+      nextSources[key] = remaining
+    } else {
+      removedKeys.push(key)
+    }
+  }
+
+  for (const key of removedKeys) {
+    if (key.startsWith('tag:')) {
+      const tagId = key.slice(4)
+      shelfDraft.avoidTagIds = shelfDraft.avoidTagIds.filter((id) => id !== tagId)
+    } else if (key.startsWith('food:')) {
+      removeDraftExcludedIngredient(key.slice(5))
+    }
+  }
+
+  shelfDraft.draftAvoidSources = nextSources
+  shelfDraft.draftDogIds = shelfDraft.draftDogIds.filter((id) => !removeSet.has(id))
+
+  // 重新同步剩余已选中狗狗的避开项，避免先前被已取消狗的整类标签覆盖掉的细分食材丢失
+  for (const dogId of shelfDraft.draftDogIds) {
+    const card = dogAllergyCards.value.find((d) => d.dogId === dogId)
+    if (card) {
+      applyDogCardToDraft(card)
+    }
+  }
+  pruneCoveredDraftExcludedIngredients()
+}
+
+function toggleSelectAllAllergicDogs(): void {
+  if (!dogAllergyCards.value.length) return
+  if (isAllAllergicDogsSelected.value) {
+    removeDogsFromDraft(dogAllergyCards.value.map((d) => d.dogId))
+    scheduleShelfPreview()
+    uni.showToast({ title: '已取消全选', icon: 'none' })
+    return
+  }
+  for (const dogCard of dogAllergyCards.value) {
+    if (!shelfDraft.draftDogIds.includes(dogCard.dogId)) {
+      shelfDraft.draftDogIds.push(dogCard.dogId)
+    }
+    applyDogCardToDraft(dogCard)
+  }
+  excludedFilterTouchedByUser.value = true
+  pruneCoveredDraftExcludedIngredients()
+  scheduleShelfPreview()
+  uni.showToast({ title: '已勾选全部狗狗过敏项', icon: 'none' })
+}
+
+function toggleDraftDogAllergy(dogCard: DogAllergyCard): void {
+  if (shelfDraft.draftDogIds.includes(dogCard.dogId)) {
+    removeDogsFromDraft([dogCard.dogId])
+    scheduleShelfPreview()
+    uni.showToast({ title: `已取消「${dogCard.dogName}」过敏避开`, icon: 'none' })
+    return
+  }
+
+  shelfDraft.draftDogIds.push(dogCard.dogId)
+  applyDogCardToDraft(dogCard)
   excludedFilterTouchedByUser.value = true
   pruneCoveredDraftExcludedIngredients()
   scheduleShelfPreview()
@@ -2355,10 +2531,7 @@ function removeActiveFilterChip(chip: ActiveFilterChip): void {
     excludedFilterTouchedByUser.value = true
     shelfSelected.avoidTagIds = shelfSelected.avoidTagIds.filter((id) => id !== chip.value)
     delete shelfSelected.draftAvoidSources[`tag:${chip.value}`]
-    if (Object.keys(shelfSelected.draftAvoidSources).length === 0) {
-      shelfSelected.draftDogId = null
-      shelfDraft.draftDogId = null
-    }
+    reconcileSelectedDogSelection()
     persistAvoidOnly()
     newFilters.value = shelfSnapshot()
     refreshRecipesWithFilters()
@@ -2369,10 +2542,7 @@ function removeActiveFilterChip(chip: ActiveFilterChip): void {
     removeExcludedIngredient(chip.value)
     draftFilterState.value.excludedIngredients = [...filterState.value.excludedIngredients]
     delete shelfSelected.draftAvoidSources[`food:${chip.value}`]
-    if (Object.keys(shelfSelected.draftAvoidSources).length === 0) {
-      shelfSelected.draftDogId = null
-      shelfDraft.draftDogId = null
-    }
+    reconcileSelectedDogSelection()
     persistAvoidOnly()
     refreshRecipesWithFilters()
   }
@@ -2386,18 +2556,20 @@ function resetShelfDraft(): void {
     shelfDraft.needTagIds = []
   } else if (shelfOpenSheet.value === 'avoid') {
     shelfDraft.avoidTagIds = []
-    shelfDraft.draftDogId = null
+    shelfDraft.draftDogIds = []
     shelfDraft.draftAvoidSources = {}
     draftFilterState.value.excludedIngredients = []
+    avoidChipsExpanded.value = false
     excludedFilterTouchedByUser.value = true
   } else {
     shelfDraft.proteinKeys = []
     shelfDraft.mainProteinNodeIds = []
     shelfDraft.needTagIds = []
     shelfDraft.avoidTagIds = []
-    shelfDraft.draftDogId = null
+    shelfDraft.draftDogIds = []
     shelfDraft.draftAvoidSources = {}
     draftFilterState.value.excludedIngredients = []
+    avoidChipsExpanded.value = false
   }
   scheduleShelfPreview()
 }
@@ -2419,7 +2591,7 @@ async function fetchShelfPreview(): Promise<void> {
         ...buildShelfParams(
           shelfDraft,
           draftFilterState.value.excludedIngredients,
-          shelfDraft.draftDogId,
+          shelfDraft.draftDogIds,
         ),
         page: 1,
         pageSize: 1
@@ -2435,7 +2607,7 @@ async function fetchShelfPreview(): Promise<void> {
 }
 
 function applyShelfDraft(): void {
-  const prevDogId = shelfSelected.draftDogId
+  const prevDogIdsKey = [...shelfSelected.draftDogIds].sort().join(',')
   const prevExcluded = filterState.value.excludedIngredients.join(',')
   const nextExcluded = draftFilterState.value.excludedIngredients.join(',')
   if (shelfOpenSheet.value === 'avoid') {
@@ -2448,15 +2620,16 @@ function applyShelfDraft(): void {
   shelfSelected.mainProteinNodeIds = [...shelfDraft.mainProteinNodeIds]
   shelfSelected.needTagIds = [...shelfDraft.needTagIds]
   shelfSelected.avoidTagIds = [...shelfDraft.avoidTagIds]
-  shelfSelected.draftDogId = shelfDraft.draftDogId
-  shelfSelected.draftAvoidSources = { ...shelfDraft.draftAvoidSources }
+  shelfSelected.draftDogIds = [...shelfDraft.draftDogIds]
+  shelfSelected.draftAvoidSources = cloneAvoidSources(shelfDraft.draftAvoidSources)
   filterState.value.excludedIngredients = [...draftFilterState.value.excludedIngredients]
   persistAvoidOnly()
   const nextFilters = shelfSnapshot()
+  const nextDogIdsKey = [...shelfSelected.draftDogIds].sort().join(',')
   const shelfChanged = JSON.stringify(nextFilters) !== JSON.stringify(newFilters.value)
   if (shelfChanged) {
     onShelfApply(nextFilters)
-  } else if (prevExcluded !== nextExcluded || prevDogId !== shelfSelected.draftDogId) {
+  } else if (prevExcluded !== nextExcluded || prevDogIdsKey !== nextDogIdsKey) {
     refreshRecipesWithFilters()
   }
   closeShelfSheet()
@@ -2480,7 +2653,7 @@ function resetShelfAll(): void {
   shelfSelected.mainProteinNodeIds = []
   shelfSelected.needTagIds = []
   shelfSelected.avoidTagIds = []
-  shelfSelected.draftDogId = null
+  shelfSelected.draftDogIds = []
   shelfSelected.draftAvoidSources = {}
   persistAvoidOnly()
   newFilters.value = shelfSnapshot()
@@ -2517,7 +2690,7 @@ function clearAllergenExclusion(): void {
     )
     shelfDraft.avoidTagIds = [...shelfSelected.avoidTagIds]
   }
-  shelfSelected.draftDogId = null
+  shelfSelected.draftDogIds = []
   shelfSelected.draftAvoidSources = {}
   persistAvoidOnly()
   newFilters.value = shelfSnapshot()
@@ -3299,6 +3472,11 @@ async function loadAllergenSuggestion(): Promise<void> {
       cards.push({
         dogId,
         dogName,
+        avatarUrl: dog?.avatarUrl || '',
+        allergenCount:
+          allergenLabels.length ||
+          matchedIngredientNames.length ||
+          matchedTagIds.length,
         allergenLabels,
         matchedTagIds,
         matchedIngredientNames,
@@ -3330,36 +3508,40 @@ async function loadAllergenSuggestion(): Promise<void> {
     : null
 
   // 若先前套用了狗狗过敏筛选，但用户已删掉该狗过敏或修改了档案，自动同步清理残留避开项
-  if (shelfSelected.draftDogId) {
-    const activeCards =
-      shelfSelected.draftDogId === ALL_ALLERGIC_DOGS_ID
-        ? cards
-        : cards.filter((c) => c.dogId === shelfSelected.draftDogId)
-    if (activeCards.length === 0) {
-      const prevSources = shelfSelected.draftAvoidSources
-      let cleared = false
-      if (Object.keys(prevSources).length > 0) {
-        shelfSelected.avoidTagIds = shelfSelected.avoidTagIds.filter(
-          (id) => !prevSources[`tag:${id}`],
-        )
-        shelfDraft.avoidTagIds = [...shelfSelected.avoidTagIds]
-        for (const key of Object.keys(prevSources)) {
-          if (key.startsWith('food:')) {
-            removeExcludedIngredient(key.slice(5))
-          }
+  if (shelfSelected.draftDogIds.length > 0) {
+    const validCardIdSet = new Set(cards.map((c) => c.dogId))
+    const removedDogIds = shelfSelected.draftDogIds.filter((id) => !validCardIdSet.has(id))
+    if (removedDogIds.length > 0) {
+      const removeSet = new Set(removedDogIds)
+      const nextSources: Record<string, string[]> = {}
+      const removedKeys: string[] = []
+      for (const [key, list] of Object.entries(shelfSelected.draftAvoidSources)) {
+        const remaining = list.filter((id) => !removeSet.has(id))
+        if (remaining.length > 0) {
+          nextSources[key] = remaining
+        } else {
+          removedKeys.push(key)
         }
-        draftFilterState.value.excludedIngredients = [...filterState.value.excludedIngredients]
-        cleared = true
       }
-      shelfSelected.draftDogId = null
-      shelfDraft.draftDogId = null
-      shelfSelected.draftAvoidSources = {}
-      shelfDraft.draftAvoidSources = {}
+      for (const key of removedKeys) {
+        if (key.startsWith('tag:')) {
+          const tagId = key.slice(4)
+          shelfSelected.avoidTagIds = shelfSelected.avoidTagIds.filter((id) => id !== tagId)
+        } else if (key.startsWith('food:')) {
+          removeExcludedIngredient(key.slice(5))
+        }
+      }
+      shelfSelected.draftDogIds = shelfSelected.draftDogIds.filter((id) => validCardIdSet.has(id))
+      shelfSelected.draftAvoidSources = nextSources
+      shelfDraft.avoidTagIds = [...shelfSelected.avoidTagIds]
+      shelfDraft.draftDogIds = [...shelfSelected.draftDogIds]
+      shelfDraft.draftAvoidSources = cloneAvoidSources(nextSources)
+      draftFilterState.value.excludedIngredients = [...filterState.value.excludedIngredients]
       newFilters.value = shelfSnapshot()
-      if (cleared || hasMountedHome.value) {
+      if (removedKeys.length > 0 || hasMountedHome.value) {
         refreshRecipesWithFilters()
       }
-      return
+      if (shelfSelected.draftDogIds.length === 0) return
     }
   }
 
@@ -3381,7 +3563,7 @@ function applyDogAllergyCardAutomatically(card: DogAllergyCard, refresh = true) 
     shelfSelected.avoidTagIds = mergedTags
     shelfDraft.avoidTagIds = [...mergedTags]
     for (const tagId of card.matchedTagIds) {
-      shelfSelected.draftAvoidSources[`tag:${tagId}`] = { dogName: card.dogName }
+      addSourceDog(shelfSelected.draftAvoidSources, `tag:${tagId}`, card.dogId)
     }
   }
 
@@ -3397,7 +3579,7 @@ function applyDogAllergyCardAutomatically(card: DogAllergyCard, refresh = true) 
       continue
     }
     extraIds.push(...ids)
-    shelfSelected.draftAvoidSources[`food:${name}`] = { dogName: card.dogName }
+    addSourceDog(shelfSelected.draftAvoidSources, `food:${name}`, card.dogId)
   }
   if (extraIds.length > 0) {
     const mergedIds = Array.from(
@@ -3410,10 +3592,12 @@ function applyDogAllergyCardAutomatically(card: DogAllergyCard, refresh = true) 
     draftFilterState.value.excludedIngredients = [...mergedIds]
   }
 
-  const prevDogId = shelfSelected.draftDogId
-  shelfSelected.draftDogId = card.dogId
+  const hadDog = shelfSelected.draftDogIds.includes(card.dogId)
+  if (!hadDog) {
+    shelfSelected.draftDogIds = [...shelfSelected.draftDogIds, card.dogId]
+  }
   pruneCoveredActiveExcludedIngredients()
-  if (changed || prevDogId !== card.dogId) {
+  if (changed || !hadDog) {
     persistAvoidOnly()
     newFilters.value = shelfSnapshot()
     if (refresh) {
@@ -3467,7 +3651,7 @@ function loadRecipes(isRefresh = false) {
   if (filterState.value.excludedIngredients.length > 0) {
     params.excludeIngredients = filterState.value.excludedIngredients.join(',')
   }
-  const dogExcludeNames = resolveDogExcludeIngredientNames(shelfSelected.draftDogId)
+  const dogExcludeNames = resolveDogExcludeIngredientNames(shelfSelected.draftDogIds)
   if (dogExcludeNames.length > 0) {
     params.excludeIngredientNames = dogExcludeNames.join(',')
     params.autoAvoidFallback = '1'
@@ -5316,6 +5500,18 @@ defineOptions({
   opacity: 0.75;
 }
 
+.sf-draft-toggle {
+  display: inline-flex;
+  align-items: center;
+  padding: 4rpx 14rpx;
+  border-radius: 999rpx;
+  background: #f9e6db;
+  border: 1rpx solid #e3b7a3;
+  font-size: 21rpx;
+  font-weight: 600;
+  color: #9b3d1e;
+}
+
 .sf-dog-box {
   padding: 16rpx 18rpx;
   border-radius: 20rpx;
@@ -5339,6 +5535,13 @@ defineOptions({
   color: #8a4520;
 }
 
+.sf-dog-select-all {
+  font-size: 22rpx;
+  font-weight: 600;
+  color: #ad5b2a;
+  padding: 2rpx 6rpx;
+}
+
 .sf-dog-pills {
   display: flex;
   flex-wrap: wrap;
@@ -5346,19 +5549,55 @@ defineOptions({
 }
 
 .sf-dog-pill {
-  padding: 8rpx 18rpx;
+  display: inline-flex;
+  align-items: center;
+  gap: 8rpx;
+  max-width: 100%;
+  padding: 6rpx 18rpx 6rpx 8rpx;
   border-radius: 999rpx;
   background: #ffffff;
   border: 1rpx solid #e2bfa2;
-  font-size: 22rpx;
+  font-size: 23rpx;
   color: #8a4520;
+  box-sizing: border-box;
+}
+
+.sf-dog-pill-avatar {
+  width: 36rpx;
+  height: 36rpx;
+  border-radius: 50%;
+  background: #f4ebe1;
+  flex-shrink: 0;
+}
+
+.sf-dog-pill-name {
+  max-width: 200rpx;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.sf-dog-pill-count {
+  font-size: 20rpx;
+  color: #a9734f;
+  flex-shrink: 0;
+}
+
+.sf-dog-pill-check {
+  font-size: 21rpx;
+  font-weight: 700;
+  flex-shrink: 0;
 }
 
 .sf-dog-pill.is-on {
   background: #ad5b2a;
   border-color: #ad5b2a;
   color: #ffffff;
-  font-weight: 600;
+}
+
+.sf-dog-pill.is-on .sf-dog-pill-count {
+  color: rgba(255, 255, 255, 0.85);
 }
 
 .sf-dog-picky {

@@ -19,6 +19,7 @@ import { Order } from '../../../src/domain/order/order.entity';
 import { OrderItem } from '../../../src/domain/order/order-item.entity';
 import { resolveOrderItemPricingMap } from '../../../src/domain/order/order-item-pricing.util';
 import { OrderStatus, OrderType } from '../../../src/domain/order/enums';
+import { RecipeStatus } from '../../../src/domain/recipe/enums';
 import { OrderService } from '../../../src/application/order/order.service';
 import { StaffProductionService } from '../../../src/application/production/kitchen.service';
 import { PackagingUnitStatus } from '../../../src/domain/production/enums';
@@ -763,5 +764,217 @@ describe('多食谱鲜食订单全锅完工才转 FREEZING', () => {
 
     await service.completeProductionTask('unit-2', { resultStatus: 'NORMAL' }, 'chef-1');
     expect(order.status).toBe(OrderStatus.FREEZING);
+  });
+});
+
+describe('多食谱鲜食购物车 · 私密定制食谱准入与权限校验', () => {
+  function buildCustomRecipeCartFixture(options: {
+    customRecipeOwnerId: string;
+    seriesCreatorRole?: 'ADMIN' | 'STAFF' | 'CUSTOMER';
+    dogOwnerId: string;
+  }) {
+    const publicRecipe = {
+      id: 'ver-public',
+      recipeId: 'r-public',
+      name: '红薯三文鱼鸡胸',
+      status: RecipeStatus.PUBLIC,
+      isCustomRecipe: false,
+      productionLossRate: 1,
+      batchLaborHours: 2,
+      energyDensityKcalPerKg: 1200,
+      items: [{ id: 'ri-1', ingredientId: 'ing-1', ratioPercent: 100 }],
+    };
+    const customRecipe = {
+      id: 'ver-custom',
+      recipeId: 'r-custom',
+      name: '土豆三文鱼鸡胸',
+      status: RecipeStatus.PRIVATE_CUSTOM,
+      isCustomRecipe: true,
+      customerOwnerId: options.customRecipeOwnerId,
+      seriesId: 'series-custom-1',
+      productionLossRate: 1,
+      batchLaborHours: 2,
+      energyDensityKcalPerKg: 1100,
+      items: [{ id: 'ri-2', ingredientId: 'ing-1', ratioPercent: 100 }],
+    };
+    const ing1 = buildFoodIngredient('ing-1', '鸡胸肉', 30);
+    const pricingService = new PricingService({} as any, buildPackagingMock() as any);
+    const snapshotCreate = jest.fn(async () => ({ id: 'snap-custom-ok' }));
+
+    const prismaMock: any = {
+      recipe: {
+        findFirst: jest.fn(async ({ where }: any) =>
+          where?.recipeId === 'r-custom' && where?.status === RecipeStatus.PRIVATE_CUSTOM
+            ? { version: 1 }
+            : null,
+        ),
+      },
+      recipeSeries: {
+        findUnique: jest.fn(async () => ({
+          createdBy: 'creator-1',
+        })),
+      },
+      user: {
+        findUnique: jest.fn(async ({ where }: any) => {
+          if (where?.id === 'creator-1') {
+            return { role: options.seriesCreatorRole ?? 'ADMIN' };
+          }
+          if (where?.id === 'admin-1') {
+            return { role: 'ADMIN' };
+          }
+          return { role: 'CUSTOMER' };
+        }),
+      },
+    };
+
+    const orderService = new OrderService(
+      { save: jest.fn(), findById: jest.fn() } as any,
+      { append: jest.fn() } as any,
+      {
+        findLatestPublicById: jest.fn(async (id: string) =>
+          id === 'r-public' ? publicRecipe : null,
+        ),
+        findById: jest.fn(async (id: string) =>
+          id === 'r-custom' ? customRecipe : null,
+        ),
+        findByIdAndVersion: jest.fn(async (id: string) =>
+          id === 'r-custom' ? customRecipe : null,
+        ),
+      } as any,
+      { findByIds: jest.fn().mockResolvedValue([ing1]) } as any,
+      {
+        findById: jest.fn().mockResolvedValue({
+          id: 'dog-1',
+          ownerId: options.dogOwnerId,
+          mealsPerDay: 2,
+          currentWeightKg: 10,
+          birthday: new Date('2023-01-01'),
+          neuterStatus: 'NEUTERED',
+          activityLevel: 'NORMAL',
+          bcsScore: 5,
+        }),
+      } as any,
+      pricingService,
+      { getGlobalConfig: jest.fn().mockResolvedValue(globalConfig) } as any,
+      {
+        calculateShippingFeePreview: jest.fn().mockResolvedValue({
+          amountShipping: 22,
+          templateId: 'tpl-1',
+          ruleAppliedDescription: '',
+        }),
+      } as any,
+      { findById: jest.fn().mockResolvedValue(null) } as any,
+      { create: snapshotCreate, findById: jest.fn(), markAsUsed: jest.fn() } as any,
+      prismaMock,
+    );
+
+    return { orderService, snapshotCreate };
+  }
+
+  it('归属顾客可将自己的私密定制食谱与公开食谱合箱报价并生成有效快照', async () => {
+    const { orderService, snapshotCreate } = buildCustomRecipeCartFixture({
+      customRecipeOwnerId: 'customer-owner',
+      dogOwnerId: 'customer-owner',
+    });
+
+    const res = await orderService.quoteMultiRecipeOrder(
+      'customer-owner',
+      {
+        dogId: 'dog-1',
+        items: [
+          { recipeId: 'r-custom', quantityG: 2100, packageCount: 14, packageSpecG: 150 },
+          { recipeId: 'r-public', quantityG: 1400, packageCount: 14, packageSpecG: 100 },
+        ],
+      },
+      'CUSTOMER',
+    );
+
+    expect(res.unavailableItems).toHaveLength(0);
+    expect(res.snapshotId).toBe('snap-custom-ok');
+    expect(res.items).toHaveLength(2);
+    expect(res.items.map((i) => i.recipeId)).toEqual(['r-custom', 'r-public']);
+    expect(res.amountTotal).toBeGreaterThan(0);
+    expect(snapshotCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it('管理员可在鲜食购物车中为任意私密定制食谱正常报价并生成快照', async () => {
+    const { orderService } = buildCustomRecipeCartFixture({
+      customRecipeOwnerId: 'other-customer',
+      dogOwnerId: 'admin-1',
+    });
+
+    const res = await orderService.quoteMultiRecipeOrder(
+      'admin-1',
+      {
+        dogId: 'dog-1',
+        items: [
+          { recipeId: 'r-custom', quantityG: 2100, packageCount: 14, packageSpecG: 150 },
+        ],
+      },
+      'ADMIN',
+    );
+
+    expect(res.unavailableItems).toHaveLength(0);
+    expect(res.snapshotId).toBe('snap-custom-ok');
+    expect(res.items).toHaveLength(1);
+    expect(res.items[0]!.recipeName).toBe('土豆三文鱼鸡胸');
+    expect(res.amountTotal).toBeGreaterThan(0);
+  });
+
+  it('非归属普通顾客试图报价他人的私密定制食谱时被拦截且不泄露食谱名称', async () => {
+    const { orderService } = buildCustomRecipeCartFixture({
+      customRecipeOwnerId: 'customer-owner',
+      dogOwnerId: 'stranger-1',
+    });
+
+    const res = await orderService.quoteMultiRecipeOrder(
+      'stranger-1',
+      {
+        dogId: 'dog-1',
+        items: [
+          { recipeId: 'r-custom', quantityG: 2100, packageCount: 14, packageSpecG: 150 },
+        ],
+      },
+      'CUSTOMER',
+    );
+
+    expect(res.snapshotId).toBeNull();
+    expect(res.items).toHaveLength(0);
+    expect(res.unavailableItems).toEqual([
+      {
+        recipeId: 'r-custom',
+        recipeName: null,
+        reason: '食谱已下架或暂不可售',
+      },
+    ]);
+  });
+
+  it('顾客自己 DIY 创建的私密食谱不允许在鲜食购物车走成品鲜食报价', async () => {
+    const { orderService } = buildCustomRecipeCartFixture({
+      customRecipeOwnerId: 'customer-owner',
+      seriesCreatorRole: 'CUSTOMER',
+      dogOwnerId: 'customer-owner',
+    });
+
+    const res = await orderService.quoteMultiRecipeOrder(
+      'customer-owner',
+      {
+        dogId: 'dog-1',
+        items: [
+          { recipeId: 'r-custom', quantityG: 2100, packageCount: 14, packageSpecG: 150 },
+        ],
+      },
+      'CUSTOMER',
+    );
+
+    expect(res.snapshotId).toBeNull();
+    expect(res.items).toHaveLength(0);
+    expect(res.unavailableItems).toEqual([
+      {
+        recipeId: 'r-custom',
+        recipeName: '土豆三文鱼鸡胸',
+        reason: '该食谱暂不支持成品鲜食下单',
+      },
+    ]);
   });
 });

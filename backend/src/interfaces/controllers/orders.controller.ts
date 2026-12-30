@@ -1115,6 +1115,7 @@ export class OrdersController {
     const data = await this.orderService.quoteMultiRecipeOrder(
       user.customerId,
       body,
+      user.role,
     );
     return ApiResponseDto.success(data);
   }

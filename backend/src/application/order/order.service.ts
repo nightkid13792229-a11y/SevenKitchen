@@ -62,6 +62,7 @@ import {
 } from '../../domain/pricing/cycle-discount';
 import { DogBreed } from '../../domain/dog/dog-breed.entity';
 import type { RecipeSnapshot } from '../../domain/recipe/types';
+import { resolveMergedRecipeId } from '../../domain/recipe/merged-recipe-id-alias';
 import { ORDER_REPOSITORY } from './order.service.tokens';
 import { buildPortionPreview, type PortionPreview } from './assisted-portion';
 import { INGREDIENT_REPOSITORY } from '../ingredient/ingredient.service';
@@ -1929,6 +1930,7 @@ export class OrderService {
   async quoteMultiRecipeOrder(
     customerId: string,
     dto: MultiRecipeQuoteInput,
+    userRole?: string,
   ): Promise<{
     snapshotId: string | null;
     minOrderMet: boolean;
@@ -2010,27 +2012,20 @@ export class OrderService {
     }> = [];
 
     for (const itemInput of dto.items) {
-      const recipe =
-        await (this.recipeRepository as any).findLatestPublicById?.(
-          itemInput.recipeId,
-        );
-      if (!recipe || (recipe as any).isCustomRecipe) {
-        let fallbackName: string | null = null;
-        try {
-          const anyVersion = await this.recipeRepository.findById?.(
-            itemInput.recipeId,
-          );
-          fallbackName = anyVersion?.name ?? null;
-        } catch {
-          fallbackName = null;
-        }
+      const resolved = await this.resolveOrderableRecipeForMultiQuote(
+        itemInput.recipeId,
+        customerId,
+        userRole,
+      );
+      if (!resolved.ok) {
         unavailableItems.push({
           recipeId: itemInput.recipeId,
-          recipeName: fallbackName,
-          reason: '食谱已下架或暂不可售',
+          recipeName: resolved.unavailableName,
+          reason: resolved.unavailableReason,
         });
         continue;
       }
+      const recipe = resolved.recipe;
 
       const explicitPlan =
         Array.isArray(itemInput.packagePlan) && itemInput.packagePlan.length > 0
@@ -2314,6 +2309,119 @@ export class OrderService {
         itemSubtotal: item.itemDisplayTotal,
       })),
     };
+  }
+
+  /**
+   * 解析鲜食购物车单道食谱的准入与可用版本：
+   * - 公开橱窗食谱：取最新 PUBLIC 非定制版本；
+   * - 私密定制食谱（PRIVATE_CUSTOM）：仅允许归属顾客或管理员/员工购买，
+   *   并排除顾客自己 DIY 设计的食谱；无权访问时不泄露食谱名称。
+   */
+  private async resolveOrderableRecipeForMultiQuote(
+    rawRecipeId: string,
+    customerId: string,
+    userRole?: string,
+  ): Promise<
+    | { ok: true; recipe: any }
+    | { ok: false; unavailableName: string | null; unavailableReason: string }
+  > {
+    const recipeId = resolveMergedRecipeId(rawRecipeId);
+
+    // 1. 公开橱窗食谱（最新已公开版本，非定制食谱）
+    const publicRecipe =
+      await (this.recipeRepository as any).findLatestPublicById?.(recipeId);
+    if (publicRecipe && !(publicRecipe as any).isCustomRecipe) {
+      return { ok: true, recipe: publicRecipe };
+    }
+
+    // 2. 私密定制食谱（PRIVATE_CUSTOM）：仅允许归属顾客或管理员/员工合箱购买，
+    //    且排除顾客自己 DIY 设计的食谱（与单道预定成品鲜食口径保持一致）
+    let privateCandidate: any = null;
+    if (
+      typeof this.prisma?.recipe?.findFirst === 'function' &&
+      typeof this.recipeRepository?.findByIdAndVersion === 'function'
+    ) {
+      try {
+        const latestPrivate = await this.prisma.recipe.findFirst({
+          where: {
+            recipeId,
+            status: RecipeStatus.PRIVATE_CUSTOM,
+          },
+          orderBy: { version: 'desc' },
+          select: { version: true },
+        });
+        if (latestPrivate) {
+          privateCandidate = await this.recipeRepository.findByIdAndVersion(
+            recipeId,
+            latestPrivate.version,
+          );
+        }
+      } catch {
+        privateCandidate = null;
+      }
+    }
+
+    if (!privateCandidate) {
+      let latestAny: any = null;
+      try {
+        latestAny = await this.recipeRepository.findById?.(recipeId);
+      } catch {
+        latestAny = null;
+      }
+      if (latestAny?.status === RecipeStatus.PRIVATE_CUSTOM) {
+        privateCandidate = latestAny;
+      } else {
+        return {
+          ok: false,
+          unavailableName: latestAny?.name ?? null,
+          unavailableReason: '食谱已下架或暂不可售',
+        };
+      }
+    }
+
+    const isOwner = Boolean(
+      privateCandidate.customerOwnerId &&
+        privateCandidate.customerOwnerId === customerId,
+    );
+    let effectiveRole = userRole;
+    if (
+      !isOwner &&
+      !effectiveRole &&
+      typeof this.prisma?.user?.findUnique === 'function'
+    ) {
+      const actor = await this.prisma.user.findUnique({
+        where: { id: customerId },
+        select: { role: true },
+      });
+      effectiveRole = actor?.role;
+    }
+    const isStaffOrAdmin =
+      effectiveRole === 'ADMIN' || effectiveRole === 'STAFF';
+
+    if (!isOwner && !isStaffOrAdmin) {
+      return {
+        ok: false,
+        unavailableName: null,
+        unavailableReason: '食谱已下架或暂不可售',
+      };
+    }
+
+    if (typeof this.prisma?.recipeSeries?.findUnique === 'function') {
+      try {
+        await this.assertRecipeOrderableAsFinishedFood(privateCandidate);
+      } catch (err) {
+        if (err instanceof BadRequestException) {
+          return {
+            ok: false,
+            unavailableName: privateCandidate.name ?? null,
+            unavailableReason: '该食谱暂不支持成品鲜食下单',
+          };
+        }
+        throw err;
+      }
+    }
+
+    return { ok: true, recipe: privateCandidate };
   }
 
   /**

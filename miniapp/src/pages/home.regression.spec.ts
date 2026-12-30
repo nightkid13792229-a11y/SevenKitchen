@@ -379,7 +379,7 @@ describe('home runtime regressions', () => {
     expect(resetBlock).toContain('refreshRecipesWithFilters()')
   })
 
-  it('provides sticky expandable search with 1-tap convert-to-avoid and avoids persisting temporary search/sort', () => {
+  it('provides sticky expandable search with explicit include/avoid intent selection without premature search chips', () => {
     const source = readFileSync(
       resolve(process.cwd(), 'src/pages/home/index.vue'),
       'utf-8',
@@ -387,9 +387,20 @@ describe('home runtime regressions', () => {
     const template = source.slice(0, source.indexOf('<script setup'))
 
     expect(template).toContain('sf-search-wrap')
+    expect(template).toContain('sf-intent-pair')
+    expect(template).toContain('applySearchInclude')
     expect(template).toContain('convertSearchFoodToAvoid')
     expect(source).toContain("const SHELF_AVOID_STORAGE_KEY = 'home_shelf_avoid_v2'")
     expect(source).toContain('function persistAvoidOnly(): void')
+
+    // 输入过程仅更新草稿文本，不提前写入 searchQuery 避免与避开按钮冲突
+    const onInputStart = source.indexOf('function onSearchInput(')
+    const onConfirmStart = source.indexOf('function onSearchConfirm(')
+    expect(onInputStart).toBeGreaterThan(-1)
+    expect(onConfirmStart).toBeGreaterThan(onInputStart)
+    const onInputBody = source.slice(onInputStart, onConfirmStart)
+    expect(onInputBody).toContain('searchInputText.value =')
+    expect(onInputBody).not.toContain('searchQuery.value =')
   })
 
   it('renders dog profile previews as compact chips with name and weight', () => {

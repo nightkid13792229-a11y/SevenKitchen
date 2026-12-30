@@ -207,9 +207,9 @@
           <text class="sf-search-collapse" @tap="collapseHomeSearch">收起</text>
         </view>
 
-        <!-- 智能搜索辅助区：空态给热词；输食材名时支持一键「转为避开」 -->
-        <view v-if="!searchInputText.trim()" class="sf-search-assist">
-          <text class="sf-search-assist-tip">搜菜名或具体食材（点词即搜，也可一键转避开）：</text>
+        <!-- 智能搜索辅助区：空态给热词；输入后让用户明确选择「包含」或「避开」，不再替用户默认搜索导致冲突 -->
+        <view v-if="searchIntentPlan.mode === 'empty'" class="sf-search-assist">
+          <text class="sf-search-assist-tip">点选常用食材或输入关键词，自由选择包含或避开：</text>
           <view class="sf-search-hot-row">
             <view
               v-for="term in hotSearchTerms"
@@ -221,20 +221,96 @@
             </view>
           </view>
         </view>
-        <view v-else-if="quickAvoidSearchCandidates.length > 0" class="sf-search-assist">
+        <view v-else-if="searchIntentPlan.mode === 'single_food'" class="sf-search-assist">
           <view class="sf-search-assist-head">
-            <text class="sf-search-assist-tip">不想吃「{{ searchInputText.trim() }}」？一键加入避开清单</text>
+            <text class="sf-search-assist-tip">你想如何筛选「{{ searchIntentPlan.food.name }}」？</text>
           </view>
-          <view class="sf-search-hot-row">
+          <view class="sf-intent-pair">
             <view
-              v-for="cand in quickAvoidSearchCandidates"
-              :key="cand.name"
-              :class="['sf-quick-avoid-btn', { 'is-done': isFoodAlreadyAvoided(cand.name) }]"
-              @tap="convertSearchFoodToAvoid(cand)"
+              :class="[
+                'sf-intent-btn',
+                'sf-intent-btn--include',
+                { 'is-active': isSearchQueryActive(searchIntentPlan.food.name) }
+              ]"
+              @tap="applySearchInclude(searchIntentPlan.food.name, searchIntentPlan.food)"
             >
-              <view v-if="!isFoodAlreadyAvoided(cand.name)" class="sf-icon-ban" aria-hidden="true"></view>
-              <text>{{ isFoodAlreadyAvoided(cand.name) ? `✓ 已避开「${cand.name}」` : `避开「${cand.name}」` }}</text>
+              <text class="sf-intent-btn-text">{{
+                isSearchQueryActive(searchIntentPlan.food.name)
+                  ? `✓ 已包含「${searchIntentPlan.food.name}」`
+                  : `包含「${searchIntentPlan.food.name}」`
+              }}</text>
             </view>
+            <view
+              :class="[
+                'sf-intent-btn',
+                'sf-intent-btn--avoid',
+                { 'is-done': isSearchFoodAvoided(searchIntentPlan.food) }
+              ]"
+              @tap="convertSearchFoodToAvoid(searchIntentPlan.food)"
+            >
+              <view
+                v-if="!isSearchFoodAvoided(searchIntentPlan.food)"
+                class="sf-icon-ban"
+                aria-hidden="true"
+              ></view>
+              <text class="sf-intent-btn-text">{{
+                isSearchFoodAvoided(searchIntentPlan.food)
+                  ? `✓ 已避开「${searchIntentPlan.food.name}」`
+                  : `避开「${searchIntentPlan.food.name}」`
+              }}</text>
+            </view>
+          </view>
+        </view>
+        <view v-else-if="searchIntentPlan.mode === 'multi_food'" class="sf-search-assist">
+          <view class="sf-search-assist-head">
+            <text class="sf-search-assist-tip">选择「{{ searchIntentPlan.trimmed }}」的筛选方式：</text>
+          </view>
+          <view class="sf-intent-group">
+            <text class="sf-intent-group-label sf-intent-group-label--include">想吃 · 包含</text>
+            <view class="sf-search-hot-row">
+              <view
+                v-for="opt in searchIntentPlan.includeOptions"
+                :key="opt.query"
+                :class="[
+                  'sf-quick-include-btn',
+                  { 'is-active': isSearchQueryActive(opt.query) }
+                ]"
+                @tap="applySearchInclude(opt.query, opt.food)"
+              >
+                <text>{{ isSearchQueryActive(opt.query) ? `✓ 已含「${opt.query}」` : opt.label }}</text>
+              </view>
+            </view>
+          </view>
+          <view class="sf-intent-group">
+            <text class="sf-intent-group-label sf-intent-group-label--avoid">不想吃 · 避开</text>
+            <view class="sf-search-hot-row">
+              <view
+                v-for="cand in searchIntentPlan.avoidCandidates"
+                :key="cand.name"
+                :class="['sf-quick-avoid-btn', { 'is-done': isSearchFoodAvoided(cand) }]"
+                @tap="convertSearchFoodToAvoid(cand)"
+              >
+                <view v-if="!isSearchFoodAvoided(cand)" class="sf-icon-ban" aria-hidden="true"></view>
+                <text>{{ isSearchFoodAvoided(cand) ? `✓ 已避开「${cand.name}」` : `避开「${cand.name}」` }}</text>
+              </view>
+            </view>
+          </view>
+        </view>
+        <view v-else class="sf-search-assist">
+          <view
+            :class="[
+              'sf-intent-btn',
+              'sf-intent-btn--include',
+              'sf-intent-btn--full',
+              { 'is-active': isSearchQueryActive(searchIntentPlan.trimmed) }
+            ]"
+            @tap="applySearchInclude(searchIntentPlan.trimmed)"
+          >
+            <text class="sf-intent-btn-text">{{
+              isSearchQueryActive(searchIntentPlan.trimmed)
+                ? `✓ 正在搜索「${searchIntentPlan.trimmed}」`
+                : `搜索「${searchIntentPlan.trimmed}」相关食谱`
+            }}</text>
           </view>
         </view>
       </view>
@@ -806,9 +882,10 @@ import {
   buildCardIngredientSegments,
   extractPickyMatchedFoods,
   findCoveringAvoidReason,
+  isExactFoodSearchTerm,
   normalizePersistedShowcaseAvoid,
   pruneCoveredFoodNames,
-  resolveQuickAvoidSearchCandidates,
+  resolveSearchIntentPlan,
   type AvoidFoodItemOption,
   type AvoidGroupOption,
   type ProteinFilterOption,
@@ -1183,7 +1260,6 @@ const searchQuery = ref('')
 const sortBy = ref<ShowcaseSortKey>('newest')
 const sortOptions = SHOWCASE_SORT_OPTIONS
 const hotSearchTerms = SHOWCASE_HOT_SEARCH_TERMS
-let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null
 
 const pendingLifeStageLabel = ref('')
 const pendingAvoidAllergenLabel = ref('')
@@ -1408,8 +1484,8 @@ const needsPillText = computed(() => {
   return `特性 ${ids.length}`
 })
 
-const quickAvoidSearchCandidates = computed(() =>
-  resolveQuickAvoidSearchCandidates(
+const searchIntentPlan = computed(() =>
+  resolveSearchIntentPlan(
     searchInputText.value,
     shelfOptions.avoidGroups,
     shelfOptions.total,
@@ -1496,12 +1572,16 @@ const activeFilterChips = computed<ActiveFilterChip[]>(() => {
     })
   }
   if (searchQuery.value.trim()) {
+    const trimmedSearch = searchQuery.value.trim()
+    const prefix = isExactFoodSearchTerm(trimmedSearch, shelfOptions.avoidGroups)
+      ? '含：'
+      : '搜：'
     chips.push({
       key: 'search',
-      label: `搜：${searchQuery.value.trim()}`,
+      label: `${prefix}${trimmedSearch}`,
       kind: 'pos',
       type: 'search',
-      value: searchQuery.value.trim(),
+      value: trimmedSearch,
     })
   }
   for (const pKey of shelfSelected.proteinKeys) {
@@ -2081,6 +2161,19 @@ function clearAvoidSheetSearch(): void {
   avoidSheetSearch.value = ''
 }
 
+function isSearchFoodAvoided(cand: AvoidFoodItemOption): boolean {
+  if (isFoodAlreadyAvoided(cand.name)) return true
+  return Boolean(
+    findCoveringAvoidReason(cand, shelfSelected.avoidTagIds, shelfOptions.avoidGroups),
+  )
+}
+
+function isSearchQueryActive(term: string): boolean {
+  const current = searchQuery.value.trim().toLowerCase()
+  const target = String(term || '').trim().toLowerCase()
+  return Boolean(current && target && current === target)
+}
+
 function toggleSearchExpand(): void {
   searchExpanded.value = !searchExpanded.value
   if (searchExpanded.value) {
@@ -2090,38 +2183,28 @@ function toggleSearchExpand(): void {
 
 function collapseHomeSearch(): void {
   searchExpanded.value = false
+  searchInputText.value = searchQuery.value
 }
 
 function onSearchInput(e: any): void {
-  const val = String(e?.detail?.value ?? '')
-  searchInputText.value = val
-  if (searchDebounceTimer) clearTimeout(searchDebounceTimer)
-  searchDebounceTimer = setTimeout(() => {
-    const next = val.trim()
-    if (next !== searchQuery.value) {
-      searchQuery.value = next
-      refreshRecipesWithFilters()
-    }
-  }, 260)
+  searchInputText.value = String(e?.detail?.value ?? '')
 }
 
 function onSearchConfirm(): void {
-  if (searchDebounceTimer) {
-    clearTimeout(searchDebounceTimer)
-    searchDebounceTimer = null
+  const plan = searchIntentPlan.value
+  if (plan.mode === 'empty') {
+    clearHomeSearch()
+    searchExpanded.value = false
+    return
   }
-  const next = searchInputText.value.trim()
-  if (next !== searchQuery.value) {
-    searchQuery.value = next
-    refreshRecipesWithFilters()
+  if (plan.mode === 'single_food') {
+    applySearchInclude(plan.food.name, plan.food)
+    return
   }
+  applySearchInclude(plan.trimmed)
 }
 
 function clearHomeSearch(): void {
-  if (searchDebounceTimer) {
-    clearTimeout(searchDebounceTimer)
-    searchDebounceTimer = null
-  }
   searchInputText.value = ''
   if (searchQuery.value) {
     searchQuery.value = ''
@@ -2130,22 +2213,110 @@ function clearHomeSearch(): void {
 }
 
 function applyHotSearchTerm(term: string): void {
-  if (searchDebounceTimer) {
-    clearTimeout(searchDebounceTimer)
-    searchDebounceTimer = null
-  }
   searchInputText.value = term
-  searchQuery.value = term
-  refreshRecipesWithFilters()
+  const plan = resolveSearchIntentPlan(
+    term,
+    shelfOptions.avoidGroups,
+    shelfOptions.total,
+    4,
+  )
+  if (plan.mode === 'single_food' || plan.mode === 'multi_food') {
+    searchExpanded.value = true
+    return
+  }
+  applySearchInclude(term)
+}
+
+function applySearchInclude(
+  query: string,
+  matchedFood?: AvoidFoodItemOption | null,
+): void {
+  const next = String(query || '').trim()
+  if (!next) {
+    clearHomeSearch()
+    searchExpanded.value = false
+    return
+  }
+
+  const foodTarget = matchedFood || findAvoidFoodByName(next)
+  let removedFromAvoid = false
+  let coveringReason = ''
+
+  if (foodTarget) {
+    const ids =
+      foodTarget.ingredientIds.length > 0
+        ? foodTarget.ingredientIds
+        : ingredientNameToIds.value[foodTarget.name] || []
+    if (
+      ids.length > 0 &&
+      ids.some((id) => filterState.value.excludedIngredients.includes(id))
+    ) {
+      const idSet = new Set(ids)
+      filterState.value.excludedIngredients =
+        filterState.value.excludedIngredients.filter((id) => !idSet.has(id))
+      draftFilterState.value.excludedIngredients = [
+        ...filterState.value.excludedIngredients,
+      ]
+      excludedFilterTouchedByUser.value = true
+      persistAvoidOnly()
+      removedFromAvoid = true
+    } else {
+      coveringReason = findCoveringAvoidReason(
+        foodTarget,
+        shelfSelected.avoidTagIds,
+        shelfOptions.avoidGroups,
+      )
+    }
+  }
+
+  const queryChanged = next !== searchQuery.value
+  searchInputText.value = next
+  searchQuery.value = next
+  searchExpanded.value = false
+
+  if (removedFromAvoid) {
+    uni.showToast({ title: `已移出避开，改为包含「${next}」`, icon: 'none' })
+  } else if (coveringReason) {
+    uni.showToast({
+      title: `当前已避开${coveringReason}，可在「避开」中取消`,
+      icon: 'none',
+    })
+  }
+
+  if (queryChanged || removedFromAvoid) {
+    refreshRecipesWithFilters()
+  }
 }
 
 function convertSearchFoodToAvoid(cand: AvoidFoodItemOption): void {
+  const coveringReason = findCoveringAvoidReason(
+    cand,
+    shelfSelected.avoidTagIds,
+    shelfOptions.avoidGroups,
+  )
+  const hadSearch = Boolean(searchQuery.value.trim())
+
+  if (coveringReason) {
+    searchInputText.value = ''
+    searchQuery.value = ''
+    searchExpanded.value = false
+    uni.showToast({
+      title: `「${cand.name}」已在${coveringReason}避开范围内`,
+      icon: 'none',
+    })
+    if (hadSearch) {
+      refreshRecipesWithFilters()
+    }
+    return
+  }
+
   excludedFilterTouchedByUser.value = true
+  const alreadyAvoided = isFoodAlreadyAvoided(cand.name)
   const ids =
     cand.ingredientIds.length > 0
       ? cand.ingredientIds
       : ingredientNameToIds.value[cand.name] || []
-  if (ids.length > 0) {
+  if (ids.length > 0 && !alreadyAvoided) {
     filterState.value.excludedIngredients = Array.from(
       new Set([...filterState.value.excludedIngredients, ...ids]),
     )
@@ -2157,8 +2328,15 @@ function convertSearchFoodToAvoid(cand: AvoidFoodItemOption): void {
   searchInputText.value = ''
   searchQuery.value = ''
   searchExpanded.value = false
-  uni.showToast({ title: `已将「${cand.name}」加入避开清单`, icon: 'none' })
-  refreshRecipesWithFilters()
+  uni.showToast({
+    title: alreadyAvoided
+      ? `「${cand.name}」已在避开清单中`
+      : `已将「${cand.name}」加入避开清单`,
+    icon: 'none',
+  })
+  if (!alreadyAvoided || hadSearch) {
+    refreshRecipesWithFilters()
+  }
 }
 
 function selectSortOption(key: ShowcaseSortKey): void {
@@ -2723,11 +2901,6 @@ onUnmounted(() => {
   if (staleRecipeCoverRevealTimer) {
     clearTimeout(staleRecipeCoverRevealTimer)
     staleRecipeCoverRevealTimer = null
-  }
-
-  if (searchDebounceTimer) {
-    clearTimeout(searchDebounceTimer)
-    searchDebounceTimer = null
   }
 })
 
@@ -4761,6 +4934,100 @@ defineOptions({
   border: 1rpx solid #dce2cb;
   font-size: 23rpx;
   color: #3d4537;
+}
+
+.sf-intent-pair {
+  display: flex;
+  align-items: stretch;
+  gap: 14rpx;
+}
+
+.sf-intent-btn {
+  flex: 1;
+  min-width: 0;
+  min-height: 70rpx;
+  padding: 10rpx 18rpx;
+  border-radius: 16rpx;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8rpx;
+  font-size: 24rpx;
+  font-weight: 600;
+  box-sizing: border-box;
+}
+
+.sf-intent-btn--full {
+  width: 100%;
+}
+
+.sf-intent-btn-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sf-intent-btn--include {
+  background: #edf5ee;
+  border: 1rpx solid #a5c7ae;
+  color: #1e3a2f;
+}
+
+.sf-intent-btn--include.is-active {
+  background: #1e3a2f;
+  border-color: #1e3a2f;
+  color: #ffffff;
+}
+
+.sf-intent-btn--avoid {
+  background: #fdf2ec;
+  border: 1rpx solid #dfa78d;
+  color: #a64627;
+}
+
+.sf-intent-btn--avoid.is-done {
+  background: #f4eee9;
+  border-color: #e2c2b2;
+  color: #a5664c;
+  font-weight: 500;
+}
+
+.sf-intent-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+}
+
+.sf-intent-group-label {
+  font-size: 21rpx;
+  font-weight: 600;
+}
+
+.sf-intent-group-label--include {
+  color: #2b5944;
+}
+
+.sf-intent-group-label--avoid {
+  color: #a64627;
+}
+
+.sf-quick-include-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6rpx;
+  padding: 8rpx 20rpx;
+  border-radius: 999rpx;
+  background: #edf5ee;
+  border: 1rpx solid #a5c7ae;
+  font-size: 23rpx;
+  font-weight: 600;
+  color: #1e3a2f;
+}
+
+.sf-quick-include-btn.is-active {
+  background: #1e3a2f;
+  border-color: #1e3a2f;
+  color: #ffffff;
 }
 
 .sf-quick-avoid-btn {

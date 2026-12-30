@@ -3,9 +3,11 @@ import {
   buildCardIngredientSegments,
   extractPickyMatchedFoods,
   findCoveringAvoidReason,
+  isExactFoodSearchTerm,
   normalizePersistedShowcaseAvoid,
   pruneCoveredFoodNames,
   resolveQuickAvoidSearchCandidates,
+  resolveSearchIntentPlan,
   type AvoidGroupOption,
 } from './showcase-filter'
 
@@ -102,6 +104,45 @@ describe('showcase-filter helpers', () => {
 
     const saltHits = resolveQuickAvoidSearchCandidates('盐', MOCK_GROUPS, 17)
     expect(saltHits).toEqual([])
+  })
+
+  it('resolveSearchIntentPlan 根据输入返回 empty / single_food / multi_food / keyword_only 四种意图方案', () => {
+    expect(resolveSearchIntentPlan('   ', MOCK_GROUPS, 17)).toEqual({
+      mode: 'empty',
+      trimmed: '',
+    })
+
+    const singlePlan = resolveSearchIntentPlan('山药', MOCK_GROUPS, 17)
+    expect(singlePlan.mode).toBe('single_food')
+    if (singlePlan.mode === 'single_food') {
+      expect(singlePlan.food.name).toBe('山药')
+    }
+
+    const multiPlan = resolveSearchIntentPlan('牛', MOCK_GROUPS, 17)
+    expect(multiPlan.mode).toBe('multi_food')
+    if (multiPlan.mode === 'multi_food') {
+      expect(multiPlan.includeOptions[0]).toMatchObject({
+        query: '牛',
+        food: null,
+        isExactKeyword: true,
+      })
+      expect(multiPlan.avoidCandidates.map((c) => c.name)).toEqual([
+        '牛肝',
+        '牛霖',
+        '牛心',
+      ])
+    }
+
+    expect(resolveSearchIntentPlan('南瓜燕麦兔里脊', MOCK_GROUPS, 17)).toEqual({
+      mode: 'keyword_only',
+      trimmed: '南瓜燕麦兔里脊',
+    })
+  })
+
+  it('isExactFoodSearchTerm 仅在精确命中具体食材名时返回 true', () => {
+    expect(isExactFoodSearchTerm('山药', MOCK_GROUPS)).toBe(true)
+    expect(isExactFoodSearchTerm('南瓜燕麦兔里脊', MOCK_GROUPS)).toBe(false)
+    expect(isExactFoodSearchTerm('', MOCK_GROUPS)).toBe(false)
   })
 
   it('buildCardIngredientSegments 高亮前 6 命中原料，并把前 6 之外的命中原料放入 extraMatched', () => {

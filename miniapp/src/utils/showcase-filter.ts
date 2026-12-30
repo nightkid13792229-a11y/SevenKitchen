@@ -197,6 +197,24 @@ export function pruneCoveredFoodNames(
   return kept
 }
 
+export interface SearchIntentIncludeOption {
+  label: string
+  query: string
+  food: AvoidFoodItemOption | null
+  isExactKeyword?: boolean
+}
+
+export type SearchIntentPlan =
+  | { mode: 'empty'; trimmed: '' }
+  | { mode: 'single_food'; trimmed: string; food: AvoidFoodItemOption }
+  | {
+      mode: 'multi_food'
+      trimmed: string
+      includeOptions: SearchIntentIncludeOption[]
+      avoidCandidates: AvoidFoodItemOption[]
+    }
+  | { mode: 'keyword_only'; trimmed: string }
+
 /**
  * 搜菜名或食材时，找出可一键「转为避开」的具体食物单品候选。
  */
@@ -232,6 +250,96 @@ export function resolveQuickAvoidSearchCandidates(
       return b.count - a.count || a.name.localeCompare(b.name)
     })
     .slice(0, limit)
+}
+
+/**
+ * 根据搜索输入生成「包含 / 避开」意图选择方案：
+ * - 空输入：展示热词
+ * - 命中单个食材（或精确命中某具体食材且只展示主食材二选一时）：对称展示「包含 / 避开」二选一
+ * - 命中多个食材：分组展示「包含（想吃）」与「避开（不想吃）」
+ * - 未命中可避开食材：仅展示搜索确认入口
+ */
+export function resolveSearchIntentPlan(
+  keyword: string,
+  avoidGroups: readonly AvoidGroupOption[],
+  totalSeriesCount: number,
+  limit = 4,
+): SearchIntentPlan {
+  const trimmed = String(keyword || '').trim()
+  if (!trimmed) {
+    return { mode: 'empty', trimmed: '' }
+  }
+
+  const candidates = resolveQuickAvoidSearchCandidates(
+    trimmed,
+    avoidGroups,
+    totalSeriesCount,
+    limit,
+  )
+
+  if (candidates.length === 0) {
+    return { mode: 'keyword_only', trimmed }
+  }
+
+  const lower = trimmed.toLowerCase()
+  const exactCandidate = candidates.find(
+    (item) => item.name.toLowerCase() === lower,
+  )
+
+  if (candidates.length === 1) {
+    return {
+      mode: 'single_food',
+      trimmed,
+      food: candidates[0],
+    }
+  }
+
+  // 若用户输入的正是某个具体食材的完整名称（如「三文鱼」），优先以该食材做清晰二选一，避免被衍生复合名干扰
+  if (exactCandidate) {
+    return {
+      mode: 'single_food',
+      trimmed,
+      food: exactCandidate,
+    }
+  }
+
+  const includeOptions: SearchIntentIncludeOption[] = [
+    {
+      label: `含「${trimmed}」的食谱`,
+      query: trimmed,
+      food: null,
+      isExactKeyword: true,
+    },
+    ...candidates.map((cand) => ({
+      label: `包含「${cand.name}」`,
+      query: cand.name,
+      food: cand,
+    })),
+  ]
+
+  return {
+    mode: 'multi_food',
+    trimmed,
+    includeOptions,
+    avoidCandidates: candidates,
+  }
+}
+
+/**
+ * 判断生效中的搜索词是否精确对应某个可筛选食材名称（用于在已选条件条显示「含：xxx」或「搜：xxx」）。
+ */
+export function isExactFoodSearchTerm(
+  term: string,
+  avoidGroups: readonly AvoidGroupOption[],
+): boolean {
+  const lower = String(term || '').trim().toLowerCase()
+  if (!lower) return false
+  for (const group of avoidGroups) {
+    for (const item of group.items) {
+      if (item.name.toLowerCase() === lower) return true
+    }
+  }
+  return false
 }
 
 export function buildCardIngredientSegments(

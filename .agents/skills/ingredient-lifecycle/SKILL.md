@@ -25,6 +25,7 @@ description: >-
 5. **与 `procurement-and-inventory` 的清晰分工**：
    - **`ingredient-lifecycle`（本技能）**：三类标准原料的新增提案、编辑提案、健康巡检整改、营养档案、过敏原、合规目录、等价组与标签证据。
    - **`procurement-and-inventory`**：库存盘点与领用、日采与多渠道补货、物流追踪与拆箱验收/退换货、补剂市场选品排雷比价、给**已有标准原料**新增采购商品（SKU）。
+   - **`diy-affiliate-links`**：DIY 补剂推荐购买链接（京东联盟永久链接 / 淘宝联盟淘口令 / iHerb 官方链接）的选品、转链与巡检；最终落库仍走本技能的 `IngredientProposal` 提案队列。
 
 ---
 
@@ -74,7 +75,7 @@ description: >-
 | | `GET /admin/ingredient-proposals` | 查询提案列表（支持按状态/类型/来源/`batchKey` 筛选） |
 | | `GET /admin/ingredient-proposals/:id` | 读取提案详情 + 实时 Diff + 体检与影响面 |
 | | `PATCH /admin/ingredient-proposals/:id` | 修改 `DRAFT` 或 `REJECTED` 提案（可传 `expectedUpdatedAt` 防冲突） |
-| | `POST /admin/ingredient-proposals/:id/preview` | 无副作用实时体检与下游影响预览 |
+| | `POST /admin/ingredient-proposals/:id/preview` | 无副作用实时体检与下游影响预览（校验字段在响应 `data` 顶层：`blockers`、`warnings`、`recipeImpactCount`） |
 | | `POST /admin/ingredient-proposals/:id/submit` | 将提案送入待审队列 |
 | | `DELETE /admin/ingredient-proposals/:id` | 作废自己创建的提案 |
 

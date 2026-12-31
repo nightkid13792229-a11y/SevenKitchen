@@ -29,6 +29,8 @@ describe('试吃装 · 首页常驻入口（0 库存不隐藏，单款直达详�
     expect(customIdx).toBeGreaterThan(-1);
     expect(tastingIdx).toBeGreaterThan(customIdx);
     expect(showcaseIdx).toBeGreaterThan(tastingIdx);
+    expect(source).toContain('class="home-featured-entries"');
+    expect(source).toContain("'home-featured-entries--split': tastingPackEntry.visible");
     expect(source).toContain('v-if="tastingPackEntry.visible"');
     expect(source).toContain('section-accent--tasting');
     expect(source).toContain('tpe-action');

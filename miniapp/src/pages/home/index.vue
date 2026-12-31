@@ -89,51 +89,55 @@
       <button v-else class="create-btn" @tap="goToDogCreate">创建狗狗档案</button>
     </view>
 
-    <!-- 食谱定制入口（常驻）
-         原「给 XX 的推荐」板块已整块下线，这个位置改为定制入口。
-         刻意做成**任何人都看得到**（含未登录游客）：推荐只在"已登录 + 有狗狗 +
-         有推荐结果"时才出现，而定制是独立产品线，不该只在登录后才被看见。 -->
-    <view class="custom-recipe-section" hover-class="card-hover" @tap="goToCustomRecipe">
-      <view class="custom-recipe-body">
-        <view class="custom-recipe-heading">
-          <view class="section-accent" aria-hidden="true"></view>
-          <text class="custom-recipe-title">定制食谱</text>
-        </view>
-        <text class="custom-recipe-desc">身体调理·过敏挑食，专属配方设计</text>
-      </view>
-      <view class="custom-recipe-action">
-        <view class="custom-recipe-action-copy">
-          <text class="custom-recipe-action-text">去定制</text>
-          <text v-if="customRecipeFeeText" class="custom-recipe-action-fee">
-            {{ customRecipeFeeText }}/份
-          </text>
-        </view>
-        <text class="custom-recipe-arrow">›</text>
-      </view>
-    </view>
-
-    <!-- 试吃装入口：放在食谱橱窗上方，与定制食谱同构、暖香槟金明暗区分 -->
+    <!-- 首页双入口行：定制食谱（左）+ 试吃装（右）左右并排；
+         试吃装未开启时，定制食谱自动恢复全宽展示。
+         定制食谱常驻（含未登录游客），是独立产品线入口。 -->
     <view
-      v-if="tastingPackEntry.visible"
-      class="tasting-pack-entry"
-      hover-class="card-hover"
-      @tap="goTastingPack"
+      class="home-featured-entries"
+      :class="{ 'home-featured-entries--split': tastingPackEntry.visible }"
     >
-      <view class="tpe-body">
-        <view class="tpe-heading">
-          <view class="section-accent section-accent--tasting" aria-hidden="true"></view>
-          <text class="tpe-title">{{ tastingPackEntry.name }}</text>
+      <view class="custom-recipe-section" hover-class="card-hover" @tap="goToCustomRecipe">
+        <view class="custom-recipe-body">
+          <view class="custom-recipe-heading">
+            <view class="section-accent" aria-hidden="true"></view>
+            <text class="custom-recipe-title">定制食谱</text>
+          </view>
+          <text class="custom-recipe-desc">身体调理·过敏挑食，专属配方设计</text>
         </view>
-        <text class="tpe-desc">{{ tastingPackEntry.desc }}</text>
+        <view class="custom-recipe-action">
+          <view class="custom-recipe-action-copy">
+            <text class="custom-recipe-action-text">去定制</text>
+            <text v-if="customRecipeFeeText" class="custom-recipe-action-fee">
+              {{ customRecipeFeeText }}/份
+            </text>
+          </view>
+          <text class="custom-recipe-arrow">›</text>
+        </view>
       </view>
-      <view class="tpe-action">
-        <view class="tpe-action-copy">
-          <text class="tpe-action-text">去看看</text>
-          <text v-if="tastingPackEntry.priceText" class="tpe-action-fee">
-            {{ tastingPackEntry.priceText }}
-          </text>
+
+      <!-- 试吃装入口：与定制食谱同排左右并列，暖香槟金明暗区分 -->
+      <view
+        v-if="tastingPackEntry.visible"
+        class="tasting-pack-entry"
+        hover-class="card-hover"
+        @tap="goTastingPack"
+      >
+        <view class="tpe-body">
+          <view class="tpe-heading">
+            <view class="section-accent section-accent--tasting" aria-hidden="true"></view>
+            <text class="tpe-title">{{ tastingPackEntry.name }}</text>
+          </view>
+          <text class="tpe-desc">{{ tastingPackEntry.desc }}</text>
         </view>
-        <text class="tpe-arrow">›</text>
+        <view class="tpe-action">
+          <view class="tpe-action-copy">
+            <text class="tpe-action-text">去看看</text>
+            <text v-if="tastingPackEntry.priceText" class="tpe-action-fee">
+              {{ tastingPackEntry.priceText }}
+            </text>
+          </view>
+          <text class="tpe-arrow">›</text>
+        </view>
       </view>
     </view>
 
@@ -4814,18 +4818,30 @@ defineOptions({
 }
 
 /* ---------- 食谱橱窗 ---------- */
+/* ===== 首页特色入口行（定制食谱 + 试吃装左右并排；单卡时自动全宽） ===== */
+.home-featured-entries {
+  margin: 28rpx 28rpx 0;
+}
+
+.home-featured-entries--split {
+  display: flex;
+  align-items: stretch;
+  gap: 18rpx;
+}
+
 /* ===== 食谱定制入口卡：常驻，任何登录状态都展示 ===== */
 .custom-recipe-section {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 20rpx;
-  margin: 32rpx 28rpx 0;
+  margin: 0;
   padding: 28rpx 24rpx;
   background: linear-gradient(155deg, #2b5040 0%, #1e3a2f 100%);
   border: 1rpx solid rgba(216, 188, 133, 0.5);
   border-radius: 28rpx;
   box-shadow: 0 14rpx 34rpx rgba(20, 41, 31, 0.24);
+  box-sizing: border-box;
 }
 
 .custom-recipe-body {
@@ -5175,18 +5191,102 @@ defineOptions({
   box-shadow: 0 10rpx 24rpx rgba(30, 58, 47, 0.25);
 }
 
-/* 试吃装入口：与定制食谱同构（28rpx 圆角/对齐/双行胶囊按钮），采用暖香槟米金色做明暗区分 */
+/* 试吃装入口：与定制食谱同排左右并列，采用暖香槟米金色做明暗区分 */
 .tasting-pack-entry {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 20rpx;
-  margin: 20rpx 28rpx 0;
+  margin: 0;
   padding: 28rpx 24rpx;
   background: linear-gradient(155deg, #fbf7ee 0%, #f3e9d2 100%);
   border: 1rpx solid rgba(185, 141, 68, 0.45);
   border-radius: 28rpx;
   box-shadow: 0 12rpx 28rpx rgba(122, 92, 40, 0.12);
+  box-sizing: border-box;
+}
+
+/* 并排双卡布局：两张卡片等宽等高、纵向排布、底部按钮基线齐平 */
+.home-featured-entries--split .custom-recipe-section,
+.home-featured-entries--split .tasting-pack-entry {
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 18rpx;
+  padding: 24rpx 20rpx 22rpx;
+  border-radius: 24rpx;
+}
+
+.home-featured-entries--split .custom-recipe-body,
+.home-featured-entries--split .tpe-body {
+  flex: 0 0 auto;
+}
+
+.home-featured-entries--split .custom-recipe-heading,
+.home-featured-entries--split .tpe-heading {
+  gap: 10rpx;
+}
+
+.home-featured-entries--split .section-accent {
+  height: 28rpx;
+}
+
+.home-featured-entries--split .custom-recipe-title,
+.home-featured-entries--split .tpe-title {
+  font-size: 30rpx;
+  letter-spacing: 1rpx;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.home-featured-entries--split .custom-recipe-desc,
+.home-featured-entries--split .tpe-desc {
+  margin-top: 10rpx;
+  font-size: 22rpx;
+  line-height: 1.45;
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.home-featured-entries--split .custom-recipe-action,
+.home-featured-entries--split .tpe-action {
+  width: 100%;
+  box-sizing: border-box;
+  justify-content: space-between;
+  padding: 10rpx 16rpx 10rpx 18rpx;
+}
+
+.home-featured-entries--split .custom-recipe-action-copy,
+.home-featured-entries--split .tpe-action-copy {
+  flex-direction: row;
+  align-items: baseline;
+  justify-content: flex-start;
+  gap: 8rpx;
+  flex: 1;
+  min-width: 0;
+}
+
+.home-featured-entries--split .custom-recipe-action-text,
+.home-featured-entries--split .tpe-action-text {
+  font-size: 24rpx;
+  white-space: nowrap;
+}
+
+.home-featured-entries--split .custom-recipe-action-fee,
+.home-featured-entries--split .tpe-action-fee {
+  font-size: 20rpx;
+  font-weight: 600;
+}
+
+.home-featured-entries--split .custom-recipe-arrow,
+.home-featured-entries--split .tpe-arrow {
+  font-size: 26rpx;
 }
 
 .tpe-body {

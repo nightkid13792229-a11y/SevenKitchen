@@ -633,6 +633,19 @@
         </view>
       </view>
 
+      <view
+        v-if="isAdminUser && order && order.type === 'TASTING_PACK' && order.shippedAt && ['SHIPPED', 'COMPLETED'].includes(order.status)"
+        class="admin-danger-card"
+      >
+        <button
+          class="address-action-btn primary full"
+          :disabled="reshippingTastingPack"
+          @tap="handleReshipTastingPack"
+        >
+          {{ reshippingTastingPack ? '创建补发单中...' : '免费补发（0 元补发单）' }}
+        </button>
+      </view>
+
       <!-- 危险操作：管理员取消订单 / 退款不该跟日常动作并排 -->
       <view
         v-if="isAdminUser && order && order.status !== 'CANCELLED' && !isOrderRefundProcessing"
@@ -1708,10 +1721,61 @@ const isOrderRefundProcessing = computed(() => {
   return status === 'PENDING' || status === 'PROCESSING'
 })
 
+const reshippingTastingPack = ref(false)
+
+async function handleReshipTastingPack() {
+  if (!order.value || reshippingTastingPack.value) return
+  uni.showModal({
+    title: '免费补发试吃装',
+    editable: true,
+    placeholderText: '请填写补发原因（如：快递延误融化）',
+    confirmText: '确认补发',
+    cancelText: '取消',
+    success: async (modalRes) => {
+      if (!modalRes.confirm) return
+      const reason = String(modalRes.content || '').trim()
+      if (!reason) {
+        uni.showToast({ title: '请填写补发原因', icon: 'none' })
+        return
+      }
+      reshippingTastingPack.value = true
+      try {
+        const res = await request<any>({
+          url: `/orders/${encodeURIComponent(order.value!.id)}/reship`,
+          method: 'POST',
+          data: { reason },
+        })
+        if (res.code === 0) {
+          uni.showToast({
+            title: `已建补发单 ${res.data?.orderNo || ''}`,
+            icon: 'success',
+          })
+          await loadOrderDetail()
+        } else {
+          uni.showToast({ title: res.message || '补发失败', icon: 'none' })
+        }
+      } catch (err: any) {
+        uni.showToast({ title: err?.message || '补发失败', icon: 'none' })
+      } finally {
+        reshippingTastingPack.value = false
+      }
+    },
+  })
+}
+
 const canAdminCancelOrder = computed(() => {
   if (!isAdminUser.value || !order.value) return false
   if (isOrderRefundProcessing.value) return false
   if (cancelPreview.value) return cancelPreview.value.cancellable
+  if (order.value.type === 'TASTING_PACK') {
+    return [
+      'PENDING_PAYMENT',
+      'PAID',
+      'PURCHASING',
+      'IN_PRODUCTION',
+      'FREEZING',
+    ].includes(order.value.status)
+  }
   return ['PENDING_PAYMENT', 'PAID'].includes(order.value.status)
 })
 

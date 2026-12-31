@@ -253,6 +253,7 @@ import { trackShareAction, trackTelemetryEvent } from '../../utils/telemetry';
 import {
   fetchTastingPackDetail,
   formatEstimatedShippingText,
+  previewTastingPack,
   quoteTastingPack,
   type TastingPack,
   type TastingPackDish,
@@ -554,13 +555,22 @@ async function load() {
       pack.value = res.data.pack;
       if (hasAuthSession()) {
         void loadDogAllergenProfiles();
+      }
+      if (sets.value > 1) {
         try {
           await refreshQuote();
         } catch {
           quote.value = null;
         }
       } else {
-        quote.value = null;
+        quote.value = {
+          amountProduct: res.data.pack.unitPrice,
+          amountShipping: 0,
+          amountTotal: res.data.pack.unitPrice,
+          unitPrice: res.data.pack.unitPrice,
+          estimatedShippingDate: res.data.pack.estimatedShippingDate,
+          isShipsToday: res.data.pack.isShipsToday,
+        };
       }
     } else {
       pack.value = null;
@@ -579,7 +589,8 @@ async function refreshQuote() {
   if (!pack.value) return;
   const token = ++quoteReqToken;
   const targetSets = sets.value;
-  const res = await quoteTastingPack({
+  // 使用免快照轻量预览接口：游客与已登录顾客切换套数都能实时看到准确预计发货日，不写废快照
+  const res = await previewTastingPack({
     idOrCode: pack.value.code,
     sets: targetSets,
   });
@@ -606,12 +617,10 @@ async function selectSets(nextSets: number) {
   }
   if (sets.value === nextSets) return;
   sets.value = nextSets;
-  if (hasAuthSession()) {
-    try {
-      await refreshQuote();
-    } catch {
-      quote.value = null;
-    }
+  try {
+    await refreshQuote();
+  } catch {
+    quote.value = null;
   }
 }
 
@@ -619,7 +628,7 @@ onShow(() => {
   if (hasAuthSession()) {
     void loadDogAllergenProfiles();
   }
-  if (pack.value && hasAuthSession() && !quote.value) {
+  if (pack.value && !quote.value) {
     void refreshQuote().catch(() => {
       // 静默失败，用户点立即购买时仍会重试
     });
@@ -722,6 +731,9 @@ async function buyNow() {
       packSpecG: pack.value.packSpecG || 100,
       estimatedShippingDate: res.data.estimatedShippingDate,
       isShipsToday: res.data.isShipsToday,
+      allergyChecked: true,
+      selectedAllergyDogId: selectedAllergyDogId.value || 'all',
+      allergyWarning: allergyWarning ?? null,
       packagePlan: [
         {
           packageSpecG: pack.value.packSpecG || 100,

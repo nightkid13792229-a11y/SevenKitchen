@@ -491,6 +491,7 @@ import {
   openCustomerServiceChat,
 } from '../../utils/customer-service';
 import { normalizeImageUrl } from '../../utils/config';
+import { trackTelemetryEvent } from '../../utils/telemetry';
 import CustomerServiceInlineButton from '../../components/CustomerServiceInlineButton.vue';
 import OrderProgressSteps from '../../components/OrderProgressSteps.vue';
 import { buildBuyAgainQueryPairs as buildRepurchaseQueryPairs } from '../../utils/repurchase-config';
@@ -1790,6 +1791,13 @@ function buildBuyAgainQueryPairs(
 }
 
 async function buyAgain(order: FoodOrderRow) {
+  trackTelemetryEvent({
+    eventType: 'FUNNEL_STEP',
+    eventName: 'order_buy_again',
+    funnelKey: 'me_fulfillment',
+    orderId: order.id || null,
+    properties: { orderType: isStockOrderRow(order) ? 'TASTING_PACK' : order.type },
+  });
   if (isStockOrderRow(order)) {
     const packKey =
       order.tastingPackCode ||

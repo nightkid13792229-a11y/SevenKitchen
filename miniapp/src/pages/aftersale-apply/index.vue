@@ -45,6 +45,9 @@
           <text v-if="selectedType === type.value" class="check-icon">✓</text>
         </view>
       </view>
+      <view v-if="orderInfo?.type === 'TASTING_PACK'" class="aftersale-notice" style="margin-top: 16rpx">
+        如需免费补发，可直接联系客服快速为您安排。
+      </view>
     </view>
 
     <!-- 多食谱订单：选择具体出问题的食谱（支持局部重做或部分退款） -->
@@ -327,6 +330,10 @@ const aftersaleTypes = computed(() => {
     if (type.value === 'REFUND') {
       // 取消阶段（已付款、未采购）走的也是 REFUND 这条链路，只是叫"取消订单"
       return cancelStage || canApplyRefund(status, completedAt);
+    }
+    // 试吃装不支持「申请重做」（如需免费补发引导联系客服）
+    if (order.type === 'TASTING_PACK') {
+      return false;
     }
     return canApplyRemake(status, completedAt);
   }).map((type) => ({

@@ -4250,11 +4250,15 @@ async function loadTastingPackEntry() {
     const first = items[0]
     const bagsPerRecipe = Math.max(1, Number(first.bagsPerRecipe) || 2)
     const totalBags = first.items.length * bagsPerRecipe
+    const validPrices = items
+      .map((item) => Number(item.unitPrice))
+      .filter((p) => Number.isFinite(p) && p > 0)
+    const minPrice = validPrices.length > 0 ? Math.min(...validPrices) : first.unitPrice
     tastingPackEntry.value = {
       visible: true,
       name: '试吃装',
       desc: `${first.items.length}味共${totalBags}袋 · 顺丰包邮`,
-      priceText: items.length === 1 ? `¥${first.unitPrice}/套` : `¥${first.unitPrice}起`,
+      priceText: items.length === 1 ? `¥${first.unitPrice}/套` : `¥${minPrice}起`,
       code: items.length === 1 ? first.code : '',
     }
   } catch (error) {

@@ -1859,6 +1859,13 @@ function bookSingleTastingDish(dish: { recipeId: string; isAvailable?: boolean }
     uni.showToast({ title: '该食谱已下架', icon: 'none' });
     return;
   }
+  trackTelemetryEvent({
+    eventType: 'FUNNEL_STEP',
+    eventName: 'tasting_upgrade_fresh',
+    funnelKey: 'me_fulfillment',
+    orderId: orderId.value || null,
+    properties: { mode: 'single', recipeId: dish.recipeId },
+  });
   uni.navigateTo({
     url: `/pages/recipe-order/index?id=${encodeURIComponent(dish.recipeId)}`,
   });

@@ -982,7 +982,7 @@ function showPairingGuide() {
 
 // 增加打印份数
 function increaseCount(index: number) {
-  const maxCopies = orders.value[index]?.isTastingPackLabel ? 200 : 10;
+  const maxCopies = orders.value[index]?.isTastingPackLabel ? 500 : 10;
   if (orders.value[index].printCount < maxCopies) {
     orders.value[index].printCount++;
   }

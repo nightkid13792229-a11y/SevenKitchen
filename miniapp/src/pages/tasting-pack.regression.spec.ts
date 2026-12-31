@@ -83,7 +83,7 @@ describe('试吃装 · 列表页与详情页（16:9 封面、纯预计发货日�
     expect(detailSource).toContain('pack.shelfLifeMonths || 6');
     expect(detailSource).not.toContain('-18℃ 冷冻，保质期 6 个月');
     expect(detailSource).toContain('onShow');
-    expect(detailSource).toContain('hasAuthSession() && !quote.value');
+    expect(detailSource).toContain('pack.value && !quote.value');
     expect(detailSource).toContain('refreshQuote()');
   });
 
@@ -137,5 +137,30 @@ describe('试吃装 · 页面分包注册', () => {
     expect(
       mainPaths.some((path: string) => path.startsWith('pages/tasting-pack/')),
     ).toBe(false);
+  });
+});
+
+describe('试吃装 · 质量审查修复回归（2027-01-01）', () => {
+  it('详情页透传 allergyChecked 防止结算页误弹其他狗狗过敏弹窗，且切换套数走免快照预览接口', () => {
+    const detailSource = read('src/pages/tasting-pack/index.vue');
+    const checkoutSource = read('src/pages/checkout/index.vue');
+    expect(detailSource).toContain('previewTastingPack');
+    expect(detailSource).toContain('allergyChecked: true');
+    expect(detailSource).toContain('selectedAllergyDogId: selectedAllergyDogId.value');
+    expect(checkoutSource).toContain('storedAllergyChecked');
+    expect(checkoutSource).toContain('!checkoutAllergyWarning.value && !storedAllergyChecked');
+  });
+
+  it('售后页对试吃装隐藏 REMAKE、首页取最低起步价、标签打印上限 500、员工端支持免费补发', () => {
+    const aftersaleSource = read('src/pages/aftersale-apply/index.vue');
+    const homeSource = read('src/pages/home/index.vue');
+    const printSource = read('src/pages/staff-production/print-label.vue');
+    const staffDetailSource = read('src/pages/staff-orders/detail.vue');
+    expect(aftersaleSource).toContain("if (order.type === 'TASTING_PACK')");
+    expect(aftersaleSource).toContain('如需免费补发');
+    expect(homeSource).toContain('Math.min(...validPrices)');
+    expect(printSource).toContain('isTastingPackLabel ? 500 : 10');
+    expect(staffDetailSource).toContain('handleReshipTastingPack');
+    expect(staffDetailSource).toContain('/reship');
   });
 });

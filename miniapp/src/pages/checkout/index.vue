@@ -2212,6 +2212,12 @@ function loadDirectBuyItem(options: any) {
   const canTrustStoredWarning = Boolean(
     optionSnapshotId && storedSnapshotId && optionSnapshotId === storedSnapshotId,
   );
+  const storedAllergyChecked = Boolean(
+    canTrustStoredWarning && storedConfig.allergyChecked === true,
+  );
+  const storedSelectedAllergyDogId = canTrustStoredWarning
+    ? String(storedConfig.selectedAllergyDogId || 'all')
+    : 'all';
   checkoutAllergyWarning.value =
     canTrustStoredWarning && storedWarning && storedWarning.summaryText
       ? {
@@ -2229,8 +2235,9 @@ function loadDirectBuyItem(options: any) {
     options.lifeStageLabel,
   );
 
-  // 若非前置页透传过敏结果（例如旧入口直达结算页），补查一次狗狗过敏档案作为兜底（覆盖单品、多食谱与试吃装）
-  if (!checkoutAllergyWarning.value) {
+  // 若非前置页透传过敏结果（例如旧入口直达结算页），补查一次狗狗过敏档案作为兜底（覆盖单品、多食谱与试吃装）。
+  // 多狗家庭在试吃装详情页已针对选定狗狗完成核验（allergyChecked === true）时，不再回退扫描家里其他狗狗。
+  if (!checkoutAllergyWarning.value && !storedAllergyChecked) {
     if (
       orderConfig.value.orderKind !== 'TASTING_PACK' &&
       orderConfig.value.dogId
@@ -2265,6 +2272,7 @@ function loadDirectBuyItem(options: any) {
     ) {
       void checkFallbackTastingPackAllergyWarning(
         orderConfig.value.tastingPackId,
+        storedSelectedAllergyDogId,
       );
     }
   }
@@ -2649,7 +2657,10 @@ async function checkFallbackAllergyWarning(
   }
 }
 
-async function checkFallbackTastingPackAllergyWarning(tastingPackId: string) {
+async function checkFallbackTastingPackAllergyWarning(
+  tastingPackId: string,
+  selectedAllergyDogId = 'all',
+) {
   const task = (async () => {
     try {
       const [packRes, dogsRes] = await Promise.all([
@@ -2664,8 +2675,12 @@ async function checkFallbackTastingPackAllergyWarning(tastingPackId: string) {
       const packItems: any[] = Array.isArray(packRes?.data?.pack?.items)
         ? packRes.data.pack.items
         : [];
-      const dogs: any[] =
+      const allDogs: any[] =
         dogsRes?.code === 0 && Array.isArray(dogsRes?.data) ? dogsRes.data : [];
+      const dogs =
+        selectedAllergyDogId && selectedAllergyDogId !== 'all'
+          ? allDogs.filter((d) => String(d.id) === String(selectedAllergyDogId))
+          : allDogs;
       if (packItems.length === 0 || dogs.length === 0) return;
 
       const profiles = (

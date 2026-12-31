@@ -141,6 +141,18 @@ export function fetchTastingPackDetail(idOrCode: string) {
   });
 }
 
+export function previewTastingPack(params: {
+  idOrCode: string;
+  sets: number;
+}) {
+  const safeSets = Math.max(1, Math.floor(Number(params.sets) || 1));
+  return request<Omit<TastingPackQuote, 'snapshotId'>>({
+    url: `/tasting-packs/${encodeURIComponent(params.idOrCode)}/preview?sets=${safeSets}`,
+    method: 'GET',
+    suppressErrorToast: true,
+  });
+}
+
 export function quoteTastingPack(params: {
   idOrCode: string;
   sets: number;

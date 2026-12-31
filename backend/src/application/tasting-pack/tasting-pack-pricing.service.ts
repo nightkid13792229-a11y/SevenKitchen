@@ -8,9 +8,9 @@
  *   ③ 40 袋自动/主动备货生产测算原料需求
  *
  * 口径说明：
- * - 全系统唯一标准规格：每道食谱固定 1 袋 × 100g
- * - 售价公式：商品售价 = ceil(单套总成本 ÷ (1 − targetMargin))
- * - 运费不参与目标利润率计算，按重量模板另计
+ * - 全系统唯一标准规格：每道食谱固定 2 袋 × 100g
+ * - 售价公式（包邮一口价 · 方式 A）：单套包邮价 = ceil(单套商品成本 ÷ (1 − targetMargin) + 单套冷链参考运费)
+ * - 邮费按实际成本实加并入包邮价（不参与目标利润率加成），顾客端不单独收运费（amountShipping = 0）
  * - 豁免起订量校验，不产出划线价 / 立省金额 / 试吃倍率
  */
 
@@ -50,15 +50,17 @@ export interface TastingPackRecipeSpec {
 }
 
 export interface TastingPackQuote {
-  /** 单套商品总成本（四项成本之和） */
+  /** 单套商品总成本（四项成本之和，不含运费） */
   unitCost: number;
-  /** 进位前理论单套售价 = unitCost / (1 - targetMargin) */
+  /** 单套内含冷链参考运费（按 1 套含包材毛重算，实加进包邮价、不加成利润率） */
+  unitShippingCost: number;
+  /** 进位前理论单套包邮价 = unitCost / (1 - targetMargin) + unitShippingCost */
   rawUnitPrice: number;
-  /** 每套商品价（实收，已按 priceRoundingMode 向上进位或手动覆盖） */
+  /** 每套实收包邮价（已按 priceRoundingMode 向上进位或手动覆盖） */
   unitPrice: number;
-  /** 单套毛利 = unitPrice - unitCost */
+  /** 单套净毛利 = unitPrice - unitCost - unitShippingCost */
   unitProfit: number;
-  /** 实际毛利率 = (unitPrice - unitCost) / unitPrice（4 位小数） */
+  /** 实际商品毛利率 = unitProfit / (unitPrice - unitShippingCost)（4 位小数） */
   actualMarginRate: number;
   /** 本次使用的目标利润率 */
   targetMargin: number;
@@ -270,38 +272,47 @@ export class TastingPackPricingService {
         : null;
 
     const unitCost = this.roundMoney(pricing.totalProductCost);
-    const rawUnitPrice = this.roundMoney(
-      pricing.totalProductCost / (1 - targetMargin),
-    );
-    const autoUnitPrice = applyPriceRounding(
-      pricing.totalProductCost / (1 - targetMargin),
-      roundingMode,
-    );
-    const unitPrice = manualUnitPrice ?? autoUnitPrice;
-    const unitProfit = this.roundMoney(unitPrice - unitCost);
-    const actualMarginRate =
-      unitPrice > 0
-        ? Math.round(((unitPrice - unitCost) / unitPrice) * 10000) / 10000
-        : 0;
+    const singleSetWeightWithPackagingG =
+      pricing.totalNetFoodWeightG + (pricing.weightPackagingG || 0);
+    const totalWeightWithPackagingG = singleSetWeightWithPackagingG * sets;
 
-    const amountProduct = this.roundMoney(unitPrice * sets);
-    const totalWeightWithPackagingG =
-      (pricing.totalNetFoodWeightG + (pricing.weightPackagingG || 0)) * sets;
-
-    let amountShipping = 0;
+    let singleSetShippingFee = 0;
     try {
       const shippingResult =
         await this.shippingService.calculateShippingFeePreview({
-          totalWeightG: totalWeightWithPackagingG,
+          totalWeightG: singleSetWeightWithPackagingG,
           shippingTemplateId: null,
         });
-      amountShipping = shippingResult.amountShipping;
+      singleSetShippingFee = shippingResult.amountShipping;
     } catch (error) {
       console.error('[TastingPackPricing] 运费计算失败:', error);
     }
 
+    const unitShippingCost = this.roundMoney(singleSetShippingFee);
+    const rawUnitPriceNumber =
+      pricing.totalProductCost / (1 - targetMargin) + unitShippingCost;
+    const rawUnitPrice = this.roundMoney(rawUnitPriceNumber);
+    const autoUnitPrice = applyPriceRounding(rawUnitPriceNumber, roundingMode);
+    const unitPrice = manualUnitPrice ?? autoUnitPrice;
+    const unitProfit = this.roundMoney(
+      unitPrice - unitCost - unitShippingCost,
+    );
+    const productRevenueAfterShipping = Math.max(
+      0,
+      unitPrice - unitShippingCost,
+    );
+    const actualMarginRate =
+      productRevenueAfterShipping > 0
+        ? Math.round((unitProfit / productRevenueAfterShipping) * 10000) / 10000
+        : 0;
+
+    // 试吃装为含邮费包邮一口价：顾客端不再单独收运费（amountShipping = 0）
+    const amountProduct = this.roundMoney(unitPrice * sets);
+    const amountShipping = 0;
+
     return {
       unitCost,
+      unitShippingCost,
       rawUnitPrice,
       unitPrice,
       unitProfit,
@@ -312,7 +323,7 @@ export class TastingPackPricingService {
       sets,
       amountProduct,
       amountShipping,
-      amountTotal: this.roundMoney(amountProduct + amountShipping),
+      amountTotal: amountProduct,
       totalNetFoodWeightG: pricing.totalNetFoodWeightG * sets,
       totalPacks: pricing.totalPacks * sets,
       totalWeightWithPackagingG,

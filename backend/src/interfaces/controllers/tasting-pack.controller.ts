@@ -139,6 +139,7 @@ export class AdminTastingPackController {
         return {
           ...pack,
           unitCost: quote.unitCost,
+          unitShippingCost: quote.unitShippingCost,
           rawUnitPrice: quote.rawUnitPrice,
           unitPrice: quote.unitPrice,
           unitProfit: quote.unitProfit,

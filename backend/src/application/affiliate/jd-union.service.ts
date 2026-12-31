@@ -11,6 +11,137 @@ export type JdLinkHealthStatus =
   | 'ERROR'
   | 'UNCHECKED';
 
+export type TaobaoLinkHealthStatus =
+  | 'OK'
+  | 'EXPIRING_SOON'
+  | 'EXPIRED'
+  | 'UNKNOWN';
+
+export type IherbLinkHealthStatus =
+  | 'OK'
+  | 'OFF_SHELF'
+  | 'CHECK_BLOCKED'
+  | 'ERROR'
+  | 'UNCHECKED';
+
+export type ImageHealthStatus = 'OK' | 'MISSING' | 'BROKEN';
+
+export interface TaobaoExpiryEvaluation {
+  healthStatus: TaobaoLinkHealthStatus;
+  healthMessage: string | null;
+  ageDays: number | null;
+  updatedAt: string | null;
+}
+
+export interface UrlReachabilityResult {
+  status: IherbLinkHealthStatus;
+  httpStatus: number | null;
+  message: string | null;
+}
+
+export interface FullAffiliatePatrolOptions {
+  checkJd?: boolean;
+  checkIherb?: boolean;
+  checkImages?: boolean;
+  taobaoWarnDays?: number;
+  taobaoExpireDays?: number;
+  spacingMs?: number;
+  now?: Date;
+}
+
+export interface FullAffiliatePatrolReport {
+  checkedAt: string;
+  totalDiySupplements: number;
+  actionRequiredCount: number;
+  byPlatform: Record<string, number>;
+  jd: {
+    checkedLive: boolean;
+    total: number;
+    okCount: number;
+    offShelfCount: number;
+    legacyJklCount: number;
+    errorCount: number;
+    uncheckedCount: number;
+    issues: Array<{
+      ingredientId: string;
+      name: string;
+      brand: string | null;
+      productModel: string | null;
+      healthStatus: JdLinkHealthStatus;
+      healthMessage: string | null;
+    }>;
+  };
+  taobao: {
+    total: number;
+    warnDays: number;
+    expireDays: number;
+    okCount: number;
+    expiringSoonCount: number;
+    expiredCount: number;
+    unknownCount: number;
+    items: Array<{
+      ingredientId: string;
+      name: string;
+      brand: string | null;
+      productModel: string | null;
+      ageDays: number | null;
+      updatedAt: string | null;
+      healthStatus: TaobaoLinkHealthStatus;
+      healthMessage: string | null;
+    }>;
+  };
+  iherb: {
+    checkedLive: boolean;
+    total: number;
+    okCount: number;
+    offShelfCount: number;
+    checkBlockedCount: number;
+    errorCount: number;
+    uncheckedCount: number;
+    items: Array<{
+      ingredientId: string;
+      name: string;
+      brand: string | null;
+      productModel: string | null;
+      url: string;
+      httpStatus: number | null;
+      healthStatus: IherbLinkHealthStatus;
+      healthMessage: string | null;
+    }>;
+  };
+  images: {
+    checkedLive: boolean;
+    totalChecked: number;
+    supplementCount: number;
+    foodRecommendedCount: number;
+    okCount: number;
+    missingCount: number;
+    brokenCount: number;
+    issues: Array<{
+      targetType: 'SUPPLEMENT' | 'FOOD_RECOMMENDED';
+      id: string;
+      name: string;
+      brand: string | null;
+      imageUrl: string | null;
+      status: ImageHealthStatus;
+      httpStatus: number | null;
+      message: string | null;
+    }>;
+  };
+  upgradeCandidates: {
+    taobaoCount: number;
+    iherbCount: number;
+    items: Array<{
+      ingredientId: string;
+      name: string;
+      brand: string | null;
+      productModel: string | null;
+      platform: 'TAOBAO' | 'IHERB';
+      ageDays: number | null;
+    }>;
+  };
+}
+
 export interface JdConversionResult {
   clickUrl: string;
   sourceUrl: string;
@@ -69,6 +200,20 @@ export interface AffiliateStatusOverview {
       unchecked: number;
       error: number;
     };
+    taobaoHealth: {
+      ok: number;
+      expiringSoon: number;
+      expired: number;
+      unknown: number;
+    };
+    iherbHealth: {
+      ok: number;
+      offShelf: number;
+      checkBlocked: number;
+      unchecked: number;
+      error: number;
+    };
+    missingImageCount: number;
   };
   items: Array<{
     ingredientId: string;
@@ -77,10 +222,17 @@ export interface AffiliateStatusOverview {
     productModel: string | null;
     platform: string | null;
     hasUrl: boolean;
+    hasImage: boolean;
     isJdPermanentUrl: boolean;
-    healthStatus: JdLinkHealthStatus | null;
+    healthStatus:
+      | JdLinkHealthStatus
+      | TaobaoLinkHealthStatus
+      | IherbLinkHealthStatus
+      | null;
     healthMessage: string | null;
     lastCheckedAt: string | null;
+    taobaoAgeDays: number | null;
+    taobaoUpdatedAt: string | null;
   }>;
 }
 
@@ -250,6 +402,173 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+const DEFAULT_BROWSER_UA =
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+/**
+ * 评估淘宝联盟淘口令的时效状态（通常约 30 天失效；默认满 25 天提前预警）
+ */
+export function evaluateTaobaoLinkExpiry(
+  purchaseLink: Record<string, unknown> | null | undefined,
+  ingredientUpdatedAt?: Date | string | null,
+  now: Date = new Date(),
+  warnDays = 25,
+  expireDays = 30,
+): TaobaoExpiryEvaluation {
+  const candidates = [
+    purchaseLink?.taobaoUpdatedAt,
+    purchaseLink?.updatedAt,
+    purchaseLink?.configuredAt,
+    ingredientUpdatedAt,
+  ];
+  let anchor: Date | null = null;
+  for (const raw of candidates) {
+    if (!raw) continue;
+    const parsed = raw instanceof Date ? raw : new Date(String(raw));
+    if (!Number.isNaN(parsed.getTime())) {
+      anchor = parsed;
+      break;
+    }
+  }
+
+  if (!anchor) {
+    return {
+      healthStatus: 'UNKNOWN',
+      healthMessage: '缺少淘口令更新时间，建议人工抽查是否有效',
+      ageDays: null,
+      updatedAt: null,
+    };
+  }
+
+  const diffMs = Math.max(0, now.getTime() - anchor.getTime());
+  const ageDays = Math.floor(diffMs / (24 * 60 * 60 * 1000));
+  const updatedAt = anchor.toISOString();
+
+  if (ageDays >= expireDays) {
+    return {
+      healthStatus: 'EXPIRED',
+      healthMessage: `淘口令已满 ${ageDays} 天（超过 ${expireDays} 天有效期），大概率已失效，请尽快在淘宝联盟刷新淘口令`,
+      ageDays,
+      updatedAt,
+    };
+  }
+  if (ageDays >= warnDays) {
+    const remaining = Math.max(1, expireDays - ageDays);
+    return {
+      healthStatus: 'EXPIRING_SOON',
+      healthMessage: `淘口令已使用 ${ageDays} 天（预计约 ${remaining} 天后到期），建议提前在淘宝联盟刷新`,
+      ageDays,
+      updatedAt,
+    };
+  }
+  return {
+    healthStatus: 'OK',
+    healthMessage: null,
+    ageDays,
+    updatedAt,
+  };
+}
+
+/**
+ * 温和探测外部网页或商品图是否可访问（先 HEAD，405/403/501 时退回小字节范围 GET；
+ * 区分真实 404/410 下架与目标站点防爬拦截 403/429/503，避免误报）
+ */
+export async function probeUrlReachability(
+  url: string,
+  options?: { timeoutMs?: number; expectImage?: boolean },
+): Promise<UrlReachabilityResult> {
+  const trimmed = String(url || '').trim();
+  if (!trimmed || !/^https?:\/\//i.test(trimmed)) {
+    return {
+      status: 'ERROR',
+      httpStatus: null,
+      message: '链接格式无效',
+    };
+  }
+
+  const timeoutMs = options?.timeoutMs ?? 10000;
+  const headers: Record<string, string> = {
+    'User-Agent': DEFAULT_BROWSER_UA,
+    Accept: options?.expectImage
+      ? 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8'
+      : 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+    'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+  };
+
+  const classify = (
+    status: number,
+    contentType: string | null,
+  ): UrlReachabilityResult => {
+    if (status >= 200 && status < 400) {
+      if (
+        options?.expectImage &&
+        contentType &&
+        !/^image\//i.test(contentType) &&
+        !/octet-stream/i.test(contentType)
+      ) {
+        return {
+          status: 'OFF_SHELF',
+          httpStatus: status,
+          message: `图片链接返回了非图片内容（${contentType}）`,
+        };
+      }
+      return { status: 'OK', httpStatus: status, message: null };
+    }
+    if (status === 404 || status === 410) {
+      return {
+        status: 'OFF_SHELF',
+        httpStatus: status,
+        message: options?.expectImage
+          ? `商品图片失效（HTTP ${status}）`
+          : `商品页不存在或已下架（HTTP ${status}）`,
+      };
+    }
+    if (status === 403 || status === 429 || status === 503) {
+      return {
+        status: 'CHECK_BLOCKED',
+        httpStatus: status,
+        message: options?.expectImage
+          ? `图片访问受限（HTTP ${status}）`
+          : `目标站点限制服务器自动探测（HTTP ${status}），建议人工抽查确认`,
+      };
+    }
+    return {
+      status: 'ERROR',
+      httpStatus: status,
+      message: `访问异常（HTTP ${status}）`,
+    };
+  };
+
+  try {
+    let res = await fetch(trimmed, {
+      method: 'HEAD',
+      headers,
+      redirect: 'follow',
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (res.status === 405 || res.status === 403 || res.status === 501) {
+      res = await fetch(trimmed, {
+        method: 'GET',
+        headers: {
+          ...headers,
+          Range: 'bytes=0-1023',
+        },
+        redirect: 'follow',
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    }
+    const contentType = res.headers?.get?.('content-type') ?? null;
+    return classify(res.status, contentType);
+  } catch (err) {
+    return {
+      status: 'ERROR',
+      httpStatus: null,
+      message:
+        err instanceof Error ? `网络请求失败：${err.message}` : '网络请求失败',
+    };
+  }
+}
+
 @Injectable()
 export class JdUnionService {
   private readonly logger = new Logger(JdUnionService.name);
@@ -404,6 +723,437 @@ export class JdUnionService {
   }
 
   /**
+   * 每周一全量 DIY 推广健康巡检（北京时间每周一上午 09:45，紧跟 09:30 京东巡检后、10:00 周报前）
+   * 巡检：淘宝淘口令到期预警 + iHerb 页面可达性 + 全库 DIY 商品主图
+   */
+  @Cron('0 45 9 * * 1', { timeZone: 'Asia/Shanghai' })
+  async runScheduledWeeklyFullPatrol(): Promise<void> {
+    try {
+      const report = await this.runFullDiyAffiliatePatrol({
+        checkJd: false,
+        checkIherb: true,
+        checkImages: true,
+      });
+      this.logger.log(
+        `[DIY周巡检] 完成：待处理 ${report.actionRequiredCount} 项 | 淘宝将到期/过期 ${report.taobao.expiringSoonCount + report.taobao.expiredCount} | iHerb 下架 ${report.iherb.offShelfCount} | 主图异常 ${report.images.missingCount + report.images.brokenCount}`,
+      );
+    } catch (error) {
+      this.logger.error(
+        `[DIY周巡检] 定时执行失败: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  /**
+   * 第一阶段全量 DIY 推广巡检：
+   * 1. 京东联盟长期链接在售状态（可选实时复查或读取最新每日巡检结果）
+   * 2. 淘宝联盟淘口令 25 天到期预警 / 30 天过期检测（自动写回健康态）
+   * 3. iHerb 商品页温和可达性检测（区分真实 404 下架与防爬限制，自动写回健康态）
+   * 4. 全量 DIY 补剂主图 + 推荐食材主图可达性检测
+   * 5. 输出非京东（淘宝/iHerb）月度跨平台升级候选项清单
+   */
+  async runFullDiyAffiliatePatrol(
+    options?: FullAffiliatePatrolOptions,
+  ): Promise<FullAffiliatePatrolReport> {
+    const now = options?.now ?? new Date();
+    const checkedAt = now.toISOString();
+    const checkJd = options?.checkJd ?? true;
+    const checkIherb = options?.checkIherb ?? true;
+    const checkImages = options?.checkImages ?? true;
+    const taobaoWarnDays = options?.taobaoWarnDays ?? 25;
+    const taobaoExpireDays = options?.taobaoExpireDays ?? 30;
+    const spacingMs = options?.spacingMs ?? 250;
+
+    let jdSummary: JdHealthCheckSummary | null = null;
+    if (checkJd && this.getConfig().configured) {
+      jdSummary = await this.checkAllJdLinksHealth({ spacingMs });
+    }
+
+    const supplements = await this.prisma.ingredient.findMany({
+      where: {
+        type: 'SUPPLEMENT',
+        diyEnabled: true,
+      },
+      select: {
+        id: true,
+        name: true,
+        brand: true,
+        productModel: true,
+        properties: true,
+        updatedAt: true,
+        recommendedProducts: {
+          where: { isActive: true },
+          select: { id: true, imageUrl: true },
+        },
+      },
+      orderBy: [{ name: 'asc' }, { brand: 'asc' }],
+    });
+
+    const foodRecommended = checkImages
+      ? await this.prisma.recommendedProduct.findMany({
+          where: {
+            isActive: true,
+            ingredient: { type: 'FOOD', diyEnabled: true },
+          },
+          select: {
+            id: true,
+            name: true,
+            brand: true,
+            imageUrl: true,
+          },
+          orderBy: [{ name: 'asc' }],
+        })
+      : [];
+
+    const byPlatform: Record<string, number> = {};
+    const jdIssues: FullAffiliatePatrolReport['jd']['issues'] = [];
+    let jdTotal = 0;
+    let jdOk = 0;
+    let jdOffShelf = 0;
+    let jdLegacy = 0;
+    let jdError = 0;
+    let jdUnchecked = 0;
+
+    const taobaoItems: FullAffiliatePatrolReport['taobao']['items'] = [];
+    let tbOk = 0;
+    let tbExpiring = 0;
+    let tbExpired = 0;
+    let tbUnknown = 0;
+
+    const iherbItems: FullAffiliatePatrolReport['iherb']['items'] = [];
+    let ihOk = 0;
+    let ihOffShelf = 0;
+    let ihBlocked = 0;
+    let ihError = 0;
+    let ihUnchecked = 0;
+
+    const upgradeItems: FullAffiliatePatrolReport['upgradeCandidates']['items'] =
+      [];
+
+    let iherbProbeIndex = 0;
+
+    for (const ing of supplements) {
+      const props = ((ing.properties as Record<string, any> | null) ??
+        {}) as Record<string, any>;
+      const pl = (props.purchase_link ?? null) as Record<string, any> | null;
+      const platform = pl?.platform
+        ? String(pl.platform).trim().toUpperCase()
+        : null;
+      const url = typeof pl?.url === 'string' ? pl.url.trim() : '';
+      const hasUrl = Boolean(url);
+      const platKey = hasUrl ? platform || 'OTHER' : 'EMPTY';
+      byPlatform[platKey] = (byPlatform[platKey] || 0) + 1;
+
+      if (platform === 'JD' && hasUrl) {
+        jdTotal += 1;
+        const storedStatus = String(pl?.healthStatus || '')
+          .trim()
+          .toUpperCase();
+        const status: JdLinkHealthStatus =
+          storedStatus === 'OK' ||
+          storedStatus === 'OFF_SHELF' ||
+          storedStatus === 'LEGACY_JKL' ||
+          storedStatus === 'ERROR' ||
+          storedStatus === 'UNCHECKED'
+            ? (storedStatus as JdLinkHealthStatus)
+            : !extractJdConvertibleUrl(url)
+              ? 'LEGACY_JKL'
+              : 'UNCHECKED';
+        const message =
+          typeof pl?.healthMessage === 'string' ? pl.healthMessage : null;
+        if (status === 'OK') jdOk += 1;
+        else if (status === 'OFF_SHELF') jdOffShelf += 1;
+        else if (status === 'LEGACY_JKL') jdLegacy += 1;
+        else if (status === 'ERROR') jdError += 1;
+        else jdUnchecked += 1;
+
+        if (status !== 'OK') {
+          jdIssues.push({
+            ingredientId: ing.id,
+            name: ing.name,
+            brand: ing.brand ?? null,
+            productModel: ing.productModel ?? null,
+            healthStatus: status,
+            healthMessage: message,
+          });
+        }
+      } else if (platform === 'TAOBAO' && hasUrl) {
+        const evalRes = evaluateTaobaoLinkExpiry(
+          pl,
+          ing.updatedAt,
+          now,
+          taobaoWarnDays,
+          taobaoExpireDays,
+        );
+        if (evalRes.healthStatus === 'OK') tbOk += 1;
+        else if (evalRes.healthStatus === 'EXPIRING_SOON') tbExpiring += 1;
+        else if (evalRes.healthStatus === 'EXPIRED') tbExpired += 1;
+        else tbUnknown += 1;
+
+        const nextPurchaseLink: Record<string, unknown> = {
+          ...pl,
+          platform: 'TAOBAO',
+          url,
+          ...(evalRes.updatedAt ? { taobaoUpdatedAt: evalRes.updatedAt } : {}),
+          healthStatus: evalRes.healthStatus,
+          healthMessage: evalRes.healthMessage,
+          lastCheckedAt: checkedAt,
+        };
+        await this.prisma.ingredient.update({
+          where: { id: ing.id },
+          data: {
+            properties: {
+              ...props,
+              purchase_link: nextPurchaseLink,
+            } as Prisma.InputJsonValue,
+          },
+        });
+
+        taobaoItems.push({
+          ingredientId: ing.id,
+          name: ing.name,
+          brand: ing.brand ?? null,
+          productModel: ing.productModel ?? null,
+          ageDays: evalRes.ageDays,
+          updatedAt: evalRes.updatedAt,
+          healthStatus: evalRes.healthStatus,
+          healthMessage: evalRes.healthMessage,
+        });
+        upgradeItems.push({
+          ingredientId: ing.id,
+          name: ing.name,
+          brand: ing.brand ?? null,
+          productModel: ing.productModel ?? null,
+          platform: 'TAOBAO',
+          ageDays: evalRes.ageDays,
+        });
+      } else if (platform === 'IHERB' && hasUrl) {
+        let status: IherbLinkHealthStatus = 'UNCHECKED';
+        let httpStatus: number | null = null;
+        let message: string | null = null;
+
+        if (checkIherb) {
+          if (iherbProbeIndex > 0 && spacingMs > 0) {
+            await delay(Math.max(spacingMs, 400));
+          }
+          iherbProbeIndex += 1;
+          const probe = await probeUrlReachability(url, { timeoutMs: 10000 });
+          status = probe.status;
+          httpStatus = probe.httpStatus;
+          message = probe.message;
+
+          const nextPurchaseLink: Record<string, unknown> = {
+            ...pl,
+            platform: 'IHERB',
+            url,
+            healthStatus: status,
+            healthMessage: message,
+            lastCheckedAt: checkedAt,
+          };
+          await this.prisma.ingredient.update({
+            where: { id: ing.id },
+            data: {
+              properties: {
+                ...props,
+                purchase_link: nextPurchaseLink,
+              } as Prisma.InputJsonValue,
+            },
+          });
+        } else {
+          const stored = String(pl?.healthStatus || '')
+            .trim()
+            .toUpperCase();
+          if (
+            stored === 'OK' ||
+            stored === 'OFF_SHELF' ||
+            stored === 'CHECK_BLOCKED' ||
+            stored === 'ERROR' ||
+            stored === 'UNCHECKED'
+          ) {
+            status = stored as IherbLinkHealthStatus;
+          }
+          message =
+            typeof pl?.healthMessage === 'string' ? pl.healthMessage : null;
+        }
+
+        if (status === 'OK') ihOk += 1;
+        else if (status === 'OFF_SHELF') ihOffShelf += 1;
+        else if (status === 'CHECK_BLOCKED') ihBlocked += 1;
+        else if (status === 'ERROR') ihError += 1;
+        else ihUnchecked += 1;
+
+        iherbItems.push({
+          ingredientId: ing.id,
+          name: ing.name,
+          brand: ing.brand ?? null,
+          productModel: ing.productModel ?? null,
+          url,
+          httpStatus,
+          healthStatus: status,
+          healthMessage: message,
+        });
+        upgradeItems.push({
+          ingredientId: ing.id,
+          name: ing.name,
+          brand: ing.brand ?? null,
+          productModel: ing.productModel ?? null,
+          platform: 'IHERB',
+          ageDays: null,
+        });
+      }
+    }
+
+    // 4. 商品主图巡检（全部 DIY 补剂 + 推荐食材）
+    const imageIssues: FullAffiliatePatrolReport['images']['issues'] = [];
+    let imgTotal = 0;
+    let imgOk = 0;
+    let imgMissing = 0;
+    let imgBroken = 0;
+
+    if (checkImages) {
+      const imageTargets: Array<{
+        targetType: 'SUPPLEMENT' | 'FOOD_RECOMMENDED';
+        id: string;
+        name: string;
+        brand: string | null;
+        imageUrl: string | null;
+      }> = [];
+
+      for (const ing of supplements) {
+        const props = ((ing.properties as Record<string, any> | null) ??
+          {}) as Record<string, any>;
+        const primaryImg =
+          (typeof props.image_url === 'string' && props.image_url.trim()) ||
+          ing.recommendedProducts.find((p) => p.imageUrl)?.imageUrl?.trim() ||
+          null;
+        imageTargets.push({
+          targetType: 'SUPPLEMENT',
+          id: ing.id,
+          name: ing.name,
+          brand: ing.brand ?? null,
+          imageUrl: primaryImg,
+        });
+      }
+
+      for (const prod of foodRecommended) {
+        imageTargets.push({
+          targetType: 'FOOD_RECOMMENDED',
+          id: prod.id,
+          name: prod.name,
+          brand: prod.brand ?? null,
+          imageUrl: prod.imageUrl?.trim() || null,
+        });
+      }
+
+      imgTotal = imageTargets.length;
+      for (let i = 0; i < imageTargets.length; i++) {
+        const t = imageTargets[i];
+        if (!t.imageUrl) {
+          imgMissing += 1;
+          imageIssues.push({
+            ...t,
+            status: 'MISSING',
+            httpStatus: null,
+            message: '缺少商品主图',
+          });
+          continue;
+        }
+        if (i > 0 && spacingMs > 0) {
+          await delay(Math.min(spacingMs, 100));
+        }
+        const probe = await probeUrlReachability(t.imageUrl, {
+          timeoutMs: 8000,
+          expectImage: true,
+        });
+        if (probe.status === 'OK') {
+          imgOk += 1;
+        } else {
+          imgBroken += 1;
+          imageIssues.push({
+            ...t,
+            status: 'BROKEN',
+            httpStatus: probe.httpStatus,
+            message: probe.message,
+          });
+        }
+      }
+    }
+
+    const actionRequiredCount =
+      (jdSummary ? jdSummary.offShelfCount : jdOffShelf) +
+      (jdSummary ? jdSummary.legacyJklCount : jdLegacy) +
+      (jdSummary ? jdSummary.errorCount : jdError) +
+      tbExpiring +
+      tbExpired +
+      ihOffShelf +
+      imgMissing +
+      imgBroken;
+
+    return {
+      checkedAt,
+      totalDiySupplements: supplements.length,
+      actionRequiredCount,
+      byPlatform,
+      jd: {
+        checkedLive: Boolean(jdSummary),
+        total: jdSummary ? jdSummary.totalJdLinks : jdTotal,
+        okCount: jdSummary ? jdSummary.okCount : jdOk,
+        offShelfCount: jdSummary ? jdSummary.offShelfCount : jdOffShelf,
+        legacyJklCount: jdSummary ? jdSummary.legacyJklCount : jdLegacy,
+        errorCount: jdSummary ? jdSummary.errorCount : jdError,
+        uncheckedCount: jdSummary ? 0 : jdUnchecked,
+        issues: jdSummary
+          ? jdSummary.items
+              .filter((x) => x.healthStatus !== 'OK')
+              .map((x) => ({
+                ingredientId: x.ingredientId,
+                name: x.name,
+                brand: x.brand,
+                productModel: x.productModel,
+                healthStatus: x.healthStatus,
+                healthMessage: x.healthMessage,
+              }))
+          : jdIssues,
+      },
+      taobao: {
+        total: taobaoItems.length,
+        warnDays: taobaoWarnDays,
+        expireDays: taobaoExpireDays,
+        okCount: tbOk,
+        expiringSoonCount: tbExpiring,
+        expiredCount: tbExpired,
+        unknownCount: tbUnknown,
+        items: taobaoItems,
+      },
+      iherb: {
+        checkedLive: checkIherb,
+        total: iherbItems.length,
+        okCount: ihOk,
+        offShelfCount: ihOffShelf,
+        checkBlockedCount: ihBlocked,
+        errorCount: ihError,
+        uncheckedCount: ihUnchecked,
+        items: iherbItems,
+      },
+      images: {
+        checkedLive: checkImages,
+        totalChecked: imgTotal,
+        supplementCount: checkImages ? supplements.length : 0,
+        foodRecommendedCount: foodRecommended.length,
+        okCount: imgOk,
+        missingCount: imgMissing,
+        brokenCount: imgBroken,
+        issues: imageIssues,
+      },
+      upgradeCandidates: {
+        taobaoCount: taobaoItems.length,
+        iherbCount: iherbItems.length,
+        items: upgradeItems,
+      },
+    };
+  }
+
+  /**
    * 巡检所有已开启 DIY 推荐的京东补剂链接（自动续查是否下架，并写回 healthStatus）
    */
   async checkAllJdLinksHealth(options?: {
@@ -555,6 +1305,7 @@ export class JdUnionService {
    */
   async getAffiliateStatusOverview(): Promise<AffiliateStatusOverview> {
     const cfg = this.getConfig();
+    const now = new Date();
     const ingredients = await this.prisma.ingredient.findMany({
       where: {
         type: 'SUPPLEMENT',
@@ -566,6 +1317,11 @@ export class JdUnionService {
         brand: true,
         productModel: true,
         properties: true,
+        updatedAt: true,
+        recommendedProducts: {
+          where: { isActive: true },
+          select: { imageUrl: true },
+        },
       },
       orderBy: [{ name: 'asc' }, { brand: 'asc' }],
     });
@@ -578,22 +1334,50 @@ export class JdUnionService {
       unchecked: 0,
       error: 0,
     };
+    const taobaoHealth = {
+      ok: 0,
+      expiringSoon: 0,
+      expired: 0,
+      unknown: 0,
+    };
+    const iherbHealth = {
+      ok: 0,
+      offShelf: 0,
+      checkBlocked: 0,
+      unchecked: 0,
+      error: 0,
+    };
+    let missingImageCount = 0;
 
     const items = ingredients.map((ing) => {
-      const pl = ((ing.properties as Record<string, any> | null)
-        ?.purchase_link ?? null) as Record<string, any> | null;
+      const props = ((ing.properties as Record<string, any> | null) ??
+        {}) as Record<string, any>;
+      const pl = (props.purchase_link ?? null) as Record<string, any> | null;
       const platform = pl?.platform
         ? String(pl.platform).trim().toUpperCase()
         : null;
       const url = typeof pl?.url === 'string' ? pl.url.trim() : '';
       const hasUrl = Boolean(url);
+      const hasImage = Boolean(
+        (typeof props.image_url === 'string' && props.image_url.trim()) ||
+          ing.recommendedProducts.some((p) => Boolean(p.imageUrl?.trim())),
+      );
+      if (!hasImage) missingImageCount += 1;
+
       const key = hasUrl ? platform || 'OTHER' : 'EMPTY';
       byPlatform[key] = (byPlatform[key] || 0) + 1;
 
       const isJdPermanentUrl = isJdPermanentClickUrl(url);
-      let healthStatus: JdLinkHealthStatus | null = null;
+      let healthStatus:
+        | JdLinkHealthStatus
+        | TaobaoLinkHealthStatus
+        | IherbLinkHealthStatus
+        | null = null;
       let healthMessage: string | null = null;
-      let lastCheckedAt: string | null = null;
+      let lastCheckedAt: string | null =
+        typeof pl?.lastCheckedAt === 'string' ? pl.lastCheckedAt : null;
+      let taobaoAgeDays: number | null = null;
+      let taobaoUpdatedAt: string | null = null;
 
       if (platform === 'JD' && hasUrl) {
         const storedStatus = String(pl?.healthStatus || '').trim().toUpperCase();
@@ -612,14 +1396,46 @@ export class JdUnionService {
         }
         healthMessage =
           typeof pl?.healthMessage === 'string' ? pl.healthMessage : null;
-        lastCheckedAt =
-          typeof pl?.lastCheckedAt === 'string' ? pl.lastCheckedAt : null;
 
         if (healthStatus === 'OK') jdHealth.ok += 1;
         else if (healthStatus === 'OFF_SHELF') jdHealth.offShelf += 1;
         else if (healthStatus === 'LEGACY_JKL') jdHealth.legacyJkl += 1;
         else if (healthStatus === 'ERROR') jdHealth.error += 1;
         else jdHealth.unchecked += 1;
+      } else if (platform === 'TAOBAO' && hasUrl) {
+        const evalRes = evaluateTaobaoLinkExpiry(pl, ing.updatedAt, now);
+        healthStatus = evalRes.healthStatus;
+        healthMessage = evalRes.healthMessage;
+        taobaoAgeDays = evalRes.ageDays;
+        taobaoUpdatedAt = evalRes.updatedAt;
+
+        if (evalRes.healthStatus === 'OK') taobaoHealth.ok += 1;
+        else if (evalRes.healthStatus === 'EXPIRING_SOON')
+          taobaoHealth.expiringSoon += 1;
+        else if (evalRes.healthStatus === 'EXPIRED') taobaoHealth.expired += 1;
+        else taobaoHealth.unknown += 1;
+      } else if (platform === 'IHERB' && hasUrl) {
+        const storedStatus = String(pl?.healthStatus || '').trim().toUpperCase();
+        if (
+          storedStatus === 'OK' ||
+          storedStatus === 'OFF_SHELF' ||
+          storedStatus === 'CHECK_BLOCKED' ||
+          storedStatus === 'ERROR' ||
+          storedStatus === 'UNCHECKED'
+        ) {
+          healthStatus = storedStatus as IherbLinkHealthStatus;
+        } else {
+          healthStatus = 'UNCHECKED';
+        }
+        healthMessage =
+          typeof pl?.healthMessage === 'string' ? pl.healthMessage : null;
+
+        if (healthStatus === 'OK') iherbHealth.ok += 1;
+        else if (healthStatus === 'OFF_SHELF') iherbHealth.offShelf += 1;
+        else if (healthStatus === 'CHECK_BLOCKED')
+          iherbHealth.checkBlocked += 1;
+        else if (healthStatus === 'ERROR') iherbHealth.error += 1;
+        else iherbHealth.unchecked += 1;
       }
 
       return {
@@ -629,10 +1445,13 @@ export class JdUnionService {
         productModel: ing.productModel ?? null,
         platform,
         hasUrl,
+        hasImage,
         isJdPermanentUrl,
         healthStatus,
         healthMessage,
         lastCheckedAt,
+        taobaoAgeDays,
+        taobaoUpdatedAt,
       };
     });
 
@@ -650,6 +1469,9 @@ export class JdUnionService {
         totalDiySupplements: ingredients.length,
         byPlatform,
         jdHealth,
+        taobaoHealth,
+        iherbHealth,
+        missingImageCount,
       },
       items,
     };

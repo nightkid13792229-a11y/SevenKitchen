@@ -868,33 +868,62 @@ export class IngredientHealthAuditService {
           typeof properties.purchase_link === 'object'
             ? (properties.purchase_link as Record<string, unknown>)
             : null;
-        if (
-          purchaseLinkObj &&
-          String(purchaseLinkObj.platform || '').trim().toUpperCase() === 'JD'
-        ) {
+        if (purchaseLinkObj) {
+          const plPlatform = String(purchaseLinkObj.platform || '')
+            .trim()
+            .toUpperCase();
           const healthStatus = String(purchaseLinkObj.healthStatus || '')
             .trim()
             .toUpperCase();
-          if (healthStatus === 'OFF_SHELF') {
+          const healthMessage =
+            typeof purchaseLinkObj.healthMessage === 'string' &&
+            purchaseLinkObj.healthMessage.trim()
+              ? purchaseLinkObj.healthMessage.trim()
+              : '';
+
+          if (plPlatform === 'JD') {
+            if (healthStatus === 'OFF_SHELF') {
+              issues.push({
+                code: 'SUPPLEMENT_DIY_LINK_OFF_SHELF',
+                severity: 'WARN',
+                domain: 'SUPPLEMENT',
+                field: 'properties.purchase_link',
+                message: healthMessage
+                  ? `DIY 推荐京东商品已下架或退出推广：${healthMessage}`
+                  : 'DIY 推荐京东商品已下架或退出推广，请更换在售商品链接',
+              });
+            } else if (healthStatus === 'LEGACY_JKL') {
+              issues.push({
+                code: 'SUPPLEMENT_DIY_LINK_LEGACY_JKL',
+                severity: 'INFO',
+                domain: 'SUPPLEMENT',
+                field: 'properties.purchase_link',
+                message:
+                  '当前为旧版京口令（约30天会失效），建议在后台转为长期京东推广链接',
+              });
+            }
+          } else if (
+            plPlatform === 'TAOBAO' &&
+            (healthStatus === 'EXPIRING_SOON' || healthStatus === 'EXPIRED')
+          ) {
             issues.push({
-              code: 'SUPPLEMENT_DIY_LINK_OFF_SHELF',
+              code: 'SUPPLEMENT_DIY_TAOBAO_EXPIRING',
               severity: 'WARN',
               domain: 'SUPPLEMENT',
               field: 'properties.purchase_link',
               message:
-                typeof purchaseLinkObj.healthMessage === 'string' &&
-                purchaseLinkObj.healthMessage.trim()
-                  ? `DIY 推荐京东商品已下架或退出推广：${purchaseLinkObj.healthMessage.trim()}`
-                  : 'DIY 推荐京东商品已下架或退出推广，请更换在售商品链接',
+                healthMessage ||
+                'DIY 推荐淘宝口令即将到期或已失效，请在淘宝联盟刷新淘口令',
             });
-          } else if (healthStatus === 'LEGACY_JKL') {
+          } else if (plPlatform === 'IHERB' && healthStatus === 'OFF_SHELF') {
             issues.push({
-              code: 'SUPPLEMENT_DIY_LINK_LEGACY_JKL',
-              severity: 'INFO',
+              code: 'SUPPLEMENT_DIY_IHERB_OFF_SHELF',
+              severity: 'WARN',
               domain: 'SUPPLEMENT',
               field: 'properties.purchase_link',
               message:
-                '当前为旧版京口令（约30天会失效），建议在后台转为长期京东推广链接',
+                healthMessage ||
+                'DIY 推荐 iHerb 商品页返回不存在/已下架，请核实链接',
             });
           }
         }

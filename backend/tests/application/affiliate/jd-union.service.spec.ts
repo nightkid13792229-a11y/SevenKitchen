@@ -3,10 +3,12 @@ import {
   JdUnionService,
   appendIherbAffiliateParams,
   enrichPurchaseLinkForPublic,
+  evaluateTaobaoLinkExpiry,
   extractJdConvertibleUrl,
   formatChinaTimestamp,
   isJdPermanentClickUrl,
   isJdRawItemUrl,
+  probeUrlReachability,
   signJdOpenPlatformParams,
 } from '../../../src/application/affiliate/jd-union.service';
 
@@ -321,5 +323,187 @@ describe('JdUnionService API & health check', () => {
     await expect(
       service.convertPromotionUrl('https://item.jd.com/100242439183.html'),
     ).rejects.toThrow(JdPromotionError);
+  });
+
+  it('evaluates Taobao 淘口令 expiry across OK, EXPIRING_SOON, and EXPIRED buckets', () => {
+    const now = new Date('2027-01-31T00:00:00.000Z');
+
+    // 10 days old -> OK
+    expect(
+      evaluateTaobaoLinkExpiry(
+        { platform: 'TAOBAO', updatedAt: '2027-01-21T00:00:00.000Z' },
+        null,
+        now,
+      ),
+    ).toMatchObject({ healthStatus: 'OK', ageDays: 10 });
+
+    // 26 days old -> EXPIRING_SOON (warn at 25)
+    expect(
+      evaluateTaobaoLinkExpiry(
+        { platform: 'TAOBAO', updatedAt: '2027-01-05T00:00:00.000Z' },
+        null,
+        now,
+      ),
+    ).toMatchObject({ healthStatus: 'EXPIRING_SOON', ageDays: 26 });
+
+    // 31 days old via ingredient.updatedAt fallback -> EXPIRED
+    expect(
+      evaluateTaobaoLinkExpiry(
+        { platform: 'TAOBAO', url: '58￥ abc ￥ https://m.tb.cn/h.xxx' },
+        new Date('2026-12-31T00:00:00.000Z'),
+        now,
+      ),
+    ).toMatchObject({ healthStatus: 'EXPIRED', ageDays: 31 });
+  });
+
+  it('probes URL reachability with HEAD->GET fallback and distinguishes 404 vs anti-bot 403', async () => {
+    global.fetch = jest
+      .fn()
+      .mockResolvedValueOnce({
+        status: 405,
+        headers: { get: () => null },
+      } as any)
+      .mockResolvedValueOnce({
+        status: 200,
+        headers: { get: () => 'image/jpeg' },
+      } as any);
+    const imgOk = await probeUrlReachability(
+      'https://img.sevenkitchen.cloud/1.jpg',
+      { expectImage: true },
+    );
+    expect(imgOk).toMatchObject({ status: 'OK', httpStatus: 200 });
+
+    global.fetch = jest.fn().mockResolvedValue({
+      status: 404,
+      headers: { get: () => 'text/html' },
+    } as any);
+    const off = await probeUrlReachability('https://cn.iherb.com/pr/dead/999');
+    expect(off).toMatchObject({ status: 'OFF_SHELF', httpStatus: 404 });
+
+    global.fetch = jest.fn().mockResolvedValue({
+      status: 403,
+      headers: { get: () => 'text/html' },
+    } as any);
+    const blocked = await probeUrlReachability('https://cn.iherb.com/pr/cf/493');
+    expect(blocked).toMatchObject({ status: 'CHECK_BLOCKED', httpStatus: 403 });
+  });
+
+  it('runs unified Stage 1 patrol across JD, Taobao, iHerb, and supplement/food images', async () => {
+    const now = new Date('2027-01-27T00:00:00.000Z');
+    global.fetch = jest.fn().mockImplementation(async (url: string) => {
+      if (url.includes('cn.iherb.com/pr/dead')) {
+        return { status: 404, headers: { get: () => 'text/html' } };
+      }
+      if (url.includes('cn.iherb.com/pr/blocked')) {
+        return { status: 403, headers: { get: () => 'text/html' } };
+      }
+      if (url.includes('broken.jpg')) {
+        return { status: 404, headers: { get: () => 'text/html' } };
+      }
+      return { status: 200, headers: { get: () => 'image/png' } };
+    });
+
+    const prisma: any = {
+      ingredient: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: 'ing-jd',
+            name: 'B族维生素',
+            brand: 'NOW',
+            productModel: 'B-50',
+            updatedAt: new Date('2027-01-01T00:00:00.000Z'),
+            recommendedProducts: [],
+            properties: {
+              image_url: 'https://img.sevenkitchen.cloud/ok.png',
+              purchase_link: {
+                platform: 'JD',
+                url: 'https://union-click.jd.com/jdc?e=&p=OK',
+                healthStatus: 'OK',
+              },
+            },
+          },
+          {
+            id: 'ing-tb-warn',
+            name: '鱼肝油',
+            brand: 'NOW',
+            productModel: '250粒',
+            updatedAt: new Date('2027-01-01T00:00:00.000Z'),
+            recommendedProducts: [],
+            properties: {
+              image_url: 'https://img.sevenkitchen.cloud/broken.jpg',
+              purchase_link: {
+                platform: 'TAOBAO',
+                url: '98￥ xxx ￥ https://m.tb.cn/h.abc',
+                updatedAt: '2027-01-01T00:00:00.000Z',
+              },
+            },
+          },
+          {
+            id: 'ing-ih-dead',
+            name: '骨粉',
+            brand: 'NOW',
+            productModel: '454g',
+            updatedAt: new Date('2027-01-01T00:00:00.000Z'),
+            recommendedProducts: [],
+            properties: {
+              image_url: 'https://img.sevenkitchen.cloud/ok2.png',
+              purchase_link: {
+                platform: 'IHERB',
+                url: 'https://cn.iherb.com/pr/dead/493',
+              },
+            },
+          },
+          {
+            id: 'ing-ih-cf',
+            name: '胆碱',
+            brand: "NATURE'S WAY",
+            productModel: '500mg',
+            updatedAt: new Date('2027-01-01T00:00:00.000Z'),
+            recommendedProducts: [],
+            properties: {
+              image_url: '',
+              purchase_link: {
+                platform: 'IHERB',
+                url: 'https://cn.iherb.com/pr/blocked/40460',
+              },
+            },
+          },
+        ]),
+        update: jest.fn().mockResolvedValue({}),
+      },
+      recommendedProduct: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: 'fp-1',
+            name: '牡蛎肉',
+            brand: '盒马',
+            imageUrl: 'https://img.sevenkitchen.cloud/food-ok.png',
+          },
+        ]),
+      },
+    };
+
+    const service = new JdUnionService(prisma);
+    const report = await service.runFullDiyAffiliatePatrol({
+      checkJd: false,
+      checkIherb: true,
+      checkImages: true,
+      spacingMs: 0,
+      now,
+    });
+
+    expect(report.totalDiySupplements).toBe(4);
+    expect(report.jd.okCount).toBe(1);
+    expect(report.taobao.expiringSoonCount).toBe(1);
+    expect(report.iherb.offShelfCount).toBe(1);
+    expect(report.iherb.checkBlockedCount).toBe(1);
+    expect(report.images.totalChecked).toBe(5);
+    expect(report.images.okCount).toBe(3);
+    expect(report.images.missingCount).toBe(1);
+    expect(report.images.brokenCount).toBe(1);
+    expect(report.upgradeCandidates.taobaoCount).toBe(1);
+    expect(report.upgradeCandidates.iherbCount).toBe(2);
+    // 1 Taobao expiring + 1 iHerb offShelf + 1 missing image + 1 broken image (CHECK_BLOCKED is NOT counted as action required)
+    expect(report.actionRequiredCount).toBe(4);
   });
 });

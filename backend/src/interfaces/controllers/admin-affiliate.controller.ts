@@ -57,4 +57,29 @@ export class AdminAffiliateController {
     const summary = await this.jdUnionService.checkAllJdLinksHealth();
     return ApiResponseDto.success(summary);
   }
+
+  @Post('patrol')
+  @ApiOperation({
+    summary:
+      '执行全量 DIY 推广健康巡检（京东在售 + 淘宝口令到期预警 + iHerb 可达性 + 全部商品主图）',
+  })
+  async runFullPatrol(
+    @Body()
+    body?: {
+      checkJd?: boolean;
+      checkIherb?: boolean;
+      checkImages?: boolean;
+      taobaoWarnDays?: number;
+      taobaoExpireDays?: number;
+    },
+  ) {
+    const report = await this.jdUnionService.runFullDiyAffiliatePatrol({
+      checkJd: body?.checkJd,
+      checkIherb: body?.checkIherb,
+      checkImages: body?.checkImages,
+      taobaoWarnDays: body?.taobaoWarnDays,
+      taobaoExpireDays: body?.taobaoExpireDays,
+    });
+    return ApiResponseDto.success(report);
+  }
 }

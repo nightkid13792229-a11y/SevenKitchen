@@ -500,8 +500,8 @@ describe('home runtime regressions', () => {
     expect(templateSource).toContain('custom-recipe-section')
     expect(templateSource).toContain('@tap="goToCustomRecipe"')
     expect(templateSource).toContain('定制食谱')
-    // 小字说明是固定文案
-    expect(templateSource).toContain('身体调理、临床过渡、过敏挑食，专属配方设计（非成品鲜食）')
+    // 小字说明是精简单行固定文案
+    expect(templateSource).toContain('身体调理·过敏挑食，专属配方设计')
     expect(source).toContain("'/pages/custom-recipe/index'")
 
     // 推荐板块及其依赖不得再回到首页
@@ -539,7 +539,7 @@ describe('home runtime regressions', () => {
     expect(cardBlock).not.toContain('¥')
     // 卡片该有的三样仍在
     expect(cardBlock).toContain('定制食谱')
-    expect(cardBlock).toContain('身体调理、临床过渡、过敏挑食，专属配方设计（非成品鲜食）')
+    expect(cardBlock).toContain('身体调理·过敏挑食，专属配方设计')
     expect(cardBlock).toContain('去定制')
 
     // 连配置都不该再拉：入口不再依赖它，白拉一次请求是浪费

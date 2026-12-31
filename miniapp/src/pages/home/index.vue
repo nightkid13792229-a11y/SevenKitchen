@@ -99,7 +99,7 @@
           <view class="section-accent" aria-hidden="true"></view>
           <text class="custom-recipe-title">定制食谱</text>
         </view>
-        <text class="custom-recipe-desc">身体调理、临床过渡、过敏挑食，专属配方设计（非成品鲜食）</text>
+        <text class="custom-recipe-desc">身体调理·过敏挑食，专属配方设计</text>
       </view>
       <view class="custom-recipe-action">
         <view class="custom-recipe-action-copy">
@@ -112,17 +112,29 @@
       </view>
     </view>
 
-    <!-- 试吃装入口：放在食谱橱窗上方，后台开启且有上架商品时展示 -->
+    <!-- 试吃装入口：放在食谱橱窗上方，与定制食谱同构、暖香槟金明暗区分 -->
     <view
       v-if="tastingPackEntry.visible"
       class="tasting-pack-entry"
+      hover-class="card-hover"
       @tap="goTastingPack"
     >
       <view class="tpe-body">
-        <text class="tpe-title">{{ tastingPackEntry.name }}</text>
+        <view class="tpe-heading">
+          <view class="section-accent section-accent--tasting" aria-hidden="true"></view>
+          <text class="tpe-title">{{ tastingPackEntry.name }}</text>
+        </view>
         <text class="tpe-desc">{{ tastingPackEntry.desc }}</text>
       </view>
-      <text class="tpe-btn">去看看</text>
+      <view class="tpe-action">
+        <view class="tpe-action-copy">
+          <text class="tpe-action-text">去看看</text>
+          <text v-if="tastingPackEntry.priceText" class="tpe-action-fee">
+            {{ tastingPackEntry.priceText }}
+          </text>
+        </view>
+        <text class="tpe-arrow">›</text>
+      </view>
     </view>
 
     <!-- 食谱橱窗标题 -->
@@ -4178,7 +4190,8 @@ function viewRecipe(recipeId: string, dogId?: string | null) {
 const tastingPackEntry = ref({
   visible: false,
   name: '多种口味试吃装',
-  desc: '一单尝几种，不用凑起订量、只付一次运费',
+  desc: '多口味一次尝鲜，每袋独立真空分装',
+  priceText: '',
   code: '',
 })
 
@@ -4203,10 +4216,12 @@ async function loadTastingPackEntry() {
 
     const first = items[0]
     const bagsPerRecipe = Math.max(1, Number(first.bagsPerRecipe) || 2)
+    const packSpecG = Math.max(1, Number(first.packSpecG) || 100)
     tastingPackEntry.value = {
       visible: true,
       name: items.length === 1 ? first.name : '鲜食试吃装 · 100g/袋',
-      desc: `一次尝 ${first.items.length} 种食谱（每道 ${bagsPerRecipe} 袋）· 免凑起订量 · ¥${first.unitPrice} 起`,
+      desc: `一次尝 ${first.items.length} 种食谱 · 每道 ${bagsPerRecipe} 袋 × ${packSpecG}g`,
+      priceText: items.length === 1 ? `¥${first.unitPrice}/套` : `¥${first.unitPrice}起`,
       code: items.length === 1 ? first.code : '',
     }
   } catch (error) {
@@ -4826,8 +4841,11 @@ defineOptions({
 .custom-recipe-desc {
   margin-top: 12rpx;
   font-size: 24rpx;
-  line-height: 1.5;
+  line-height: 1.45;
   color: #cfe0d5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 
@@ -5146,43 +5164,89 @@ defineOptions({
   box-shadow: 0 10rpx 24rpx rgba(30, 58, 47, 0.25);
 }
 
-/* 试吃装入口 */
+/* 试吃装入口：与定制食谱同构（28rpx 圆角/对齐/双行胶囊按钮），采用暖香槟米金色做明暗区分 */
 .tasting-pack-entry {
-  margin: 20rpx 24rpx;
-  padding: 28rpx;
-  border-radius: 20rpx;
-  background: linear-gradient(135deg, #1e3a2f 0%, #2f5a45 100%);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 20rpx;
+  margin: 20rpx 28rpx 0;
+  padding: 28rpx 24rpx;
+  background: linear-gradient(155deg, #fbf7ee 0%, #f3e9d2 100%);
+  border: 1rpx solid rgba(185, 141, 68, 0.45);
+  border-radius: 28rpx;
+  box-shadow: 0 12rpx 28rpx rgba(122, 92, 40, 0.12);
 }
 
 .tpe-body {
   display: flex;
   flex-direction: column;
-  gap: 8rpx;
+  min-width: 0;
   flex: 1;
 }
 
+.tpe-heading {
+  display: flex;
+  align-items: center;
+  gap: 14rpx;
+}
+
+.section-accent--tasting {
+  background: linear-gradient(180deg, #c99a4d 0%, #9c6f2b 100%);
+}
+
 .tpe-title {
-  font-size: 32rpx;
+  font-size: 34rpx;
   font-weight: 700;
-  color: #ffffff;
+  color: #1e3a2f;
+  letter-spacing: 2rpx;
 }
 
 .tpe-desc {
+  margin-top: 12rpx;
   font-size: 24rpx;
-  color: rgba(255, 255, 255, 0.78);
+  line-height: 1.45;
+  color: #6d5d43;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.tpe-btn {
-  font-size: 26rpx;
-  color: #1e3a2f;
-  background: #ffffff;
-  border-radius: 30rpx;
-  padding: 12rpx 32rpx;
+.tpe-action {
+  display: flex;
+  align-items: center;
+  gap: 4rpx;
   flex-shrink: 0;
+  padding: 12rpx 24rpx;
+  background: rgba(255, 255, 255, 0.68);
+  border: 1rpx solid rgba(158, 116, 50, 0.45);
+  border-radius: 999rpx;
+}
+
+.tpe-action-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2rpx;
+}
+
+.tpe-action-text {
+  font-size: 26rpx;
+  font-weight: 700;
+  color: #1e3a2f;
+}
+
+.tpe-action-fee {
+  font-size: 18rpx;
+  line-height: 1.3;
+  color: #7a5c28;
+  white-space: nowrap;
+}
+
+.tpe-arrow {
+  font-size: 30rpx;
+  color: #9e7432;
+  line-height: 1;
 }
 
 

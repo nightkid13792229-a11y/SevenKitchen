@@ -22,7 +22,7 @@ describe('试吃装 · 首页常驻入口（0 库存不隐藏，单款直达详�
     expect(source).toContain('/pages/tasting-pack/list');
   });
 
-  it('入口位于食谱橱窗上方（定制食谱下方），且下拉刷新可同步更新', () => {
+  it('入口位于食谱橱窗上方（定制食谱下方），采用同构暖金风格、不含「起订量」字样，且定制食谱小字为单行精简文案', () => {
     const customIdx = source.indexOf('class="custom-recipe-section"');
     const tastingIdx = source.indexOf('class="tasting-pack-entry"');
     const showcaseIdx = source.indexOf('class="recipe-showcase-header"');
@@ -30,6 +30,11 @@ describe('试吃装 · 首页常驻入口（0 库存不隐藏，单款直达详�
     expect(tastingIdx).toBeGreaterThan(customIdx);
     expect(showcaseIdx).toBeGreaterThan(tastingIdx);
     expect(source).toContain('v-if="tastingPackEntry.visible"');
+    expect(source).toContain('section-accent--tasting');
+    expect(source).toContain('tpe-action');
+    expect(source).not.toContain('免凑起订量');
+    expect(source).not.toContain('不用凑起订量');
+    expect(source).toContain('身体调理·过敏挑食，专属配方设计');
   });
 
   it('入口失败不能影响首页其它内容', () => {

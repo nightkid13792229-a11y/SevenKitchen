@@ -2,8 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   DIY_SHEET_FOOD_RECOMMENDATION_LABEL,
   getPurchaseTipByPlatform,
-  resolveJdMiniProgramLaunch,
-  JD_MINI_PROGRAM_APP_ID,
+  getPurchaseCopyGuideText,
   getRecommendedPurchaseChannelDisplay,
   getRecommendationEntryDisplayText,
   getSpecRecommendedPurchaseChannelDisplay,
@@ -101,41 +100,19 @@ describe('diy-sheet copy', () => {
     expect(getPurchaseTipByPlatform('IHERB')).toBe('已复制 iHerb 商品链接')
   })
 
-  it('resolves JD permanent clickURL and u.jd.com short URL to JD mini program launch target', () => {
-    const clickUrl = 'https://union-click.jd.com/jdc?e=&p=abc&foo=1'
-    expect(resolveJdMiniProgramLaunch({ platform: 'JD', url: clickUrl })).toEqual({
-      appId: JD_MINI_PROGRAM_APP_ID,
-      path: `pages/union/proxy/proxy?spreadUrl=${encodeURIComponent(clickUrl)}`,
-      spreadUrl: clickUrl,
-    })
-
-    const shortUrl = 'https://u.jd.com/hrVg20a'
-    expect(resolveJdMiniProgramLaunch({ platform: 'JD', url: shortUrl })).toEqual({
-      appId: JD_MINI_PROGRAM_APP_ID,
-      path: `pages/union/proxy/proxy?spreadUrl=${encodeURIComponent(shortUrl)}`,
-      spreadUrl: shortUrl,
-    })
-  })
-
-  it('keeps legacy JD jkl text, TAOBAO, and IHERB links on clipboard copy flow', () => {
+  it('returns clear platform-specific copy guides for TAOBAO, JD URL, JD jkl, and IHERB', () => {
     expect(
-      resolveJdMiniProgramLaunch({
-        platform: 'JD',
-        url: '14:/！S93UK9rzPnO7Tz7V！ CA3576 诺奥B50',
-      }),
-    ).toBeNull()
+      getPurchaseCopyGuideText('TAOBAO', '58￥ CZ009 NVyj6I9Afr8￥ https://m.tb.cn/h.QaMf4Zb'),
+    ).toContain('手机淘宝 App')
     expect(
-      resolveJdMiniProgramLaunch({
-        platform: 'TAOBAO',
-        url: '58￥ CZ009 NVyj6I9Afr8￥ https://m.tb.cn/h.QaMf4Zb',
-      }),
-    ).toBeNull()
+      getPurchaseCopyGuideText('JD', 'https://union-click.jd.com/jdc?e=&p=abc'),
+    ).toContain('文件传输助手')
     expect(
-      resolveJdMiniProgramLaunch({
-        platform: 'IHERB',
-        url: 'https://cn.iherb.com/pr/now-foods/117143',
-      }),
-    ).toBeNull()
+      getPurchaseCopyGuideText('JD', '14:/！S93UK9rzPnO7Tz7V！ CA3576 诺奥B50'),
+    ).toContain('手机京东 App')
+    expect(
+      getPurchaseCopyGuideText('IHERB', 'https://cn.iherb.com/pr/now-foods/117143'),
+    ).toContain('手机浏览器')
   })
 
 })

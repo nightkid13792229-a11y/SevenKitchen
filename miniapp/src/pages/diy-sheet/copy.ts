@@ -4,21 +4,12 @@ export const DIY_SHEET_SPEC_MODAL_TITLE = '选择商品'
 export const DIY_SHEET_PURCHASE_LABEL = '已选商品'
 export const DIY_SHEET_RECOMMENDATION_ENTRY_TEXT = '点击查看'
 
-export const JD_MINI_PROGRAM_APP_ID = 'wx91d27dbf599dff74'
-export const JD_UNION_PROXY_PATH_PREFIX = 'pages/union/proxy/proxy?spreadUrl='
-
 export type PurchaseLinkLike = {
   platform?: string | null
   url?: string | null
   jdClickUrl?: string | null
   healthStatus?: string | null
 } | null | undefined
-
-export interface JdMiniProgramLaunchTarget {
-  appId: string
-  path: string
-  spreadUrl: string
-}
 
 interface SpecRecommendedPurchaseChannelDisplayInput {
   ingredientType?: string | null
@@ -128,38 +119,33 @@ export function getPurchaseTipByPlatform(platform?: string | null): string {
 }
 
 /**
- * 解析京东联盟推广链接对应的小程序直跳目标（跳转到「京东购物」官方小程序）。
- * 仅当链接为标准京东推广网址（union-click.jd.com / u.jd.com / jingfen.jd.com）时返回直跳参数；
- * 旧版纯文本京口令、淘宝淘口令、iHerb 链接等一律返回 null，继续走复制剪贴板。
+ * 复制购买链接/口令后的清晰操作指引：
+ * 区分淘宝淘口令、京东京口令、京东长期推广网址、iHerb 网址，不触发微信禁止的外跳接口。
  */
-export function resolveJdMiniProgramLaunch(
-  purchaseLink: PurchaseLinkLike,
-): JdMiniProgramLaunchTarget | null {
-  if (!purchaseLink || typeof purchaseLink !== 'object') {
-    return null
+export function getPurchaseCopyGuideText(
+  platform?: string | null,
+  url?: string | null,
+): string {
+  const normalizedPlatform = platform?.trim().toUpperCase()
+  const trimmedUrl = String(url || '').trim()
+  const isHttpUrl = /^https?:\/\//i.test(trimmedUrl)
+
+  if (normalizedPlatform === 'TAOBAO') {
+    return '已复制淘宝/天猫淘口令，打开手机淘宝 App 即可自动弹出商品'
   }
-  const platform = String(purchaseLink.platform || '').trim().toUpperCase()
-  const rawCandidate = String(
-    purchaseLink.jdClickUrl || purchaseLink.url || '',
-  ).trim()
-  if (!rawCandidate) {
-    return null
+  if (normalizedPlatform === 'JD') {
+    if (isHttpUrl) {
+      return '已复制京东商品链接，可粘贴到微信任意聊天（如文件传输助手）或手机浏览器点击打开，直达京东购买'
+    }
+    return '已复制京东口令，打开手机京东 App 即可自动弹出商品'
   }
-  const isJdPromotionUrl =
-    /^https?:\/\/(?:union-click\.jd\.com|u\.jd\.com|jingfen\.jd\.com)\//i.test(
-      rawCandidate,
-    )
-  if (!isJdPromotionUrl) {
-    return null
+  if (normalizedPlatform === 'IHERB') {
+    return '已复制 iHerb 商品链接，请粘贴到手机浏览器打开（已安装 iHerb App 会自动跳转）'
   }
-  if (platform && platform !== 'JD' && platform !== 'WEBVIEW') {
-    return null
+  if (normalizedPlatform === 'PINDUODUO') {
+    return '已复制拼多多商品链接，打开拼多多 App 或粘贴到浏览器即可购买'
   }
-  return {
-    appId: JD_MINI_PROGRAM_APP_ID,
-    path: `${JD_UNION_PROXY_PATH_PREFIX}${encodeURIComponent(rawCandidate)}`,
-    spreadUrl: rawCandidate,
-  }
+  return getPurchaseTipByPlatform(normalizedPlatform)
 }
 
 export function getRecommendationEntryDisplayText(hasRecommendationDetail: boolean): string {

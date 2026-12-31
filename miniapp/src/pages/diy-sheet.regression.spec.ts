@@ -284,21 +284,21 @@ describe('diy sheet layout regressions', () => {
     expect(confirmButtonBlock).toContain('color: #f3eddd')
   })
 
-  it('opens JD mini program for JD promotion URLs and falls back to clipboard copy for other purchase links', () => {
+  it('copies configured recommendation purchase links instead of opening product mini programs', () => {
     const source = readFileSync(
       resolve(process.cwd(), 'src/pages/diy-sheet/index.vue'),
       'utf-8',
     )
-    const handlePurchaseStart = source.indexOf('function copyPurchaseLinkToClipboard(')
+    const handlePurchaseStart = source.indexOf('function handlePurchase(')
     const handlePurchaseEnd = source.indexOf('function formatNutritionStateForDisplay(')
     const handlePurchaseBlock = source.slice(handlePurchaseStart, handlePurchaseEnd)
 
     expect(source).toContain('v-if="rp.purchaseLink?.url"')
     expect(source).toContain('v-if="currentSpec.purchaseLink?.url"')
-    expect(handlePurchaseBlock).toContain('resolveJdMiniProgramLaunch(purchaseLink)')
-    expect(handlePurchaseBlock).toContain('uni.navigateToMiniProgram({')
     expect(handlePurchaseBlock).toContain('uni.setClipboardData({')
     expect(handlePurchaseBlock).toContain('data: url')
+    expect(handlePurchaseBlock).toContain('getPurchaseCopyGuideText(platform, url)')
+    expect(handlePurchaseBlock).not.toContain('uni.navigateToMiniProgram')
   })
 
   it('marks pricing previews as DIY sheet usage so procurement source plans do not block sheet generation', () => {

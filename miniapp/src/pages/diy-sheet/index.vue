@@ -751,7 +751,7 @@ import {
   formatRecommendationActionLabel,
   formatSelectedProductDisplayText,
   getPurchaseTipByPlatform,
-  resolveJdMiniProgramLaunch,
+  getPurchaseCopyGuideText,
   getSpecRecommendedPurchaseChannelDisplay
 } from './copy'
 import {
@@ -2715,34 +2715,7 @@ function detectPlatformFromUrl(url: string): string {
   return 'OTHER'
 }
 
-function copyPurchaseLinkToClipboard(
-  url: string,
-  platform: string | undefined,
-  productName: string,
-) {
-  uni.setClipboardData({
-    data: url,
-    success: () => {
-      const tip = getPurchaseTipByPlatform(platform)
-      uni.showModal({
-        title: productName,
-        content: tip,
-        showCancel: false,
-        confirmText: '知道了'
-      })
-    },
-    fail: (err) => {
-      console.error('[DIYSheet] 复制失败:', err)
-      uni.showToast({
-        title: '复制失败，请重试',
-        icon: 'none'
-      })
-    }
-  })
-}
-
-// 处理推荐商品购买链接：京东推广网址优先一键直跳「京东购物」官方小程序，失败自动回退复制；
-// 旧版京口令、淘宝淘口令、iHerb 等直接复制到剪贴板。
+// 处理推荐商品购买链接 - 统一安全复制到剪贴板，避免触发微信跳转外部电商小程序风控限制
 function handlePurchase(purchaseLink: any, productName: string) {
   if (!purchaseLink) {
     uni.showToast({
@@ -2761,25 +2734,25 @@ function handlePurchase(purchaseLink: any, productName: string) {
     return
   }
 
-  const jdLaunch = resolveJdMiniProgramLaunch(purchaseLink)
-  if (jdLaunch && typeof uni.navigateToMiniProgram === 'function') {
-    uni.navigateToMiniProgram({
-      appId: jdLaunch.appId,
-      path: jdLaunch.path,
-      envVersion: 'release',
-      fail: (err: any) => {
-        const msg = String(err?.errMsg || '')
-        if (msg.toLowerCase().includes('cancel')) {
-          return
-        }
-        console.warn('[DIYSheet] 跳转京东购物小程序失败，回退复制链接:', err)
-        copyPurchaseLinkToClipboard(jdLaunch.spreadUrl, platform || 'JD', productName)
-      }
-    })
-    return
-  }
-
-  copyPurchaseLinkToClipboard(url, platform, productName)
+  uni.setClipboardData({
+    data: url,
+    success: () => {
+      const tip = getPurchaseCopyGuideText(platform, url)
+      uni.showModal({
+        title: productName,
+        content: tip,
+        showCancel: false,
+        confirmText: '知道了'
+      })
+    },
+    fail: (err) => {
+      console.error('[DIYSheet] 复制失败:', err)
+      uni.showToast({
+        title: '复制失败，请重试',
+        icon: 'none'
+      })
+    }
+  })
 }
 
 function formatNutritionStateForDisplay(item: any): string {

@@ -489,7 +489,7 @@
                     size="small"
                     type="success"
                   >
-                    长期有效 · 小程序直跳京东
+                    长期有效 · 每日自动巡检
                   </el-tag>
                   <el-tag
                     v-else-if="supplementPurchaseLink.platform === 'JD' && supplementPurchaseLink.healthStatus === 'OFF_SHELF'"
@@ -513,7 +513,7 @@
                 />
                 <div class="form-tip">
                   <template v-if="supplementPurchaseLink.platform === 'JD'">
-                    京东支持粘贴联盟短链（u.jd.com）或长链并点「转为长期推广链接」：顾客在小程序点击「去购买」将一键直跳京东购物小程序，且系统每日自动巡检是否下架。
+                    京东支持粘贴联盟短链（u.jd.com）或长链并点「转为长期推广链接」：永不过期且系统每日自动巡检是否下架，顾客复制后可在微信聊天或浏览器点击直达京东下单。
                   </template>
                   <template v-else>
                     用户点击“去购买”后会复制这里填写的商品链接或口令。

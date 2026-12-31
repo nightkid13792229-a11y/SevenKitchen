@@ -1049,7 +1049,7 @@ onShareAppMessage(() => ({
   padding: 16rpx 24rpx calc(16rpx + env(safe-area-inset-bottom));
   display: flex;
   align-items: center;
-  gap: 16rpx;
+  gap: 20rpx;
   box-shadow: 0 -4rpx 16rpx rgba(30, 58, 47, 0.06);
 }
 
@@ -1058,20 +1058,30 @@ onShareAppMessage(() => ({
   min-width: 0;
   display: flex;
   flex-direction: column;
+  align-items: flex-end;
+  text-align: right;
 }
 
 .footer-amount {
   font-size: 38rpx;
   font-weight: 700;
+  line-height: 1.15;
   color: #1e3a2f;
 }
 
 .footer-sub {
+  max-width: 100%;
+  margin-top: 4rpx;
   font-size: 22rpx;
+  line-height: 1.25;
   color: #8a8f86;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .buy-btn {
+  flex-shrink: 0;
   background: #1e3a2f;
   color: #ffffff;
   font-size: 30rpx;

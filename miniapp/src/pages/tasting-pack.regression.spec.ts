@@ -94,6 +94,7 @@ describe('试吃装 · 列表页与详情页（16:9 封面、纯预计发货日�
     expect(detailSource).toContain('顺丰冷链包邮');
     expect(detailSource).not.toContain('运费结算时计算');
     expect(detailSource).not.toContain('>冷链运费<');
+    expect(detailSource).toMatch(/\.footer-price\s*\{[^}]*align-items:\s*flex-end;[^}]*text-align:\s*right;/s);
     expect(listSource).toContain('pack.bagsPerRecipe || 2');
     expect(listSource).toContain('顺丰冷链包邮');
   });

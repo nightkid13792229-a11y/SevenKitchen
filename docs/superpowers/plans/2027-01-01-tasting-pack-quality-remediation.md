@@ -15,8 +15,8 @@
 ### 1.1 接续快照
 - **项目与主工作区**：`/Users/zhaochen/Documents/SevenKitchen`（严格只读，仅用于合并与部署）
 - **当前目标**：按单模块隔离铁律分 4 个独立批次（`S01+S02` Backend → `S03` AdminWeb → `S04` MiniApp → `S05` Docs）闭环修复试吃装板块审查确认的 16 项质量问题（`F-01`～`F-16`），守住 6 项健康保留边界。
-- **当前推进点**：四个批次（`S01～S05`）代码修复、独立复审、生产后端/后台部署与小程序体验版上传均已推进收尾。
-- **唯一下一行动**：无待办（后续可按需另行清理 `miniapp/src/pages/tasting-pack/index.vue` 中一处无害重复键编译警告及审查备忘中的可选加固项）。
+- **当前推进点**：第一轮四个批次（`S01～S05`）及二轮独立交叉审查后的三批收口修复（`R2-Backend` / `R2-AdminWeb` / `R2-MiniApp`）均已合并 `origin/main`，生产后端与电脑后台已上线，小程序体验版已更新至 `2027.01.01.2`。
+- **唯一下一行动**：无待办（人工可在体验版 `2027.01.01.2` 与 `https://sevenkitchen.cloud` 抽查验收；二轮复核余留的两项极低概率可选备忘见 §四 附注）。
 
 ### 1.2 全局执行红线（所有批次强制遵守）
 1. **严格单模块隔离（`AGENTS.md` 硬规则）**：
@@ -291,5 +291,12 @@ bash scripts/session.sh start "试吃装小程序修复" --slug tasting-pack-min
 | `S01` | 批次一（`backend/`） | 已完成并上线 | `VERIFY B` PASS | 提交 `00a1e7e3d`，已部署生产后端并通过 6 项核验 |
 | `S02` | 批次一（`backend/`） | 已完成并上线 | `VERIFY B` PASS | 提交 `00a1e7e3d`（注：保留 `hasUnfrozenSpotOnly` 因 `shipping-readiness.spec.ts` 仍在测） |
 | `S03` | 批次二（`admin-web/`） | 已完成并上线 | 定向单测 19/19 通过 + 正式部署构建成功 | 提交 `fe14231b8`，已部署至 `https://sevenkitchen.cloud` |
-| `S04` | 批次三（`miniapp/`） | 已完成并传体验版 | 回归单测 + `build:mp-weixin` 通过 | 提交 `5fa31c850`，已执行静默上传微信体验版 |
-| `S05` | 批次四（`docs/`） | 已完成 | 回读核实一致 | 同步 `2026-12-15-tasting-pack-full-chain-design.md`、`03`、`07` 及本表 |
+| `S04` | 批次三（`miniapp/`） | 已完成并传体验版 | 回归单测 + `build:mp-weixin` 通过 | 提交 `5fa31c850`，已执行静默上传微信体验版 `2027.01.01.1` |
+| `S05` | 批次四（`docs/`） | 已完成 | 回读核实一致 | 提交 `fd9075d7b`，同步 `2026-12-15-tasting-pack-full-chain-design.md`、`03`、`07` 及本表 |
+| `R2-Backend` | 二轮审查收口（`backend/`） | 已完成并上线 | `VERIFY B` PASS + 12 套 151 项单测通过 | 提交 `363a681a3`（微信未发取消放行、删批防死锁与防复活、完采/完工幂等补偿、急冻窗口精确记账、表注释清理），已部署生产后端并通过 6 项核验 |
+| `R2-AdminWeb` | 二轮审查收口（`admin-web/`） | 已完成并上线 | 4 套 25 项测试（含行为级）通过 + 正式构建 1986 模块 | 提交 `498c8ccfc`（补发单点击跳转、退款类售后员工权限门禁、下架食谱快照菜名与故障区分提示），已部署至 `https://sevenkitchen.cloud` |
+| `R2-MiniApp` | 二轮审查收口（`miniapp/`） | 已完成并传体验版 | 7 套 119 项测试（含行为级）通过 + `build:mp-weixin` 零警告 | 提交 `d01390b7f`（员工端售后补发与去重做、未发货试吃装底部全额退款停单开关、多套预览失败防误回退今日发、移除重复键警告），已静默上传微信体验版 **`2027.01.01.2`**（产物目录 `miniapp/dist/build/mp-weixin`） |
+
+> **二轮独立复核（`VERIFY B`）非阻断可选备忘**：
+> 1. 若某笔锅次恰巧在「提交 `PRODUCTION_IN` 入库流水」与「更新计划 `stockedSets`」之间瞬间崩溃，重放补推进状态时为防双倍加袋会跳过累加，`stockedSets` 展示值会少记该锅袋数（不影响实际冷库可用库存与订单发货）。
+> 2. `alreadyStocked` 幂等重放仅重扫挂靠 `linkedProductionPlanId` 的已齐套订单，不扫描极少数无挂靠计划的手工锅次 FIFO 订单。

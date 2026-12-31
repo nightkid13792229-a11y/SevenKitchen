@@ -106,6 +106,9 @@ describe('diy-sheet copy', () => {
     ).toContain('手机淘宝 App')
     expect(
       getPurchaseCopyGuideText('JD', 'https://union-click.jd.com/jdc?e=&p=abc'),
+    ).toContain('顶部出现「打开京东」')
+    expect(
+      getPurchaseCopyGuideText('JD', 'https://union-click.jd.com/jdc?e=&p=abc'),
     ).toContain('文件传输助手')
     expect(
       getPurchaseCopyGuideText('JD', '14:/！S93UK9rzPnO7Tz7V！ CA3576 诺奥B50'),

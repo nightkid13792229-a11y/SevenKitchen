@@ -135,7 +135,7 @@ export function getPurchaseCopyGuideText(
   }
   if (normalizedPlatform === 'JD') {
     if (isHttpUrl) {
-      return '已复制京东商品链接，可粘贴到微信任意聊天（如文件传输助手）或手机浏览器点击打开，直达京东购买'
+      return '已复制京东商品链接！若手机顶部出现「打开京东」提示可直接点击，也可粘贴到微信聊天（如文件传输助手）或手机浏览器点击打开'
     }
     return '已复制京东口令，打开手机京东 App 即可自动弹出商品'
   }

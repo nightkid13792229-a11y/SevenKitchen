@@ -26,7 +26,8 @@
 | 首页 / 发现 | `pages/home/index`、`pages/recipe-detail/index`、`pages/recipe-nutrition-report/index`、`pages/favorite-recipes/index` |
 | 狗狗档案 / 健康 | `pages/dog-profile-list/index`、`pages/dog-profile-health/index`、`pages/weight-goal-plan/index`、`pages/shared-health/index`、`pages/shared-photos/index` |
 | 食谱 / DIY | `pages/calculate-portion/index`、`pages/recipe-diy/index`、`pages/diy-sheet-list/index`、`pages/snapshot/index` |
-| 订单 / 售后 | `pages/orders-list/index`、`pages/order-shipping-notice/index`、`pages/aftersale-apply/index` |
+| 订单 / 售后 | `pages/orders-list/index`、`pages/order-detail/index`、`pages/order-shipping-notice/index`、`pages/aftersale-apply/index` |
+| 试吃装 / 合并结算 | `pages/tasting-pack/list`、`pages/tasting-pack/index`、`pages/tasting-pack/multi-order`（历史链接兼容重定向至合并结算页）、`pages/fresh-cart/index` |
 | 补剂 | `pages/supplement-order/index`、`pages/supplement-orders/index`、`pages/supplement-order-detail/index`、`pages/supplement-aftersale/index` |
 | 定制食谱 | `pages/custom-recipe/index`、`confirm`、`order-detail`、`aftersale`、`refund`、`delivery` |
 | 地址 / 消息 / 我的 | `pages/address-list/index`、`pages/address-edit/index`、`pages/messages/index`、`pages/customer-service-entry/index`、`pages/me/index` |
@@ -80,6 +81,7 @@
 | 档案/健康 | 档案、体重目标、健康记录、疫苗、过敏、分享 | 狗狗档案、健康摘要 | 狗狗、品种、健康治理 |
 | 食谱/营养 | 食谱橱窗、详情、DIY、营养报告、收藏 | 食谱快照、设计器 | 食谱管理、设计器、营养治理/标准 |
 | 订单/支付/售后 | 下单、支付、订单列表/详情、售后 | 订单中心、厨房/生产/发货 | 订单中心、售后中心、财务 |
+| 试吃装 | 入口/列表/详情（2袋×100g 包邮一口价）、多食谱合并结算（`fresh-cart`）、售后退款/客服补发 | 试吃装采购/制作单/标签打印、订单中心子筛选、免费补发 | 试吃装商品与 100g 试吃袋库存、定价设置、订单详情补发/取消 |
 | 补剂 | 补剂商品、下单、订单、售后 | 补剂汇总 | 补剂商城、等价组 |
 | 定制食谱 | 定制入口、确认、订单、售后、退款、交付 | 设计器/交付 | 定制食谱管理 |
 | 采购/库存 | — | 采购、库存 | 采购、SKU、库存 |

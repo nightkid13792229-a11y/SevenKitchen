@@ -15,8 +15,8 @@
 ### 1.1 接续快照
 - **项目与主工作区**：`/Users/zhaochen/Documents/SevenKitchen`（严格只读，仅用于合并与部署）
 - **当前目标**：按单模块隔离铁律分 4 个独立批次（`S01+S02` Backend → `S03` AdminWeb → `S04` MiniApp → `S05` Docs）闭环修复试吃装板块审查确认的 16 项质量问题（`F-01`～`F-16`），守住 6 项健康保留边界。
-- **当前推进点**：执行文档已固化落盘（`P01`），代码尚未修改。
-- **唯一下一行动**：待确认开工后，新建批次一工位执行 `S01 → S02`（仅 `backend/`）。
+- **当前推进点**：四个批次（`S01～S05`）代码修复、独立复审、生产后端/后台部署与小程序体验版上传均已推进收尾。
+- **唯一下一行动**：无待办（后续可按需另行清理 `miniapp/src/pages/tasting-pack/index.vue` 中一处无害重复键编译警告及审查备忘中的可选加固项）。
 
 ### 1.2 全局执行红线（所有批次强制遵守）
 1. **严格单模块隔离（`AGENTS.md` 硬规则）**：
@@ -288,8 +288,8 @@ bash scripts/session.sh start "试吃装小程序修复" --slug tasting-pack-min
 
 | 切片 ID | 所属批次与模块 | 当前状态 | 必审关口 | 证据位置 / 恢复条件 |
 |---|---|---|---|---|
-| `S01` | 批次一（`backend/`） | 待执行 | 批次一集成后必过 `VERIFY B` | 依赖用户指令启动批次一工位 |
-| `S02` | 批次一（`backend/`） | 待执行 | 批次一集成后必过 `VERIFY B` | 紧随 `S01` 同工位完成单测与独审后部署后端 |
-| `S03` | 批次二（`admin-web/`） | 待执行 | 差异复核 + `npm test && npm run build` | 依赖批次一合并 `origin/main` |
-| `S04` | 批次三（`miniapp/`） | 待执行 | 差异复核 + `npm test && npm run build:mp-weixin` | 依赖批次一合并 `origin/main`；完工只传体验版 |
-| `S05` | 批次四（`docs/`） | 待执行 | 回读核实一致性 | 依赖 `S01～S04` 全部落地确认后同步 |
+| `S01` | 批次一（`backend/`） | 已完成并上线 | `VERIFY B` PASS | 提交 `00a1e7e3d`，已部署生产后端并通过 6 项核验 |
+| `S02` | 批次一（`backend/`） | 已完成并上线 | `VERIFY B` PASS | 提交 `00a1e7e3d`（注：保留 `hasUnfrozenSpotOnly` 因 `shipping-readiness.spec.ts` 仍在测） |
+| `S03` | 批次二（`admin-web/`） | 已完成并上线 | 定向单测 19/19 通过 + 正式部署构建成功 | 提交 `fe14231b8`，已部署至 `https://sevenkitchen.cloud` |
+| `S04` | 批次三（`miniapp/`） | 已完成并传体验版 | 回归单测 + `build:mp-weixin` 通过 | 提交 `5fa31c850`，已执行静默上传微信体验版 |
+| `S05` | 批次四（`docs/`） | 已完成 | 回读核实一致 | 同步 `2026-12-15-tasting-pack-full-chain-design.md`、`03`、`07` 及本表 |

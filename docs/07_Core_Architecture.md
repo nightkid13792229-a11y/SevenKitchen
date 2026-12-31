@@ -52,6 +52,7 @@
 | 狗狗档案 / 健康 | `domain/dog`、`domain/health`、`interfaces/controllers/dogs*`、`health-*`、`vaccine-*`、`allergy-*` | 档案、体重、体况、疫苗、过敏、健康记录、分享 |
 | 食谱 / 营养 | `domain/recipe`、`application/recipe*`、`recipe-designer`、`nutrition-*` | 食谱、设计器确定性基座（评估、补剂求解、版本、入仓直交、上架）、营养计算与治理；AI 自动化设计、文案与封面生成已迁至外部 Agent 技能 `.agents/skills/recipe-design/`（2026-12-25） |
 | 订单 / 支付 / 售后 | `domain/order`、`application/order*`、`payments`、`aftersale*` | 下单、支付、订单中心、售后 |
+| 试吃装 | `application/tasting-pack`、`interfaces/controllers/tasting-pack.controller.ts` | 每道固定 2 袋 × 100g、包邮一口价（目标利润率 + 冷链运费）、单食谱 100g 试吃袋库存与 40 袋自动备货排产（`试吃装采购` 与常规日采隔离、`STOCK` 批次禁止致敏源替换）、现货 `PAID` 自助取消与未发货全阶段管理员联动退款取消 |
 | 生产 | `domain/production`、`application/production*`、`staff-production` | 排产、生产批次、厨房任务、照片 |
 | 采购 / 库存 | `domain/purchasing`、`domain/inventory`、`staff-purchasing`、`admin-purchasing` | 采购单、收货、库存流水、SKU |
 | 物流 / 地址 | `domain/shipping`、`shipping*`、`addresses` | 地址、运费、发货、物流模板 |

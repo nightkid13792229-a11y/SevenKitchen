@@ -64,18 +64,20 @@
           </template>
         </el-table-column>
 
-        <el-table-column label="成本 / 售价 / 毛利" width="200">
+        <el-table-column label="成本 / 包邮价 / 毛利" width="230">
           <template #default="{ row }">
             <div class="price-line">
               <span class="price">¥{{ row.unitPrice }}</span>
+              <el-tag size="small" type="success">包邮</el-tag>
               <el-tag v-if="row.isManualPrice" size="small" type="warning">
                 手动定价
               </el-tag>
             </div>
             <div class="muted">
-              成本 ¥{{ row.unitCost }} · 毛利 ¥{{ row.unitProfit }}（{{
-                (row.actualMarginRate * 100).toFixed(1)
-              }}%）
+              成本 ¥{{ row.unitCost }} · 含运费 ¥{{ (row.unitShippingCost ?? 0).toFixed(2) }}
+            </div>
+            <div class="muted">
+              净毛利 ¥{{ row.unitProfit }}（{{ (row.actualMarginRate * 100).toFixed(1) }}%）
             </div>
           </template>
         </el-table-column>
@@ -250,10 +252,11 @@
           <div class="live-quote-box">
             <template v-if="previewLoading">正在按最新成本核算售价...</template>
             <template v-else-if="liveQuote">
-              单套总成本 <strong>¥{{ liveQuote.unitCost.toFixed(2) }}</strong>
-              → 自动核算售价
+              商品成本 <strong>¥{{ liveQuote.unitCost.toFixed(2) }}</strong>
+              + 内含运费 <strong>¥{{ (liveQuote.unitShippingCost ?? 0).toFixed(2) }}</strong>
+              → 自动核算包邮价
               <strong class="price">¥{{ liveQuote.unitPrice.toFixed(2) }}</strong>
-              （单套毛利 ¥{{ liveQuote.unitProfit.toFixed(2) }}，实际利润率
+              （单套净毛利 ¥{{ liveQuote.unitProfit.toFixed(2) }}，商品毛利率
               {{ (liveQuote.actualMarginRate * 100).toFixed(1) }}%）
             </template>
             <template v-else>选择食谱后自动显示实时成本与目标利润率售价</template>
@@ -278,7 +281,7 @@
             恢复自动算价
           </el-button>
           <div class="form-tip-block">
-            留空时实时按「定价设置 → 试吃装」目标利润率公式核算；填写则固定按此商品单价售卖（运费另计）
+            留空时实时按「定价设置 → 试吃装」含邮费包邮公式核算；填写则固定按此包邮价售卖
           </div>
         </el-form-item>
 

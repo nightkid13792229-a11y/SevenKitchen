@@ -4,9 +4,10 @@ import listSrc from '../List.vue?raw';
 import pricingPageSrc from '../../Settings/Pricing.vue?raw';
 
 describe('AdminWeb TastingPack Config.vue (Task 7)', () => {
-  it('使用「试吃装目标利润率」与中文公式说明，包含截单时间与缺货自动制作袋数', () => {
+  it('使用「试吃装目标利润率」与含邮费包邮中文公式说明，包含截单时间与缺货自动制作袋数', () => {
     expect(configSrc).toContain('试吃装目标利润率');
-    expect(configSrc).toContain('商品售价 = 单套总成本 ÷ (1 − 目标利润率)');
+    expect(configSrc).toContain('商品包邮价 = 单套商品成本 ÷ (1 − 目标利润率) + 单套冷链运费');
+    expect(configSrc).toContain('unitShippingCost');
     expect(configSrc).toContain('dailyCutoffTime');
     expect(configSrc).toContain('autoProduceBags');
     expect(configSrc).toContain('shelfLifeMonths');

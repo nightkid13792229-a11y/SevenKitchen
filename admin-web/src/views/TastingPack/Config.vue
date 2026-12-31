@@ -4,7 +4,7 @@
       <div>
         <h2>试吃装定价与履约设置</h2>
         <p class="page-desc">
-          试吃装全系统固定为<strong>每道食谱 2 袋 × 100g</strong>，与鲜食采用同一套「目标利润率」算价体系（运费按重量模板另计，不参与利润率计算）。
+          试吃装全系统固定为<strong>每道食谱 2 袋 × 100g</strong>，与鲜食采用同一套「目标利润率」算价体系，单套冷链运费按实际成本并入包邮价（不参与利润率加成），顾客端统一展示「顺丰冷链包邮」。
           基础人工时薪、间接成本与包材单价复用
           <router-link to="/global-config">全局配置</router-link>。
         </p>
@@ -48,7 +48,7 @@
           />
           <span class="unit-suffix">%</span>
           <span class="form-tip">
-            范围 0% ~ 70%，默认 25%。毛利占最终商品售价的比例（不含运费）
+            范围 0% ~ 70%，默认 25%。仅作用于商品成本，内含运费按实际成本实加不加成
           </span>
         </el-form-item>
 
@@ -67,19 +67,19 @@
         </el-form-item>
 
         <div class="formula-card">
-          <div class="formula-title">算价公式说明（与全站鲜食同源）</div>
+          <div class="formula-title">算价公式说明（含邮费包邮一口价）</div>
           <div class="formula-main">
-            商品售价 = 单套总成本 ÷ (1 − 目标利润率)
+            商品包邮价 = 单套商品成本 ÷ (1 − 目标利润率) + 单套冷链运费
           </div>
           <ol class="formula-steps">
             <li>
-              <strong>第 1 步 · 算单套总成本</strong>：所选每道食谱各 2 袋 × 100g（200g）的原料/补剂成本 + 各食谱分摊人工 + 制造间接费用 + 100g 真空袋/标签 + 整套合算 1 次的冷链泡沫箱与冰袋；
+              <strong>第 1 步 · 算单套商品成本</strong>：所选每道食谱各 2 袋 × 100g（200g）的原料/补剂成本 + 各食谱分摊人工 + 制造间接费用 + 100g 真空袋/标签 + 整套合算 1 次的冷链泡沫箱与冰袋；
             </li>
             <li>
-              <strong>第 2 步 · 按目标利润率推导售价</strong>：用单套总成本除以 (1 − {{ targetMarginPercent }}%)，再按「{{ ROUNDING_MODE_LABELS[form.priceRoundingMode] }}」向上进位；
+              <strong>第 2 步 · 叠加商品目标利润率与冷链运费</strong>：用单套商品成本除以 (1 − {{ targetMarginPercent }}%)，再加上 1 套含包材毛重对应的顺丰冷链参考运费（邮费实加、不加成利润率），再按「{{ ROUNDING_MODE_LABELS[form.priceRoundingMode] }}」向上进位；
             </li>
             <li>
-              <strong>第 3 步 · 运费另计</strong>：运费不参与目标利润率计算，顾客结算时按整单含包材总毛重套用重量运费模板另行计费。
+              <strong>第 3 步 · 顾客端统一包邮</strong>：对外展示含邮费的一口价并标注「顺丰冷链包邮」，结算页不再单独列出运费金额。
             </li>
           </ol>
         </div>
@@ -171,29 +171,29 @@
       <div v-if="quote" class="quote-result">
         <div class="quote-metrics">
           <div class="metric">
-            <div class="metric-label">单套总成本</div>
+            <div class="metric-label">单套商品成本</div>
             <div class="metric-value">¥{{ quote.unitCost.toFixed(2) }}</div>
           </div>
           <div class="metric">
-            <div class="metric-label">进位前理论售价</div>
+            <div class="metric-label">内含冷链运费（1 套）</div>
+            <div class="metric-value">¥{{ (quote.unitShippingCost ?? 0).toFixed(2) }}</div>
+          </div>
+          <div class="metric">
+            <div class="metric-label">进位前理论包邮价</div>
             <div class="metric-value">¥{{ quote.rawUnitPrice.toFixed(2) }}</div>
           </div>
           <div class="metric">
-            <div class="metric-label">最终商品售价</div>
+            <div class="metric-label">最终包邮售价</div>
             <div class="metric-value primary">¥{{ quote.unitPrice.toFixed(2) }}</div>
           </div>
           <div class="metric">
-            <div class="metric-label">单套毛利</div>
+            <div class="metric-label">单套净毛利</div>
             <div class="metric-value">
               ¥{{ quote.unitProfit.toFixed(2) }}
               <span class="metric-sub">
-                （实际利润率 {{ (quote.actualMarginRate * 100).toFixed(1) }}%）
+                （商品毛利率 {{ (quote.actualMarginRate * 100).toFixed(1) }}%）
               </span>
             </div>
-          </div>
-          <div class="metric">
-            <div class="metric-label">参考冷链运费（1 套）</div>
-            <div class="metric-value">¥{{ quote.amountShipping.toFixed(2) }}</div>
           </div>
         </div>
 

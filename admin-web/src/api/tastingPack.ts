@@ -2,7 +2,7 @@
  * 试吃装管理 API
  *
  * 定价口径与全站鲜食统一：商品售价 = ceil(单套总成本 ÷ (1 − 试吃装目标利润率))，
- * 运费按重量模板另计，全系统锁定每道食谱 2 袋 × 100g；
+ * 含邮费包邮一口价（邮费按实际成本并入包邮价），全系统锁定每道食谱 2 袋 × 100g；
  * 库存按单道食谱的 100g 试吃袋管理，缺货时自动触发 40 袋制作与合单采购。
  */
 import api from './index';
@@ -46,6 +46,7 @@ export interface TastingPackRecipeSpec {
 
 export interface TastingPackQuote {
   unitCost: number;
+  unitShippingCost?: number;
   rawUnitPrice: number;
   unitPrice: number;
   unitProfit: number;
@@ -108,6 +109,7 @@ export interface TastingPack {
 
 export interface TastingPackListRow extends TastingPack {
   unitCost: number;
+  unitShippingCost?: number;
   rawUnitPrice: number;
   unitPrice: number;
   unitProfit: number;

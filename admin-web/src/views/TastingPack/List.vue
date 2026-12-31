@@ -68,10 +68,18 @@
           <template #default="{ row }">
             <template v-if="row.pricingAvailable === false">
               <div class="price-line">
-                <el-tag size="small" type="warning">关联食谱已下架</el-tag>
+                <el-tag
+                  size="small"
+                  :type="describePricingUnavailable(row.pricingError).isUnpublished ? 'warning' : 'danger'"
+                >
+                  {{ describePricingUnavailable(row.pricingError).tagLabel }}
+                </el-tag>
               </div>
-              <div class="muted" style="color: #e6a23c">
-                顾客货架已自动隐藏，请点编辑替换食谱
+              <div
+                class="muted"
+                :style="{ color: describePricingUnavailable(row.pricingError).isUnpublished ? '#e6a23c' : '#f56c6c' }"
+              >
+                {{ describePricingUnavailable(row.pricingError).helperText }}
               </div>
               <div v-if="row.pricingError" class="muted">
                 {{ row.pricingError }}
@@ -236,7 +244,17 @@
                 <div v-else class="cover-placeholder">16:9</div>
               </div>
               <div class="recipe-card-info">
-                <div class="recipe-card-name">{{ recipe.name }}</div>
+                <div class="recipe-card-name">
+                  {{ recipe.name }}
+                  <el-tag
+                    v-if="recipe.isUnavailable"
+                    size="small"
+                    type="warning"
+                    style="margin-left: 4px"
+                  >
+                    已下架
+                  </el-tag>
+                </div>
                 <div class="recipe-card-spec">2 袋 × 100g</div>
               </div>
               <div class="recipe-card-ops">
@@ -333,6 +351,11 @@ import {
 } from '@/api/tastingPack';
 import { recipeApi } from '@/api/recipes';
 import { RecipeStatus, type RecipeSummary } from '@/types/recipe';
+import {
+  buildSelectedRecipeCards,
+  createLatestRequestGuard,
+  describePricingUnavailable,
+} from './tastingPackHelpers';
 
 const loading = ref(false);
 const saving = ref(false);
@@ -348,7 +371,10 @@ const selectedRecipeIds = ref<string[]>([]);
 
 const previewLoading = ref(false);
 const liveQuote = ref<TastingPackQuote | null>(null);
-let previewRequestSeq = 0;
+const previewGuard = createLatestRequestGuard();
+const editingSnapshotItems = ref<
+  Array<{ recipeId: string; name?: string | null; coverImageUrl?: string | null }>
+>([]);
 
 const form = ref({
   name: '',
@@ -368,21 +394,28 @@ const recipeById = computed(() => {
   return map;
 });
 
+const snapshotItemsById = computed(() => {
+  const map = new Map<string, { name?: string | null; coverImageUrl?: string | null }>();
+  for (const item of editingSnapshotItems.value) {
+    if (item.recipeId) {
+      map.set(item.recipeId, item);
+    }
+  }
+  return map;
+});
+
 const selectedRecipeCards = computed(() =>
-  selectedRecipeIds.value.map((recipeId) => {
-    const found = recipeById.value.get(recipeId);
-    return {
-      recipeId,
-      name: found?.name || recipeId,
-      coverImageUrl: (found as any)?.coverImageUrl || null,
-    };
+  buildSelectedRecipeCards({
+    selectedRecipeIds: selectedRecipeIds.value,
+    publicRecipesById: recipeById.value,
+    snapshotItemsById: snapshotItemsById.value,
   }),
 );
 
 watch(
   [selectedRecipeIds, () => form.value.manualPrice],
   async ([ids]) => {
-    const seq = ++previewRequestSeq;
+    const seq = previewGuard.next();
     if (!dialogVisible.value || ids.length === 0) {
       liveQuote.value = null;
       previewLoading.value = false;
@@ -399,15 +432,15 @@ watch(
         sets: 1,
         manualUnitPrice: form.value.manualPrice,
       });
-      if (seq === previewRequestSeq) {
+      if (previewGuard.isLatest(seq)) {
         liveQuote.value = nextQuote;
       }
     } catch {
-      if (seq === previewRequestSeq) {
+      if (previewGuard.isLatest(seq)) {
         liveQuote.value = null;
       }
     } finally {
-      if (seq === previewRequestSeq) {
+      if (previewGuard.isLatest(seq)) {
         previewLoading.value = false;
       }
     }
@@ -467,6 +500,7 @@ function resetForm() {
     sortOrder: 0,
   };
   selectedRecipeIds.value = [];
+  editingSnapshotItems.value = [];
   liveQuote.value = null;
   dialogError.value = '';
 }
@@ -486,6 +520,11 @@ function openEdit(row: TastingPackListRow) {
     manualPrice: row.manualPrice,
     sortOrder: row.sortOrder,
   };
+  editingSnapshotItems.value = row.items.map((item) => ({
+    recipeId: item.recipeId,
+    name: item.name,
+    coverImageUrl: (item as any).coverImageUrl || null,
+  }));
   selectedRecipeIds.value = row.items.map((item) => item.recipeId);
   dialogError.value = '';
   dialogVisible.value = true;

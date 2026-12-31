@@ -49,9 +49,10 @@ describe('AdminWeb TastingPack List.vue (Task 7)', () => {
     expect(configSrc).not.toContain('1 袋 × 100g');
   });
 
-  it('下架食谱降级提示与算价防竞态令牌已就位', () => {
+  it('下架食谱降级提示与算价防竞态令牌已就位（接入纯函数守卫）', () => {
     expect(listSrc).toContain('pricingAvailable === false');
-    expect(listSrc).toContain('关联食谱已下架');
-    expect(listSrc).toContain('previewRequestSeq');
+    expect(listSrc).toContain('describePricingUnavailable');
+    expect(listSrc).toContain('buildSelectedRecipeCards');
+    expect(listSrc).toContain('previewGuard');
   });
 });

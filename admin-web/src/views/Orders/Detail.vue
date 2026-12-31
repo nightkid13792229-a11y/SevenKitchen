@@ -772,7 +772,15 @@
           <!-- AFTERSALE状态：支持多食谱局部重做、试吃装免费补发与按菜品部分退款 -->
           <template v-else-if="order.status === OrderStatusEnum.AFTERSALE">
             <el-button
-              v-if="order.type === OrderTypeEnum.TASTING_PACK && order.shippedAt"
+              v-if="
+                canShowTastingAftersaleReship({
+                  isAdmin,
+                  orderType: order.type,
+                  orderStatus: order.status,
+                  aftersaleType: order.aftersaleType,
+                  shippedAt: order.shippedAt,
+                })
+              "
               type="warning"
               @click="openAftersaleDialog('reshipped')"
             >
@@ -1016,6 +1024,7 @@ import { orderTypeLabel, orderTypeTagType } from './orderType';
 
 import { ref, computed, onMounted, reactive, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { canShowTastingAftersaleReship } from './tastingPackOrderActions'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import OrderTimeline from './components/OrderTimeline.vue'
 import CancelDialog, { type CancelDialogOrderMeta } from './components/CancelDialog.vue'
@@ -1885,9 +1894,20 @@ const handleReshipTastingPack = async () => {
     const reason = String(promptRes.value || '').trim()
     reshipping.value = true
     const created = await orderApi.reshipOrder(order.value.id, { reason })
-    ElMessage.success(`已生成 0 元免费补发单：${created?.orderNo || created?.id || ''}`)
+    const reshipNo = created?.orderNo || created?.id || ''
     reloadAll()
     emit('refresh')
+    if (created?.id) {
+      ElMessageBox.confirm(
+        `已生成 0 元免费补发单：${reshipNo}，是否立即打开查看？`,
+        '补发单已创建',
+        { confirmButtonText: '查看补发单', cancelButtonText: '留在当前页', type: 'success' },
+      )
+        .then(() => router.push(`/orders/${created.id}`))
+        .catch(() => {})
+    } else {
+      ElMessage.success(`已生成 0 元免费补发单：${reshipNo}`)
+    }
   } catch (err: any) {
     if (err === 'cancel' || err === 'close') return
     if (err?.message) ElMessage.error(err.message)
@@ -1943,6 +1963,20 @@ const submitAftersaleResolve = async () => {
         : {})
     })
     if (aftersaleForm.resolutionType === 'reshipped' && res?.reshipOrderNo) {
+      const targetId = res.reshipOrderId
+      aftersaleDialogVisible.value = false
+      reloadAll()
+      emit('refresh')
+      if (targetId) {
+        ElMessageBox.confirm(
+          `已生成 0 元免费补发单：${res.reshipOrderNo}，是否立即打开查看？`,
+          '补发单已创建',
+          { confirmButtonText: '查看补发单', cancelButtonText: '留在当前页', type: 'success' },
+        )
+          .then(() => router.push(`/orders/${targetId}`))
+          .catch(() => {})
+        return
+      }
       ElMessage.success(`已生成 0 元免费补发单：${res.reshipOrderNo}`)
     } else if (aftersaleForm.resolutionType === 'remade' && res?.remakeOrderNo) {
       ElMessage.success(`已生成 0 元重做单：${res.remakeOrderNo}`)

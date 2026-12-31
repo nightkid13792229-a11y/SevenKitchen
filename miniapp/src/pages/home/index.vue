@@ -102,7 +102,7 @@
             <view class="section-accent" aria-hidden="true"></view>
             <text class="custom-recipe-title">定制食谱</text>
           </view>
-          <text class="custom-recipe-desc">过敏挑食调理，专属配方</text>
+          <text class="custom-recipe-desc">过敏、挑食、调理，专属配方</text>
         </view>
         <view class="custom-recipe-action">
           <view class="custom-recipe-action-copy">
@@ -4204,7 +4204,7 @@ function viewRecipe(recipeId: string, dogId?: string | null) {
 // 拉取食谱参考价（每100g、已含运费）。接口未就绪或失败时静默降级：不展示价格。
 const tastingPackEntry = ref({
   visible: false,
-  name: '多种口味试吃装',
+  name: '试吃装',
   desc: '多味尝鲜 · 顺丰包邮',
   priceText: '',
   code: '',
@@ -4234,7 +4234,7 @@ async function loadTastingPackEntry() {
     const totalBags = first.items.length * bagsPerRecipe
     tastingPackEntry.value = {
       visible: true,
-      name: items.length === 1 ? first.name : '鲜食试吃装 · 100g/袋',
+      name: '试吃装',
       desc: `${first.items.length}味共${totalBags}袋 · 顺丰包邮`,
       priceText: items.length === 1 ? `¥${first.unitPrice}/套` : `¥${first.unitPrice}起`,
       code: items.length === 1 ? first.code : '',
@@ -5245,7 +5245,7 @@ defineOptions({
 .home-featured-entries--split .custom-recipe-desc,
 .home-featured-entries--split .tpe-desc {
   margin-top: 8rpx;
-  font-size: 22rpx;
+  font-size: 21rpx;
   line-height: 1.4;
   white-space: nowrap;
   overflow: hidden;

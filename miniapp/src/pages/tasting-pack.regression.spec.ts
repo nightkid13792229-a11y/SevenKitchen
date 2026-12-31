@@ -37,7 +37,8 @@ describe('试吃装 · 首页常驻入口（0 库存不隐藏，单款直达详�
     expect(source).toContain('顺丰包邮');
     expect(source).not.toContain('免凑起订量');
     expect(source).not.toContain('不用凑起订量');
-    expect(source).toContain('过敏挑食调理，专属配方');
+    expect(source).toContain('过敏、挑食、调理，专属配方');
+    expect(source).toContain("name: '试吃装'");
     expect(source).toContain('味共${totalBags}袋 · 顺丰包邮');
   });
 

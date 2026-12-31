@@ -37,7 +37,8 @@ describe('试吃装 · 首页常驻入口（0 库存不隐藏，单款直达详�
     expect(source).toContain('顺丰包邮');
     expect(source).not.toContain('免凑起订量');
     expect(source).not.toContain('不用凑起订量');
-    expect(source).toContain('身体调理·过敏挑食，专属配方设计');
+    expect(source).toContain('过敏挑食调理，专属配方');
+    expect(source).toContain('味共${totalBags}袋 · 顺丰包邮');
   });
 
   it('入口失败不能影响首页其它内容', () => {

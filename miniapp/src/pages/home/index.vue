@@ -102,7 +102,7 @@
             <view class="section-accent" aria-hidden="true"></view>
             <text class="custom-recipe-title">定制食谱</text>
           </view>
-          <text class="custom-recipe-desc">身体调理·过敏挑食，专属配方设计</text>
+          <text class="custom-recipe-desc">过敏挑食调理，专属配方</text>
         </view>
         <view class="custom-recipe-action">
           <view class="custom-recipe-action-copy">
@@ -4205,7 +4205,7 @@ function viewRecipe(recipeId: string, dogId?: string | null) {
 const tastingPackEntry = ref({
   visible: false,
   name: '多种口味试吃装',
-  desc: '多口味一次尝鲜，每袋独立真空分装',
+  desc: '多味尝鲜 · 顺丰包邮',
   priceText: '',
   code: '',
 })
@@ -4231,11 +4231,11 @@ async function loadTastingPackEntry() {
 
     const first = items[0]
     const bagsPerRecipe = Math.max(1, Number(first.bagsPerRecipe) || 2)
-    const packSpecG = Math.max(1, Number(first.packSpecG) || 100)
+    const totalBags = first.items.length * bagsPerRecipe
     tastingPackEntry.value = {
       visible: true,
       name: items.length === 1 ? first.name : '鲜食试吃装 · 100g/袋',
-      desc: `一次尝 ${first.items.length} 种食谱 · 每道 ${bagsPerRecipe} 袋 · 顺丰包邮`,
+      desc: `${first.items.length}味共${totalBags}袋 · 顺丰包邮`,
       priceText: items.length === 1 ? `¥${first.unitPrice}/套` : `¥${first.unitPrice}起`,
       code: items.length === 1 ? first.code : '',
     }
@@ -5206,7 +5206,7 @@ defineOptions({
   box-sizing: border-box;
 }
 
-/* 并排双卡布局：两张卡片等宽等高、纵向排布、底部按钮基线齐平 */
+/* 并排双卡布局：两张卡片等宽等高、单行小字、底部按钮基线齐平 */
 .home-featured-entries--split .custom-recipe-section,
 .home-featured-entries--split .tasting-pack-entry {
   flex: 1;
@@ -5214,8 +5214,8 @@ defineOptions({
   flex-direction: column;
   align-items: stretch;
   justify-content: space-between;
-  gap: 18rpx;
-  padding: 24rpx 20rpx 22rpx;
+  gap: 16rpx;
+  padding: 22rpx 20rpx 20rpx;
   border-radius: 24rpx;
 }
 
@@ -5244,14 +5244,12 @@ defineOptions({
 
 .home-featured-entries--split .custom-recipe-desc,
 .home-featured-entries--split .tpe-desc {
-  margin-top: 10rpx;
+  margin-top: 8rpx;
   font-size: 22rpx;
-  line-height: 1.45;
-  white-space: normal;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
+  line-height: 1.4;
+  white-space: nowrap;
   overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .home-featured-entries--split .custom-recipe-action,

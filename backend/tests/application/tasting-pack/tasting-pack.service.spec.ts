@@ -155,7 +155,7 @@ function buildService(params: {
 }
 
 describe('试吃装商品 · 组货与固定 100g 规格护栏', () => {
-  it('create() 始终固化 bagsPerRecipe=1 且 packSpecG=100，并捕获 coverImageUrl 与 mainIngredientsSummary', async () => {
+  it('create() 始终固化 bagsPerRecipe=2 且 packSpecG=100，并捕获 coverImageUrl 与 mainIngredientsSummary', async () => {
     const prisma = buildPrismaMock();
     prisma.tastingPack.create.mockImplementation(({ data }: any) => ({
       id: 'pack-1',
@@ -172,19 +172,19 @@ describe('试吃装商品 · 组货与固定 100g 规格护栏', () => {
 
     const pack = await service.create({
       name: '成犬经典试吃装',
-      // 即使调用方传旧规格 2 袋 × 80g，也必须强制锁定为 1 袋 × 100g
-      bagsPerRecipe: 2,
+      // 即使调用方传旧规格 1 袋 × 80g，也必须强制锁定为 2 袋 × 100g
+      bagsPerRecipe: 1,
       packSpecG: 80,
       items: [{ recipeId: 'recipe-1' }],
     });
 
     const createData = prisma.tastingPack.create.mock.calls[0][0].data;
-    expect(createData.bagsPerRecipe).toBe(1);
+    expect(createData.bagsPerRecipe).toBe(2);
     expect(createData.packSpecG).toBe(100);
-    expect(pack.bagsPerRecipe).toBe(1);
+    expect(pack.bagsPerRecipe).toBe(2);
     expect(pack.packSpecG).toBe(100);
-    expect(pack.totalPacks).toBe(1);
-    expect(pack.totalNetWeightG).toBe(100);
+    expect(pack.totalPacks).toBe(2);
+    expect(pack.totalNetWeightG).toBe(200);
     expect(pack.items[0].coverImageUrl).toBe('https://cdn.example.com/a-16x9.jpg');
     expect(pack.items[0].mainIngredientsSummary).toContain('鸡胸肉');
     expect(pack.items[0].mainIngredientsSummary).toContain('三文鱼');

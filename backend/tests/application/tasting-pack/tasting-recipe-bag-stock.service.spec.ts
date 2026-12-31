@@ -263,10 +263,11 @@ describe('TastingRecipeBagStockService · 智能发货日期判定', () => {
     });
 
     expect(reserve.hasShortfall).toBe(true);
-    expect(reserve.shortfalls).toEqual([{ recipeId: 'B', shortfallBags: 1 }]);
+    // 默认每道食谱 2 袋：买 2 套各需 4 袋 → A 锁 4 袋（余 6），B 锁 1 袋、缺口 3 袋
+    expect(reserve.shortfalls).toEqual([{ recipeId: 'B', shortfallBags: 3 }]);
     expect(prisma._stocks.get('A')).toMatchObject({
-      availableBags: 8,
-      reservedBags: 2,
+      availableBags: 6,
+      reservedBags: 4,
     });
     expect(prisma._stocks.get('B')).toMatchObject({
       availableBags: 0,
@@ -276,16 +277,16 @@ describe('TastingRecipeBagStockService · 智能发货日期判定', () => {
       expect.objectContaining({
         orderId: 'order-1',
         recipeId: 'A',
-        requiredBags: 2,
-        reservedFromStockBags: 2,
+        requiredBags: 4,
+        reservedFromStockBags: 4,
         pendingProductionBags: 0,
       }),
       expect.objectContaining({
         orderId: 'order-1',
         recipeId: 'B',
-        requiredBags: 2,
+        requiredBags: 4,
         reservedFromStockBags: 1,
-        pendingProductionBags: 1,
+        pendingProductionBags: 3,
       }),
     ]);
   });
@@ -360,7 +361,7 @@ describe('TastingRecipeBagStockService · 释放、完工自动入库唤醒与�
     const first = await service.releaseForOrder({ orderId: 'order-1' });
     const second = await service.releaseForOrder({ orderId: 'order-1' });
 
-    expect(first.releasedBags).toBe(3); // A=2 + B=1
+    expect(first.releasedBags).toBe(5); // A=4 + B=1
     expect(second.releasedBags).toBe(0);
     expect(prisma._stocks.get('A')).toMatchObject({
       availableBags: 10,
@@ -397,14 +398,14 @@ describe('TastingRecipeBagStockService · 释放、完工自动入库唤醒与�
     expect(res.stockedBags).toBe(40);
     expect(res.readyOrderIds).toEqual(['order-1']);
     expect(prisma._stocks.get('B')).toMatchObject({
-      availableBags: 39,
-      reservedBags: 2, // 原锁 1 + 补齐 1
+      availableBags: 37,
+      reservedBags: 4, // 原锁 1 + 补齐 3
     });
     const allocB = prisma._allocations.find(
       (a: any) => a.orderId === 'order-1' && a.recipeId === 'B',
     );
     expect(allocB.pendingProductionBags).toBe(0);
-    expect(allocB.reservedFromStockBags).toBe(2);
+    expect(allocB.reservedFromStockBags).toBe(4);
     expect(allocB.fulfilledAt).toBeInstanceOf(Date);
   });
 
@@ -430,7 +431,7 @@ describe('TastingRecipeBagStockService · 释放、完工自动入库唤醒与�
 
     await service.stockInFromProduction({ recipeId: 'B', bags: 40 });
     const shipped = await service.consumeOnShipment({ orderId: 'order-1' });
-    expect(shipped.shippedBags).toBe(4);
+    expect(shipped.shippedBags).toBe(8);
     expect(prisma._stocks.get('A').reservedBags).toBe(0);
     expect(prisma._stocks.get('B').reservedBags).toBe(0);
   });
@@ -470,17 +471,17 @@ describe('TastingRecipeBagStockService · 释放、完工自动入库唤醒与�
     expect(prodLedger.availableDelta).toBe(10);
     prodLedger.createdAt = new Date('2026-12-20T09:00:00+08:00');
 
-    // total available = 12，unfrozen = 10，真正已冻满 = 2
+    // total available = 12，unfrozen = 10，真正已冻满 = 2（默认每套 2 袋：1 套可今日发，2 套需 4 袋要等次日）
     const fit = await service.computeSmartShippingEstimate({
       recipeIds: ['A'],
-      sets: 2,
+      sets: 1,
       now,
     });
     expect(fit.isShipsToday).toBe(true);
 
     const needUnfrozen = await service.computeSmartShippingEstimate({
       recipeIds: ['A'],
-      sets: 3,
+      sets: 2,
       now,
     });
     expect(needUnfrozen.isShipsToday).toBe(false);

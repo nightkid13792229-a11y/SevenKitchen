@@ -14,7 +14,7 @@ import { PriceRoundingMode } from '../../domain/pricing/price-rounding';
 
 export const TASTING_PACK_CONFIG_ID = 'singleton';
 export const TASTING_PACK_MAX_SETS_PER_ORDER = 10;
-export const TASTING_PACK_BAGS_PER_RECIPE = 1;
+export const TASTING_PACK_BAGS_PER_RECIPE = 2;
 export const TASTING_PACK_SPEC_G = 100;
 
 const ROUNDING_MODES: string[] = [

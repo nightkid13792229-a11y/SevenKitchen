@@ -50,6 +50,7 @@ export interface TastingPackShippingEstimatorPort {
   computeSmartShippingEstimate(params: {
     recipeIds: string[];
     sets: number;
+    bagsPerRecipe?: number;
     now?: Date;
   }): Promise<TastingPackShippingEstimate>;
 }
@@ -485,6 +486,7 @@ export class TastingPackService {
       return this.shippingEstimator.computeSmartShippingEstimate({
         recipeIds,
         sets,
+        bagsPerRecipe: TASTING_PACK_BAGS_PER_RECIPE,
       });
     }
     const now = new Date();

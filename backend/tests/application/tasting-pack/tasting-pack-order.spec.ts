@@ -242,7 +242,7 @@ describe('试吃装智能下单 · 全现货与缺货排产联动', () => {
     };
   }
 
-  it('全现货下单：锁定 1袋×100g 规格、写入 promisedShippingDate、targetProductionDate=null，付款后触发 onTastingOrderPaid', async () => {
+  it('全现货下单：锁定 2袋×100g 规格、写入 promisedShippingDate、targetProductionDate=null，付款后触发 onTastingOrderPaid', async () => {
     const { service, bagStockService, autoProductionService } =
       buildOrderService({
         hasShortfall: false,
@@ -261,14 +261,15 @@ describe('试吃装智能下单 · 全现货与缺货排产联动', () => {
     expect(order.promisedShippingDate?.toISOString().slice(0, 10)).toBe(
       '2026-12-15',
     );
-    // 2 道菜 × 1 袋 × 2 套 = 4 袋 × 100g = 400g
-    expect(order.items[0].packageCount).toBe(4);
-    expect(order.items[0].quantityG).toBe(400);
+    // 2 道菜 × 2 袋 × 2 套 = 8 袋 × 100g = 800g
+    expect(order.items[0].packageCount).toBe(8);
+    expect(order.items[0].quantityG).toBe(800);
     expect(bagStockService.reserveAndRecordShortfall).toHaveBeenCalledWith(
       expect.objectContaining({
         orderId: order.id,
         recipeIds: ['r1', 'r2'],
         sets: 2,
+        bagsPerRecipe: 2,
       }),
     );
 

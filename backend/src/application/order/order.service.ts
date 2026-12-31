@@ -2794,6 +2794,7 @@ export class OrderService {
         await this.tastingRecipeBagStockService.computeSmartShippingEstimate({
           recipeIds,
           sets,
+          bagsPerRecipe: TASTING_PACK_BAGS_PER_RECIPE,
         });
       promisedShippingDate = TimezoneUtil.parseDateOnly(
         estimate.estimatedShippingDate,
@@ -2891,6 +2892,7 @@ export class OrderService {
             orderId,
             recipeIds,
             sets,
+            bagsPerRecipe: TASTING_PACK_BAGS_PER_RECIPE,
             operatorId: dto.customerId,
           });
         if (reserveResult.hasShortfall && !order.targetProductionDate) {
@@ -7123,6 +7125,7 @@ export class OrderService {
         await this.tastingRecipeBagStockService.computeSmartShippingEstimate({
           recipeIds: dishRecipeIds,
           sets,
+          bagsPerRecipe,
         });
       promisedShippingDate = TimezoneUtil.parseDateOnly(
         estimate.estimatedShippingDate,
@@ -7214,6 +7217,7 @@ export class OrderService {
             orderId: reshipOrderId,
             recipeIds: dishRecipeIds,
             sets,
+            bagsPerRecipe,
             reason: 'RESHIP_RESERVE',
             operatorId: actorId,
           });

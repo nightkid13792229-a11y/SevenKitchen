@@ -2,7 +2,7 @@
  * 单道食谱 100g 试吃袋库存与智能发货日期引擎
  *
  * 核心设计：
- * 1. 全系统试吃装固定 100g/袋、每套每道食谱 1 袋；多款试吃装共享同一道食谱的 100g 试吃袋库存。
+ * 1. 全系统试吃装固定 100g/袋、每套每道食谱 2 袋；多款试吃装共享同一道食谱的 100g 试吃袋库存。
  * 2. 智能发货日期：
  *    - 全部食谱现货充足：上海时间早于截单时间（默认 18:00）当天发货，否则次日发货；
  *    - 任一食谱不足：整单不拆分，复用鲜食排期（00:00–05:59 当日制作、次日发货；06:00–23:59 次日制作、后天发货），
@@ -15,7 +15,10 @@ import type { Prisma } from '@prisma/client';
 import { getCurrentFreezeWindowStart } from '../../domain/shipping/shipping-readiness';
 import { PrismaService } from '../../infrastructure/prisma.service';
 import { TimezoneUtil } from '../../utils/timezone.util';
-import { TastingPackConfigService } from './tasting-pack-config.service';
+import {
+  TASTING_PACK_BAGS_PER_RECIPE,
+  TastingPackConfigService,
+} from './tasting-pack-config.service';
 import type {
   TastingPackShippingEstimate,
   TastingPackShippingEstimatorPort,
@@ -55,10 +58,19 @@ export class TastingRecipeBagStockService
   async computeSmartShippingEstimate(params: {
     recipeIds: string[];
     sets: number;
+    bagsPerRecipe?: number;
     now?: Date;
   }): Promise<SmartShippingEstimate> {
     const uniqueIds = Array.from(new Set(params.recipeIds.filter(Boolean)));
     const sets = Math.max(1, Math.floor(Number(params.sets) || 1));
+    const bagsPerRecipe = Math.max(
+      1,
+      Math.floor(
+        Number(params.bagsPerRecipe ?? TASTING_PACK_BAGS_PER_RECIPE) ||
+          TASTING_PACK_BAGS_PER_RECIPE,
+      ),
+    );
+    const requiredBags = sets * bagsPerRecipe;
     const now = params.now ?? new Date();
 
     const [config, stockRows] = await Promise.all([
@@ -76,7 +88,7 @@ export class TastingRecipeBagStockService
     }
 
     const shortfallRecipeIds = uniqueIds.filter(
-      (recipeId) => (availableByRecipe.get(recipeId) ?? 0) < sets,
+      (recipeId) => (availableByRecipe.get(recipeId) ?? 0) < requiredBags,
     );
 
     if (shortfallRecipeIds.length === 0) {
@@ -85,7 +97,7 @@ export class TastingRecipeBagStockService
       const hasUnfrozenSpotOnly = uniqueIds.some((recipeId) => {
         const available = availableByRecipe.get(recipeId) ?? 0;
         const unfrozen = unfrozenMap.get(recipeId) ?? 0;
-        return Math.max(0, available - unfrozen) < sets;
+        return Math.max(0, available - unfrozen) < requiredBags;
       });
       const isShipsToday =
         !hasUnfrozenSpotOnly &&
@@ -134,6 +146,7 @@ export class TastingRecipeBagStockService
     orderId: string;
     recipeIds: string[];
     sets: number;
+    bagsPerRecipe?: number;
     reason?: 'ORDER_RESERVE' | 'RESHIP_RESERVE';
     operatorId?: string | null;
   }): Promise<{
@@ -142,6 +155,14 @@ export class TastingRecipeBagStockService
   }> {
     const uniqueIds = Array.from(new Set(params.recipeIds.filter(Boolean))).sort();
     const sets = Math.max(1, Math.floor(Number(params.sets) || 1));
+    const bagsPerRecipe = Math.max(
+      1,
+      Math.floor(
+        Number(params.bagsPerRecipe ?? TASTING_PACK_BAGS_PER_RECIPE) ||
+          TASTING_PACK_BAGS_PER_RECIPE,
+      ),
+    );
+    const requiredBags = sets * bagsPerRecipe;
     const reason = params.reason ?? 'ORDER_RESERVE';
 
     return this.prisma.$transaction(async (tx) => {
@@ -169,8 +190,8 @@ export class TastingRecipeBagStockService
           });
         }
 
-        const locked = Math.min(Math.max(0, stock.availableBags), sets);
-        const shortfall = sets - locked;
+        const locked = Math.min(Math.max(0, stock.availableBags), requiredBags);
+        const shortfall = requiredBags - locked;
 
         if (locked > 0) {
           await tx.tastingRecipeBagStock.update({
@@ -197,7 +218,7 @@ export class TastingRecipeBagStockService
           data: {
             orderId: params.orderId,
             recipeId,
-            requiredBags: sets,
+            requiredBags,
             reservedFromStockBags: locked,
             pendingProductionBags: shortfall,
             linkedProductionPlanId: null,

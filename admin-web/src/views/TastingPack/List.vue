@@ -4,7 +4,7 @@
       <div>
         <h2>试吃装商品</h2>
         <p class="page-desc">
-          全系统试吃装统一锁定为<strong>每道食谱 1 袋 × 100g</strong>。售价按「目标利润率」自动核算，规则在
+          全系统试吃装统一锁定为<strong>每道食谱 2 袋 × 100g</strong>。售价按「目标利润率」自动核算，规则在
           <router-link to="/settings/pricing?tab=tasting">定价设置 → 试吃装</router-link>维护。
         </p>
       </div>
@@ -46,7 +46,7 @@
           </template>
         </el-table-column>
 
-        <el-table-column label="包含食谱（固定 1 袋 × 100g / 道）" min-width="240">
+        <el-table-column label="包含食谱（固定 2 袋 × 100g / 道）" min-width="240">
           <template #default="{ row }">
             <div class="items-cell">
               <el-tag
@@ -59,7 +59,7 @@
               </el-tag>
             </div>
             <div class="muted">
-              共 {{ row.items.length }} 袋 · 总净重 {{ row.items.length * 100 }}g
+              共 {{ row.totalPacks || row.items.length * (row.bagsPerRecipe || 2) }} 袋 · 总净重 {{ row.totalNetWeightG || row.items.length * (row.bagsPerRecipe || 2) * (row.packSpecG || 100) }}g
             </div>
           </template>
         </el-table-column>
@@ -201,8 +201,8 @@
             />
           </el-select>
           <div class="form-tip-block">
-            仅展示已公开食谱（不含私有定制与草稿）。全系统固定 <strong>1 袋 × 100g / 道</strong>，当前合计：
-            <strong>共 {{ selectedRecipeIds.length }} 袋 · 总净重 {{ selectedRecipeIds.length * 100 }}g</strong>
+            仅展示已公开食谱（不含私有定制与草稿）。全系统固定 <strong>2 袋 × 100g / 道</strong>，当前合计：
+            <strong>共 {{ selectedRecipeIds.length * 2 }} 袋 · 总净重 {{ selectedRecipeIds.length * 200 }}g</strong>
           </div>
 
           <div v-if="selectedRecipeCards.length > 0" class="selected-recipe-grid">
@@ -222,7 +222,7 @@
               </div>
               <div class="recipe-card-info">
                 <div class="recipe-card-name">{{ recipe.name }}</div>
-                <div class="recipe-card-spec">1 袋 × 100g</div>
+                <div class="recipe-card-spec">2 袋 × 100g</div>
               </div>
               <div class="recipe-card-ops">
                 <el-button
@@ -374,7 +374,7 @@ watch(
       liveQuote.value = await tastingPackApi.quotePreview({
         specs: ids.map((recipeId) => ({
           recipeId,
-          packageCount: 1,
+          packageCount: 2,
           packageSpecG: 100,
         })),
         sets: 1,

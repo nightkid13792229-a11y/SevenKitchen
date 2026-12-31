@@ -31,7 +31,7 @@ const tab = useQueryTab('tab', tabs, 'products');
 
 const descriptions: Record<(typeof tabs)[number], string> = {
   products:
-    '全系统试吃装统一锁定每道食谱 1 袋 × 100g；售价按「定价设置 → 试吃装」目标利润率自动核算。',
+    '全系统试吃装统一锁定每道食谱 2 袋 × 100g；售价按「定价设置 → 试吃装」目标利润率自动核算。',
   stock:
     '按单道食谱管理 100g 试吃袋库存：多款试吃装共享库存，缺货自动排产 40 袋，厨房完工自动入库并唤醒待发货订单。',
 };

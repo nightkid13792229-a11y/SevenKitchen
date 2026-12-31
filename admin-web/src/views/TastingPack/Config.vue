@@ -4,7 +4,7 @@
       <div>
         <h2>试吃装定价与履约设置</h2>
         <p class="page-desc">
-          试吃装全系统固定为<strong>每道食谱 1 袋 × 100g</strong>，与鲜食采用同一套「目标利润率」算价体系（运费按重量模板另计，不参与利润率计算）。
+          试吃装全系统固定为<strong>每道食谱 2 袋 × 100g</strong>，与鲜食采用同一套「目标利润率」算价体系（运费按重量模板另计，不参与利润率计算）。
           基础人工时薪、间接成本与包材单价复用
           <router-link to="/global-config">全局配置</router-link>。
         </p>
@@ -73,7 +73,7 @@
           </div>
           <ol class="formula-steps">
             <li>
-              <strong>第 1 步 · 算单套总成本</strong>：所选每道食谱各 100g 的原料/补剂成本 + 各食谱分摊人工 + 制造间接费用 + 100g 真空袋/标签 + 整套合算 1 次的冷链泡沫箱与冰袋；
+              <strong>第 1 步 · 算单套总成本</strong>：所选每道食谱各 2 袋 × 100g（200g）的原料/补剂成本 + 各食谱分摊人工 + 制造间接费用 + 100g 真空袋/标签 + 整套合算 1 次的冷链泡沫箱与冰袋；
             </li>
             <li>
               <strong>第 2 步 · 按目标利润率推导售价</strong>：用单套总成本除以 (1 − {{ targetMarginPercent }}%)，再按「{{ ROUNDING_MODE_LABELS[form.priceRoundingMode] }}」向上进位；
@@ -134,7 +134,7 @@
         <div class="card-header">
           <span>实时定价验算</span>
           <span class="card-header-desc">
-            任选几道公开食谱（默认每道 1 袋 × 100g），按上方参数即时验算四项成本与最终售价
+            任选几道公开食谱（默认每道 2 袋 × 100g），按上方参数即时验算四项成本与最终售价
           </span>
         </div>
       </template>
@@ -310,7 +310,7 @@ async function handleQuote() {
     quote.value = await tastingPackApi.quotePreview({
       specs: previewRecipeIds.value.map((recipeId) => ({
         recipeId,
-        packageCount: 1,
+        packageCount: 2,
         packageSpecG: 100,
       })),
       sets: 1,

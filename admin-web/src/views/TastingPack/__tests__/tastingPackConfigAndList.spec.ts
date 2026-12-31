@@ -36,11 +36,15 @@ describe('AdminWeb TastingPack List.vue (Task 7)', () => {
     expect(listSrc).toContain('manualPrice');
   });
 
-  it('移除每道菜袋数、每袋克重、单次限购、划线价等冗余输入', () => {
+  it('移除每道菜袋数、每袋克重、单次限购、划线价等冗余输入，并统一展示每道 2 袋 × 100g 规格', () => {
     expect(listSrc).not.toContain('每道菜袋数');
     expect(listSrc).not.toContain('每袋克重');
     expect(listSrc).not.toContain('单次限购');
     expect(listSrc).not.toContain('maxSetsOverride');
     expect(listSrc).not.toContain('unitListPrice');
+    expect(listSrc).toContain('2 袋 × 100g');
+    expect(listSrc).not.toContain('1 袋 × 100g');
+    expect(configSrc).toContain('2 袋 × 100g');
+    expect(configSrc).not.toContain('1 袋 × 100g');
   });
 });

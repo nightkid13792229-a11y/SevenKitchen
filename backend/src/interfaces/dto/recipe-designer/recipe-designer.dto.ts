@@ -31,6 +31,13 @@ import { ORDERED_RECIPE_SERIES_LIFE_STAGES } from '../../../domain/recipe/recipe
  * 产品线分阶段发布允许配置的生命阶段代码（2026-10-22）。
  * 与设计器阶段、`RecipeSeriesLifeStage` 完全一致，避免前端自造代码。
  */
+const parseOptionalBooleanQuery = ({ value }: { value: unknown }) => {
+  if (value === undefined || value === null || value === '') return undefined;
+  if (value === true || value === 'true' || value === '1') return true;
+  if (value === false || value === 'false' || value === '0') return false;
+  return value;
+};
+
 export const RECIPE_SERIES_RELEASE_STAGE_CODES = [
   ...ORDERED_RECIPE_SERIES_LIFE_STAGES,
 ];
@@ -149,13 +156,13 @@ export class ListRecipeDesignerSeriesDto {
    * 下推到 where / count，避免前端只过滤当前页导致分页总数不对。
    */
   @IsOptional()
-  @Transform(({ value }) => value === true || value === 'true' || value === '1')
+  @Transform(parseOptionalBooleanQuery)
   @IsBoolean()
   hasReleaseDraft?: boolean;
 
   /** 商城产品线视图排除历史私人定制（2026-12-09 管理员列表升级） */
   @IsOptional()
-  @Transform(({ value }) => value === true || value === 'true' || value === '1')
+  @Transform(parseOptionalBooleanQuery)
   @IsBoolean()
   excludePrivateCustom?: boolean;
 
@@ -169,14 +176,14 @@ export class ListRecipeDesignerSeriesDto {
   @IsIn(RECIPE_DESIGNER_SERIES_ISSUE_FILTERS)
   issueFilter?: RecipeDesignerSeriesIssueFilter;
 
-  /** 排序方式：默认最近更新倒序 */
+  /** 排序方式：默认上架优先，再按首版时间降序 */
   @IsOptional()
   @IsIn(RECIPE_DESIGNER_SERIES_SORT_OPTIONS)
   sortBy?: RecipeDesignerSeriesSortBy;
 
   /** 是否附带管理员顶部待办汇总数字 */
   @IsOptional()
-  @Transform(({ value }) => value === true || value === 'true' || value === '1')
+  @Transform(parseOptionalBooleanQuery)
   @IsBoolean()
   includeSummary?: boolean;
 }
@@ -323,7 +330,7 @@ export class ListRecipeDesignerIngredientOptionsDto {
 
   /** 只返回启用采购（在采）原料；下推到数据库分页避免过滤后当前页无法翻页 */
   @IsOptional()
-  @Transform(({ value }) => value === true || value === 'true' || value === '1')
+  @Transform(parseOptionalBooleanQuery)
   @IsBoolean()
   procurementEnabled?: boolean;
 

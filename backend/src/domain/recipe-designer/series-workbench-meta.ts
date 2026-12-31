@@ -119,6 +119,7 @@ export function resolveEffectiveSeriesWorkbenchPresentation(
 export interface SeriesWorkbenchFilterableCard {
   id: string;
   name: string;
+  businessStatus?: string | null;
   coverImageUrl?: string | null;
   taxonomyNodeIds?: string[];
   hasReleaseDraft?: boolean;
@@ -178,6 +179,66 @@ function toTimestamp(value?: Date | string | null): number {
   return Number.isFinite(ms) ? ms : 0;
 }
 
+/**
+ * 系列的真实首版时间（与小程序橱窗 `buildPublicSeriesAggregateMap` 同口径）：
+ * 取 `series.createdAt` 与其下历史食谱版本 `createdAt` 中最早者，
+ * 让早期同一秒批量迁入系列表的老食谱仍按最初诞生时间排序，新建系列则稳居最前。
+ */
+export function resolveSeriesEffectiveCreatedAt(series: {
+  createdAt?: Date | string | null;
+  recipes?: Array<{ createdAt?: Date | string | null }> | null;
+}): Date | string | null {
+  const candidates: Array<{ value: Date | string; ms: number }> = [];
+  const pushCandidate = (value?: Date | string | null) => {
+    if (!value) return;
+    const ms =
+      value instanceof Date ? value.getTime() : new Date(value).getTime();
+    if (Number.isFinite(ms)) {
+      candidates.push({ value, ms });
+    }
+  };
+  pushCandidate(series.createdAt);
+  for (const recipe of series.recipes ?? []) {
+    pushCandidate(recipe.createdAt);
+  }
+  if (candidates.length === 0) {
+    return series.createdAt ?? null;
+  }
+  candidates.sort((a, b) => a.ms - b.ms);
+  return candidates[0].value;
+}
+
+export function getSeriesBusinessStatusSortRank(status?: string | null): number {
+  if (status === 'PUBLIC') return 0;
+  if (status === 'DRAFT') return 1;
+  return 2;
+}
+
+export function compareSeriesStatusThenFirstVersionDesc(
+  a: {
+    id: string;
+    businessStatus?: string | null;
+    createdAt?: Date | string | null;
+    updatedAt?: Date | string | null;
+  },
+  b: {
+    id: string;
+    businessStatus?: string | null;
+    createdAt?: Date | string | null;
+    updatedAt?: Date | string | null;
+  },
+): number {
+  const statusDiff =
+    getSeriesBusinessStatusSortRank(a.businessStatus) -
+    getSeriesBusinessStatusSortRank(b.businessStatus);
+  if (statusDiff !== 0) return statusDiff;
+  const createdDiff = toTimestamp(b.createdAt) - toTimestamp(a.createdAt);
+  if (createdDiff !== 0) return createdDiff;
+  const updatedDiff = toTimestamp(b.updatedAt) - toTimestamp(a.updatedAt);
+  if (updatedDiff !== 0) return updatedDiff;
+  return b.id.localeCompare(a.id);
+}
+
 export function sortSeriesWorkbenchCards<T extends SeriesWorkbenchFilterableCard>(
   cards: T[],
   sortBy: RecipeDesignerSeriesSortBy = 'CREATED_DESC',
@@ -191,8 +252,7 @@ export function sortSeriesWorkbenchCards<T extends SeriesWorkbenchFilterableCard
       const diff = b.publishedStageCount - a.publishedStageCount;
       if (diff !== 0) return diff;
     } else if (sortBy === 'CREATED_DESC') {
-      const diff = toTimestamp(b.createdAt) - toTimestamp(a.createdAt);
-      if (diff !== 0) return diff;
+      return compareSeriesStatusThenFirstVersionDesc(a, b);
     }
     const updatedDiff = toTimestamp(b.updatedAt) - toTimestamp(a.updatedAt);
     if (updatedDiff !== 0) return updatedDiff;

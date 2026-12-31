@@ -637,5 +637,72 @@ describe('RecipeTaxonomy Panorama, Draft Direct-Write & Effective Shelf Context'
       expect(proteinKind.nodes.map((n) => n.name)).toEqual(['鸡']);
       expect(proteinKind.totalLeafCount).toBe(1);
     });
+
+    it('getPanorama sorts series with PUBLIC first, then DRAFT, each by effective first-version time descending', async () => {
+      const prisma: any = {
+        recipeTaxonomyKind: {
+          findMany: jest.fn().mockResolvedValue([kinds[0]]),
+        },
+        recipeTaxonomyNode: {
+          findMany: jest.fn().mockResolvedValue([]),
+        },
+        recipeSeries: {
+          findMany: jest.fn().mockResolvedValue([
+            {
+              id: 'draft-new',
+              name: '草稿新',
+              businessStatus: 'DRAFT',
+              releaseDraft: null,
+              createdAt: new Date('2026-12-29T00:00:00Z'),
+              updatedAt: new Date('2026-12-30T00:00:00Z'),
+              recipes: [{ createdAt: new Date('2026-12-30T00:00:00Z') }],
+              taxonomyLinks: [],
+            },
+            {
+              id: 'pub-old',
+              name: '上架旧',
+              businessStatus: 'PUBLIC',
+              releaseDraft: null,
+              createdAt: new Date('2026-06-10T00:00:00Z'),
+              updatedAt: new Date('2026-12-31T00:00:00Z'),
+              recipes: [{ createdAt: new Date('2025-12-31T00:00:00Z') }],
+              taxonomyLinks: [],
+            },
+            {
+              id: 'draft-old',
+              name: '草稿旧',
+              businessStatus: 'DRAFT',
+              releaseDraft: null,
+              createdAt: new Date('2026-06-06T00:00:00Z'),
+              updatedAt: new Date('2026-12-31T00:00:00Z'),
+              recipes: [{ createdAt: new Date('2026-01-13T00:00:00Z') }],
+              taxonomyLinks: [],
+            },
+            {
+              id: 'pub-new',
+              name: '上架新',
+              businessStatus: 'PUBLIC',
+              releaseDraft: null,
+              createdAt: new Date('2026-10-14T00:00:00Z'),
+              updatedAt: new Date('2026-11-08T00:00:00Z'),
+              recipes: [{ createdAt: new Date('2026-10-14T01:00:00Z') }],
+              taxonomyLinks: [],
+            },
+          ]),
+        },
+        designRecipe: {
+          findMany: jest.fn().mockResolvedValue([]),
+        },
+      };
+
+      const service = new RecipeTaxonomyService(prisma);
+      const panorama = await service.getPanorama();
+      expect(panorama.series.map((s) => s.seriesId)).toEqual([
+        'pub-new',
+        'pub-old',
+        'draft-new',
+        'draft-old',
+      ]);
+    });
   });
 });

@@ -210,7 +210,7 @@
               class="toolbar-select toolbar-select--sort"
               @change="onToolbarFilterChange"
             >
-              <el-option label="排序：最近创建" value="CREATED_DESC" />
+              <el-option label="排序：上架优先 · 首版时间" value="CREATED_DESC" />
               <el-option label="排序：最近更新" value="UPDATED_DESC" />
               <el-option label="排序：已发布阶段（少→多）" value="STAGES_ASC" />
               <el-option label="排序：已发布阶段（多→少）" value="STAGES_DESC" />

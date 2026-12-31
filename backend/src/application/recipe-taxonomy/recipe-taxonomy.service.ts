@@ -22,6 +22,10 @@ import {
 } from '../recipe-designer/series-release-draft.store';
 import { loadSeriesIngredientSummaries } from '../recipe-designer/catalog-port';
 import {
+  compareSeriesStatusThenFirstVersionDesc,
+  resolveSeriesEffectiveCreatedAt,
+} from '../../domain/recipe-designer/series-workbench-meta';
+import {
   validateTaxonomyNodeSelection,
   type ValidatedTaxonomyNode,
 } from './taxonomy-node-validation';
@@ -220,6 +224,11 @@ export class RecipeTaxonomyService {
           name: true,
           businessStatus: true,
           releaseDraft: true,
+          createdAt: true,
+          updatedAt: true,
+          recipes: {
+            select: { createdAt: true },
+          },
           taxonomyLinks: {
             select: { kindId: true, nodeId: true },
           },
@@ -228,10 +237,27 @@ export class RecipeTaxonomyService {
       }),
     ]);
 
+    const sortedSeriesRows = [...seriesRows].sort((a, b) =>
+      compareSeriesStatusThenFirstVersionDesc(
+        {
+          id: a.id,
+          businessStatus: a.businessStatus,
+          createdAt: resolveSeriesEffectiveCreatedAt(a),
+          updatedAt: a.updatedAt,
+        },
+        {
+          id: b.id,
+          businessStatus: b.businessStatus,
+          createdAt: resolveSeriesEffectiveCreatedAt(b),
+          updatedAt: b.updatedAt,
+        },
+      ),
+    );
+
     const kindCodeById = new Map(kinds.map((k) => [k.id, k.code]));
     const ingredientSummaries = await loadSeriesIngredientSummaries(
       this.prisma,
-      seriesRows.map((row) => row.id),
+      sortedSeriesRows.map((row) => row.id),
     );
 
     const directPublishedCount = new Map<string, number>();
@@ -241,7 +267,7 @@ export class RecipeTaxonomyService {
     let unclassifiedPublishedCount = 0;
     let unclassifiedDraftCount = 0;
 
-    const series: CatalogTaxonomyPanoramaResult['series'] = seriesRows.map(
+    const series: CatalogTaxonomyPanoramaResult['series'] = sortedSeriesRows.map(
       (row) => {
         const isPublic = row.businessStatus === 'PUBLIC';
         const liveLinks = (row.taxonomyLinks ?? []).map((link) => ({

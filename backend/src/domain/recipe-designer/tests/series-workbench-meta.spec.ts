@@ -85,4 +85,57 @@ describe('series-workbench-meta', () => {
     expect(sortSeriesWorkbenchCards(cards, 'STAGES_DESC').map((c) => c.id)).toEqual(['c', 'a', 'b']);
     expect(sortSeriesWorkbenchCards(cards, 'UPDATED_DESC').map((c) => c.id)).toEqual(['b', 'c', 'a']);
   });
+
+  it('sorts CREATED_DESC with PUBLIC first, then DRAFT, each by effective first-version time descending', () => {
+    const cards = [
+      {
+        id: 'draft-new',
+        name: 'Draft New',
+        businessStatus: 'DRAFT',
+        publishedStageCount: 0,
+        createdAt: '2026-12-29T00:00:00Z',
+        updatedAt: '2026-12-30T00:00:00Z',
+      },
+      {
+        id: 'pub-old',
+        name: 'Public Old',
+        businessStatus: 'PUBLIC',
+        publishedStageCount: 5,
+        createdAt: '2026-01-10T00:00:00Z',
+        updatedAt: '2026-12-28T00:00:00Z',
+      },
+      {
+        id: 'draft-old',
+        name: 'Draft Old',
+        businessStatus: 'DRAFT',
+        publishedStageCount: 0,
+        createdAt: '2026-03-01T00:00:00Z',
+        updatedAt: '2026-12-29T00:00:00Z',
+      },
+      {
+        id: 'pub-new',
+        name: 'Public New',
+        businessStatus: 'PUBLIC',
+        publishedStageCount: 5,
+        createdAt: '2026-10-14T00:00:00Z',
+        updatedAt: '2026-11-08T00:00:00Z',
+      },
+      {
+        id: 'private-1',
+        name: 'Private',
+        businessStatus: 'PRIVATE_CUSTOM',
+        publishedStageCount: 0,
+        createdAt: '2026-12-31T00:00:00Z',
+        updatedAt: '2026-12-31T00:00:00Z',
+      },
+    ];
+
+    expect(sortSeriesWorkbenchCards(cards, 'CREATED_DESC').map((c) => c.id)).toEqual([
+      'pub-new',
+      'pub-old',
+      'draft-new',
+      'draft-old',
+      'private-1',
+    ]);
+  });
 });

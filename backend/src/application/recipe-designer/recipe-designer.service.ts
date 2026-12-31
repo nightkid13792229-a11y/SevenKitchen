@@ -110,6 +110,7 @@ import {
   matchesSeriesIssueFilter,
   matchesSeriesTaxonomyFilter,
   resolveEffectiveSeriesWorkbenchPresentation,
+  resolveSeriesEffectiveCreatedAt,
   sortSeriesWorkbenchCards,
   type SeriesWorkbenchTaxonomyTag,
 } from '../../domain/recipe-designer/series-workbench-meta';
@@ -6487,24 +6488,7 @@ export class RecipeDesignerService {
   private resolveSeriesEffectiveCreatedAt(
     series: Pick<RecipeSeriesWorkbenchRecord, 'createdAt' | 'recipes'>,
   ): Date | string | null {
-    const candidates: Array<{ value: Date | string; ms: number }> = [];
-    const pushCandidate = (value?: Date | string | null) => {
-      if (!value) return;
-      const ms =
-        value instanceof Date ? value.getTime() : new Date(value).getTime();
-      if (Number.isFinite(ms)) {
-        candidates.push({ value, ms });
-      }
-    };
-    pushCandidate(series.createdAt);
-    for (const recipe of series.recipes ?? []) {
-      pushCandidate(recipe.createdAt);
-    }
-    if (candidates.length === 0) {
-      return series.createdAt ?? null;
-    }
-    candidates.sort((a, b) => a.ms - b.ms);
-    return candidates[0].value;
+    return resolveSeriesEffectiveCreatedAt(series);
   }
 
   private buildCustomerSeriesCard(

@@ -1,5 +1,7 @@
+import { ValidationPipe } from '@nestjs/common';
 import { RecipeDesignerService } from '../../../src/application/recipe-designer/recipe-designer.service';
 import { SupplementTargetService } from '../../../src/application/recipe-designer/supplement-target.service';
+import { ListRecipeDesignerSeriesDto } from '../../../src/interfaces/dto/recipe-designer/recipe-designer.dto';
 import type { PrismaService } from '../../../src/infrastructure/prisma.service';
 
 /**
@@ -452,5 +454,158 @@ describe('RecipeDesignerService · workbench pending status consistency', () => 
     expect(new Date(result.items[2].createdAt).toISOString()).toBe(
       '2025-12-31T20:10:08.000Z',
     );
+  });
+
+  it('orders PUBLIC series before DRAFT series, each by effective first-version time descending', async () => {
+    const draftNewest = makeSeriesRow({
+      id: 'draft-newest',
+      name: '紫薯山药羊里脊',
+      businessStatus: 'DRAFT',
+      createdAt: new Date('2026-12-29T16:57:35.000Z'),
+      updatedAt: new Date('2026-12-30T19:36:28.000Z'),
+      designs: [],
+      recipes: [
+        {
+          id: 'r-lamb-v1',
+          recipeId: 'rec-lamb',
+          version: 1,
+          seriesLifeStage: 'HIGH_ACTIVITY_ADULT',
+          status: 'DRAFT',
+          createdAt: new Date('2026-12-30T19:34:32.000Z'),
+          updatedAt: new Date('2026-12-30T19:34:32.000Z'),
+        },
+      ],
+    });
+    const draftOlder = makeSeriesRow({
+      id: 'draft-older',
+      name: '糙米鸡蛋牛肉',
+      businessStatus: 'DRAFT',
+      createdAt: new Date('2026-06-06T09:24:52.000Z'),
+      updatedAt: new Date('2026-12-28T09:00:00.000Z'),
+      designs: [],
+      recipes: [
+        {
+          id: 'r-egg-v1',
+          recipeId: 'rec-egg',
+          version: 1,
+          seriesLifeStage: 'HIGH_ACTIVITY_ADULT',
+          status: 'DRAFT',
+          createdAt: new Date('2026-01-13T08:21:04.000Z'),
+          updatedAt: new Date('2026-12-28T09:00:00.000Z'),
+        },
+      ],
+    });
+    const pubNewer = makeSeriesRow({
+      id: 'pub-newer',
+      name: '南瓜燕麦鸭胸',
+      businessStatus: 'PUBLIC',
+      createdAt: new Date('2026-10-14T14:03:07.000Z'),
+      updatedAt: new Date('2026-12-28T08:00:00.000Z'),
+      designs: [],
+      recipes: [
+        {
+          id: 'r-duck-v1',
+          recipeId: 'rec-duck',
+          version: 1,
+          seriesLifeStage: 'HIGH_ACTIVITY_ADULT',
+          status: 'PUBLIC',
+          createdAt: new Date('2026-10-14T18:27:47.000Z'),
+          updatedAt: new Date('2026-12-28T08:00:00.000Z'),
+        },
+      ],
+    });
+    const pubOlder = makeSeriesRow({
+      id: 'pub-older',
+      name: '萝卜绿豆猪里脊',
+      businessStatus: 'PUBLIC',
+      createdAt: new Date('2026-06-10T15:14:22.000Z'),
+      updatedAt: new Date('2026-12-28T13:59:00.000Z'),
+      designs: [],
+      recipes: [
+        {
+          id: 'r-radish-v1',
+          recipeId: 'rec-radish',
+          version: 1,
+          seriesLifeStage: 'HIGH_ACTIVITY_ADULT',
+          status: 'PUBLIC',
+          createdAt: new Date('2025-12-31T20:10:08.000Z'),
+          updatedAt: new Date('2026-12-28T13:59:00.000Z'),
+        },
+      ],
+    });
+
+    prisma.recipeSeries.findMany.mockResolvedValueOnce([
+      draftNewest,
+      pubOlder,
+      draftOlder,
+      pubNewer,
+    ]);
+
+    const result: any = await service.listSeries(ADMIN_ACCESS, {
+      designMode: 'CATALOG',
+      page: 1,
+      pageSize: 20,
+    });
+
+    expect(result.items.map((c: any) => c.id)).toEqual([
+      'pub-newer',
+      'pub-older',
+      'draft-newest',
+      'draft-older',
+    ]);
+  });
+
+  it('keeps omitted hasReleaseDraft undefined across double ValidationPipe (global transform:false -> controller transform:true)', async () => {
+    const globalPipe = new ValidationPipe({
+      transform: false,
+      whitelist: false,
+      forbidNonWhitelisted: false,
+    });
+    const controllerPipe = new ValidationPipe({
+      transform: true,
+      whitelist: true,
+    });
+
+    const rawOmitted = {
+      designMode: 'CATALOG',
+      excludePrivateCustom: 'true',
+      issueFilter: 'PENDING_UPDATE',
+      sortBy: 'CREATED_DESC',
+      includeSummary: 'true',
+      page: '1',
+      pageSize: '24',
+    };
+    const afterGlobal = await globalPipe.transform(rawOmitted, {
+      type: 'query',
+      metatype: ListRecipeDesignerSeriesDto,
+    });
+    const afterController = await controllerPipe.transform(afterGlobal, {
+      type: 'query',
+      metatype: ListRecipeDesignerSeriesDto,
+    });
+
+    expect(afterController.hasReleaseDraft).toBeUndefined();
+    expect(afterController.excludePrivateCustom).toBe(true);
+    expect(afterController.includeSummary).toBe(true);
+
+    const explicitFalseAfterGlobal = await globalPipe.transform(
+      { ...rawOmitted, hasReleaseDraft: 'false' },
+      { type: 'query', metatype: ListRecipeDesignerSeriesDto },
+    );
+    const explicitFalseAfterController = await controllerPipe.transform(
+      explicitFalseAfterGlobal,
+      { type: 'query', metatype: ListRecipeDesignerSeriesDto },
+    );
+    expect(explicitFalseAfterController.hasReleaseDraft).toBe(false);
+
+    const explicitTrueAfterGlobal = await globalPipe.transform(
+      { ...rawOmitted, hasReleaseDraft: 'true' },
+      { type: 'query', metatype: ListRecipeDesignerSeriesDto },
+    );
+    const explicitTrueAfterController = await controllerPipe.transform(
+      explicitTrueAfterGlobal,
+      { type: 'query', metatype: ListRecipeDesignerSeriesDto },
+    );
+    expect(explicitTrueAfterController.hasReleaseDraft).toBe(true);
   });
 });

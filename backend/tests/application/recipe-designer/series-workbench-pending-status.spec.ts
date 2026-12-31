@@ -24,6 +24,9 @@ describe('RecipeDesignerService · workbench pending status consistency', () => 
     recipeSeriesCoverBadge: {
       findMany: jest.fn(),
     },
+    recipeSeriesTaxonomy: {
+      findMany: jest.fn(),
+    },
     recipeTaxonomyNode: {
       findMany: jest.fn(),
     },
@@ -44,6 +47,7 @@ describe('RecipeDesignerService · workbench pending status consistency', () => 
     prisma.user.findMany.mockResolvedValue([{ id: 'admin-1' }]);
     prisma.dog.findMany.mockResolvedValue([]);
     prisma.recipeSeriesCoverBadge.findMany.mockResolvedValue([]);
+    prisma.recipeSeriesTaxonomy.findMany.mockResolvedValue([]);
     prisma.recipeTaxonomyNode.findMany.mockResolvedValue([]);
   });
 
@@ -607,5 +611,121 @@ describe('RecipeDesignerService · workbench pending status consistency', () => 
       { type: 'query', metatype: ListRecipeDesignerSeriesDto },
     );
     expect(explicitTrueAfterController.hasReleaseDraft).toBe(true);
+  });
+
+  it('orders PUBLIC series by firstPublishedAt (official shelf launch) rather than earlier draft createdAt', async () => {
+    const createdJanPublishedMar = makeSeriesRow({
+      id: 'pub-mar',
+      name: '一月建稿三月上架',
+      businessStatus: 'PUBLIC',
+      firstPublishedAt: new Date('2026-03-10T00:00:00.000Z'),
+      createdAt: new Date('2026-01-05T00:00:00.000Z'),
+      updatedAt: new Date('2026-03-10T00:00:00.000Z'),
+      designs: [],
+      recipes: [
+        {
+          id: 'r-mar',
+          recipeId: 'rec-mar',
+          version: 1,
+          seriesLifeStage: 'HIGH_ACTIVITY_ADULT',
+          status: 'PUBLIC',
+          createdAt: new Date('2026-03-10T00:00:00.000Z'),
+          updatedAt: new Date('2026-03-10T00:00:00.000Z'),
+        },
+      ],
+    });
+    const createdFebPublishedFeb = makeSeriesRow({
+      id: 'pub-feb',
+      name: '二月建稿二月上架',
+      businessStatus: 'PUBLIC',
+      firstPublishedAt: new Date('2026-02-10T00:00:00.000Z'),
+      createdAt: new Date('2026-02-01T00:00:00.000Z'),
+      updatedAt: new Date('2026-02-10T00:00:00.000Z'),
+      designs: [],
+      recipes: [
+        {
+          id: 'r-feb',
+          recipeId: 'rec-feb',
+          version: 1,
+          seriesLifeStage: 'HIGH_ACTIVITY_ADULT',
+          status: 'PUBLIC',
+          createdAt: new Date('2026-02-10T00:00:00.000Z'),
+          updatedAt: new Date('2026-02-10T00:00:00.000Z'),
+        },
+      ],
+    });
+
+    prisma.recipeSeries.findMany.mockResolvedValueOnce([
+      createdFebPublishedFeb,
+      createdJanPublishedMar,
+    ]);
+
+    const result: any = await service.listSeries(ADMIN_ACCESS, {
+      designMode: 'CATALOG',
+      page: 1,
+      pageSize: 20,
+    });
+
+    expect(result.items.map((c: any) => c.id)).toEqual(['pub-mar', 'pub-feb']);
+    expect(new Date(result.items[0].firstPublishedAt).toISOString()).toBe(
+      '2026-03-10T00:00:00.000Z',
+    );
+  });
+
+  it('does not count a stale releaseDraft equal to live values in summary.hasReleaseDraftCount', async () => {
+    const staleReleaseDraftSeries = makeSeriesRow({
+      id: 'series-stale-draft',
+      name: '南瓜燕麦兔里脊',
+      coverImageUrl: 'https://img.example.com/cover.jpg',
+      coverTitle: null,
+      sellingPoint: '精选低脂兔里脊搭配南瓜燕麦，温和易消化。',
+      targetHealthTags: ['tag-1'],
+      releaseDraftUpdatedAt: new Date('2026-12-30T10:00:00.000Z'),
+      releaseDraft: {
+        name: '南瓜燕麦兔里脊',
+        coverImageUrl: 'https://img.example.com/cover.jpg',
+        coverTitle: null,
+        sellingPoint: '精选低脂兔里脊搭配南瓜燕麦，温和易消化。',
+        targetHealthTags: ['tag-1'],
+        badgeHealthTagIds: [],
+        taxonomy: [{ kindId: 'kind-protein', nodeId: 'node-rabbit' }],
+        touched: ['sellingPoint'],
+      },
+      recipes: [
+        {
+          id: 'row-v1',
+          recipeId: 'rec-1',
+          version: 1,
+          seriesLifeStage: 'LOW_ACTIVITY_ADULT_OR_SENIOR',
+          status: 'PUBLIC',
+          createdAt: new Date('2026-06-11T00:00:00.000Z'),
+          updatedAt: new Date('2026-12-28T08:06:47.000Z'),
+        },
+      ],
+    });
+
+    prisma.recipeSeries.updateMany = jest.fn().mockResolvedValue({ count: 1 });
+    prisma.recipeSeriesTaxonomy.findMany.mockResolvedValue([
+      {
+        seriesId: 'series-stale-draft',
+        kindId: 'kind-protein',
+        nodeId: 'node-rabbit',
+      },
+    ]);
+    prisma.recipeSeries.findMany
+      .mockResolvedValueOnce([staleReleaseDraftSeries])
+      .mockResolvedValueOnce([staleReleaseDraftSeries]);
+
+    const result: any = await service.listSeries(ADMIN_ACCESS, {
+      designMode: 'CATALOG',
+      issueFilter: 'PENDING_UPDATE',
+      page: 1,
+      pageSize: 20,
+      includeSummary: true,
+    });
+
+    expect(result.items).toHaveLength(0);
+    expect(result.total).toBe(0);
+    expect(result.summary.hasReleaseDraftCount).toBe(0);
   });
 });

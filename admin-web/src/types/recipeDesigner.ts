@@ -107,6 +107,7 @@ export interface RecipeDesignerSeriesCard {
   referenceDogName?: string | null
   /** 参考爱犬名称列表：第一位为当前参考犬，其后为历史上发布时记录过的参考犬 */
   referenceDogNames?: string[] | null
+  firstPublishedAt?: string | null
   createdAt?: string | null
   updatedAt?: string
   publishedStageCount: number

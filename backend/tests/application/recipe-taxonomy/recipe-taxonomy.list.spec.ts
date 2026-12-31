@@ -195,10 +195,36 @@ describe('RecipeTaxonomyService.listSeries', () => {
     );
   });
 
-  it('关键词走 name 模糊匹配，并带分页', async () => {
-    const { prisma, service } = createService({ rows: [seriesRow()] });
+  it('关键词走 name 模糊匹配，并按上架优先与首版时间倒序分页', async () => {
+    const rows = [
+      seriesRow({
+        id: 'draft-new',
+        name: '三文鱼草稿新',
+        businessStatus: 'DRAFT',
+        createdAt: new Date('2026-12-29T00:00:00Z'),
+        updatedAt: new Date('2026-12-30T00:00:00Z'),
+      }),
+      seriesRow({
+        id: 'pub-old',
+        name: '三文鱼上架旧',
+        businessStatus: 'PUBLIC',
+        firstPublishedAt: new Date('2026-02-01T00:00:00Z'),
+        createdAt: new Date('2026-01-01T00:00:00Z'),
+        updatedAt: new Date('2026-12-31T00:00:00Z'),
+      }),
+      seriesRow({
+        id: 'pub-new',
+        name: '三文鱼上架新',
+        businessStatus: 'PUBLIC',
+        firstPublishedAt: new Date('2026-11-08T00:00:00Z'),
+        createdAt: new Date('2026-10-14T00:00:00Z'),
+        updatedAt: new Date('2026-11-08T00:00:00Z'),
+      }),
+    ];
+    const { prisma, service } = createService({ rows });
 
-    await service.listSeries({ keyword: '三文鱼', page: 2, pageSize: 10 });
+    const page1 = await service.listSeries({ keyword: '三文鱼', page: 1, pageSize: 2 });
+    const page2 = await service.listSeries({ keyword: '三文鱼', page: 2, pageSize: 2 });
 
     expect(prisma.recipeSeries.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -209,10 +235,11 @@ describe('RecipeTaxonomyService.listSeries', () => {
           businessStatus: { not: 'PRIVATE_CUSTOM' },
           name: { contains: '三文鱼', mode: 'insensitive' },
         },
-        skip: 10,
-        take: 10,
       }),
     );
+    expect(page1.total).toBe(3);
+    expect(page1.items.map((item) => item.id)).toEqual(['pub-new', 'pub-old']);
+    expect(page2.items.map((item) => item.id)).toEqual(['draft-new']);
   });
 
   it('返回总数与系列基础信息', async () => {

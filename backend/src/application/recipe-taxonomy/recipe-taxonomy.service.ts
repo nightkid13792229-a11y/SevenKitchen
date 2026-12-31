@@ -24,6 +24,7 @@ import { loadSeriesIngredientSummaries } from '../recipe-designer/catalog-port';
 import {
   compareSeriesStatusThenFirstVersionDesc,
   resolveSeriesEffectiveCreatedAt,
+  resolveSeriesFirstPublishedSortTime,
 } from '../../domain/recipe-designer/series-workbench-meta';
 import {
   validateTaxonomyNodeSelection,
@@ -224,10 +225,11 @@ export class RecipeTaxonomyService {
           name: true,
           businessStatus: true,
           releaseDraft: true,
+          firstPublishedAt: true,
           createdAt: true,
           updatedAt: true,
           recipes: {
-            select: { createdAt: true },
+            select: { status: true, createdAt: true },
           },
           taxonomyLinks: {
             select: { kindId: true, nodeId: true },
@@ -242,12 +244,14 @@ export class RecipeTaxonomyService {
         {
           id: a.id,
           businessStatus: a.businessStatus,
+          firstPublishedAt: resolveSeriesFirstPublishedSortTime(a),
           createdAt: resolveSeriesEffectiveCreatedAt(a),
           updatedAt: a.updatedAt,
         },
         {
           id: b.id,
           businessStatus: b.businessStatus,
+          firstPublishedAt: resolveSeriesFirstPublishedSortTime(b),
           createdAt: resolveSeriesEffectiveCreatedAt(b),
           updatedAt: b.updatedAt,
         },
@@ -759,18 +763,35 @@ export class RecipeTaxonomyService {
       where.taxonomyLinks = { some: { nodeId: { in: nodeIds } } };
     }
 
-    const [rows, total] = await Promise.all([
-      this.prisma.recipeSeries.findMany({
-        where,
-        include: {
-          taxonomyLinks: { include: { node: { include: { kind: true } } } },
+    const allRows = await this.prisma.recipeSeries.findMany({
+      where,
+      include: {
+        taxonomyLinks: { include: { node: { include: { kind: true } } } },
+        recipes: { select: { status: true, createdAt: true } },
+      },
+      orderBy: { updatedAt: 'desc' },
+    });
+
+    const sortedRows = [...(allRows as any[])].sort((a, b) =>
+      compareSeriesStatusThenFirstVersionDesc(
+        {
+          id: a.id,
+          businessStatus: a.businessStatus,
+          firstPublishedAt: resolveSeriesFirstPublishedSortTime(a),
+          createdAt: resolveSeriesEffectiveCreatedAt(a),
+          updatedAt: a.updatedAt,
         },
-        orderBy: { updatedAt: 'desc' },
-        skip: (page - 1) * pageSize,
-        take: pageSize,
-      }),
-      this.prisma.recipeSeries.count({ where }),
-    ]);
+        {
+          id: b.id,
+          businessStatus: b.businessStatus,
+          firstPublishedAt: resolveSeriesFirstPublishedSortTime(b),
+          createdAt: resolveSeriesEffectiveCreatedAt(b),
+          updatedAt: b.updatedAt,
+        },
+      ),
+    );
+    const total = sortedRows.length;
+    const rows = sortedRows.slice((page - 1) * pageSize, page * pageSize);
 
     // 参考爱犬只用于列表上显示一个狗名，系列表里没有关系字段，单独查一次
     const dogIds = [

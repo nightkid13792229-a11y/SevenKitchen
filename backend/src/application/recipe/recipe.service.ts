@@ -1188,6 +1188,17 @@ export class RecipeService {
       data: { businessStatus },
     });
 
+    // 首次正式上架销售时间仅在首次变为 PUBLIC 时写入，后续改版/下架再上架不覆盖
+    if (
+      businessStatus === RecipeSeriesBusinessStatus.PUBLIC &&
+      typeof this.prisma.recipeSeries.updateMany === 'function'
+    ) {
+      await this.prisma.recipeSeries.updateMany({
+        where: { id: seriesId, firstPublishedAt: null },
+        data: { firstPublishedAt: new Date() },
+      });
+    }
+
     return businessStatus;
   }
 
@@ -1233,6 +1244,17 @@ export class RecipeService {
       where: { id: seriesId },
       data: { businessStatus },
     });
+
+    // 首次正式上架销售时间仅在首次变为 PUBLIC 时写入，后续改版/下架再上架不覆盖
+    if (
+      businessStatus === RecipeSeriesBusinessStatus.PUBLIC &&
+      typeof this.prisma.recipeSeries.updateMany === 'function'
+    ) {
+      await this.prisma.recipeSeries.updateMany({
+        where: { id: seriesId, firstPublishedAt: null },
+        data: { firstPublishedAt: new Date() },
+      });
+    }
 
     return businessStatus;
   }

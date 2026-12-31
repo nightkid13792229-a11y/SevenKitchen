@@ -3,6 +3,7 @@ import {
   matchesSeriesIssueFilter,
   matchesSeriesTaxonomyFilter,
   resolveEffectiveSeriesWorkbenchPresentation,
+  resolveSeriesFirstPublishedSortTime,
   sortSeriesWorkbenchCards,
 } from '../series-workbench-meta';
 
@@ -137,5 +138,42 @@ describe('series-workbench-meta', () => {
       'draft-old',
       'private-1',
     ]);
+  });
+
+  it('prefers firstPublishedAt over createdAt when sorting CREATED_DESC', () => {
+    const cards = [
+      {
+        id: 'pub-created-jan-published-mar',
+        name: 'Jan Draft Published Mar',
+        businessStatus: 'PUBLIC',
+        publishedStageCount: 5,
+        firstPublishedAt: '2026-03-01T00:00:00Z',
+        createdAt: '2026-01-01T00:00:00Z',
+        updatedAt: '2026-03-01T00:00:00Z',
+      },
+      {
+        id: 'pub-created-feb-published-feb',
+        name: 'Feb Created Published Feb',
+        businessStatus: 'PUBLIC',
+        publishedStageCount: 5,
+        firstPublishedAt: '2026-02-05T00:00:00Z',
+        createdAt: '2026-02-01T00:00:00Z',
+        updatedAt: '2026-02-05T00:00:00Z',
+      },
+    ];
+
+    expect(sortSeriesWorkbenchCards(cards, 'CREATED_DESC').map((c) => c.id)).toEqual([
+      'pub-created-jan-published-mar',
+      'pub-created-feb-published-feb',
+    ]);
+
+    expect(
+      resolveSeriesFirstPublishedSortTime({
+        businessStatus: 'PUBLIC',
+        firstPublishedAt: '2026-03-01T00:00:00Z',
+        createdAt: '2026-01-01T00:00:00Z',
+        recipes: [{ status: 'PUBLIC', createdAt: '2026-02-15T00:00:00Z' }],
+      }),
+    ).toBe('2026-03-01T00:00:00Z');
   });
 });

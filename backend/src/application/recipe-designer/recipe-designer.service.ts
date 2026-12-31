@@ -111,6 +111,7 @@ import {
   matchesSeriesTaxonomyFilter,
   resolveEffectiveSeriesWorkbenchPresentation,
   resolveSeriesEffectiveCreatedAt,
+  resolveSeriesFirstPublishedSortTime,
   sortSeriesWorkbenchCards,
   type SeriesWorkbenchTaxonomyTag,
 } from '../../domain/recipe-designer/series-workbench-meta';
@@ -973,6 +974,7 @@ type RecipeSeriesWorkbenchRecord = {
   orderId?: string | null;
   orderQuantity?: number | null;
   deletedAt?: Date | null;
+  firstPublishedAt?: Date | string | null;
   createdAt?: Date | string | null;
   updatedAt?: Date | string | null;
   /** 草稿更新时间：有值 = 有未发布的改动（2026-11-08） */
@@ -5453,8 +5455,10 @@ export class RecipeDesignerService {
       }
 
       // 草稿一次性落到系列上，顺手把草稿清空。
+      // 首次正式上架销售时间仅在首次变为 PUBLIC 时写入，后续改版/下架再上架不覆盖。
       const seriesUpdateData = {
         businessStatus: RecipeSeriesBusinessStatus.PUBLIC,
+        ...((series as any).firstPublishedAt ? {} : { firstPublishedAt: new Date() }),
         name: effective.name ?? series.name,
         coverImageUrl: effective.coverImageUrl,
         coverTitle: effective.coverTitle,
@@ -6117,8 +6121,20 @@ export class RecipeDesignerService {
    * 不然列表会一直显示一个永远发不出去的「有草稿待发布」。
    */
   private async resolveSeriesHasReleaseDraftMap(
-    records: RecipeSeriesWorkbenchRecord[],
+    records: Pick<
+      RecipeSeriesWorkbenchRecord,
+      | 'id'
+      | 'name'
+      | 'coverImageUrl'
+      | 'coverTitle'
+      | 'sellingPoint'
+      | 'targetHealthTags'
+      | 'releaseDraft'
+      | 'releaseDraftUpdatedAt'
+    >[],
+    options: { clearStale?: boolean } = {},
   ): Promise<{ map: Map<string, boolean>; cleared: number }> {
+    const clearStale = options.clearStale ?? true;
     const result = new Map<string, boolean>();
     const candidates = records.filter(
       (record) => record.releaseDraftUpdatedAt || record.releaseDraft,
@@ -6127,15 +6143,19 @@ export class RecipeDesignerService {
 
     const ids = candidates.map((record) => record.id);
     const [badgeRows, taxonomyRows] = await Promise.all([
-      this.prisma.recipeSeriesCoverBadge.findMany({
-        where: { seriesId: { in: ids } },
-        select: { seriesId: true, healthTagId: true },
-        orderBy: { sortOrder: 'asc' },
-      }),
-      this.prisma.recipeSeriesTaxonomy.findMany({
-        where: { seriesId: { in: ids } },
-        select: { seriesId: true, kindId: true, nodeId: true },
-      }),
+      typeof this.prisma.recipeSeriesCoverBadge?.findMany === 'function'
+        ? this.prisma.recipeSeriesCoverBadge.findMany({
+            where: { seriesId: { in: ids } },
+            select: { seriesId: true, healthTagId: true },
+            orderBy: { sortOrder: 'asc' },
+          })
+        : Promise.resolve([]),
+      typeof this.prisma.recipeSeriesTaxonomy?.findMany === 'function'
+        ? this.prisma.recipeSeriesTaxonomy.findMany({
+            where: { seriesId: { in: ids } },
+            select: { seriesId: true, kindId: true, nodeId: true },
+          })
+        : Promise.resolve([]),
     ]);
     const badgesBySeries = new Map<string, string[]>();
     for (const row of badgeRows) {
@@ -6189,14 +6209,16 @@ export class RecipeDesignerService {
     }
 
     // 条件清理：期间别人刚写了新草稿（时间戳变了）就不要清掉它
-    for (const stale of staleDrafts) {
-      await clearStaleSeriesReleaseDraft(
-        this.prisma,
-        stale.id,
-        stale.updatedAt,
-      );
+    if (clearStale) {
+      for (const stale of staleDrafts) {
+        await clearStaleSeriesReleaseDraft(
+          this.prisma,
+          stale.id,
+          stale.updatedAt,
+        );
+      }
     }
-    return { map: result, cleared: staleDrafts.length };
+    return { map: result, cleared: clearStale ? staleDrafts.length : 0 };
   }
 
   private async loadSeriesWorkbenchSummary(
@@ -6210,7 +6232,9 @@ export class RecipeDesignerService {
         designMode: true,
         businessStatus: true,
         coverImageUrl: true,
+        coverTitle: true,
         sellingPoint: true,
+        targetHealthTags: true,
         releaseDraft: true,
         releaseDraftUpdatedAt: true,
         taxonomyLinks: { select: { nodeId: true } },
@@ -6230,6 +6254,18 @@ export class RecipeDesignerService {
         },
       },
     });
+
+    const catalogRows = rows.filter((row) => {
+      const mode = row.designMode ?? RecipeDesignMode.CATALOG;
+      return (
+        mode !== RecipeDesignMode.ORDER &&
+        row.businessStatus !== RecipeSeriesBusinessStatus.PRIVATE_CUSTOM
+      );
+    });
+    const { map: realReleaseDraftBySeriesId } =
+      await this.resolveSeriesHasReleaseDraftMap(catalogRows, {
+        clearStale: false,
+      });
 
     let catalogTotal = 0;
     let publicCount = 0;
@@ -6311,8 +6347,10 @@ export class RecipeDesignerService {
           );
         },
       );
+      const hasRealReleaseDraft =
+        realReleaseDraftBySeriesId.get(row.id) ?? false;
       const hasPendingUpdate =
-        Boolean(row.releaseDraftUpdatedAt) ||
+        hasRealReleaseDraft ||
         hasDraftRecipeOnPublishedStage ||
         hasModifiedDesignOnPublishedStage;
       if (hasPendingUpdate) {
@@ -6473,6 +6511,10 @@ export class RecipeDesignerService {
       referenceDogName: referenceDogName ?? null,
       referenceDogNames:
         referenceDogNames ?? (referenceDogName ? [referenceDogName] : []),
+      firstPublishedAt:
+        businessStatus === RecipeSeriesBusinessStatus.PUBLIC
+          ? resolveSeriesFirstPublishedSortTime(series)
+          : (series.firstPublishedAt ?? null),
       createdAt: this.resolveSeriesEffectiveCreatedAt(series),
       updatedAt: series.updatedAt,
       publishedStageCount,

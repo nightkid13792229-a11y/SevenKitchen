@@ -27,10 +27,6 @@ import {
 } from '../../../domain/recipe-designer/series-workbench-meta';
 import { ORDERED_RECIPE_SERIES_LIFE_STAGES } from '../../../domain/recipe/recipe-series';
 
-/**
- * 产品线分阶段发布允许配置的生命阶段代码（2026-10-22）。
- * 与设计器阶段、`RecipeSeriesLifeStage` 完全一致，避免前端自造代码。
- */
 const parseOptionalBooleanQuery = ({ value }: { value: unknown }) => {
   if (value === undefined || value === null || value === '') return undefined;
   if (value === true || value === 'true' || value === '1') return true;
@@ -38,6 +34,10 @@ const parseOptionalBooleanQuery = ({ value }: { value: unknown }) => {
   return value;
 };
 
+/**
+ * 产品线分阶段发布允许配置的生命阶段代码（2026-10-22）。
+ * 与设计器阶段、`RecipeSeriesLifeStage` 完全一致，避免前端自造代码。
+ */
 export const RECIPE_SERIES_RELEASE_STAGE_CODES = [
   ...ORDERED_RECIPE_SERIES_LIFE_STAGES,
 ];

@@ -869,6 +869,8 @@ model RecipeSeries {
   releaseDraft          Json?    @map("release_draft")
   releaseDraftUpdatedAt DateTime? @map("release_draft_updated_at")
   releaseDraftUpdatedBy String?  @map("release_draft_updated_by")
+  /// 首次正式上架销售时间（仅在系列首次变为 PUBLIC 时写入，后续改版或下架再上架不覆盖）
+  firstPublishedAt      DateTime? @map("first_published_at")
   createdAt      DateTime                   @default(now()) @map("created_at")
   updatedAt      DateTime                   @updatedAt @map("updated_at")
   recipes        Recipe[]

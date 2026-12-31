@@ -127,6 +127,7 @@ export interface SeriesWorkbenchFilterableCard {
   pendingStageCount?: number;
   missingFields?: string[];
   publishedStageCount: number;
+  firstPublishedAt?: Date | string | null;
   updatedAt?: Date | string | null;
   createdAt?: Date | string | null;
 }
@@ -208,6 +209,44 @@ export function resolveSeriesEffectiveCreatedAt(series: {
   return candidates[0].value;
 }
 
+/**
+ * 系列的「第一版发布时间」（首次正式上架销售时间）排序基准：
+ * 1. 优先取 `series.firstPublishedAt`（首次正式上架销售时间，后续改版/下架再上架不覆盖）；
+ * 2. 尚未回填的已上架系列（或单测 mock）优先取最早一条 PUBLIC 配方创建时间；
+ * 3. 从未上架过的草稿系列，回退到系列有效首版时间 `resolveSeriesEffectiveCreatedAt`。
+ */
+export function resolveSeriesFirstPublishedSortTime(series: {
+  firstPublishedAt?: Date | string | null;
+  businessStatus?: string | null;
+  createdAt?: Date | string | null;
+  recipes?: Array<{
+    status?: string | null;
+    createdAt?: Date | string | null;
+  }> | null;
+}): Date | string | null {
+  if (series.firstPublishedAt) {
+    return series.firstPublishedAt;
+  }
+  if (series.businessStatus === 'PUBLIC') {
+    const publicCandidates: Array<{ value: Date | string; ms: number }> = [];
+    for (const recipe of series.recipes ?? []) {
+      if (recipe.status !== 'PUBLIC' || !recipe.createdAt) continue;
+      const ms =
+        recipe.createdAt instanceof Date
+          ? recipe.createdAt.getTime()
+          : new Date(recipe.createdAt).getTime();
+      if (Number.isFinite(ms)) {
+        publicCandidates.push({ value: recipe.createdAt, ms });
+      }
+    }
+    if (publicCandidates.length > 0) {
+      publicCandidates.sort((a, b) => a.ms - b.ms);
+      return publicCandidates[0].value;
+    }
+  }
+  return resolveSeriesEffectiveCreatedAt(series);
+}
+
 export function getSeriesBusinessStatusSortRank(status?: string | null): number {
   if (status === 'PUBLIC') return 0;
   if (status === 'DRAFT') return 1;
@@ -218,12 +257,14 @@ export function compareSeriesStatusThenFirstVersionDesc(
   a: {
     id: string;
     businessStatus?: string | null;
+    firstPublishedAt?: Date | string | null;
     createdAt?: Date | string | null;
     updatedAt?: Date | string | null;
   },
   b: {
     id: string;
     businessStatus?: string | null;
+    firstPublishedAt?: Date | string | null;
     createdAt?: Date | string | null;
     updatedAt?: Date | string | null;
   },
@@ -232,8 +273,10 @@ export function compareSeriesStatusThenFirstVersionDesc(
     getSeriesBusinessStatusSortRank(a.businessStatus) -
     getSeriesBusinessStatusSortRank(b.businessStatus);
   if (statusDiff !== 0) return statusDiff;
-  const createdDiff = toTimestamp(b.createdAt) - toTimestamp(a.createdAt);
-  if (createdDiff !== 0) return createdDiff;
+  const primaryDiff =
+    toTimestamp(b.firstPublishedAt ?? b.createdAt) -
+    toTimestamp(a.firstPublishedAt ?? a.createdAt);
+  if (primaryDiff !== 0) return primaryDiff;
   const updatedDiff = toTimestamp(b.updatedAt) - toTimestamp(a.updatedAt);
   if (updatedDiff !== 0) return updatedDiff;
   return b.id.localeCompare(a.id);

@@ -789,6 +789,7 @@ import {
   requestFreshShippingSubscription,
 } from '../../api/orders';
 import { requestWechatOrderPayment } from '../../utils/wechat-payment';
+import { trackTelemetryEvent } from '../../utils/telemetry';
 import {
   quoteMultiRecipeFreshFood,
   quoteTastingPack,
@@ -2790,6 +2791,12 @@ async function submitOrder(hasRefreshedSnapshot = false) {
   syncProductionDateFloor();
   if (!isStockOrder.value && selectedProductionDate.value !== dateBeforeSync) {
     cutoffShiftedNotice.value = `已过 6:00 截单，制作日已顺延至 ${formatDisplayDate(selectedProductionDate.value)}，请确认后支付。`;
+    trackTelemetryEvent({
+      eventType: 'FRICTION',
+      eventName: 'checkout_cutoff_shifted',
+      funnelKey: 'fresh_food',
+      properties: { reason: 'after_6am_cutoff' },
+    });
     uni.pageScrollTo({ scrollTop: 0, duration: 250 });
     uni.showToast({
       title: '制作日期已更新，请确认后重新提交',
@@ -2921,7 +2928,11 @@ async function submitOrder(hasRefreshedSnapshot = false) {
     }
 
     uni.hideLoading();
-    await requestWechatOrderPayment(payRes.data);
+    await requestWechatOrderPayment(payRes.data, {
+      funnelKey: isStockOrder.value ? 'tasting_pack' : 'fresh_food',
+      orderId,
+      channel: isStockOrder.value ? 'tasting_pack' : 'fresh_food',
+    });
 
     uni.redirectTo({
       url: `/pages/order-detail/index?orderId=${orderId}&paymentSuccess=1`,

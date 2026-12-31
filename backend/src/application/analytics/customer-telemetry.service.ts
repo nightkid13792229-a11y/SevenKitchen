@@ -57,6 +57,8 @@ const IP_MAX_BATCHES_PER_MIN = 120;
 const SESSION_WINDOW_MS = 60_000;
 const SESSION_MAX_EVENTS_PER_MIN = 180;
 const ROLE_CACHE_TTL_MS = 5 * 60_000;
+const MAX_RATE_BUCKETS = 5_000;
+const MAX_TAINTED_KEYS = 5_000;
 
 @Injectable()
 export class CustomerTelemetryService {
@@ -68,6 +70,7 @@ export class CustomerTelemetryService {
     { isInternal: boolean; expiresAt: number }
   >();
   private readonly taintedSessions = new Set<string>();
+  private readonly taintedVisitors = new Set<string>();
 
   constructor(private readonly prisma: PrismaService) {}
 
@@ -94,6 +97,7 @@ export class CustomerTelemetryService {
 
     const rows: Prisma.CustomerTelemetryEventCreateManyInput[] = [];
     const sessionsToTaint = new Set<string>();
+    const visitorsToTaint = new Set<string>();
 
     for (const item of capped) {
       if (!item || typeof item !== 'object') {
@@ -102,6 +106,7 @@ export class CustomerTelemetryService {
       }
 
       const sessionId = sanitizeShortString(item.sessionId, 80);
+      const visitorId = sanitizeShortString(item.visitorId, 80);
       const eventType = sanitizeEventType(item.eventType);
       const eventName = sanitizeEventName(item.eventName);
       const pagePath = normalizePagePath(item.pagePath);
@@ -132,10 +137,12 @@ export class CustomerTelemetryService {
       const isInternal =
         actorIsInternal ||
         Boolean(item.customerTestMode) ||
-        this.taintedSessions.has(sessionId);
+        this.taintedSessions.has(sessionId) ||
+        Boolean(visitorId && this.taintedVisitors.has(visitorId));
 
       if (isInternal) {
         sessionsToTaint.add(sessionId);
+        if (visitorId) visitorsToTaint.add(visitorId);
       }
 
       const durationMs =
@@ -150,7 +157,7 @@ export class CustomerTelemetryService {
 
       rows.push({
         sessionId,
-        visitorId: sanitizeShortString(item.visitorId, 80),
+        visitorId,
         customerId: actor.customerId,
         eventType,
         eventName,
@@ -181,20 +188,28 @@ export class CustomerTelemetryService {
     try {
       await this.prisma.customerTelemetryEvent.createMany({ data: rows });
 
-      // Retroactively taint earlier anonymous events of any session identified as internal/staff/test-mode
-      if (sessionsToTaint.size > 0) {
+      // Retroactively taint earlier anonymous events of any session/visitor identified as internal/staff/test-mode
+      if (sessionsToTaint.size > 0 || visitorsToTaint.size > 0) {
         const sessionList = Array.from(sessionsToTaint);
+        const visitorList = Array.from(visitorsToTaint);
         for (const sid of sessionList) {
-          this.taintedSessions.add(sid);
+          this.addToBoundedSet(this.taintedSessions, sid, MAX_TAINTED_KEYS);
         }
-        if (this.taintedSessions.size > 5000) {
-          this.taintedSessions.clear();
+        for (const vid of visitorList) {
+          this.addToBoundedSet(this.taintedVisitors, vid, MAX_TAINTED_KEYS);
+        }
+        const orClauses: Prisma.CustomerTelemetryEventWhereInput[] = [];
+        if (sessionList.length > 0) {
+          orClauses.push({ sessionId: { in: sessionList } });
+        }
+        if (visitorList.length > 0) {
+          orClauses.push({ visitorId: { in: visitorList } });
         }
         await this.prisma.customerTelemetryEvent
           .updateMany({
             where: {
-              sessionId: { in: sessionList },
               isInternal: false,
+              OR: orClauses,
             },
             data: { isInternal: true },
           })
@@ -298,21 +313,38 @@ export class CustomerTelemetryService {
     limit: number,
   ): boolean {
     const now = Date.now();
-    if (store.size > 10_000) {
-      for (const [k, b] of store.entries()) {
-        if (b.resetAt <= now) store.delete(k);
-      }
-    }
     const existing = store.get(key);
-    if (!existing || existing.resetAt <= now) {
-      store.set(key, { count: delta, resetAt: now + windowMs });
-      return delta <= limit;
+    if (existing && existing.resetAt > now) {
+      if (existing.count + delta > limit) {
+        return false;
+      }
+      existing.count += delta;
+      return true;
     }
-    if (existing.count + delta > limit) {
-      return false;
+
+    if (existing) {
+      store.delete(key);
     }
-    existing.count += delta;
-    return true;
+
+    // O(1) amortized FIFO eviction when map reaches capacity (never O(N) full scan on flood)
+    while (store.size >= MAX_RATE_BUCKETS) {
+      const oldestKey = store.keys().next().value;
+      if (oldestKey === undefined) break;
+      store.delete(oldestKey);
+    }
+
+    store.set(key, { count: delta, resetAt: now + windowMs });
+    return delta <= limit;
+  }
+
+  private addToBoundedSet(target: Set<string>, value: string, maxSize: number) {
+    if (target.has(value)) {
+      target.delete(value);
+    } else if (target.size >= maxSize) {
+      const oldest = target.values().next().value;
+      if (oldest !== undefined) target.delete(oldest);
+    }
+    target.add(value);
   }
 
   private parseClientTime(raw?: string | number | null): Date | null {

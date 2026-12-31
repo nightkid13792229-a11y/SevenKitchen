@@ -324,6 +324,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
+import { trackTelemetryEvent } from '../../utils/telemetry'
 import {
   weightGoalPlanApi,
   getPlanStatusLabel,
@@ -547,6 +548,15 @@ async function loadSuggestion() {
     return
   }
   reproductionBlocked.value = Boolean(res.data?.reproductionBlocked)
+  if (reproductionBlocked.value) {
+    trackTelemetryEvent({
+      eventType: 'FRICTION',
+      eventName: 'weight_plan_reproduction_blocked',
+      funnelKey: 'health_share',
+      dogId: dogId.value || null,
+      properties: { reason: 'reproduction_stage' },
+    })
+  }
   suggestion.value = res.data?.suggestion ?? null
   gainScreeningQuestions.value = res.data?.screeningQuestions ?? []
   lossScreeningQuestions.value = res.data?.lossScreeningQuestions ?? []
@@ -674,6 +684,13 @@ async function nudgePlanKcal(stepDeltaPct: number) {
 
 function submitScreening() {
   if (screeningResult.value.needsVet) {
+    trackTelemetryEvent({
+      eventType: 'FRICTION',
+      eventName: 'weight_plan_vet_blocked',
+      funnelKey: 'health_share',
+      dogId: dogId.value || null,
+      properties: { reason: 'needs_vet_screening' },
+    })
     uni.showModal({
       title: '建议先就医',
       content: '当前情况建议先带狗狗去兽医排查，确认健康后再制定计划。',
@@ -708,6 +725,17 @@ async function submitCreate() {
       screening: screeningAnswers.value,
     })
     if (res.code === 0) {
+      trackTelemetryEvent({
+        eventType: 'FUNNEL_STEP',
+        eventName: 'weight_plan_created',
+        funnelKey: 'health_share',
+        dogId: dogId.value || null,
+        properties: {
+          direction: requestedDirection.value || suggestion.value?.direction || null,
+          intensity: intensity.value,
+          isPuppyMode,
+        },
+      })
       uni.showToast({ title: '计划已开启', icon: 'none' })
       setTimeout(() => uni.navigateBack(), 700)
     } else {

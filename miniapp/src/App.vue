@@ -12,6 +12,7 @@ import { migrateLegacyDevBaseUrl } from "./utils/runtime-base-url";
 import {
   flushTelemetryQueue,
   initTelemetryLaunch,
+  touchTelemetrySession,
   trackTelemetryEvent,
 } from "./utils/telemetry";
 
@@ -112,7 +113,7 @@ function navigateCustomerServicePendingTarget() {
 }
 
 onLaunch((options) => {
-  initTelemetryLaunch(options);
+  initTelemetryLaunch(options, true);
   try {
     const deviceInfo = uni.getDeviceInfo();
     const platformLower = deviceInfo?.platform?.toLowerCase() || "";
@@ -224,9 +225,7 @@ function silentlySyncWechatUnionid() {
 }
 
 onShow((options) => {
-  if (options?.scene) {
-    initTelemetryLaunch(options);
-  }
+  touchTelemetrySession(options);
   if (!hasShownOnce) {
     hasShownOnce = true;
     // 冷启动先丢弃上一次会话遗留的客服待跳转，避免自动跳空白页
@@ -242,7 +241,7 @@ onShow((options) => {
 });
 
 onHide(() => {
-  flushTelemetryQueue();
+  flushTelemetryQueue(true);
 });
 </script>
 

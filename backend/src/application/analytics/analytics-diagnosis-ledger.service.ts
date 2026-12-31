@@ -131,13 +131,21 @@ export class AnalyticsDiagnosisLedgerService {
       const priority =
         item.priority === 'P0' || item.priority === 'P2' ? item.priority : 'P1';
 
-      // If an identical OPEN/ADOPTED item already exists, update its evidence & link to latest report instead of duplicating
+      // If an identical OPEN/ADOPTED item already exists, update its evidence without detaching it from its original report
       if (dedupeKey && openOrAdoptedKeyMap.has(dedupeKey)) {
         const existing = openOrAdoptedKeyMap.get(dedupeKey)!;
+        const mergedEvidence: Record<string, unknown> = {
+          ...(existing.evidence && typeof existing.evidence === 'object' && !Array.isArray(existing.evidence)
+            ? (existing.evidence as Record<string, unknown>)
+            : {}),
+          ...(item.evidence && typeof item.evidence === 'object'
+            ? item.evidence
+            : {}),
+          lastSeenReportId: report.id,
+        };
         const updated = await this.prisma.analyticsOptimizationItem.update({
           where: { id: existing.id },
           data: {
-            reportId: report.id,
             priority,
             title: String(item.title || existing.title).slice(0, 200),
             problemSummary: String(
@@ -146,9 +154,7 @@ export class AnalyticsDiagnosisLedgerService {
             proposedAction: String(
               item.proposedAction || existing.proposedAction,
             ),
-            evidence: item.evidence
-              ? (item.evidence as Prisma.InputJsonValue)
-              : undefined,
+            evidence: mergedEvidence as Prisma.InputJsonValue,
             baselineMetrics: item.baselineMetrics
               ? (item.baselineMetrics as Prisma.InputJsonValue)
               : undefined,
@@ -266,7 +272,15 @@ export class AnalyticsDiagnosisLedgerService {
       data.decisionNote = input.decisionNote;
     }
     if (input.shippedAt !== undefined) {
-      data.shippedAt = input.shippedAt ? new Date(input.shippedAt) : null;
+      if (!input.shippedAt) {
+        data.shippedAt = null;
+      } else {
+        const parsedShipped = new Date(input.shippedAt);
+        if (Number.isNaN(parsedShipped.getTime())) {
+          throw new BadRequestException('shippedAt 时间格式无效');
+        }
+        data.shippedAt = parsedShipped;
+      }
     }
     if (input.shippedAppVersion !== undefined) {
       data.shippedAppVersion = input.shippedAppVersion

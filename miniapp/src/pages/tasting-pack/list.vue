@@ -57,6 +57,7 @@
 <script setup lang="ts">
 import { onLoad, onPullDownRefresh, onShareAppMessage } from '@dcloudio/uni-app';
 import { ref } from 'vue';
+import { trackShareAction } from '../../utils/telemetry';
 import {
   fetchTastingPacks,
   formatEstimatedShippingText,
@@ -99,10 +100,13 @@ onPullDownRefresh(async () => {
   uni.stopPullDownRefresh();
 });
 
-onShareAppMessage(() => ({
-  title: '多种口味一次尝遍 · 鲜食试吃装',
-  path: '/pages/tasting-pack/list',
-}));
+onShareAppMessage(() => {
+  trackShareAction('app_message', 'pages/tasting-pack/list');
+  return {
+    title: '多种口味一次尝遍 · 鲜食试吃装',
+    path: '/pages/tasting-pack/list',
+  };
+});
 </script>
 
 <style scoped>

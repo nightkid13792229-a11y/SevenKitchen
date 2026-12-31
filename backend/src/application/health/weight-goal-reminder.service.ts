@@ -9,6 +9,7 @@ import {
 import { PrismaService } from '../../infrastructure/prisma.service';
 import { WechatService } from '../../infrastructure/wechat/wechat.service';
 import { CustomerMessageService } from '../message/customer-message.service';
+import { NotificationObservabilityService } from '../analytics/notification-observability.service';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const BEIJING_OFFSET_MS = 8 * 60 * 60 * 1000;
@@ -142,6 +143,8 @@ export class WeightGoalReminderService {
     private readonly prisma: PrismaService,
     private readonly customerMessageService: CustomerMessageService,
     @Optional() private readonly wechatService?: WechatService,
+    @Optional()
+    private readonly notificationObserver?: NotificationObservabilityService,
   ) {}
 
   async resolveTemplateId(): Promise<string | null> {
@@ -567,6 +570,22 @@ export class WeightGoalReminderService {
           nextWechatQuota = 0;
         }
       }
+    } else if (
+      templateId &&
+      dog.owner?.wechatOpenid &&
+      nextWechatQuota <= 0
+    ) {
+      void this.notificationObserver?.recordSubscribeDelivery({
+        openid: dog.owner.wechatOpenid,
+        templateId,
+        targetPage: `pages/dog-profile-health/index?dogId=${dog.id}&tab=weight`,
+        success: false,
+        error: '43101 - local quota exhausted (unsubscribed)',
+        scene: 'WEIGHT',
+        customerId: dog.ownerId,
+        bizType: 'WEIGHT',
+        bizId: plan.id,
+      });
     }
 
     await this.prisma.weightGoalReminderLog.create({

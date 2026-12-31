@@ -153,6 +153,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { onLoad, onShareAppMessage } from '@dcloudio/uni-app'
+import { trackShareAction } from '../../utils/telemetry'
 import { recipeDesignerApi } from '../../api/recipe-designer'
 import { CURRENT_SHARE_CONFIG } from '../../config/share.config'
 import { getScenarioLabel } from './assessment'
@@ -286,6 +287,9 @@ watch(reportPageTitle, (title) => {
 })
 
 onShareAppMessage(() => {
+  trackShareAction('app_message', 'pages/recipe-designer/publish', {
+    draftId: draftId.value || undefined,
+  })
   return {
     title: `${recipeName.value} 营养报告 - Setar赛文的食堂`,
     path: getSharePath(),

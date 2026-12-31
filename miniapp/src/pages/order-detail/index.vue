@@ -1179,7 +1179,7 @@ import {
 import { getNutritionStandardLabel } from '../../utils/label-mapping';
 import { requestWechatOrderPayment } from '../../utils/wechat-payment';
 import { openCustomerServiceChat } from '../../utils/customer-service';
-import { trackTelemetryEvent } from '../../utils/telemetry';
+import { trackShareAction, trackTelemetryEvent } from '../../utils/telemetry';
 import CustomerServiceInlineButton from '../../components/CustomerServiceInlineButton.vue';
 import { buildBuyAgainQueryPairs } from '../../utils/repurchase-config';
 import { confirmWechatReceiptBeforeInternalComplete } from '../../utils/wechat-confirm-receipt';
@@ -2587,6 +2587,14 @@ async function updateOrderAddress(addressId: string) {
         });
 
     if (res.code === 0) {
+      if (!isStaffOrAdmin.value) {
+        trackTelemetryEvent({
+          eventType: 'FUNNEL_STEP',
+          eventName: 'order_self_edit_address',
+          funnelKey: 'me_fulfillment',
+          orderId: orderId.value || null,
+        });
+      }
       uni.showToast({
         title: '地址已更新',
         icon: 'success',
@@ -2902,6 +2910,12 @@ async function updateOrderDate(newDateStr: string) {
     });
 
     if (res.code === 0) {
+      trackTelemetryEvent({
+        eventType: 'FUNNEL_STEP',
+        eventName: 'order_self_edit_date',
+        funnelKey: 'me_fulfillment',
+        orderId: orderId.value || null,
+      });
       uni.showToast({
         title: '修改成功',
         icon: 'success',
@@ -3089,6 +3103,9 @@ async function prefetchShareToken() {
 onShareAppMessage((e: any) => {
   // 判断是否是分享照片按钮触发的
   const isSharePhotos = e?.target?.dataset?.shareType === 'photos';
+  trackShareAction('app_message', 'pages/order-detail/index', {
+    shareType: isSharePhotos ? 'production_photos' : 'order_detail',
+  });
 
   if (isSharePhotos) {
     // 使用预获取的 token，直接返回同步结果
@@ -3523,7 +3540,11 @@ async function cancelPaidOrder() {
 }
 
 function requestWechatPayment(payment: WechatPaymentResult): Promise<void> {
-  return requestWechatOrderPayment(payment);
+  return requestWechatOrderPayment(payment, {
+    funnelKey: order.value?.type === 'TASTING_PACK' ? 'tasting_pack' : 'fresh_food',
+    orderId: order.value?.id || null,
+    channel: order.value?.type === 'TASTING_PACK' ? 'tasting_pack' : 'fresh_food',
+  });
 }
 
 async function loadCustomerServiceConfig() {

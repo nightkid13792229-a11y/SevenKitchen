@@ -8,6 +8,7 @@ import {
 import { PrismaService } from '../../infrastructure/prisma.service';
 import { WechatService } from '../../infrastructure/wechat/wechat.service';
 import { CustomerMessageService } from '../message/customer-message.service';
+import { NotificationObservabilityService } from '../analytics/notification-observability.service';
 import {
   buildPlanView,
   parseDateText,
@@ -645,6 +646,8 @@ export class VaccineReminderService {
     private readonly prisma: PrismaService,
     private readonly customerMessageService: CustomerMessageService,
     @Optional() private readonly wechatService?: WechatService,
+    @Optional()
+    private readonly notificationObserver?: NotificationObservabilityService,
   ) {}
 
   /** 解析疫苗提醒使用的微信订阅消息模板 ID（支持复用已配置的「养宠日历提醒」模板） */
@@ -1121,6 +1124,22 @@ export class VaccineReminderService {
                 .catch(() => undefined);
             }
           }
+        } else if (
+          activeTemplateId &&
+          dog.owner?.wechatOpenid &&
+          remainingQuota <= 0
+        ) {
+          void this.notificationObserver?.recordSubscribeDelivery({
+            openid: dog.owner.wechatOpenid,
+            templateId: activeTemplateId,
+            targetPage: `pages/dog-profile-health/index?dogId=${dog.id}&tab=vaccine`,
+            success: false,
+            error: '43101 - local quota exhausted (unsubscribed)',
+            scene: 'VACCINE',
+            customerId: dog.ownerId,
+            bizType: 'VACCINE',
+            bizId: dog.id,
+          });
         }
 
         // 若站内信与微信两条均失败，撤销本次占位记录保留重试机会，不永久锁死

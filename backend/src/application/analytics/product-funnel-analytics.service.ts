@@ -13,6 +13,8 @@ export interface TrackFunnelEventInput {
   orderId?: string | null;
   entrySource?: string | null;
   properties?: Record<string, any> | null;
+  /** 已升级到统一批量采集端时跳过旧接口镜像，防止双倍记账与串环境 */
+  skipTelemetryMirror?: boolean;
 }
 
 /**
@@ -46,18 +48,20 @@ export class ProductFunnelAnalyticsService {
           properties: input.properties ?? undefined,
         },
       });
-      void this.telemetryService?.mirrorLegacyEvent({
-        sessionId: input.sessionId,
-        customerId: input.customerId,
-        eventName: input.eventName,
-        funnelKey: 'fresh_food',
-        stepKey: input.step,
-        recipeId: input.recipeId,
-        dogId: input.dogId,
-        orderId: input.orderId,
-        entryChannel: input.entrySource,
-        properties: input.properties,
-      });
+      if (!input.skipTelemetryMirror) {
+        void this.telemetryService?.mirrorLegacyEvent({
+          sessionId: input.sessionId,
+          customerId: input.customerId,
+          eventName: input.eventName,
+          funnelKey: 'fresh_food',
+          stepKey: input.step,
+          recipeId: input.recipeId,
+          dogId: input.dogId,
+          orderId: input.orderId,
+          entryChannel: input.entrySource,
+          properties: input.properties,
+        });
+      }
     } catch (error) {
       this.logger.warn(
         `Failed to persist funnel event ${input.eventName}: ${

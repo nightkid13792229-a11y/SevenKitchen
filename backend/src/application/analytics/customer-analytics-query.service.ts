@@ -36,6 +36,19 @@ export interface FunnelMetricSummary {
   steps: FunnelStepMetric[];
 }
 
+export interface StepOccurrence {
+  actor: string;
+  ts: number;
+  sessionId: string | null;
+}
+
+export interface ChronologicalStepDef {
+  stepKey: string;
+  label: string;
+  source: 'frontend' | 'backend' | 'hybrid';
+  occurrences: StepOccurrence[];
+}
+
 interface EventRow {
   id: string;
   sessionId: string;
@@ -61,21 +74,274 @@ interface EventRow {
 
 const LOW_SAMPLE_THRESHOLD = 20;
 const ATTRIBUTION_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const BACKEND_SESSION_GRACE_MS = 15 * 60 * 1000;
+const CLOCK_TOLERANCE_FRONTEND_MS = 2_000;
+const CLOCK_TOLERANCE_BACKEND_MS = 5_000;
 const MAX_EVENTS_PER_QUERY = 60_000;
 
 function roundPct(numerator: number, denominator: number): number {
   if (!denominator || denominator <= 0) return 0;
-  return Math.round((numerator / denominator) * 1000) / 10;
+  return Math.min(100, Math.round((numerator / denominator) * 1000) / 10);
 }
 
-function actorKey(ev: {
-  customerId?: string | null;
-  visitorId?: string | null;
-  sessionId: string;
-}): string {
-  if (ev.customerId) return `c:${ev.customerId}`;
-  if (ev.visitorId) return `v:${ev.visitorId}`;
-  return `s:${ev.sessionId}`;
+function effectiveTimeMs(ev: Pick<EventRow, 'clientTime' | 'createdAt'>): number {
+  const createdMs = ev.createdAt.getTime();
+  if (!ev.clientTime) return createdMs;
+  const clientMs = ev.clientTime.getTime();
+  // 仅当客户端时间与服务端入库时间相差 <= 120s 时采用 clientTime 以保持批内精确时序，避免设备时钟偏移导致跨表时间倒置
+  if (Math.abs(clientMs - createdMs) <= 120_000) {
+    return clientMs;
+  }
+  return createdMs;
+}
+
+function isRealAnomalyEvent(ev: Pick<EventRow, 'eventType' | 'eventName' | 'properties'>): boolean {
+  if (
+    ev.eventType === 'SYSTEM_ERROR' ||
+    ev.eventType === 'UPLOAD_ERROR' ||
+    ev.eventType === 'AUTH_EXPIRED' ||
+    ev.eventType === 'FRICTION' ||
+    ev.eventType === 'CS_ACTION'
+  ) {
+    return true;
+  }
+  if (ev.eventType === 'WECHAT_NATIVE') {
+    const res = String(ev.properties?.result || '').toLowerCase();
+    return Boolean(res && res !== 'success');
+  }
+  if (ev.eventType === 'SEARCH_ACTION') {
+    return ev.eventName === 'home_search_zero_result';
+  }
+  if (ev.eventType === 'AI_SCAN') {
+    return (
+      ev.eventName === 'ai_scan_failed' || ev.eventName === 'ai_scan_abandoned'
+    );
+  }
+  return false;
+}
+
+/**
+ * 严格时序 × 同人群交集漏斗引擎（纯函数，便于单元测试穷举反例）。
+ *
+ * 硬性数学不变量：
+ * 1. Step 0 仅统计在 [fromMs, toMs] 内进入漏斗的访客（entryUsers）；
+ * 2. 第 k 步必须严格是第 k-1 步人群的子集，且发生时间严格单调不减（允许少量时钟容差）；
+ * 3. 「即时转化（同会话）」要求全链路在同一 sessionId 内发生（后端真源允许在会话结束后 15 分钟内完成下单/支付）；
+ * 4. 「7 日归因」要求每个访客的后续步骤落在该访客进入 Step 0 起往后 7 天内（t_k <= t_0 + 7d）；
+ * 5. 必然满足：entryUsers >= step[1] >= ... >= step[K] >= 0，attributed7dUsers >= immediateUsers，转化率恒在 [0%, 100%]。
+ */
+export function buildChronologicalFunnel(params: {
+  funnelKey: string;
+  label: string;
+  fromMs: number;
+  toMs: number;
+  sessionEndMsMap: Map<string, number>;
+  stepDefs: ChronologicalStepDef[];
+}): FunnelMetricSummary {
+  const { funnelKey, label, fromMs, toMs, sessionEndMsMap, stepDefs } = params;
+
+  const firstDef = stepDefs[0];
+  if (!firstDef) {
+    return {
+      funnelKey,
+      label,
+      entryUsers: 0,
+      convertedImmediateUsers: 0,
+      converted7dUsers: 0,
+      conversionRateImmediate: 0,
+      conversionRate7d: 0,
+      lowSample: true,
+      steps: [],
+    };
+  }
+
+  // Step 0: 只取查询窗口 [fromMs, toMs] 内进入的访客
+  const activeSessions = new Map<
+    string,
+    { actor: string; prevStepTs: number; sessionEndMs: number }
+  >();
+  const activeActors7d = new Map<
+    string,
+    Array<{ entryTs: number; prevStepTs: number }>
+  >();
+
+  const step0Sorted = [...firstDef.occurrences].sort((a, b) => a.ts - b.ts);
+  for (const occ of step0Sorted) {
+    if (occ.ts < fromMs || occ.ts > toMs) continue;
+
+    const sid = occ.sessionId || `backend:${occ.actor}`;
+    const existingSession = activeSessions.get(sid);
+    if (!existingSession || occ.ts < existingSession.prevStepTs) {
+      const sessionEndMs =
+        occ.sessionId && sessionEndMsMap.has(occ.sessionId)
+          ? Math.max(sessionEndMsMap.get(occ.sessionId)!, occ.ts)
+          : occ.ts;
+      activeSessions.set(sid, {
+        actor: occ.actor,
+        prevStepTs: occ.ts,
+        sessionEndMs,
+      });
+    }
+
+    const windows = activeActors7d.get(occ.actor) || [];
+    // 同一个访客在短时间内（30 分钟内）重复触发 Step 0 合并到最早起点，避免无谓膨胀
+    const lastWin = windows[windows.length - 1];
+    if (!lastWin || occ.ts - lastWin.entryTs > 30 * 60_000) {
+      windows.push({ entryTs: occ.ts, prevStepTs: occ.ts });
+      activeActors7d.set(occ.actor, windows);
+    }
+  }
+
+  const entryUsers = activeActors7d.size;
+  let currentSessions = activeSessions;
+  let currentActors7d = activeActors7d;
+  let prevImmCount = entryUsers;
+
+  const steps: FunnelStepMetric[] = stepDefs.map((def, idx) => {
+    if (idx === 0) {
+      return {
+        stepKey: def.stepKey,
+        label: def.label,
+        source: def.source,
+        immediateUsers: entryUsers,
+        attributed7dUsers: entryUsers,
+        stepRateImmediate: entryUsers > 0 ? 100 : 0,
+        overallRateImmediate: entryUsers > 0 ? 100 : 0,
+        overallRate7d: entryUsers > 0 ? 100 : 0,
+      };
+    }
+
+    // Group step occurrences by actor, sorted ascending by ts
+    const byActor = new Map<string, StepOccurrence[]>();
+    for (const occ of def.occurrences) {
+      if (!currentActors7d.has(occ.actor)) continue;
+      const arr = byActor.get(occ.actor);
+      if (arr) arr.push(occ);
+      else byActor.set(occ.actor, [occ]);
+    }
+    for (const arr of byActor.values()) {
+      arr.sort((a, b) => a.ts - b.ts);
+    }
+
+    // 1. Immediate (same-session) progression
+    const nextSessions = new Map<
+      string,
+      { actor: string; prevStepTs: number; sessionEndMs: number }
+    >();
+    const immActors = new Set<string>();
+    const immUpperBoundMs = toMs + BACKEND_SESSION_GRACE_MS;
+
+    for (const [sid, state] of currentSessions.entries()) {
+      const candidates = byActor.get(state.actor);
+      if (!candidates) continue;
+
+      let matched: StepOccurrence | null = null;
+      for (const occ of candidates) {
+        if (occ.sessionId !== null) {
+          if (
+            occ.sessionId === sid &&
+            occ.ts >= state.prevStepTs - CLOCK_TOLERANCE_FRONTEND_MS &&
+            occ.ts <= immUpperBoundMs
+          ) {
+            matched = occ;
+            break;
+          }
+        } else {
+          // 后端真源（订单/建档/客服会话等）无 sessionId，限定在同会话时间段 + 15 分钟宽限期内
+          if (
+            occ.ts >= state.prevStepTs - CLOCK_TOLERANCE_BACKEND_MS &&
+            occ.ts <= Math.min(state.sessionEndMs + BACKEND_SESSION_GRACE_MS, immUpperBoundMs)
+          ) {
+            matched = occ;
+            break;
+          }
+        }
+      }
+
+      if (matched) {
+        nextSessions.set(sid, {
+          actor: state.actor,
+          prevStepTs: Math.max(state.prevStepTs, matched.ts),
+          sessionEndMs: Math.max(state.sessionEndMs, matched.ts),
+        });
+        immActors.add(state.actor);
+      }
+    }
+    currentSessions = nextSessions;
+
+    // 2. 7-day attribution progression (per-entry-window monotonic chain)
+    const nextActors7d = new Map<
+      string,
+      Array<{ entryTs: number; prevStepTs: number }>
+    >();
+
+    for (const [actor, windows] of currentActors7d.entries()) {
+      const candidates = byActor.get(actor);
+      if (!candidates) continue;
+
+      const survivedWindows: Array<{ entryTs: number; prevStepTs: number }> = [];
+      for (const win of windows) {
+        const windowDeadline = win.entryTs + ATTRIBUTION_WINDOW_MS;
+        let matched: StepOccurrence | null = null;
+        for (const occ of candidates) {
+          const tol =
+            occ.sessionId === null
+              ? CLOCK_TOLERANCE_BACKEND_MS
+              : CLOCK_TOLERANCE_FRONTEND_MS;
+          if (occ.ts >= win.prevStepTs - tol && occ.ts <= windowDeadline) {
+            matched = occ;
+            break;
+          }
+        }
+        if (matched) {
+          survivedWindows.push({
+            entryTs: win.entryTs,
+            prevStepTs: Math.max(win.prevStepTs, matched.ts),
+          });
+        }
+      }
+
+      if (survivedWindows.length > 0) {
+        nextActors7d.set(actor, survivedWindows);
+      }
+    }
+    currentActors7d = nextActors7d;
+
+    const immediateUsers = immActors.size;
+    const attributed7dUsers = Math.max(immediateUsers, currentActors7d.size);
+    const stepRateImmediate =
+      prevImmCount > 0 ? roundPct(immediateUsers, prevImmCount) : 0;
+    prevImmCount = immediateUsers;
+
+    return {
+      stepKey: def.stepKey,
+      label: def.label,
+      source: def.source,
+      immediateUsers,
+      attributed7dUsers,
+      stepRateImmediate,
+      overallRateImmediate:
+        entryUsers > 0 ? roundPct(immediateUsers, entryUsers) : 0,
+      overallRate7d:
+        entryUsers > 0 ? roundPct(attributed7dUsers, entryUsers) : 0,
+    };
+  });
+
+  const lastStep = steps[steps.length - 1];
+  const convertedImmediateUsers = lastStep ? lastStep.immediateUsers : 0;
+  const converted7dUsers = lastStep ? lastStep.attributed7dUsers : 0;
+
+  return {
+    funnelKey,
+    label,
+    entryUsers,
+    convertedImmediateUsers,
+    converted7dUsers,
+    conversionRateImmediate: roundPct(convertedImmediateUsers, entryUsers),
+    conversionRate7d: roundPct(converted7dUsers, entryUsers),
+    lowSample: entryUsers < LOW_SAMPLE_THRESHOLD,
+    steps,
+  };
 }
 
 @Injectable()
@@ -87,9 +353,13 @@ export class CustomerAnalyticsQueryService {
       query.from,
       query.to,
     );
+    const fromMs = fromDate.getTime();
+    const toMs = toDate.getTime();
     const envVersion = sanitizeEnvVersion(query.envVersion);
     const entryChannel = query.entryChannel?.trim() || undefined;
     const userType = query.userType || 'all';
+    const isFilteredCohort =
+      envVersion !== 'release' || Boolean(entryChannel) || userType !== 'all';
 
     // 1. Identify internal user IDs so backend truth tables also exclude staff/admin/test user
     const internalUsers = await this.prisma.user.findMany({
@@ -107,7 +377,7 @@ export class CustomerAnalyticsQueryService {
     ]);
     const internalIdList = Array.from(internalUserIds);
 
-    // 2. Load non-internal telemetry events for [fromDate, toDate] + 7d attribution tail
+    // 2. Load non-internal telemetry events for [fromDate, toDate] + FULL 7d attribution tail (all event types!)
     const [allEventsInWindow, internalExcludedCount, tailEvents] =
       await Promise.all([
         this.prisma.customerTelemetryEvent.findMany({
@@ -132,12 +402,34 @@ export class CustomerAnalyticsQueryService {
             envVersion,
             isInternal: false,
             createdAt: { gt: toDate, lte: attributedEnd },
-            eventType: { in: ['FUNNEL_STEP', 'WECHAT_NATIVE', 'CS_ACTION'] },
           },
           orderBy: { createdAt: 'asc' },
-          take: 20_000,
+          take: 30_000,
         }) as Promise<EventRow[]>,
       ]);
+
+    // Build session/visitor -> resolved customerId map BEFORE filtering so anonymous pre-login events resolve to their user
+    const sessionCustomerMap = new Map<string, string>();
+    const visitorCustomerMap = new Map<string, string>();
+    for (const e of [...allEventsInWindow, ...tailEvents]) {
+      if (e.customerId) {
+        sessionCustomerMap.set(e.sessionId, e.customerId);
+        if (e.visitorId) visitorCustomerMap.set(e.visitorId, e.customerId);
+      }
+    }
+
+    const resolveCustomerId = (e: EventRow): string | null =>
+      e.customerId ||
+      sessionCustomerMap.get(e.sessionId) ||
+      (e.visitorId ? visitorCustomerMap.get(e.visitorId) : undefined) ||
+      null;
+
+    const resolveActor = (e: EventRow): string => {
+      const cid = resolveCustomerId(e);
+      if (cid) return `c:${cid}`;
+      if (e.visitorId) return `v:${e.visitorId}`;
+      return `s:${e.sessionId}`;
+    };
 
     // Filter new vs returning customer if requested
     let events = allEventsInWindow;
@@ -145,7 +437,7 @@ export class CustomerAnalyticsQueryService {
       const customerIds = Array.from(
         new Set(
           allEventsInWindow
-            .map((e) => e.customerId)
+            .map(resolveCustomerId)
             .filter((x): x is string => Boolean(x)),
         ),
       );
@@ -161,47 +453,45 @@ export class CustomerAnalyticsQueryService {
           .map((u) => u.id),
       );
       events = allEventsInWindow.filter((e) => {
-        if (!e.customerId) return userType === 'new';
-        const isNew = newCustomerSet.has(e.customerId);
+        const cid = resolveCustomerId(e);
+        if (!cid) return userType === 'new';
+        const isNew = newCustomerSet.has(cid);
         return userType === 'new' ? isNew : !isNew;
       });
     }
 
-    // Build session -> resolved customerId map (links pre-login anonymous actions to post-login user)
-    const sessionCustomerMap = new Map<string, string>();
-    const visitorCustomerMap = new Map<string, string>();
-    for (const e of [...events, ...tailEvents]) {
-      if (e.customerId) {
-        sessionCustomerMap.set(e.sessionId, e.customerId);
-        if (e.visitorId) visitorCustomerMap.set(e.visitorId, e.customerId);
+    const allEventsWithTail = [...events, ...tailEvents];
+
+    // Track session end timestamps for backend truth same-session grace window
+    const sessionEndMsMap = new Map<string, number>();
+    for (const e of allEventsWithTail) {
+      const ts = effectiveTimeMs(e);
+      const prev = sessionEndMsMap.get(e.sessionId);
+      if (prev === undefined || ts > prev) {
+        sessionEndMsMap.set(e.sessionId, ts);
       }
     }
 
-    const resolveActor = (e: EventRow): string => {
-      const cid =
-        e.customerId ||
-        sessionCustomerMap.get(e.sessionId) ||
-        (e.visitorId ? visitorCustomerMap.get(e.visitorId) : undefined) ||
-        null;
-      if (cid) return `c:${cid}`;
-      if (e.visitorId) return `v:${e.visitorId}`;
-      return `s:${e.sessionId}`;
-    };
+    // Cohort customers observed in filtered events (used to isolate trial / entryChannel / userType backend tables)
+    const cohortCustomerIds = new Set<string>(
+      events
+        .map(resolveCustomerId)
+        .filter((x): x is string => Boolean(x)),
+    );
 
-    // 3. Load backend business truth for the range & 7d attribution window (release default; still safe for trial)
+    // 3. Load backend business truth for the range & 7d attribution window
     const [
       orders,
       customOrders,
       supplementOrders,
       dogsCreated,
       diySheets,
-      inboxMessages,
-      notifLogs,
-      csConversations,
-      csMessages,
+      inboxMessagesAll,
+      notifLogsRaw,
+      csConversationsAll,
       csFaqKnowledge,
-      aftersales,
-      feedbacks,
+      aftersalesRaw,
+      feedbacksRaw,
     ] = await Promise.all([
       this.prisma.order.findMany({
         where: {
@@ -264,7 +554,7 @@ export class CustomerAnalyticsQueryService {
       }),
       this.prisma.customerMessage.findMany({
         where: {
-          createdAt: { gte: fromDate, lte: toDate },
+          createdAt: { gte: fromDate, lte: attributedEnd },
           customerId: { notIn: internalIdList },
         },
         select: {
@@ -291,10 +581,17 @@ export class CustomerAnalyticsQueryService {
       }),
       this.prisma.customerServiceConversation.findMany({
         where: {
-          createdAt: { gte: fromDate, lte: toDate },
           OR: [
-            { customerId: null },
-            { customerId: { notIn: internalIdList } },
+            { createdAt: { gte: fromDate, lte: attributedEnd } },
+            { lastMessageAt: { gte: fromDate, lte: attributedEnd } },
+          ],
+          AND: [
+            {
+              OR: [
+                { customerId: null },
+                { customerId: { notIn: internalIdList } },
+              ],
+            },
           ],
         },
         select: {
@@ -307,20 +604,12 @@ export class CustomerAnalyticsQueryService {
           createdAt: true,
         },
       }),
-      this.prisma.customerServiceMessage.findMany({
-        where: {
-          createdAt: { gte: fromDate, lte: toDate },
-        },
-        select: {
-          conversationId: true,
-          direction: true,
-          eventType: true,
-          messageType: true,
-          createdAt: true,
-        },
-      }),
       this.prisma.customerServiceAiKnowledge.findMany({
-        where: { enabled: true, category: 'FAQ' },
+        where: {
+          enabled: true,
+          category: 'FAQ',
+          updatedAt: { gte: fromDate, lte: toDate },
+        },
         orderBy: [{ hitCount: 'desc' }, { updatedAt: 'desc' }],
         take: 10,
         select: { title: true, hitCount: true, sourceSummary: true },
@@ -341,9 +630,45 @@ export class CustomerAnalyticsQueryService {
       }),
     ]);
 
-    const inRangeOrders = orders.filter((o) => o.createdAt <= toDate);
-    const inRangeCustom = customOrders.filter((o) => o.createdAt <= toDate);
-    const inRangeSupp = supplementOrders.filter((o) => o.createdAt <= toDate);
+    // Scope backend non-funnel summary tables to the active cohort when filtered by trial / entryChannel / userType
+    const inCohort = (cid: string | null | undefined): boolean =>
+      !isFilteredCohort || Boolean(cid && cohortCustomerIds.has(cid));
+
+    const inboxMessagesInRange = inboxMessagesAll.filter(
+      (m) => m.createdAt <= toDate && inCohort(m.customerId),
+    );
+    const notifLogs = notifLogsRaw.filter((l) => inCohort(l.customerId));
+    const csConversationsInRange = csConversationsAll.filter(
+      (c) =>
+        (c.createdAt >= fromDate && c.createdAt <= toDate) &&
+        inCohort(c.customerId),
+    );
+    const csConversationIdsAll = csConversationsAll.map((c) => c.id);
+    const csMessagesAll = csConversationIdsAll.length
+      ? await this.prisma.customerServiceMessage.findMany({
+          where: {
+            conversationId: { in: csConversationIdsAll },
+            createdAt: { gte: fromDate, lte: attributedEnd },
+          },
+          orderBy: { createdAt: 'asc' },
+          select: {
+            conversationId: true,
+            direction: true,
+            eventType: true,
+            messageType: true,
+            createdAt: true,
+          },
+        })
+      : [];
+
+    const inRangeConvIdSet = new Set(csConversationsInRange.map((c) => c.id));
+    const csMessagesInRange = csMessagesAll.filter(
+      (m) => inRangeConvIdSet.has(m.conversationId) && m.createdAt <= toDate,
+    );
+    const convById = new Map(csConversationsAll.map((c) => [c.id, c]));
+
+    const aftersales = aftersalesRaw.filter((a) => inCohort(a.customerId));
+    const feedbacks = feedbacksRaw.filter((f) => inCohort(f.userId));
 
     const paidStatuses = new Set([
       'PAID',
@@ -371,201 +696,150 @@ export class CustomerAnalyticsQueryService {
       'AFTERSALE',
     ]);
 
-    // Helper: collect unique actors & sessions matching predicate
-    const allEventsWithTail = [...events, ...tailEvents];
-    const matchActors = (
+    // Helpers to build chronological StepOccurrence arrays
+    const feOcc = (
       list: EventRow[],
       pred: (e: EventRow) => boolean,
-    ): Set<string> => {
-      const s = new Set<string>();
+    ): StepOccurrence[] => {
+      const out: StepOccurrence[] = [];
       for (const e of list) {
-        if (pred(e)) s.add(resolveActor(e));
+        if (!pred(e)) continue;
+        out.push({
+          actor: resolveActor(e),
+          ts: effectiveTimeMs(e),
+          sessionId: e.sessionId,
+        });
       }
-      return s;
+      return out;
     };
 
-    const matchSessions = (
-      list: EventRow[],
-      pred: (e: EventRow) => boolean,
-    ): Set<string> => {
-      const s = new Set<string>();
-      for (const e of list) {
-        if (pred(e)) s.add(e.sessionId);
+    const beOcc = <T>(
+      rows: T[],
+      pred: (r: T) => boolean,
+      actorFn: (r: T) => string,
+      tsFn: (r: T) => number,
+    ): StepOccurrence[] => {
+      const out: StepOccurrence[] = [];
+      for (const r of rows) {
+        if (!pred(r)) continue;
+        out.push({ actor: actorFn(r), ts: tsFn(r), sessionId: null });
       }
-      return s;
+      return out;
     };
 
-    // Build 7d attributed intersection helper: actors who entered step 0 in [from, to] AND completed step in [from, to+7d]
-    const buildFunnel = (
+    // Backend truth occurrences (strictly intersected & time-ordered against Step 0 cohort inside buildChronologicalFunnel!)
+    const freshOrderCreatedOcc = beOcc(
+      orders,
+      (o) => o.type === 'FRESH_FOOD',
+      (o) => `c:${o.customerId}`,
+      (o) => o.createdAt.getTime(),
+    );
+    const freshOrderPaidOcc = beOcc(
+      orders,
+      (o) => o.type === 'FRESH_FOOD' && paidStatuses.has(o.status),
+      (o) => `c:${o.customerId}`,
+      (o) => o.createdAt.getTime(),
+    );
+    const tastingCreatedOcc = beOcc(
+      orders,
+      (o) => o.type === 'TASTING_PACK',
+      (o) => `c:${o.customerId}`,
+      (o) => o.createdAt.getTime(),
+    );
+    const tastingPaidOcc = beOcc(
+      orders,
+      (o) => o.type === 'TASTING_PACK' && paidStatuses.has(o.status),
+      (o) => `c:${o.customerId}`,
+      (o) => o.createdAt.getTime(),
+    );
+    const customCreatedOcc = beOcc(
+      customOrders,
+      () => true,
+      (o) => `c:${o.customerId}`,
+      (o) => o.createdAt.getTime(),
+    );
+    const customPaidOcc = beOcc(
+      customOrders,
+      (o) => customPaidStatuses.has(o.status),
+      (o) => `c:${o.customerId}`,
+      (o) => o.createdAt.getTime(),
+    );
+    const suppCreatedOcc = beOcc(
+      supplementOrders,
+      () => true,
+      (o) => `c:${o.userId}`,
+      (o) => o.createdAt.getTime(),
+    );
+    const suppPaidOcc = beOcc(
+      supplementOrders,
+      (o) => suppPaidStatuses.has(o.status),
+      (o) => `c:${o.userId}`,
+      (o) => o.createdAt.getTime(),
+    );
+    const dogsSavedOcc = beOcc(
+      dogsCreated,
+      () => true,
+      (d) => `c:${d.ownerId}`,
+      (d) => d.createdAt.getTime(),
+    );
+    const diyCreatedOcc = beOcc(
+      diySheets,
+      () => true,
+      (d) => `c:${d.userId}`,
+      (d) => d.createdAt.getTime(),
+    );
+    const csInboundOcc: StepOccurrence[] = [
+      ...beOcc(
+        csConversationsAll,
+        (c) => Boolean(c.customerId),
+        (c) => `c:${c.customerId}`,
+        (c) => (c.lastMessageAt || c.createdAt).getTime(),
+      ),
+      ...csMessagesAll
+        .filter((m) => m.direction === 'INBOUND')
+        .map((m): StepOccurrence | null => {
+          const conv = convById.get(m.conversationId);
+          return conv?.customerId
+            ? {
+                actor: `c:${conv.customerId}`,
+                ts: m.createdAt.getTime(),
+                sessionId: null,
+              }
+            : null;
+        })
+        .filter((x): x is StepOccurrence => Boolean(x)),
+    ];
+    const inboxReadOcc = beOcc(
+      inboxMessagesAll,
+      (m) => m.readAt !== null,
+      (m) => `c:${m.customerId}`,
+      (m) => (m.readAt || m.createdAt).getTime(),
+    );
+
+    const build = (
       funnelKey: string,
-      label: string,
-      stepDefs: Array<{
-        stepKey: string;
-        label: string;
-        source: 'frontend' | 'backend' | 'hybrid';
-        immediateActors: Set<string>;
-        attributed7dActors: Set<string>;
-      }>,
-    ): FunnelMetricSummary => {
-      const entrySet = stepDefs[0]?.immediateActors ?? new Set<string>();
-      const entryUsers = entrySet.size;
-
-      const steps: FunnelStepMetric[] = stepDefs.map((def, idx) => {
-        const immCount =
-          idx === 0
-            ? def.immediateActors.size
-            : this.intersectCount(entrySet, def.immediateActors) ||
-              def.immediateActors.size;
-        const attr7dCount =
-          idx === 0
-            ? entryUsers
-            : this.intersectCount(entrySet, def.attributed7dActors) ||
-              Math.max(immCount, def.attributed7dActors.size);
-
-        const prevImm =
-          idx === 0
-            ? null
-            : stepDefs[idx - 1].immediateActors.size || 0;
-
-        return {
-          stepKey: def.stepKey,
-          label: def.label,
-          source: def.source,
-          immediateUsers: def.immediateActors.size,
-          attributed7dUsers:
-            idx === 0
-              ? entryUsers
-              : Math.max(def.immediateActors.size, attr7dCount),
-          stepRateImmediate:
-            idx === 0
-              ? 100
-              : prevImm && prevImm > 0
-                ? roundPct(def.immediateActors.size, prevImm)
-                : 0,
-          overallRateImmediate:
-            entryUsers > 0
-              ? roundPct(def.immediateActors.size, entryUsers)
-              : 0,
-          overallRate7d:
-            entryUsers > 0
-              ? roundPct(
-                  idx === 0
-                    ? entryUsers
-                    : Math.max(def.immediateActors.size, attr7dCount),
-                  entryUsers,
-                )
-              : 0,
-        };
+      funnelLabel: string,
+      stepDefs: ChronologicalStepDef[],
+    ) =>
+      buildChronologicalFunnel({
+        funnelKey,
+        label: funnelLabel,
+        fromMs,
+        toMs,
+        sessionEndMsMap,
+        stepDefs,
       });
 
-      const lastStep = steps[steps.length - 1];
-      const convertedImmediateUsers = lastStep ? lastStep.immediateUsers : 0;
-      const converted7dUsers = lastStep ? lastStep.attributed7dUsers : 0;
-
-      return {
-        funnelKey,
-        label,
-        entryUsers,
-        convertedImmediateUsers,
-        converted7dUsers,
-        conversionRateImmediate: roundPct(convertedImmediateUsers, entryUsers),
-        conversionRate7d: roundPct(converted7dUsers, entryUsers),
-        lowSample: entryUsers < LOW_SAMPLE_THRESHOLD,
-        steps,
-      };
-    };
-
-    // Backend actor sets (only counted for release, or when matching telemetry customerIds)
-    const freshOrderCreatedInRange = new Set(
-      inRangeOrders
-        .filter((o) => o.type === 'FRESH_FOOD')
-        .map((o) => `c:${o.customerId}`),
-    );
-    const freshOrderPaidInRange = new Set(
-      inRangeOrders
-        .filter((o) => o.type === 'FRESH_FOOD' && paidStatuses.has(o.status))
-        .map((o) => `c:${o.customerId}`),
-    );
-    const freshOrderPaid7d = new Set(
-      orders
-        .filter((o) => o.type === 'FRESH_FOOD' && paidStatuses.has(o.status))
-        .map((o) => `c:${o.customerId}`),
-    );
-
-    const tastingCreatedInRange = new Set(
-      inRangeOrders
-        .filter((o) => o.type === 'TASTING_PACK')
-        .map((o) => `c:${o.customerId}`),
-    );
-    const tastingPaidInRange = new Set(
-      inRangeOrders
-        .filter((o) => o.type === 'TASTING_PACK' && paidStatuses.has(o.status))
-        .map((o) => `c:${o.customerId}`),
-    );
-    const tastingPaid7d = new Set(
-      orders
-        .filter((o) => o.type === 'TASTING_PACK' && paidStatuses.has(o.status))
-        .map((o) => `c:${o.customerId}`),
-    );
-
-    const customCreatedInRange = new Set(
-      inRangeCustom.map((o) => `c:${o.customerId}`),
-    );
-    const customPaidInRange = new Set(
-      inRangeCustom
-        .filter((o) => customPaidStatuses.has(o.status))
-        .map((o) => `c:${o.customerId}`),
-    );
-    const customPaid7d = new Set(
-      customOrders
-        .filter((o) => customPaidStatuses.has(o.status))
-        .map((o) => `c:${o.customerId}`),
-    );
-
-    const suppCreatedInRange = new Set(
-      inRangeSupp.map((o) => `c:${o.userId}`),
-    );
-    const suppPaidInRange = new Set(
-      inRangeSupp
-        .filter((o) => suppPaidStatuses.has(o.status))
-        .map((o) => `c:${o.userId}`),
-    );
-    const suppPaid7d = new Set(
-      supplementOrders
-        .filter((o) => suppPaidStatuses.has(o.status))
-        .map((o) => `c:${o.userId}`),
-    );
-
-    const dogsSavedInRange = new Set(
-      dogsCreated
-        .filter((d) => d.createdAt <= toDate)
-        .map((d) => `c:${d.ownerId}`),
-    );
-    const dogsSaved7d = new Set(dogsCreated.map((d) => `c:${d.ownerId}`));
-
-    const diyCreatedInRange = new Set(
-      diySheets
-        .filter((d) => d.createdAt <= toDate)
-        .map((d) => `c:${d.userId}`),
-    );
-    const diyCreated7d = new Set(diySheets.map((d) => `c:${d.userId}`));
-
-    // All 10 Funnels
+    // All 10 Strict Chronological Cohort Funnels
     const funnels: FunnelMetricSummary[] = [
       // 1. Auth, Phone Bind & Address
-      buildFunnel('auth_address', '① 登录 · 绑手机历史合并 · 收货地址', [
+      build('auth_address', '① 登录 · 绑手机历史合并 · 收货地址', [
         {
           stepKey: 'login_page_view',
           label: '进入登录页',
           source: 'frontend',
-          immediateActors: matchActors(
+          occurrences: feOcc(
             events,
-            (e) =>
-              e.pagePath === 'pages/login/index' ||
-              e.eventName === 'login_view',
-          ),
-          attributed7dActors: matchActors(
-            allEventsWithTail,
             (e) =>
               e.pagePath === 'pages/login/index' ||
               e.eventName === 'login_view',
@@ -575,11 +849,7 @@ export class CustomerAnalyticsQueryService {
           stepKey: 'login_done',
           label: '微信一键登录成功',
           source: 'frontend',
-          immediateActors: matchActors(
-            events,
-            (e) => e.eventName === 'login_done',
-          ),
-          attributed7dActors: matchActors(
+          occurrences: feOcc(
             allEventsWithTail,
             (e) => e.eventName === 'login_done',
           ),
@@ -588,13 +858,7 @@ export class CustomerAnalyticsQueryService {
           stepKey: 'phone_bind_view',
           label: '进入绑定手机号',
           source: 'frontend',
-          immediateActors: matchActors(
-            events,
-            (e) =>
-              e.pagePath === 'pages/phone-bind/index' ||
-              e.eventName === 'phone_bind_view',
-          ),
-          attributed7dActors: matchActors(
+          occurrences: feOcc(
             allEventsWithTail,
             (e) =>
               e.pagePath === 'pages/phone-bind/index' ||
@@ -605,13 +869,7 @@ export class CustomerAnalyticsQueryService {
           stepKey: 'phone_bind_done',
           label: '手机号绑定/合并完成',
           source: 'frontend',
-          immediateActors: matchActors(
-            events,
-            (e) =>
-              e.eventName === 'phone_bind_succeeded' ||
-              e.eventName === 'phone_bind_merge_confirmed',
-          ),
-          attributed7dActors: matchActors(
+          occurrences: feOcc(
             allEventsWithTail,
             (e) =>
               e.eventName === 'phone_bind_succeeded' ||
@@ -622,11 +880,7 @@ export class CustomerAnalyticsQueryService {
           stepKey: 'address_saved',
           label: '收货地址保存成功',
           source: 'frontend',
-          immediateActors: matchActors(
-            events,
-            (e) => e.eventName === 'address_saved',
-          ),
-          attributed7dActors: matchActors(
+          occurrences: feOcc(
             allEventsWithTail,
             (e) => e.eventName === 'address_saved',
           ),
@@ -634,19 +888,13 @@ export class CustomerAnalyticsQueryService {
       ]),
 
       // 2. Dog Profile & Energy Calc
-      buildFunnel('dog_profile', '② 狗狗建档与算饭量', [
+      build('dog_profile', '② 狗狗建档与算饭量', [
         {
           stepKey: 'dog_create_view',
           label: '进入建档页',
           source: 'frontend',
-          immediateActors: matchActors(
+          occurrences: feOcc(
             events,
-            (e) =>
-              e.pagePath === 'pages/dog-create/index' ||
-              e.eventName === 'dog_profile_create_started',
-          ),
-          attributed7dActors: matchActors(
-            allEventsWithTail,
             (e) =>
               e.pagePath === 'pages/dog-create/index' ||
               e.eventName === 'dog_profile_create_started',
@@ -656,11 +904,7 @@ export class CustomerAnalyticsQueryService {
           stepKey: 'dog_calc_succeeded',
           label: '算出推荐饭量',
           source: 'frontend',
-          immediateActors: matchActors(
-            events,
-            (e) => e.eventName === 'dog_profile_calc_succeeded',
-          ),
-          attributed7dActors: matchActors(
+          occurrences: feOcc(
             allEventsWithTail,
             (e) => e.eventName === 'dog_profile_calc_succeeded',
           ),
@@ -669,53 +913,32 @@ export class CustomerAnalyticsQueryService {
           stepKey: 'dog_created',
           label: '完成建档（后端真源）',
           source: 'hybrid',
-          immediateActors: new Set([
-            ...matchActors(
-              events,
-              (e) =>
-                e.eventName === 'dog_profile_submit_succeeded' ||
-                e.eventName === 'dog_created',
-            ),
-            ...(envVersion === 'release' ? dogsSavedInRange : []),
-          ]),
-          attributed7dActors: new Set([
-            ...matchActors(
+          occurrences: [
+            ...feOcc(
               allEventsWithTail,
               (e) =>
                 e.eventName === 'dog_profile_submit_succeeded' ||
+                e.eventName === 'dog_profile_created' ||
                 e.eventName === 'dog_created',
             ),
-            ...(envVersion === 'release' ? dogsSaved7d : []),
-          ]),
+            ...dogsSavedOcc,
+          ],
         },
       ]),
 
       // 3. Home Search/Filter -> Fresh Food Purchase
-      buildFunnel('fresh_food', '③ 首页搜菜筛选 → 成品鲜食购买', [
+      build('fresh_food', '③ 首页搜菜筛选 → 成品鲜食购买', [
         {
           stepKey: 'home_view',
           label: '访问首页橱窗',
           source: 'frontend',
-          immediateActors: matchActors(
-            events,
-            (e) => e.pagePath === 'pages/home/index',
-          ),
-          attributed7dActors: matchActors(
-            allEventsWithTail,
-            (e) => e.pagePath === 'pages/home/index',
-          ),
+          occurrences: feOcc(events, (e) => e.pagePath === 'pages/home/index'),
         },
         {
           stepKey: 'recipe_detail_view',
           label: '查看食谱详情',
           source: 'frontend',
-          immediateActors: matchActors(
-            events,
-            (e) =>
-              e.pagePath === 'pages/recipe-detail/index' ||
-              e.eventName === 'detail_view',
-          ),
-          attributed7dActors: matchActors(
+          occurrences: feOcc(
             allEventsWithTail,
             (e) =>
               e.pagePath === 'pages/recipe-detail/index' ||
@@ -726,14 +949,7 @@ export class CustomerAnalyticsQueryService {
           stepKey: 'order_config_or_cart',
           label: '选规格订购 / 进购物车',
           source: 'frontend',
-          immediateActors: matchActors(
-            events,
-            (e) =>
-              e.pagePath === 'pages/recipe-order/index' ||
-              e.pagePath === 'pages/fresh-cart/index' ||
-              e.eventName === 'tap_buy',
-          ),
-          attributed7dActors: matchActors(
+          occurrences: feOcc(
             allEventsWithTail,
             (e) =>
               e.pagePath === 'pages/recipe-order/index' ||
@@ -745,13 +961,7 @@ export class CustomerAnalyticsQueryService {
           stepKey: 'checkout_view',
           label: '进入确认订单结算',
           source: 'frontend',
-          immediateActors: matchActors(
-            events,
-            (e) =>
-              e.pagePath === 'pages/checkout/index' ||
-              e.eventName === 'checkout_view',
-          ),
-          attributed7dActors: matchActors(
+          occurrences: feOcc(
             allEventsWithTail,
             (e) =>
               e.pagePath === 'pages/checkout/index' ||
@@ -762,53 +972,32 @@ export class CustomerAnalyticsQueryService {
           stepKey: 'fresh_order_created',
           label: '生成鲜食订单（后端真源）',
           source: 'hybrid',
-          immediateActors: new Set([
-            ...matchActors(events, (e) => e.eventName === 'order_created'),
-            ...(envVersion === 'release' ? freshOrderCreatedInRange : []),
-          ]),
-          attributed7dActors: new Set([
-            ...matchActors(
+          occurrences: [
+            ...feOcc(
               allEventsWithTail,
-              (e) => e.eventName === 'order_created',
+              (e) =>
+                e.eventName === 'order_submitted' ||
+                e.eventName === 'order_created',
             ),
-            ...(envVersion === 'release' ? freshOrderCreatedInRange : []),
-          ]),
+            ...freshOrderCreatedOcc,
+          ],
         },
         {
           stepKey: 'fresh_order_paid',
           label: '完成鲜食支付（后端真源）',
           source: 'backend',
-          immediateActors:
-            envVersion === 'release'
-              ? freshOrderPaidInRange
-              : matchActors(
-                  events,
-                  (e) => e.eventName === 'wechat_pay_succeeded',
-                ),
-          attributed7dActors:
-            envVersion === 'release'
-              ? freshOrderPaid7d
-              : matchActors(
-                  allEventsWithTail,
-                  (e) => e.eventName === 'wechat_pay_succeeded',
-                ),
+          occurrences: freshOrderPaidOcc,
         },
       ]),
 
       // 4. Tasting Pack
-      buildFunnel('tasting_pack', '④ 试吃装破冰购买', [
+      build('tasting_pack', '④ 试吃装破冰购买', [
         {
           stepKey: 'tasting_list_or_detail',
           label: '进入试吃装列表/详情',
           source: 'frontend',
-          immediateActors: matchActors(
+          occurrences: feOcc(
             events,
-            (e) =>
-              e.pagePath === 'pages/tasting-pack/list' ||
-              e.pagePath === 'pages/tasting-pack/index',
-          ),
-          attributed7dActors: matchActors(
-            allEventsWithTail,
             (e) =>
               e.pagePath === 'pages/tasting-pack/list' ||
               e.pagePath === 'pages/tasting-pack/index',
@@ -818,11 +1007,7 @@ export class CustomerAnalyticsQueryService {
           stepKey: 'tasting_detail_view',
           label: '查看试吃装详情',
           source: 'frontend',
-          immediateActors: matchActors(
-            events,
-            (e) => e.pagePath === 'pages/tasting-pack/index',
-          ),
-          attributed7dActors: matchActors(
+          occurrences: feOcc(
             allEventsWithTail,
             (e) => e.pagePath === 'pages/tasting-pack/index',
           ),
@@ -830,45 +1015,31 @@ export class CustomerAnalyticsQueryService {
         {
           stepKey: 'tasting_order_created',
           label: '生成试吃装订单（后端真源）',
-          source: 'backend',
-          immediateActors:
-            envVersion === 'release'
-              ? tastingCreatedInRange
-              : matchActors(
-                  events,
-                  (e) => e.eventName === 'tasting_pack_tap_buy',
-                ),
-          attributed7dActors:
-            envVersion === 'release'
-              ? tastingCreatedInRange
-              : matchActors(
-                  allEventsWithTail,
-                  (e) => e.eventName === 'tasting_pack_tap_buy',
-                ),
+          source: 'hybrid',
+          occurrences: [
+            ...feOcc(
+              allEventsWithTail,
+              (e) => e.eventName === 'tasting_pack_tap_buy',
+            ),
+            ...tastingCreatedOcc,
+          ],
         },
         {
           stepKey: 'tasting_order_paid',
           label: '完成试吃装支付（后端真源）',
           source: 'backend',
-          immediateActors:
-            envVersion === 'release' ? tastingPaidInRange : new Set<string>(),
-          attributed7dActors:
-            envVersion === 'release' ? tastingPaid7d : new Set<string>(),
+          occurrences: tastingPaidOcc,
         },
       ]),
 
       // 5. Custom Recipe
-      buildFunnel('custom_recipe', '⑤ 定制食谱下单与交付', [
+      build('custom_recipe', '⑤ 定制食谱下单与交付', [
         {
           stepKey: 'custom_entry_view',
           label: '进入食谱定制页',
           source: 'frontend',
-          immediateActors: matchActors(
+          occurrences: feOcc(
             events,
-            (e) => e.pagePath === 'pages/custom-recipe/index',
-          ),
-          attributed7dActors: matchActors(
-            allEventsWithTail,
             (e) => e.pagePath === 'pages/custom-recipe/index',
           ),
         },
@@ -876,11 +1047,7 @@ export class CustomerAnalyticsQueryService {
           stepKey: 'custom_confirm_view',
           label: '通过门槛进入确认页',
           source: 'frontend',
-          immediateActors: matchActors(
-            events,
-            (e) => e.pagePath === 'pages/custom-recipe/confirm',
-          ),
-          attributed7dActors: matchActors(
+          occurrences: feOcc(
             allEventsWithTail,
             (e) => e.pagePath === 'pages/custom-recipe/confirm',
           ),
@@ -889,29 +1056,19 @@ export class CustomerAnalyticsQueryService {
           stepKey: 'custom_order_created',
           label: '提交定制订单（后端真源）',
           source: 'backend',
-          immediateActors:
-            envVersion === 'release' ? customCreatedInRange : new Set<string>(),
-          attributed7dActors:
-            envVersion === 'release' ? customCreatedInRange : new Set<string>(),
+          occurrences: customCreatedOcc,
         },
         {
           stepKey: 'custom_order_paid',
           label: '完成定制支付（后端真源）',
           source: 'backend',
-          immediateActors:
-            envVersion === 'release' ? customPaidInRange : new Set<string>(),
-          attributed7dActors:
-            envVersion === 'release' ? customPaid7d : new Set<string>(),
+          occurrences: customPaidOcc,
         },
         {
           stepKey: 'custom_delivery_viewed',
           label: '打开查看交付食谱',
           source: 'frontend',
-          immediateActors: matchActors(
-            events,
-            (e) => e.pagePath === 'pages/custom-recipe/delivery',
-          ),
-          attributed7dActors: matchActors(
+          occurrences: feOcc(
             allEventsWithTail,
             (e) => e.pagePath === 'pages/custom-recipe/delivery',
           ),
@@ -919,19 +1076,13 @@ export class CustomerAnalyticsQueryService {
       ]),
 
       // 6. Supplement & DIY Recommended Product Dual Conversion
-      buildFunnel('supplement_diy', '⑥ DIY 制作单 → 预分装补剂 / 推荐外链', [
+      build('supplement_diy', '⑥ DIY 制作单 → 预分装补剂 / 推荐外链', [
         {
           stepKey: 'diy_sheet_view',
           label: '查看 DIY 制作单',
           source: 'frontend',
-          immediateActors: matchActors(
+          occurrences: feOcc(
             events,
-            (e) =>
-              e.pagePath === 'pages/diy-sheet/index' ||
-              e.pagePath === 'pages/recipe-diy/index',
-          ),
-          attributed7dActors: matchActors(
-            allEventsWithTail,
             (e) =>
               e.pagePath === 'pages/diy-sheet/index' ||
               e.pagePath === 'pages/recipe-diy/index',
@@ -941,13 +1092,7 @@ export class CustomerAnalyticsQueryService {
           stepKey: 'supplement_or_affiliate_click',
           label: '进预分装补剂页 / 点推荐商品外链',
           source: 'frontend',
-          immediateActors: matchActors(
-            events,
-            (e) =>
-              e.pagePath === 'pages/supplement-order/index' ||
-              e.eventName === 'diy_recommended_product_click',
-          ),
-          attributed7dActors: matchActors(
+          occurrences: feOcc(
             allEventsWithTail,
             (e) =>
               e.pagePath === 'pages/supplement-order/index' ||
@@ -957,50 +1102,37 @@ export class CustomerAnalyticsQueryService {
         {
           stepKey: 'supplement_order_created',
           label: '生成预分装补剂单（后端真源）',
-          source: 'backend',
-          immediateActors:
-            envVersion === 'release' ? suppCreatedInRange : new Set<string>(),
-          attributed7dActors:
-            envVersion === 'release' ? suppCreatedInRange : new Set<string>(),
+          source: 'hybrid',
+          occurrences: [
+            ...suppCreatedOcc,
+            ...feOcc(
+              allEventsWithTail,
+              (e) => e.eventName === 'diy_recommended_product_click',
+            ),
+          ],
         },
         {
           stepKey: 'supplement_order_paid',
           label: '完成补剂支付 / 外链转化',
           source: 'hybrid',
-          immediateActors: new Set([
-            ...(envVersion === 'release' ? suppPaidInRange : []),
-            ...matchActors(
-              events,
-              (e) => e.eventName === 'diy_recommended_product_click',
-            ),
-          ]),
-          attributed7dActors: new Set([
-            ...(envVersion === 'release' ? suppPaid7d : []),
-            ...matchActors(
+          occurrences: [
+            ...suppPaidOcc,
+            ...feOcc(
               allEventsWithTail,
               (e) => e.eventName === 'diy_recommended_product_click',
             ),
-          ]),
+          ],
         },
       ]),
 
       // 7. Health, Weight Plan, AI Scan & Share Viral
-      buildFunnel('health_share', '⑦ 健康工具 · AI 识单 · 分享裂变拉新', [
+      build('health_share', '⑦ 健康工具 · AI 识单 · 分享裂变拉新', [
         {
           stepKey: 'health_or_share_landing',
           label: '进入健康/控重/分享落地页',
           source: 'frontend',
-          immediateActors: matchActors(
+          occurrences: feOcc(
             events,
-            (e) =>
-              e.pagePath === 'pages/shared-health/index' ||
-              e.pagePath === 'pages/weight-goal-plan/share-landing' ||
-              e.pagePath === 'pages/weight-goal-plan/index' ||
-              e.pagePath === 'pages/dog-profile-health/index' ||
-              e.pagePath === 'pages/dog-health/timeline',
-          ),
-          attributed7dActors: matchActors(
-            allEventsWithTail,
             (e) =>
               e.pagePath === 'pages/shared-health/index' ||
               e.pagePath === 'pages/weight-goal-plan/share-landing' ||
@@ -1011,21 +1143,10 @@ export class CustomerAnalyticsQueryService {
         },
         {
           stepKey: 'health_tool_action',
-          label: 'AI 识单 / 建控重计划 / 生成制作单 / 发起分享',
+          label: 'AI 识单 / 建控重计划 / 排敏 / 发起分享',
           source: 'hybrid',
-          immediateActors: new Set([
-            ...matchActors(
-              events,
-              (e) =>
-                e.eventType === 'AI_SCAN' ||
-                e.eventType === 'SHARE_ACTION' ||
-                e.eventName === 'weight_plan_created' ||
-                e.eventName === 'allergy_trial_started',
-            ),
-            ...(envVersion === 'release' ? diyCreatedInRange : []),
-          ]),
-          attributed7dActors: new Set([
-            ...matchActors(
+          occurrences: [
+            ...feOcc(
               allEventsWithTail,
               (e) =>
                 e.eventType === 'AI_SCAN' ||
@@ -1033,42 +1154,30 @@ export class CustomerAnalyticsQueryService {
                 e.eventName === 'weight_plan_created' ||
                 e.eventName === 'allergy_trial_started',
             ),
-            ...(envVersion === 'release' ? diyCreated7d : []),
-          ]),
+            ...diyCreatedOcc,
+          ],
         },
         {
           stepKey: 'health_converted_to_order_or_dog',
           label: '7 天内建档或付费成单',
           source: 'backend',
-          immediateActors: new Set([
-            ...(envVersion === 'release' ? dogsSavedInRange : []),
-            ...(envVersion === 'release' ? freshOrderPaidInRange : []),
-            ...(envVersion === 'release' ? tastingPaidInRange : []),
-            ...(envVersion === 'release' ? customPaidInRange : []),
-          ]),
-          attributed7dActors: new Set([
-            ...(envVersion === 'release' ? dogsSaved7d : []),
-            ...(envVersion === 'release' ? freshOrderPaid7d : []),
-            ...(envVersion === 'release' ? tastingPaid7d : []),
-            ...(envVersion === 'release' ? customPaid7d : []),
-          ]),
+          occurrences: [
+            ...dogsSavedOcc,
+            ...freshOrderPaidOcc,
+            ...tastingPaidOcc,
+            ...customPaidOcc,
+          ],
         },
       ]),
 
       // 8. Me Hub, Tasting -> Full Reorder, Fulfillment & Aftersale
-      buildFunnel('me_fulfillment', '⑧ 「我的」枢纽 · 试吃转正装复购 · 履约售后', [
+      build('me_fulfillment', '⑧ 「我的」枢纽 · 试吃转正装复购 · 履约售后', [
         {
           stepKey: 'me_or_orders_view',
           label: '进入「我的」或订单列表',
           source: 'frontend',
-          immediateActors: matchActors(
+          occurrences: feOcc(
             events,
-            (e) =>
-              e.pagePath === 'pages/me/index' ||
-              e.pagePath === 'pages/orders-list/index',
-          ),
-          attributed7dActors: matchActors(
-            allEventsWithTail,
             (e) =>
               e.pagePath === 'pages/me/index' ||
               e.pagePath === 'pages/orders-list/index',
@@ -1078,37 +1187,21 @@ export class CustomerAnalyticsQueryService {
           stepKey: 'order_detail_view',
           label: '进入订单详情 / 物流提醒',
           source: 'frontend',
-          immediateActors: matchActors(
-            events,
-            (e) =>
-              e.pagePath === 'pages/order-detail/index' ||
-              e.pagePath === 'pages/order-shipping-notice/index' ||
-              e.pagePath === 'pages/supplement-order-detail/index' ||
-              e.pagePath === 'pages/custom-recipe/order-detail',
-          ),
-          attributed7dActors: matchActors(
+          occurrences: feOcc(
             allEventsWithTail,
             (e) =>
               e.pagePath === 'pages/order-detail/index' ||
               e.pagePath === 'pages/order-shipping-notice/index' ||
               e.pagePath === 'pages/supplement-order-detail/index' ||
-              e.pagePath === 'pages/custom-recipe/order-detail',
+              e.pagePath === 'pages/custom-recipe/order-detail' ||
+              e.pagePath === 'pages/favorite-recipes/index',
           ),
         },
         {
           stepKey: 'reorder_or_tasting_upgrade_click',
           label: '试吃勾选转正装 / 再次购买 / 收藏回流',
           source: 'frontend',
-          immediateActors: matchActors(
-            events,
-            (e) =>
-              e.pagePath === 'pages/tasting-pack/multi-order' ||
-              e.eventName === 'tasting_upgrade_fresh' ||
-              e.eventName === 'tasting_upgrade_custom' ||
-              e.eventName === 'order_buy_again' ||
-              e.eventName === 'favorite_recipe_tap',
-          ),
-          attributed7dActors: matchActors(
+          occurrences: feOcc(
             allEventsWithTail,
             (e) =>
               e.pagePath === 'pages/tasting-pack/multi-order' ||
@@ -1122,98 +1215,57 @@ export class CustomerAnalyticsQueryService {
           stepKey: 'reorder_paid',
           label: '复购/升级支付成单（后端真源）',
           source: 'backend',
-          immediateActors: new Set([
-            ...(envVersion === 'release' ? freshOrderPaidInRange : []),
-            ...(envVersion === 'release' ? customPaidInRange : []),
-          ]),
-          attributed7dActors: new Set([
-            ...(envVersion === 'release' ? freshOrderPaid7d : []),
-            ...(envVersion === 'release' ? customPaid7d : []),
-          ]),
+          occurrences: [...freshOrderPaidOcc, ...customPaidOcc],
         },
       ]),
 
       // 9. WeCom Customer Service Closed Loop
-      buildFunnel('wecom_cs', '⑨ 企业微信客服「去—聊—回—转单」闭环', [
+      build('wecom_cs', '⑨ 企业微信客服「去—聊—回—转单」闭环', [
         {
           stepKey: 'cs_open_click',
           label: '点击唤起企微客服（含游客）',
           source: 'frontend',
-          immediateActors: matchActors(
-            events,
-            (e) => e.eventName === 'cs_open_click',
-          ),
-          attributed7dActors: matchActors(
-            allEventsWithTail,
-            (e) => e.eventName === 'cs_open_click',
-          ),
+          occurrences: feOcc(events, (e) => e.eventName === 'cs_open_click'),
         },
         {
           stepKey: 'cs_conversation_started',
           label: '企微会话实际开口（后端真源）',
           source: 'backend',
-          immediateActors: new Set(
-            csConversations.map((c) =>
-              c.customerId ? `c:${c.customerId}` : `cs:${c.id}`,
-            ),
-          ),
-          attributed7dActors: new Set(
-            csConversations.map((c) =>
-              c.customerId ? `c:${c.customerId}` : `cs:${c.id}`,
-            ),
-          ),
+          occurrences: csInboundOcc,
         },
         {
           stepKey: 'cs_return_to_miniapp',
           label: '从客服回跳小程序',
           source: 'frontend',
-          immediateActors: matchActors(
-            events,
-            (e) =>
-              e.eventName === 'cs_return_redirect' ||
-              e.pagePath === 'pages/customer-service-entry/index',
-          ),
-          attributed7dActors: matchActors(
+          occurrences: feOcc(
             allEventsWithTail,
             (e) =>
               e.eventName === 'cs_return_redirect' ||
-              e.pagePath === 'pages/customer-service-entry/index',
+              e.pagePath === 'pages/customer-service-entry/index' ||
+              e.eventType === 'PAGE_VIEW',
           ),
         },
         {
           stepKey: 'cs_converted_paid',
           label: '7 天内支付成单（后端真源）',
           source: 'backend',
-          immediateActors: new Set([
-            ...(envVersion === 'release' ? freshOrderPaidInRange : []),
-            ...(envVersion === 'release' ? tastingPaidInRange : []),
-            ...(envVersion === 'release' ? customPaidInRange : []),
-            ...(envVersion === 'release' ? suppPaidInRange : []),
-          ]),
-          attributed7dActors: new Set([
-            ...(envVersion === 'release' ? freshOrderPaid7d : []),
-            ...(envVersion === 'release' ? tastingPaid7d : []),
-            ...(envVersion === 'release' ? customPaid7d : []),
-            ...(envVersion === 'release' ? suppPaid7d : []),
-          ]),
+          occurrences: [
+            ...freshOrderPaidOcc,
+            ...tastingPaidOcc,
+            ...customPaidOcc,
+            ...suppPaidOcc,
+          ],
         },
       ]),
 
       // 10. 3-Channel Notification Observability & Recall
-      buildFunnel('notification', '⑩ 订阅消息 × 站内信 × 手机日历触达召回', [
+      build('notification', '⑩ 订阅消息 × 站内信 × 手机日历触达召回', [
         {
           stepKey: 'subscribe_prompt_shown',
           label: '触发订阅/日历提醒授权',
           source: 'frontend',
-          immediateActors: matchActors(
+          occurrences: feOcc(
             events,
-            (e) =>
-              e.eventType === 'NOTIFICATION_AUTH' ||
-              e.eventName === 'subscribe_auth_result' ||
-              e.eventName === 'phone_calendar_result',
-          ),
-          attributed7dActors: matchActors(
-            allEventsWithTail,
             (e) =>
               e.eventType === 'NOTIFICATION_AUTH' ||
               e.eventName === 'subscribe_auth_result' ||
@@ -1224,15 +1276,7 @@ export class CustomerAnalyticsQueryService {
           stepKey: 'subscribe_allowed',
           label: '顾客点允许授权',
           source: 'frontend',
-          immediateActors: matchActors(
-            events,
-            (e) =>
-              (e.eventName === 'subscribe_auth_result' &&
-                e.properties?.result === 'accept') ||
-              (e.eventName === 'phone_calendar_result' &&
-                e.properties?.result === 'success'),
-          ),
-          attributed7dActors: matchActors(
+          occurrences: feOcc(
             allEventsWithTail,
             (e) =>
               (e.eventName === 'subscribe_auth_result' &&
@@ -1245,28 +1289,15 @@ export class CustomerAnalyticsQueryService {
           stepKey: 'inbox_or_notice_recalled',
           label: '站内信已读 / 点服务通知回流',
           source: 'hybrid',
-          immediateActors: new Set([
-            ...inboxMessages
-              .filter((m) => m.readAt !== null)
-              .map((m) => `c:${m.customerId}`),
-            ...matchActors(
-              events,
-              (e) =>
-                e.entryChannel === 'service_notice' ||
-                e.eventName === 'inbox_message_open',
-            ),
-          ]),
-          attributed7dActors: new Set([
-            ...inboxMessages
-              .filter((m) => m.readAt !== null)
-              .map((m) => `c:${m.customerId}`),
-            ...matchActors(
+          occurrences: [
+            ...inboxReadOcc,
+            ...feOcc(
               allEventsWithTail,
               (e) =>
                 e.entryChannel === 'service_notice' ||
                 e.eventName === 'inbox_message_open',
             ),
-          ]),
+          ],
         },
       ]),
     ];
@@ -1278,23 +1309,21 @@ export class CustomerAnalyticsQueryService {
     const notificationStats = this.computeNotificationStats(
       events,
       notifLogs,
-      inboxMessages,
+      inboxMessagesInRange,
     );
 
     // 6. WeCom CS detailed stats + cross-diagnosis FAQ topics
     const wecomCsStats = this.computeWecomCsStats(
       events,
-      csConversations,
-      csMessages,
+      csConversationsInRange,
+      csMessagesInRange,
       csFaqKnowledge,
     );
 
     // 7. Top-level KPIs
     const uniqueActors = new Set(events.map(resolveActor));
     const uniqueCustomers = new Set(
-      events
-        .map((e) => e.customerId || sessionCustomerMap.get(e.sessionId))
-        .filter((x): x is string => Boolean(x)),
+      events.map(resolveCustomerId).filter((x): x is string => Boolean(x)),
     );
     const uniqueSessions = new Set(events.map((e) => e.sessionId));
 
@@ -1318,7 +1347,7 @@ export class CustomerAnalyticsQueryService {
         slowPageCount: events.filter(
           (e) =>
             e.eventName === 'api_slow' ||
-            (e.eventName === 'page_ready' &&
+            ((e.eventName === 'page_ready' || e.eventName === 'page_view') &&
               (e.durationMs || 0) >= 3000),
         ).length,
         authExpiredCount: events.filter((e) => e.eventType === 'AUTH_EXPIRED')
@@ -1363,11 +1392,15 @@ export class CustomerAnalyticsQueryService {
       anomalyWhere.pagePath = params.pagePath;
     }
     if (params.filterType === 'error') {
-      anomalyWhere.eventType = { in: ['SYSTEM_ERROR', 'UPLOAD_ERROR', 'AUTH_EXPIRED'] };
+      anomalyWhere.eventType = {
+        in: ['SYSTEM_ERROR', 'UPLOAD_ERROR', 'AUTH_EXPIRED'],
+      };
     } else if (params.filterType === 'cs') {
       anomalyWhere.eventType = 'CS_ACTION';
     } else if (params.filterType === 'friction') {
-      anomalyWhere.eventType = { in: ['FRICTION', 'SEARCH_ACTION', 'AI_SCAN', 'WECHAT_NATIVE'] };
+      anomalyWhere.eventType = {
+        in: ['FRICTION', 'SEARCH_ACTION', 'AI_SCAN', 'WECHAT_NATIVE'],
+      };
     } else {
       anomalyWhere.eventType = {
         in: [
@@ -1378,15 +1411,19 @@ export class CustomerAnalyticsQueryService {
           'CS_ACTION',
           'SEARCH_ACTION',
           'AI_SCAN',
+          'WECHAT_NATIVE',
         ],
       };
     }
 
-    const triggerEvents = (await this.prisma.customerTelemetryEvent.findMany({
+    const rawTriggerEvents = (await this.prisma.customerTelemetryEvent.findMany({
       where: anomalyWhere,
       orderBy: { createdAt: 'desc' },
-      take: 600,
+      take: 1000,
     })) as EventRow[];
+
+    // Strictly drop happy-path WECHAT_NATIVE / SEARCH_ACTION / AI_SCAN events so paying customers are never marked anomalous
+    const triggerEvents = rawTriggerEvents.filter(isRealAnomalyEvent);
 
     const sessionMap = new Map<
       string,
@@ -1452,9 +1489,12 @@ export class CustomerAnalyticsQueryService {
           ev.properties?.field ||
           ev.properties?.endpoint ||
           ev.properties?.keyword ||
+          ev.properties?.result ||
           '';
         bucket.highlights.push(
-          detail ? `${ev.eventName}(${String(detail).slice(0, 32)})` : ev.eventName,
+          detail
+            ? `${ev.eventName}(${String(detail).slice(0, 32)})`
+            : ev.eventName,
         );
       }
     }
@@ -1471,7 +1511,9 @@ export class CustomerAnalyticsQueryService {
 
     // Hydrate logged-in customer nickname & dog names for admin inspection
     const customerIds = Array.from(
-      new Set(sorted.map((s) => s.customerId).filter((x): x is string => Boolean(x))),
+      new Set(
+        sorted.map((s) => s.customerId).filter((x): x is string => Boolean(x)),
+      ),
     );
     const [customers, dogs] = customerIds.length
       ? await Promise.all([
@@ -1520,15 +1562,18 @@ export class CustomerAnalyticsQueryService {
   }
 
   async getSessionTimeline(sessionId: string) {
-    const events = (await this.prisma.customerTelemetryEvent.findMany({
+    // 取最新 300 条再翻转为正序，避免长会话只看到最老的 300 条旧动作
+    const latestDesc = (await this.prisma.customerTelemetryEvent.findMany({
       where: { sessionId },
-      orderBy: [{ clientTime: 'asc' }, { createdAt: 'asc' }],
+      orderBy: [{ createdAt: 'desc' }],
       take: 300,
     })) as EventRow[];
 
-    if (events.length === 0) {
+    if (latestDesc.length === 0) {
       throw new NotFoundException('未找到该访客会话记录');
     }
+
+    const events = latestDesc.reverse().sort((a, b) => effectiveTimeMs(a) - effectiveTimeMs(b));
 
     const customerId =
       events.find((e) => e.customerId)?.customerId || null;
@@ -1553,13 +1598,19 @@ export class CustomerAnalyticsQueryService {
         status: string;
         createdAt: string;
       }>;
+      recentSupplementOrders: Array<{
+        id: string;
+        orderNo: string;
+        status: string;
+        createdAt: string;
+      }>;
     } | null = null;
 
     if (customerId) {
       const windowStart = new Date(firstAt.getTime() - 24 * 60 * 60 * 1000);
       const windowEnd = new Date(lastAt.getTime() + ATTRIBUTION_WINDOW_MS);
 
-      const [user, dogs, orders, customOrders] = await Promise.all([
+      const [user, dogs, orders, customOrders, suppOrders] = await Promise.all([
         this.prisma.user.findUnique({
           where: { id: customerId },
           select: { id: true, nickname: true },
@@ -1599,6 +1650,20 @@ export class CustomerAnalyticsQueryService {
             createdAt: true,
           },
         }),
+        this.prisma.supplementOrder.findMany({
+          where: {
+            userId: customerId,
+            createdAt: { gte: windowStart, lte: windowEnd },
+          },
+          orderBy: { createdAt: 'desc' },
+          take: 10,
+          select: {
+            id: true,
+            orderNo: true,
+            status: true,
+            createdAt: true,
+          },
+        }),
       ]);
 
       customerProfile = {
@@ -1622,6 +1687,12 @@ export class CustomerAnalyticsQueryService {
           status: o.status,
           createdAt: o.createdAt.toISOString(),
         })),
+        recentSupplementOrders: suppOrders.map((o) => ({
+          id: o.id,
+          orderNo: o.orderNo,
+          status: o.status,
+          createdAt: o.createdAt.toISOString(),
+        })),
       };
     }
 
@@ -1638,7 +1709,7 @@ export class CustomerAnalyticsQueryService {
       customerProfile,
       events: events.map((e) => ({
         id: e.id,
-        time: (e.clientTime || e.createdAt).toISOString(),
+        time: new Date(effectiveTimeMs(e)).toISOString(),
         eventType: e.eventType,
         eventName: e.eventName,
         funnelKey: e.funnelKey,
@@ -1662,7 +1733,10 @@ export class CustomerAnalyticsQueryService {
       list: EventRow[],
       keyFn: (e: EventRow) => string | null,
     ) => {
-      const m = new Map<string, { count: number; actors: Set<string>; pagePath: string | null }>();
+      const m = new Map<
+        string,
+        { count: number; actors: Set<string>; pagePath: string | null }
+      >();
       for (const e of list) {
         const key = keyFn(e);
         if (!key) continue;
@@ -1687,16 +1761,25 @@ export class CustomerAnalyticsQueryService {
     };
 
     // Last page per session (exit page)
-    const lastPageBySession = new Map<string, { pagePath: string; actor: string }>();
+    const lastPageBySession = new Map<
+      string,
+      { pagePath: string; actor: string }
+    >();
     for (const e of events) {
-      if (e.pagePath && (e.eventType === 'PAGE_VIEW' || e.eventType === 'PAGE_LEAVE')) {
+      if (
+        e.pagePath &&
+        (e.eventType === 'PAGE_VIEW' || e.eventType === 'PAGE_LEAVE')
+      ) {
         lastPageBySession.set(e.sessionId, {
           pagePath: e.pagePath,
           actor: resolveActor(e),
         });
       }
     }
-    const exitCounts = new Map<string, { sessions: number; actors: Set<string> }>();
+    const exitCounts = new Map<
+      string,
+      { sessions: number; actors: Set<string> }
+    >();
     for (const { pagePath, actor } of lastPageBySession.values()) {
       const cur = exitCounts.get(pagePath) || {
         sessions: 0,
@@ -1715,7 +1798,24 @@ export class CustomerAnalyticsQueryService {
       .sort((a, b) => b.sessions - a.sessions)
       .slice(0, 10);
 
+    const searchTotal = events.filter(
+      (e) =>
+        e.eventName === 'home_search_executed' ||
+        e.eventName === 'home_filter_applied',
+    ).length;
+    const searchZeroTotal = events.filter(
+      (e) => e.eventName === 'home_search_zero_result',
+    ).length;
+
     return {
+      searchSummary: {
+        totalSearches: searchTotal,
+        zeroResultSearches: searchZeroTotal,
+        zeroResultRate: roundPct(
+          searchZeroTotal,
+          Math.max(searchTotal, searchZeroTotal),
+        ),
+      },
       topApiErrors: countMap(
         events.filter((e) => e.eventName === 'api_error'),
         (e) =>
@@ -1730,7 +1830,8 @@ export class CustomerAnalyticsQueryService {
         events.filter(
           (e) =>
             e.eventName === 'api_slow' ||
-            (e.eventName === 'page_ready' && (e.durationMs || 0) >= 3000),
+            ((e.eventName === 'page_ready' || e.eventName === 'page_view') &&
+              (e.durationMs || 0) >= 3000),
         ),
         (e) => e.pagePath || String(e.properties?.endpoint || 'unknown'),
       ),
@@ -1781,14 +1882,31 @@ export class CustomerAnalyticsQueryService {
       readAt: Date | null;
     }>,
   ) {
-    const authEvents = events.filter((e) => e.eventName === 'subscribe_auth_result');
-    const authAccept = authEvents.filter((e) => e.properties?.result === 'accept').length;
-    const authReject = authEvents.filter((e) => e.properties?.result === 'reject').length;
-    const authMainOff = authEvents.filter((e) => e.properties?.result === 'main_switch_off').length;
+    const authEvents = events.filter(
+      (e) => e.eventName === 'subscribe_auth_result',
+    );
+    const authAccept = authEvents.filter(
+      (e) => e.properties?.result === 'accept',
+    ).length;
+    const authReject = authEvents.filter(
+      (e) => e.properties?.result === 'reject',
+    ).length;
+    const authBan = authEvents.filter(
+      (e) => e.properties?.result === 'ban',
+    ).length;
+    const authMainOff = authEvents.filter(
+      (e) => e.properties?.result === 'main_switch_off',
+    ).length;
 
-    const calEvents = events.filter((e) => e.eventName === 'phone_calendar_result');
-    const calSuccess = calEvents.filter((e) => e.properties?.result === 'success').length;
-    const calCancel = calEvents.filter((e) => e.properties?.result === 'cancel').length;
+    const calEvents = events.filter(
+      (e) => e.eventName === 'phone_calendar_result',
+    );
+    const calSuccess = calEvents.filter(
+      (e) => e.properties?.result === 'success',
+    ).length;
+    const calCancel = calEvents.filter(
+      (e) => e.properties?.result === 'cancel',
+    ).length;
 
     const subscribeLogs = notifLogs.filter((l) => l.channel === 'SUBSCRIBE');
     const bySceneMap = new Map<
@@ -1804,7 +1922,8 @@ export class CustomerAnalyticsQueryService {
       };
       cur.total += 1;
       if (log.status === 'SENT' || log.status === 'MOCK_SENT') cur.sent += 1;
-      else if (log.status === 'SKIPPED_UNSUBSCRIBED') cur.skippedUnsubscribed += 1;
+      else if (log.status === 'SKIPPED_UNSUBSCRIBED')
+        cur.skippedUnsubscribed += 1;
       else cur.failed += 1;
       bySceneMap.set(log.scene, cur);
     }
@@ -1817,6 +1936,7 @@ export class CustomerAnalyticsQueryService {
         total: authEvents.length,
         accept: authAccept,
         reject: authReject,
+        ban: authBan,
         mainSwitchOff: authMainOff,
         acceptRate: roundPct(authAccept, authEvents.length),
       },
@@ -1828,8 +1948,12 @@ export class CustomerAnalyticsQueryService {
       },
       backendSubscribeDelivery: {
         totalAttempted: subscribeLogs.length,
-        sent: subscribeLogs.filter((l) => l.status === 'SENT' || l.status === 'MOCK_SENT').length,
-        skippedUnsubscribed: subscribeLogs.filter((l) => l.status === 'SKIPPED_UNSUBSCRIBED').length,
+        sent: subscribeLogs.filter(
+          (l) => l.status === 'SENT' || l.status === 'MOCK_SENT',
+        ).length,
+        skippedUnsubscribed: subscribeLogs.filter(
+          (l) => l.status === 'SKIPPED_UNSUBSCRIBED',
+        ).length,
         failed: subscribeLogs.filter((l) => l.status === 'FAILED').length,
         byScene: Array.from(bySceneMap.entries()).map(([scene, s]) => ({
           scene,
@@ -1844,8 +1968,12 @@ export class CustomerAnalyticsQueryService {
         readRate: roundPct(inboxRead, inboxTotal),
       },
       recallVisits: {
-        fromServiceNotice: events.filter((e) => e.entryChannel === 'service_notice').length,
-        fromInboxClick: events.filter((e) => e.eventName === 'inbox_message_open').length,
+        fromServiceNotice: events.filter(
+          (e) => e.entryChannel === 'service_notice',
+        ).length,
+        fromInboxClick: events.filter(
+          (e) => e.eventName === 'inbox_message_open',
+        ).length,
       },
     };
   }
@@ -1857,6 +1985,7 @@ export class CustomerAnalyticsQueryService {
       customerId: string | null;
       sourceType: string;
       sourcePath: string | null;
+      status: string;
       lastMessageAt: Date | null;
     }>,
     messages: Array<{
@@ -1864,6 +1993,7 @@ export class CustomerAnalyticsQueryService {
       direction: string;
       eventType: string | null;
       messageType: string | null;
+      createdAt: Date;
     }>,
     faqKnowledge: Array<{
       title: string;
@@ -1880,7 +2010,18 @@ export class CustomerAnalyticsQueryService {
     }
 
     const inboundConvIds = new Set(
-      messages.filter((m) => m.direction === 'INBOUND').map((m) => m.conversationId),
+      messages
+        .filter((m) => m.direction === 'INBOUND')
+        .map((m) => m.conversationId),
+    );
+    const friendConvIds = new Set(
+      messages
+        .filter(
+          (m) =>
+            m.eventType === 'ADD_WECOM_FRIEND' ||
+            (m.messageType === 'msgmenu' && m.direction === 'INBOUND'),
+        )
+        .map((m) => m.conversationId),
     );
     const friendQrMenuClicks = messages.filter(
       (m) =>
@@ -1888,17 +2029,51 @@ export class CustomerAnalyticsQueryService {
         (m.messageType === 'msgmenu' && m.direction === 'INBOUND'),
     ).length;
 
+    // 仅统计仍未关闭/未结案、未转加企微好友且最后一条是顾客来信（超过 48h 无法再触达）的真实断联风险会话
+    const latestMsgByConv = new Map<
+      string,
+      { direction: string; createdAt: Date }
+    >();
+    for (const m of messages) {
+      const prev = latestMsgByConv.get(m.conversationId);
+      if (!prev || m.createdAt > prev.createdAt) {
+        latestMsgByConv.set(m.conversationId, {
+          direction: m.direction,
+          createdAt: m.createdAt,
+        });
+      }
+    }
+
+    const closedStatuses = new Set(['CLOSED', 'RESOLVED', 'ARCHIVED']);
     const now = Date.now();
     const expired48hRisk = conversations.filter((c) => {
-      if (!c.lastMessageAt) return false;
-      return now - c.lastMessageAt.getTime() > 48 * 60 * 60 * 1000;
+      if (closedStatuses.has(String(c.status || '').toUpperCase())) {
+        return false;
+      }
+      if (friendConvIds.has(c.id)) return false;
+      const latestMsg = latestMsgByConv.get(c.id);
+      if (latestMsg && latestMsg.direction !== 'INBOUND') {
+        return false;
+      }
+      const refTime = latestMsg?.createdAt || c.lastMessageAt;
+      if (!refTime) return false;
+      return now - refTime.getTime() > 48 * 60 * 60 * 1000;
     }).length;
+
+    const sourceTypeCounts = new Map<string, number>();
+    for (const c of conversations) {
+      const key = c.sourceType || 'GENERAL';
+      sourceTypeCounts.set(key, (sourceTypeCounts.get(key) || 0) + 1);
+    }
 
     return {
       totalClicks: csClicks.length,
       guestPreSalesClicks: guestClicks,
-      openFailedCount: events.filter((e) => e.eventName === 'cs_open_failed').length,
-      returnRedirectCount: events.filter((e) => e.eventName === 'cs_return_redirect').length,
+      openFailedCount: events.filter((e) => e.eventName === 'cs_open_failed')
+        .length,
+      returnRedirectCount: events.filter(
+        (e) => e.eventName === 'cs_return_redirect',
+      ).length,
       conversationsCreated: conversations.length,
       conversationsWithInboundMessage: inboundConvIds.size,
       addWecomFriendClicks: friendQrMenuClicks,
@@ -1907,6 +2082,9 @@ export class CustomerAnalyticsQueryService {
         .map(([pagePath, count]) => ({ pagePath, count }))
         .sort((a, b) => b.count - a.count)
         .slice(0, 8),
+      sourceBreakdown: Array.from(sourceTypeCounts.entries())
+        .map(([sourceType, count]) => ({ sourceType, count }))
+        .sort((a, b) => b.count - a.count),
       topFaqTopics: faqKnowledge.map((k) => ({
         title: k.title,
         hitCount: k.hitCount,
@@ -1934,18 +2112,11 @@ export class CustomerAnalyticsQueryService {
       .sort((a, b) => b.uniqueUsers - a.uniqueUsers);
   }
 
-  private intersectCount(a: Set<string>, b: Set<string>): number {
-    let count = 0;
-    for (const item of a) {
-      if (b.has(item)) count += 1;
-    }
-    return count;
-  }
-
   private parseRange(from: string, to: string) {
     const now = new Date();
     const defaultFrom = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-    const fromDate = from && !Number.isNaN(Date.parse(from)) ? new Date(from) : defaultFrom;
+    const fromDate =
+      from && !Number.isNaN(Date.parse(from)) ? new Date(from) : defaultFrom;
     const toDate = to && !Number.isNaN(Date.parse(to)) ? new Date(to) : now;
     const attributedEnd = new Date(
       Math.min(toDate.getTime() + ATTRIBUTION_WINDOW_MS, Date.now() + 60_000),

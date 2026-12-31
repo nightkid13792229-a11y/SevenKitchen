@@ -120,7 +120,7 @@ import CustomerFunnelBoard from './CustomerFunnelBoard.vue'
 const topMode = ref('full')
 
 const loading = ref(false)
-const range = ref<[string, string]>(getDefaultRange())
+const range = ref<[string, string] | null>(getDefaultRange())
 const summary = ref<DogProfileAnalyticsSummary>({
   createFunnel: { started: 0, basicCompleted: 0, recommendationSucceeded: 0, submitted: 0 },
   editFunnel: { moduleOpened: 0, calcSucceeded: 0, saved: 0 },
@@ -144,12 +144,15 @@ function formatDate(date: Date) {
 }
 
 async function load() {
+  if (!Array.isArray(range.value) || range.value.length < 2 || !range.value[0] || !range.value[1]) {
+    range.value = getDefaultRange()
+  }
   loading.value = true
 
   try {
     summary.value = await analyticsApi.getDogProfileSummary({
-      from: `${range.value[0]}T00:00:00.000Z`,
-      to: `${range.value[1]}T23:59:59.999Z`,
+      from: `${range.value[0]}T00:00:00+08:00`,
+      to: `${range.value[1]}T23:59:59.999+08:00`,
     })
   } finally {
     loading.value = false

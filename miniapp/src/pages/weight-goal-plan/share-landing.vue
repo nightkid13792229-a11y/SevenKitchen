@@ -181,6 +181,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { onLoad, onShareAppMessage, onShareTimeline } from '@dcloudio/uni-app'
+import { trackShareAction } from '../../utils/telemetry'
 import {
   fetchPublicWeightShare,
   type WeightAchievementShareView,
@@ -316,6 +317,7 @@ onLoad((options: any) => {
 })
 
 onShareAppMessage(() => {
+  trackShareAction('app_message', 'pages/weight-goal-plan/share-landing')
   const snap = shareView.value?.snapshot
   return {
     title: snap
@@ -328,6 +330,7 @@ onShareAppMessage(() => {
 })
 
 onShareTimeline(() => {
+  trackShareAction('timeline', 'pages/weight-goal-plan/share-landing')
   const snap = shareView.value?.snapshot
   return {
     title: snap

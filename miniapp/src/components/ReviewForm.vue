@@ -73,6 +73,7 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
 import { reviewApi } from '../utils/api'
+import { trackTelemetryEvent } from '../utils/telemetry'
 import DimensionRating from './DimensionRating.vue'
 
 const props = defineProps({
@@ -167,6 +168,14 @@ async function submit() {
       ratingTaste: ratings.value.taste,
       content: content.value.trim(),
       photos: photoUrls,
+    })
+
+    trackTelemetryEvent({
+      eventType: 'FUNNEL_STEP',
+      eventName: 'review_submitted',
+      funnelKey: 'me_fulfillment',
+      recipeId: props.recipeId,
+      properties: { photoCount: photoUrls.length },
     })
 
     uni.showToast({ title: '评价成功', icon: 'success' })

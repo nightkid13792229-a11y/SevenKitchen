@@ -1,4 +1,5 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
 import axios from 'axios';
 import { NotificationObservabilityService } from '../../application/analytics/notification-observability.service';
 
@@ -43,6 +44,14 @@ interface SendSubscriptionMessageParams {
   template_id: string;
   page?: string;
   data: SubscriptionMessageData;
+}
+
+export interface SubscriptionObserveMeta {
+  scene?: string;
+  customerId?: string;
+  bizType?: string;
+  bizId?: string;
+  suppressObserve?: boolean;
 }
 
 interface SendSubscriptionMessageResponse {
@@ -188,10 +197,15 @@ export class WechatService {
   private accessToken: string | null = null;
   accessTokenExpiresAt: number | null = null;
 
+  private notificationObserver?: NotificationObservabilityService;
+
   constructor(
     @Optional()
-    private readonly notificationObserver?: NotificationObservabilityService,
+    notificationObserver?: NotificationObservabilityService,
+    @Optional()
+    private readonly moduleRef?: ModuleRef,
   ) {
+    this.notificationObserver = notificationObserver;
     this.appId = process.env.WECHAT_APP_ID || '';
     this.appSecret = process.env.WECHAT_APP_SECRET || '';
     this.appConfigs = this.loadAppConfigs();
@@ -200,6 +214,28 @@ export class WechatService {
       this.logger.warn(
         'WeChat credentials not configured - Using mock mode for development',
       );
+    }
+  }
+
+  setNotificationObserver(observer: NotificationObservabilityService): void {
+    this.notificationObserver = observer;
+  }
+
+  private resolveNotificationObserver():
+    | NotificationObservabilityService
+    | undefined {
+    if (this.notificationObserver) return this.notificationObserver;
+    if (!this.moduleRef) return undefined;
+    try {
+      const resolved = this.moduleRef.get(NotificationObservabilityService, {
+        strict: false,
+      });
+      if (resolved) {
+        this.notificationObserver = resolved;
+      }
+      return resolved;
+    } catch {
+      return undefined;
     }
   }
 
@@ -584,7 +620,12 @@ export class WechatService {
    */
   async sendSubscriptionMessage(
     params: SendSubscriptionMessageParams,
+    observeMeta?: SubscriptionObserveMeta,
   ): Promise<{ success: boolean; msgid?: string; error?: string }> {
+    const observer = observeMeta?.suppressObserve
+      ? undefined
+      : this.resolveNotificationObserver();
+
     // Mock mode for development
     if (this.isMockMode()) {
       this.logger.log('===== MOCK MODE - Sending Subscription Message =====');
@@ -593,12 +634,16 @@ export class WechatService {
       this.logger.log('Page:', params.page || 'N/A');
       this.logger.log('Data:', JSON.stringify(params.data, null, 2));
 
-      void this.notificationObserver?.recordSubscribeDelivery({
+      void observer?.recordSubscribeDelivery({
         openid: params.touser,
         templateId: params.template_id,
         targetPage: params.page || null,
         success: true,
         isMock: true,
+        scene: observeMeta?.scene,
+        customerId: observeMeta?.customerId,
+        bizType: observeMeta?.bizType,
+        bizId: observeMeta?.bizId,
       });
 
       return {
@@ -632,11 +677,15 @@ export class WechatService {
         this.logger.log(
           `Subscription message sent successfully to ${params.touser}, msgid: ${normalizedMsgId ?? data.msgid}`,
         );
-        void this.notificationObserver?.recordSubscribeDelivery({
+        void observer?.recordSubscribeDelivery({
           openid: params.touser,
           templateId: params.template_id,
           targetPage: params.page || null,
           success: true,
+          scene: observeMeta?.scene,
+          customerId: observeMeta?.customerId,
+          bizType: observeMeta?.bizType,
+          bizId: observeMeta?.bizId,
         });
         return {
           success: true,
@@ -647,12 +696,16 @@ export class WechatService {
         this.logger.error(
           `Failed to send subscription message: ${errorText}`,
         );
-        void this.notificationObserver?.recordSubscribeDelivery({
+        void observer?.recordSubscribeDelivery({
           openid: params.touser,
           templateId: params.template_id,
           targetPage: params.page || null,
           success: false,
           error: errorText,
+          scene: observeMeta?.scene,
+          customerId: observeMeta?.customerId,
+          bizType: observeMeta?.bizType,
+          bizId: observeMeta?.bizId,
         });
         return {
           success: false,
@@ -662,12 +715,16 @@ export class WechatService {
     } catch (error) {
       this.logger.error('Failed to send subscription message:', error);
       const errorText = error instanceof Error ? error.message : 'Unknown error';
-      void this.notificationObserver?.recordSubscribeDelivery({
+      void observer?.recordSubscribeDelivery({
         openid: params.touser,
         templateId: params.template_id,
         targetPage: params.page || null,
         success: false,
         error: errorText,
+        scene: observeMeta?.scene,
+        customerId: observeMeta?.customerId,
+        bizType: observeMeta?.bizType,
+        bizId: observeMeta?.bizId,
       });
       return {
         success: false,
@@ -1054,15 +1111,29 @@ export class WechatService {
       error: 'no candidate payload',
     };
 
+    const observer = this.resolveNotificationObserver();
     for (let i = 0; i < candidates.length; i += 1) {
-      const result = await this.sendSubscriptionMessage({
-        touser: openid,
-        template_id: templateId,
-        page,
-        data: candidates[i] as SubscriptionMessageData,
-      });
+      const result = await this.sendSubscriptionMessage(
+        {
+          touser: openid,
+          template_id: templateId,
+          page,
+          data: candidates[i] as SubscriptionMessageData,
+        },
+        { suppressObserve: true },
+      );
 
       if (result.success) {
+        void observer?.recordSubscribeDelivery({
+          openid,
+          templateId,
+          targetPage: page,
+          success: true,
+          isMock: this.isMockMode(),
+          scene: 'CUSTOM_RECIPE',
+          bizType: 'CUSTOM_RECIPE',
+          bizId: normalizedOrderId,
+        });
         return result;
       }
 
@@ -1079,6 +1150,16 @@ export class WechatService {
         error.toLowerCase().includes('data.');
 
       if (!looksLikeFieldError) {
+        void observer?.recordSubscribeDelivery({
+          openid,
+          templateId,
+          targetPage: page,
+          success: false,
+          error,
+          scene: 'CUSTOM_RECIPE',
+          bizType: 'CUSTOM_RECIPE',
+          bizId: normalizedOrderId,
+        });
         return result;
       }
 
@@ -1087,6 +1168,16 @@ export class WechatService {
       );
     }
 
+    void observer?.recordSubscribeDelivery({
+      openid,
+      templateId,
+      targetPage: page,
+      success: false,
+      error: last.error || 'no candidate payload',
+      scene: 'CUSTOM_RECIPE',
+      bizType: 'CUSTOM_RECIPE',
+      bizId: normalizedOrderId,
+    });
     return last;
   }
 }

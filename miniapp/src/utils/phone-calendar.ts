@@ -191,10 +191,25 @@ export async function addMedicationPhoneCalendar(options: {
 
   return new Promise((resolve) => {
     const finishSuccess = (msg: string) => {
+      trackTelemetryEvent({
+        eventType: 'NOTIFICATION_AUTH',
+        eventName: 'phone_calendar_result',
+        funnelKey: 'notification',
+        properties: { kind: 'medication', result: 'success' },
+      })
       if (!options.silentSuccessToast) {
         uni.showToast({ title: msg, icon: 'none', duration: 2400 })
       }
       resolve(true)
+    }
+
+    const reportMedicationFail = (isCancel: boolean) => {
+      trackTelemetryEvent({
+        eventType: 'NOTIFICATION_AUTH',
+        eventName: 'phone_calendar_result',
+        funnelKey: 'notification',
+        properties: { kind: 'medication', result: isCancel ? 'cancel' : 'error' },
+      })
     }
 
     if (canRepeat && !timing.isSingleOccurrence) {
@@ -211,6 +226,7 @@ export async function addMedicationPhoneCalendar(options: {
         fail: (err: any) => {
           const msg = String(err?.errMsg || '')
           if (CANCEL_ERR_REGEX.test(msg)) {
+            reportMedicationFail(true)
             resolve(false)
             return
           }
@@ -223,13 +239,18 @@ export async function addMedicationPhoneCalendar(options: {
               alarmOffset: 0,
               description,
               success: () => finishSuccess('已添加首日喂药日历提醒'),
-              fail: () => {
-                uni.showToast({ title: '写入日历失败，请检查日历权限', icon: 'none' })
+              fail: (singleErr: any) => {
+                const isSingleCancel = CANCEL_ERR_REGEX.test(String(singleErr?.errMsg || ''))
+                reportMedicationFail(isSingleCancel)
+                if (!isSingleCancel) {
+                  uni.showToast({ title: '写入日历失败，请检查日历权限', icon: 'none' })
+                }
                 resolve(false)
               },
             })
             return
           }
+          reportMedicationFail(false)
           uni.showToast({ title: '写入日历失败，请检查日历权限', icon: 'none' })
           resolve(false)
         },
@@ -246,7 +267,9 @@ export async function addMedicationPhoneCalendar(options: {
       description,
       success: () => finishSuccess(timing.toastText),
       fail: (err: any) => {
-        if (!CANCEL_ERR_REGEX.test(String(err?.errMsg || ''))) {
+        const isCancel = CANCEL_ERR_REGEX.test(String(err?.errMsg || ''))
+        reportMedicationFail(isCancel)
+        if (!isCancel) {
           uni.showToast({ title: '写入日历失败，请检查日历权限', icon: 'none' })
         }
         resolve(false)

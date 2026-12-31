@@ -139,6 +139,7 @@ import {
   onShareAppMessage,
   onShareTimeline,
 } from '@dcloudio/uni-app'
+import { trackShareAction, trackTelemetryEvent } from '../../utils/telemetry'
 import {
   getFavorites,
   removeFavorite as apiRemoveFavorite,
@@ -489,6 +490,12 @@ function goToRecipeDetail(recipeId?: string): void {
     })
     return
   }
+  trackTelemetryEvent({
+    eventType: 'FUNNEL_STEP',
+    eventName: 'favorite_recipe_tap',
+    funnelKey: 'me_fulfillment',
+    recipeId,
+  })
   uni.navigateTo({
     url: `/pages/recipe-detail/index?recipeId=${encodeURIComponent(recipeId)}`,
   })
@@ -523,6 +530,7 @@ onReachBottom(() => {
 
 // 配置分享功能
 onShareAppMessage(() => {
+  trackShareAction('app_message', 'pages/favorite-recipes/index')
   return {
     title: '我收藏的狗狗食谱 - Setar赛文的食堂',
     imageUrl: CURRENT_SHARE_CONFIG.defaultImageUrl,
@@ -531,6 +539,7 @@ onShareAppMessage(() => {
 })
 
 onShareTimeline(() => {
+  trackShareAction('timeline', 'pages/favorite-recipes/index')
   return {
     title: '我收藏的狗狗食谱 - Setar赛文的食堂',
     imageUrl: CURRENT_SHARE_CONFIG.defaultImageUrl,

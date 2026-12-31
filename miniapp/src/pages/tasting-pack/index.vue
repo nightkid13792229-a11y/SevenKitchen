@@ -249,7 +249,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { onLoad, onShareAppMessage, onShow } from '@dcloudio/uni-app';
-import { trackTelemetryEvent } from '../../utils/telemetry';
+import { trackShareAction, trackTelemetryEvent } from '../../utils/telemetry';
 import {
   fetchTastingPackDetail,
   formatEstimatedShippingText,
@@ -661,8 +661,28 @@ async function buyNow() {
       confirmText: '确认继续',
       cancelText: '返回调整',
     });
+    trackTelemetryEvent({
+      eventType: okAllergy ? 'FUNNEL_STEP' : 'FRICTION',
+      eventName: 'tasting_allergy_alert_shown',
+      funnelKey: 'tasting_pack',
+      properties: {
+        conflictCount: conflictLines.length,
+        decision: okAllergy ? 'continue' : 'cancel',
+      },
+    });
     if (!okAllergy) return;
   }
+
+  trackTelemetryEvent({
+    eventType: 'FUNNEL_STEP',
+    eventName: 'tasting_pack_tap_buy',
+    funnelKey: 'tasting_pack',
+    properties: {
+      packCode: pack.value.code,
+      sets: sets.value,
+      hadAllergyConflict: conflictLines.length > 0,
+    },
+  });
 
   submitting.value = true;
   try {
@@ -738,12 +758,17 @@ onLoad((options: any) => {
   load();
 });
 
-onShareAppMessage(() => ({
-  title: pack.value
-    ? `${pack.value.name} · 一单尝 ${pack.value.items.length} 种`
-    : '鲜食试吃装',
-  path: `/pages/tasting-pack/index?packId=${packCode}`,
-}));
+onShareAppMessage(() => {
+  trackShareAction('app_message', 'pages/tasting-pack/index', {
+    packCode: packCode || undefined,
+  });
+  return {
+    title: pack.value
+      ? `${pack.value.name} · 一单尝 ${pack.value.items.length} 种`
+      : '鲜食试吃装',
+    path: `/pages/tasting-pack/index?packId=${packCode}`,
+  };
+});
 </script>
 
 <style scoped>

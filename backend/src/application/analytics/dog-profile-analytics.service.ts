@@ -15,6 +15,8 @@ export interface TrackDogProfileEventInput {
   calcStatus?: string | null;
   submitStatus?: string | null;
   properties?: Record<string, any> | null;
+  /** 已升级到统一批量采集端时跳过旧接口镜像，防止双倍记账与串环境 */
+  skipTelemetryMirror?: boolean;
 }
 
 export interface GetDogProfileAnalyticsSummaryInput {
@@ -97,19 +99,21 @@ export class DogProfileAnalyticsService {
           properties: input.properties ?? Prisma.JsonNull,
         },
       });
-      void this.telemetryService?.mirrorLegacyEvent({
-        customerId: input.customerId,
-        eventName: input.eventName,
-        funnelKey: 'dog_profile',
-        stepKey: input.stepName || input.moduleName || input.mode,
-        dogId: input.dogId,
-        entryChannel: input.entrySource,
-        properties: {
-          mode: input.mode,
-          calcStatus: input.calcStatus ?? null,
-          submitStatus: input.submitStatus ?? null,
-        },
-      });
+      if (!input.skipTelemetryMirror) {
+        void this.telemetryService?.mirrorLegacyEvent({
+          customerId: input.customerId,
+          eventName: input.eventName,
+          funnelKey: 'dog_profile',
+          stepKey: input.stepName || input.moduleName || input.mode,
+          dogId: input.dogId,
+          entryChannel: input.entrySource,
+          properties: {
+            mode: input.mode,
+            calcStatus: input.calcStatus ?? null,
+            submitStatus: input.submitStatus ?? null,
+          },
+        });
+      }
       return created;
     } catch (error) {
       if (this.isMissingTableError(error)) {

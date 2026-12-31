@@ -1,4 +1,4 @@
-import { Module, OnModuleInit, Inject } from '@nestjs/common';
+import { Module, OnModuleInit, Inject, Optional } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { ConfigModule } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
@@ -198,6 +198,7 @@ import { MiniProgramCodeService } from './application/wechat/mini-program-code.s
 import { ImageOptimizationService } from './infrastructure/services/image-optimization.service';
 import { PdfGeneratorService } from './infrastructure/services/pdf-generator.service';
 import { WechatModule } from './infrastructure/wechat/wechat.module';
+import { WechatService } from './infrastructure/wechat/wechat.service';
 import { WeightRecordService } from './application/weight-record/weight-record.service';
 import { PrismaWeightRecordRepository } from './infrastructure/repositories/prisma-weight-record.repository';
 import {
@@ -1148,9 +1149,18 @@ export class AppModule implements OnModuleInit {
   constructor(
     @Inject(SHIPPING_TEMPLATE_REPOSITORY)
     private readonly shippingTemplateRepository: InMemoryShippingTemplateRepository,
+    @Optional()
+    private readonly wechatService?: WechatService,
+    @Optional()
+    private readonly notificationObservabilityService?: NotificationObservabilityService,
   ) {}
 
   async onModuleInit() {
+    if (this.wechatService && this.notificationObservabilityService) {
+      this.wechatService.setNotificationObserver(
+        this.notificationObservabilityService,
+      );
+    }
     // ✅ 方案B: 禁用自动seed数据，允许用户完全控制原料和配方
     // Phase 5: Seed ingredients first
     // await this.seedIngredients();

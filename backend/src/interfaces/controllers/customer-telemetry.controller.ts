@@ -65,9 +65,20 @@ export class CustomerTelemetryController {
   }
 
   private extractClientIp(request: TelemetryRequestLike): string | null {
+    // 优先信任反向代理（Nginx）写入的 X-Real-IP，或 X-Forwarded-For 最右端（防客户端伪造左侧头绕过限流）
+    const realIp = request?.headers?.['x-real-ip'];
+    if (typeof realIp === 'string' && realIp.trim()) {
+      return realIp.trim();
+    }
     const forwarded = request?.headers?.['x-forwarded-for'];
     if (typeof forwarded === 'string' && forwarded.trim()) {
-      return forwarded.split(',')[0].trim();
+      const parts = forwarded
+        .split(',')
+        .map((part) => part.trim())
+        .filter(Boolean);
+      if (parts.length > 0) {
+        return parts[parts.length - 1];
+      }
     }
     return request?.ip || request?.socket?.remoteAddress || null;
   }

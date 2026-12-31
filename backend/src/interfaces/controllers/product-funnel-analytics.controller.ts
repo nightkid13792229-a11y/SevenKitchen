@@ -31,6 +31,7 @@ export class ProductFunnelAnalyticsController {
     // 注意：这里逐字段显式取用，而不是 { customerId, ...dto }。
     // 后者在全局 ValidationPipe 关闭 whitelist 的前提下，客户端只要在 body 里
     // 塞一个 customerId 就能覆盖服务端解析出的归属。
+    const skipTelemetryMirror = request?.headers?.['x-telemetry-v2'] === '1';
     await this.funnelService.track({
       customerId: this.tryResolveCustomerId(request),
       eventName: dto.eventName,
@@ -41,6 +42,7 @@ export class ProductFunnelAnalyticsController {
       orderId: dto.orderId ?? null,
       entrySource: dto.entrySource ?? null,
       properties: dto.properties ?? null,
+      skipTelemetryMirror,
     });
 
     return ApiResponseDto.success({ ok: true });

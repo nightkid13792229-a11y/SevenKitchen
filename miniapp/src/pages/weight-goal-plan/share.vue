@@ -136,6 +136,7 @@
 <script setup lang="ts">
 import { computed, getCurrentInstance, nextTick, ref } from 'vue'
 import { onLoad, onShareAppMessage } from '@dcloudio/uni-app'
+import { trackShareAction } from '../../utils/telemetry'
 import {
   weightGoalPlanApi,
   type WeightAchievementShareView,
@@ -263,6 +264,9 @@ onLoad((options: any) => {
 // 注意：主人制卡页不注册 onShareTimeline（微信原生朋友圈只能打开当前页本身，好友无主人权限会报错）；
 // 主人发朋友圈统一走「保存高清海报发朋友圈」，公开页 share-landing.vue 承载原生 onShareTimeline。
 onShareAppMessage(() => {
+  trackShareAction('app_message', 'pages/weight-goal-plan/share', {
+    moment: activeMoment.value,
+  })
   const share = currentShare.value || lastValidShare.value
   const snap = share?.snapshot
   const title = snap

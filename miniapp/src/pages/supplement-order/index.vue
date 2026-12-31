@@ -444,6 +444,7 @@ import {
 } from '../../utils/dog-allergy-match'
 import { onLoad, onShow, onUnload } from '@dcloudio/uni-app'
 import { request } from '../../utils/api'
+import { trackTelemetryEvent } from '../../utils/telemetry'
 import {
   clearSupplementPurchaseDraft,
   createSupplementOrder,
@@ -687,10 +688,22 @@ const prepackSecondarySummaryText = computed(() => {
 })
 
 function dismissBigBatchHint() {
+  trackTelemetryEvent({
+    eventType: 'FUNNEL_STEP',
+    eventName: 'supplement_big_batch_hint_dismissed',
+    funnelKey: 'supplement_diy',
+    properties: { batchGrams: Math.round(currentBatchGrams.value) },
+  })
   dismissedBigBatchKey.value = bigBatchHintKey.value
 }
 
 function applyQuickSplitSevenByThree() {
+  trackTelemetryEvent({
+    eventType: 'FUNNEL_STEP',
+    eventName: 'supplement_quick_split_7x3',
+    funnelKey: 'supplement_diy',
+    properties: { batchGrams: Math.round(currentBatchGrams.value) },
+  })
   dismissedBigBatchKey.value = ''
   isCustomPackagePlan.value = false
   showPackageEditor.value = false
@@ -788,6 +801,12 @@ onLoad(() => {
 
   if (!draft.value) {
     initializing.value = false
+    trackTelemetryEvent({
+      eventType: 'FRICTION',
+      eventName: 'supplement_empty_draft',
+      funnelKey: 'supplement_diy',
+      properties: { reason: 'no_draft' },
+    })
     return
   }
 

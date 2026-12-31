@@ -1,4 +1,5 @@
 import { weightGoalPlanApi } from '../api/weight-goal-plan'
+import { trackTelemetryEvent } from './telemetry'
 
 function resolveTargetTimestamp(nextReviewDate: string | null | undefined, cycleDays: number, hour: number): {
   startTime: number
@@ -90,6 +91,12 @@ export function addWeightCycleToPhoneCalendar(input: {
         repeatInterval: 'week',
         repeatEndTime: startTime + 180 * 24 * 3600,
         success: () => {
+          trackTelemetryEvent({
+            eventType: 'NOTIFICATION_AUTH',
+            eventName: 'phone_calendar_result',
+            funnelKey: 'notification',
+            properties: { kind: 'weight', result: 'success' },
+          })
           uni.showToast({
             title: `已加入手机日历（每周循环 · ${hourText}）`,
             icon: 'none',
@@ -137,12 +144,25 @@ function fallbackSingleCalendar(
     alarm: true,
     alarmOffset: 0,
     success: () => {
+      trackTelemetryEvent({
+        eventType: 'NOTIFICATION_AUTH',
+        eventName: 'phone_calendar_result',
+        funnelKey: 'notification',
+        properties: { kind: 'weight', result: 'success' },
+      })
       uni.showToast({ title: toastTitle, icon: 'none' })
       resolve(true)
     },
     fail: (err: any) => {
       const msg = String(err?.errMsg || '')
-      if (msg.includes('cancel')) {
+      const isCancel = msg.includes('cancel')
+      trackTelemetryEvent({
+        eventType: 'NOTIFICATION_AUTH',
+        eventName: 'phone_calendar_result',
+        funnelKey: 'notification',
+        properties: { kind: 'weight', result: isCancel ? 'cancel' : 'error' },
+      })
+      if (isCancel) {
         resolve(false)
         return
       }

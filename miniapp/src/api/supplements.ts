@@ -374,9 +374,12 @@ export async function requestSupplementSubscriptions(
         )
       ).slice(0, 3)
     : []
-  if (ids.length === 0 || typeof wx === 'undefined' || !wx.requestSubscribeMessage) return
+  const reqSub =
+    (typeof uni !== 'undefined' && (uni as any).requestSubscribeMessage) ||
+    (typeof wx !== 'undefined' && wx.requestSubscribeMessage)
+  if (ids.length === 0 || !reqSub) return
   await new Promise<void>((resolve) => {
-    wx.requestSubscribeMessage({
+    reqSub({
       tmplIds: ids,
       success: () => resolve(),
       fail: () => resolve()

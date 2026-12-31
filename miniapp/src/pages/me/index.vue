@@ -689,6 +689,7 @@ import {
   openCustomerServiceChat,
   type CustomerServiceConfig,
 } from "../../utils/customer-service";
+import { trackTelemetryEvent } from "../../utils/telemetry";
 import {
   ME_ORDER_TYPE_TABS,
   buildOrdersListUrl,
@@ -977,6 +978,12 @@ function goToOrders(
   status: MeOrderStatusKey | "ALL" = "ALL",
   orderType: MeOrderType = selectedOrderType.value,
 ) {
+  trackTelemetryEvent({
+    eventType: "FUNNEL_STEP",
+    eventName: "me_section_tap",
+    funnelKey: "me_fulfillment",
+    properties: { target: "orders", status, orderType },
+  });
   uni.navigateTo({
     url: buildOrdersListUrl(status, orderType),
   });
@@ -1016,6 +1023,12 @@ function goToAddressList() {
 }
 
 function goToDiySheetList() {
+  trackTelemetryEvent({
+    eventType: "FUNNEL_STEP",
+    eventName: "me_section_tap",
+    funnelKey: "me_fulfillment",
+    properties: { target: "diy_sheets" },
+  });
   uni.navigateTo({
     url: "/pages/diy-sheet-list/index",
   });
@@ -1024,12 +1037,24 @@ function goToDiySheetList() {
 const freshCartCount = ref(0);
 
 function goToFreshCart() {
+  trackTelemetryEvent({
+    eventType: "FUNNEL_STEP",
+    eventName: "me_section_tap",
+    funnelKey: "me_fulfillment",
+    properties: { target: "fresh_cart" },
+  });
   uni.navigateTo({
     url: '/pages/fresh-cart/index',
   });
 }
 
 function goToFavoriteRecipes() {
+  trackTelemetryEvent({
+    eventType: "FUNNEL_STEP",
+    eventName: "me_section_tap",
+    funnelKey: "me_fulfillment",
+    properties: { target: "favorites" },
+  });
   uni.navigateTo({
     url: "/pages/favorite-recipes/index",
   });
@@ -1042,6 +1067,12 @@ function goToRecipeDesigner() {
 }
 
 function goToFeedback() {
+  trackTelemetryEvent({
+    eventType: "FUNNEL_STEP",
+    eventName: "me_section_tap",
+    funnelKey: "me_fulfillment",
+    properties: { target: "feedback" },
+  });
   uni.navigateTo({
     url: "/pages/feedback-list/index",
   });

@@ -221,6 +221,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { onLoad, onShareAppMessage } from '@dcloudio/uni-app'
+import { trackShareAction } from '../../utils/telemetry'
 import { dogApi } from '../../api/dogs'
 import {
   buildHealthVisitSummary,
@@ -558,6 +559,9 @@ function findMatchingHistoricalShareToken(): string {
 }
 
 onShareAppMessage(() => {
+  trackShareAction('app_message', 'pages/dog-health/share', {
+    audienceMode: audienceMode.value,
+  })
   const titlePrefix = audienceMode.value === 'FRIEND' ? '【照护交代卡】' : '【临床转诊单】'
   const titleSuffix =
     audienceMode.value === 'FRIEND' ? '的饮食禁忌与日常照顾' : '的过往病程与检查原件'

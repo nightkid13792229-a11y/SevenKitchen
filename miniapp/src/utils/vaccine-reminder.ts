@@ -6,6 +6,7 @@ import type {
   VaccineStep,
 } from '../domain/vaccine/types'
 import { dateParts } from '../domain/vaccine/status'
+import { trackTelemetryEvent } from './telemetry'
 
 const DAY_SECONDS = 24 * 3600
 
@@ -159,12 +160,25 @@ export function addVaccineToPhoneCalendar(input: {
       alarm: true,
       alarmOffset,
       success: () => {
+        trackTelemetryEvent({
+          eventType: 'NOTIFICATION_AUTH',
+          eventName: 'phone_calendar_result',
+          funnelKey: 'notification',
+          properties: { kind: 'vaccine', result: 'success' },
+        })
         uni.showToast({ title: toastText, icon: 'none' })
         resolve(true)
       },
       fail: (err: any) => {
         const msg = String(err?.errMsg || '')
-        if (msg.includes('cancel')) {
+        const isCancel = msg.includes('cancel')
+        trackTelemetryEvent({
+          eventType: 'NOTIFICATION_AUTH',
+          eventName: 'phone_calendar_result',
+          funnelKey: 'notification',
+          properties: { kind: 'vaccine', result: isCancel ? 'cancel' : 'error' },
+        })
+        if (isCancel) {
           resolve(false)
           return
         }

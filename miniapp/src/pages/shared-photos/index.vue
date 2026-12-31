@@ -47,6 +47,7 @@ import { ref, onMounted } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import { request } from '../../utils/api'
 import { formatDateTime } from '../../utils/date'
+import { trackTelemetryEvent } from '../../utils/telemetry'
 
 const loading = ref(true)
 const error = ref('')
@@ -59,6 +60,12 @@ onLoad((options: any) => {
   if (!token) {
     loading.value = false
     error.value = '链接无效，缺少访问令牌'
+    trackTelemetryEvent({
+      eventType: 'FRICTION',
+      eventName: 'shared_photos_link_invalid',
+      funnelKey: 'me_fulfillment',
+      properties: { reason: 'missing_token' },
+    })
     return
   }
 
@@ -81,8 +88,20 @@ async function loadPhotos(token: string) {
       uploadedAt.value = response.data.uploadedAt || ''
     } else if (response.code === 404) {
       error.value = '链接已失效，请联系分享者重新获取'
+      trackTelemetryEvent({
+        eventType: 'FRICTION',
+        eventName: 'shared_photos_link_invalid',
+        funnelKey: 'me_fulfillment',
+        properties: { reason: 'not_found_404' },
+      })
     } else if (response.code === 410) {
       error.value = '分享链接已过期，请联系分享者重新获取'
+      trackTelemetryEvent({
+        eventType: 'FRICTION',
+        eventName: 'shared_photos_link_invalid',
+        funnelKey: 'me_fulfillment',
+        properties: { reason: 'expired_410' },
+      })
     } else {
       error.value = response.message || '加载照片失败'
     }

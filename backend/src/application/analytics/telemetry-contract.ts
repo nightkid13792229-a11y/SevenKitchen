@@ -176,12 +176,18 @@ export function inferNotificationScene(
 ): string {
   const page = String(targetPage || '').toLowerCase();
   const tpl = String(templateId || '').toLowerCase();
-  if (page.includes('custom-recipe')) return 'CUSTOM_RECIPE';
+  if (page.includes('custom-recipe') || page.includes('recipe-detail'))
+    return 'CUSTOM_RECIPE';
   if (page.includes('supplement')) return 'SUPPLEMENT';
   if (page.includes('shipping') || page.includes('order-detail'))
     return 'SHIPPING';
   if (page.includes('vaccine') || tpl.includes('vaccine')) return 'VACCINE';
-  if (page.includes('weight-goal') || tpl.includes('weight')) return 'WEIGHT';
+  if (
+    page.includes('weight-goal') ||
+    page.includes('tab=weight') ||
+    tpl.includes('weight')
+  )
+    return 'WEIGHT';
   if (page.includes('dog-health') || page.includes('dog-profile-health'))
     return 'FOLLOWUP';
   return 'OTHER';

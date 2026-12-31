@@ -795,8 +795,9 @@ import {
   fetchOrderDetail,
   uploadCustomRecipeDraftAttachment,
 } from '@/api/custom-recipe';
-import { onHide, onLoad, onShow } from '@dcloudio/uni-app';
+import { onHide, onLoad, onShow, onUnload } from '@dcloudio/uni-app';
 import { getToken, request } from '@/utils/api';
+import { createFormAbandonTracker, trackTelemetryEvent } from '@/utils/telemetry';
 import { dogApi } from '@/api/dogs';
 import AllergyScanBlock from '@/components/custom-recipe/AllergyScanBlock.vue';
 import { runCustomRecipePayment } from '@/utils/custom-recipe-payment';
@@ -944,6 +945,14 @@ const hasSelectedDog = computed(() => Boolean(formData.value.dogId));
  * 原来一进来就是快选标签 + 手输 + 上传报告，看着像"必须填"。
  */
 const hasFoodAllergy = ref<boolean | null>(null);
+const customAbandonTracker = createFormAbandonTracker('custom_recipe', 'custom_recipe');
+onUnload(() => {
+  if (formData.value.dogId) {
+    if (hasFoodAllergy.value === null) customAbandonTracker.touch('allergy');
+    else if (weightGoalChoice.value) customAbandonTracker.touch('goal');
+  }
+  customAbandonTracker.onLeave();
+});
 
 /**
  * 从档案带出来的过敏文本（2026-10-19）。
@@ -2127,6 +2136,12 @@ const continuePayPending = async () => {
   const orderId = pendingOrder.value?.orderId;
   if (!orderId || pendingPaying.value) return;
 
+  trackTelemetryEvent({
+    eventType: 'FUNNEL_STEP',
+    eventName: 'custom_pending_pay_tap',
+    funnelKey: 'custom_recipe',
+    orderId,
+  });
   pendingPaying.value = true;
   try {
     const outcome = await runCustomRecipePayment(orderId);
@@ -3214,6 +3229,14 @@ function goToOrderConfirm() {
   const result = validateCustomRecipeForm();
   if (!result.valid) {
     showValidation.value = true;
+    customAbandonTracker.touch(String(result.focus || result.selector || 'validation'));
+    trackTelemetryEvent({
+      eventType: 'FRICTION',
+      eventName: 'custom_recipe_validation_blocked',
+      funnelKey: 'custom_recipe',
+      dogId: formData.value.dogId || null,
+      properties: { field: String(result.focus || result.selector || 'unknown').slice(0, 48) },
+    });
     uni.showToast({ title: result.title || '请先完善信息', icon: 'none' });
     scrollToCustomSection(result.selector);
     focusValidationTarget(result.focus);
@@ -3227,6 +3250,7 @@ function goToOrderConfirm() {
     return;
   }
 
+  customAbandonTracker.markSubmitted();
   // 确认页会读本地草稿；先把当前输入落盘，避免竞态
   flushDraftNow();
   navigatingToConfirm.value = true;

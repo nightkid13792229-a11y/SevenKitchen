@@ -1,12 +1,24 @@
 import type { WechatPaymentResult } from '../api/orders'
-import { trackTelemetryEvent } from './telemetry'
+import { trackTelemetryEvent, type TelemetryFunnelKey } from './telemetry'
 
-export function requestWechatOrderPayment(payment: WechatPaymentResult): Promise<void> {
+export interface WechatPaymentTelemetryContext {
+  funnelKey?: TelemetryFunnelKey
+  orderId?: string | null
+  channel?: string
+}
+
+export function requestWechatOrderPayment(
+  payment: WechatPaymentResult,
+  context?: WechatPaymentTelemetryContext,
+): Promise<void> {
   if (!payment.payParams) {
     return Promise.resolve()
   }
 
   const payParams = payment.payParams
+  const funnelKey: TelemetryFunnelKey = context?.funnelKey || 'fresh_food'
+  const channel = context?.channel || (funnelKey === 'tasting_pack' ? 'tasting_pack' : 'fresh_food')
+  const orderId = context?.orderId || null
 
   return new Promise((resolve, reject) => {
     uni.requestPayment({
@@ -19,8 +31,9 @@ export function requestWechatOrderPayment(payment: WechatPaymentResult): Promise
         trackTelemetryEvent({
           eventType: 'WECHAT_NATIVE',
           eventName: 'wechat_pay_succeeded',
-          funnelKey: 'fresh_food',
-          properties: { result: 'success', channel: 'fresh_or_tasting' },
+          funnelKey,
+          orderId,
+          properties: { result: 'success', channel },
         })
         resolve()
       },
@@ -30,10 +43,11 @@ export function requestWechatOrderPayment(payment: WechatPaymentResult): Promise
         trackTelemetryEvent({
           eventType: 'WECHAT_NATIVE',
           eventName: isCancel ? 'wechat_pay_cancel' : 'wechat_pay_error',
-          funnelKey: 'fresh_food',
+          funnelKey,
+          orderId,
           properties: {
             result: isCancel ? 'cancel' : 'error',
-            channel: 'fresh_or_tasting',
+            channel,
             reason: msg.slice(0, 80),
           },
         })

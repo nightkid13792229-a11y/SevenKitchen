@@ -10,7 +10,7 @@
           </div>
         </div>
         <div class="filter-controls">
-          <el-radio-group v-model="envVersion" size="small" @change="loadAll">
+          <el-radio-group v-model="envVersion" size="small" @change="onEnvChange">
             <el-radio-button label="release">正式版</el-radio-button>
             <el-radio-button label="trial">体验版</el-radio-button>
           </el-radio-group>
@@ -234,7 +234,7 @@
               <template #header>三通道通知触达与召回（订阅 × 站内信 × 日历）</template>
               <div v-if="overview" class="metric-kv-grid">
                 <div class="kv">
-                  <span>订阅弹窗允许率</span>
+                  <span>订阅弹窗允许率（永久拒收 {{ overview.notificationStats.frontendSubscribeAuth.ban ?? 0 }}）</span>
                   <strong>
                     {{ overview.notificationStats.frontendSubscribeAuth.acceptRate }}%
                     ({{ overview.notificationStats.frontendSubscribeAuth.accept }}/{{ overview.notificationStats.frontendSubscribeAuth.total }})
@@ -296,7 +296,12 @@
                 <el-table-column prop="uniqueUsers" label="影响人数" width="85" align="right" />
                 <el-table-column prop="count" label="次数" width="75" align="right" />
               </el-table>
-              <div class="sub-heading" style="margin-top: 12px">首页搜菜无结果关键词</div>
+              <div class="sub-heading" style="margin-top: 12px">
+                首页搜菜无结果关键词
+                <span v-if="overview?.frictions.searchSummary" class="text-muted" style="font-weight: 400; margin-left: 6px">
+                  （0 结果率 {{ overview.frictions.searchSummary.zeroResultRate }}% · {{ overview.frictions.searchSummary.zeroResultSearches }}/{{ overview.frictions.searchSummary.totalSearches }}）
+                </span>
+              </div>
               <el-table :data="overview?.frictions.topZeroResultSearches || []" size="small">
                 <el-table-column prop="key" label="搜索词 / 组合" />
                 <el-table-column prop="uniqueUsers" label="人数" width="75" align="right" />
@@ -313,11 +318,54 @@
                 <el-table-column prop="uniqueUsers" label="人数" width="75" align="right" />
                 <el-table-column prop="count" label="次数" width="75" align="right" />
               </el-table>
+              <div class="sub-heading" style="margin-top: 12px">传图报错排行（头像 / 售后 / AI 识单）</div>
+              <el-table :data="overview?.frictions.topUploadErrors || []" size="small">
+                <el-table-column prop="key" label="上传接口与原因" />
+                <el-table-column prop="uniqueUsers" label="人数" width="75" align="right" />
+                <el-table-column prop="count" label="次数" width="75" align="right" />
+              </el-table>
               <div class="sub-heading" style="margin-top: 12px">顾客最后离开前停留最多的页面</div>
               <el-table :data="overview?.frictions.topExitPages || []" size="small">
                 <el-table-column prop="pagePath" label="页面" />
                 <el-table-column prop="sessions" label="退出会话" width="90" align="right" />
                 <el-table-column prop="uniqueUsers" label="人数" width="75" align="right" />
+              </el-table>
+            </el-card>
+          </el-col>
+        </el-row>
+
+        <el-row :gutter="16" style="margin-top: 16px">
+          <el-col :xs="24" :lg="12" class="section-col">
+            <el-card shadow="hover">
+              <template #header>微信原生组件失败 & 慢页面/慢接口排行</template>
+              <div class="sub-heading">微信原生组件失败（支付 / 收货 / 物流 / 地址导入）</div>
+              <el-table :data="overview?.frictions.topWechatNativeFailures || []" size="small">
+                <el-table-column prop="key" label="组件与结果" />
+                <el-table-column prop="uniqueUsers" label="人数" width="75" align="right" />
+                <el-table-column prop="count" label="次数" width="75" align="right" />
+              </el-table>
+              <div class="sub-heading" style="margin-top: 12px">慢加载页面 / 慢接口（≥ 3 秒）</div>
+              <el-table :data="overview?.frictions.topSlowPages || []" size="small">
+                <el-table-column prop="key" label="页面或接口" />
+                <el-table-column prop="uniqueUsers" label="人数" width="75" align="right" />
+                <el-table-column prop="count" label="次数" width="75" align="right" />
+              </el-table>
+            </el-card>
+          </el-col>
+
+          <el-col :xs="24" :lg="12" class="section-col">
+            <el-card shadow="hover">
+              <template #header>AI 识单表现 & 流量入口分布</template>
+              <div class="sub-heading">AI 拍照识单信号（化验单 / 疫苗本 / 过敏报告）</div>
+              <el-table :data="overview?.frictions.topAiScanSignals || []" size="small">
+                <el-table-column prop="key" label="识单阶段与类型" />
+                <el-table-column prop="uniqueUsers" label="人数" width="75" align="right" />
+                <el-table-column prop="count" label="次数" width="75" align="right" />
+              </el-table>
+              <div class="sub-heading" style="margin-top: 12px">进入小程序渠道分布</div>
+              <el-table :data="overview?.entryChannelBreakdown || []" size="small">
+                <el-table-column prop="entryChannel" label="入口渠道" />
+                <el-table-column prop="uniqueUsers" label="活跃人数" width="90" align="right" />
               </el-table>
             </el-card>
           </el-col>
@@ -341,7 +389,9 @@
             <el-table-column label="访客身份" min-width="160">
               <template #default="{ row }">
                 <div v-if="row.customerId">
-                  <strong>{{ row.customerNickname || '已登录顾客' }}</strong>
+                  <el-link type="primary" :underline="false" @click="openCustomerList(row.customerNickname)">
+                    <strong>{{ row.customerNickname || '已登录顾客' }}</strong>
+                  </el-link>
                   <div v-if="row.dogs.length" class="dog-links">
                     <el-link
                       v-for="d in row.dogs"
@@ -432,6 +482,7 @@
                     <el-option label="待拍板" value="OPEN" />
                     <el-option label="已采纳待改" value="ADOPTED" />
                     <el-option label="已改上线" value="SHIPPED" />
+                    <el-option label="观察中" value="MONITORING" />
                     <el-option label="刻意不改" value="DISMISSED" />
                   </el-select>
                 </div>
@@ -507,7 +558,15 @@
         <template v-if="timelineDetail">
           <el-descriptions :column="2" size="small" border style="margin-bottom: 16px">
             <el-descriptions-item label="身份">
-              {{ timelineDetail.customerProfile?.nickname || '匿名访客' }}
+              <el-link
+                v-if="timelineDetail.customerProfile"
+                type="primary"
+                :underline="false"
+                @click="openCustomerList(timelineDetail.customerProfile.nickname)"
+              >
+                {{ timelineDetail.customerProfile.nickname || '已登录顾客' }}
+              </el-link>
+              <span v-else>匿名访客</span>
             </el-descriptions-item>
             <el-descriptions-item label="入口渠道">
               {{ timelineDetail.entryChannel }}
@@ -540,7 +599,7 @@
             v-if="timelineDetail.customerProfile?.recentOrders.length"
             class="profile-links"
           >
-            <span>近期订单：</span>
+            <span>近期鲜食/试吃单：</span>
             <el-link
               v-for="o in timelineDetail.customerProfile.recentOrders"
               :key="o.id"
@@ -549,6 +608,38 @@
               @click="openOrder(o.id)"
             >
               {{ o.orderNo || o.id.slice(0, 8) }} ({{ o.status }})
+            </el-link>
+          </div>
+
+          <div
+            v-if="timelineDetail.customerProfile?.recentCustomOrders?.length"
+            class="profile-links"
+          >
+            <span>近期定制食谱单：</span>
+            <el-link
+              v-for="co in timelineDetail.customerProfile.recentCustomOrders"
+              :key="co.id"
+              type="primary"
+              style="margin-right: 10px"
+              @click="openCustomOrder(co.orderId)"
+            >
+              {{ co.orderId }} ({{ co.status }})
+            </el-link>
+          </div>
+
+          <div
+            v-if="timelineDetail.customerProfile?.recentSupplementOrders?.length"
+            class="profile-links"
+          >
+            <span>近期补剂单：</span>
+            <el-link
+              v-for="so in timelineDetail.customerProfile.recentSupplementOrders"
+              :key="so.id"
+              type="primary"
+              style="margin-right: 10px"
+              @click="openSupplementOrders()"
+            >
+              {{ so.orderNo }} ({{ so.status }})
             </el-link>
           </div>
 
@@ -599,7 +690,7 @@ const activeTab = ref('funnels')
 const envVersion = ref<'release' | 'trial'>('release')
 const userType = ref<'all' | 'new' | 'returning'>('all')
 const entryChannel = ref('')
-const range = ref<[string, string]>(getDefaultRange())
+const range = ref<[string, string] | null>(getDefaultRange())
 
 const overview = ref<CustomerAnalyticsOverview | null>(null)
 const sessionsLoading = ref(false)
@@ -635,10 +726,18 @@ function formatDateTime(iso: string) {
 }
 
 function getIsoRange() {
+  if (!Array.isArray(range.value) || range.value.length < 2 || !range.value[0] || !range.value[1]) {
+    range.value = getDefaultRange()
+  }
   return {
     from: `${range.value[0]}T00:00:00+08:00`,
     to: `${range.value[1]}T23:59:59.999+08:00`,
   }
+}
+
+function onEnvChange() {
+  selectedReport.value = null
+  void loadAll()
 }
 
 async function loadAll() {
@@ -721,6 +820,21 @@ function openDog(dogId: string) {
 
 function openOrder(orderId: string) {
   router.push(`/orders/${orderId}`)
+}
+
+function openCustomerList(nickname?: string | null) {
+  router.push({
+    path: '/users',
+    query: nickname ? { keyword: nickname } : undefined,
+  })
+}
+
+function openCustomOrder(orderId: string) {
+  router.push(`/order-design/${encodeURIComponent(orderId)}`)
+}
+
+function openSupplementOrders() {
+  router.push('/supplement-shop/orders')
 }
 
 function statusLabel(status: string) {

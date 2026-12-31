@@ -917,6 +917,17 @@ function acceptConfirmed() {
   })
 
   const remaining = drafts.value.length - picked.length
+  trackTelemetryEvent({
+    eventType: 'AI_SCAN',
+    eventName: 'ai_scan_confirmed',
+    funnelKey: 'health_share',
+    dogId: props.dogId || null,
+    properties: {
+      scanType: resolvedDocumentType.value || props.documentType || 'vaccine',
+      confirmedCount: picked.length,
+      remaining,
+    },
+  })
 
   emit('scanned', {
     drafts: picked,
@@ -1534,6 +1545,16 @@ async function processFileBatch(
   } catch (error: any) {
     const errMsg = resolveHealthScanErrorMessage(error?.message)
     failureNotice.value = errMsg
+    trackTelemetryEvent({
+      eventType: 'AI_SCAN',
+      eventName: 'ai_scan_failed',
+      funnelKey: 'health_share',
+      dogId: props.dogId || null,
+      properties: {
+        scanType: props.entryKind || props.documentType || 'doc',
+        reason: String(errMsg || 'scan_fail').slice(0, 80),
+      },
+    })
     if (append) {
       emit('append-error', errMsg)
     } else {
@@ -1904,6 +1925,16 @@ async function scanAll(filePaths: string[], append = false) {
   } catch (error: any) {
     const errMsg = resolveHealthScanErrorMessage(error?.message)
     failureNotice.value = errMsg
+    trackTelemetryEvent({
+      eventType: 'AI_SCAN',
+      eventName: 'ai_scan_failed',
+      funnelKey: 'health_share',
+      dogId: props.dogId || null,
+      properties: {
+        scanType: props.entryKind || props.documentType || 'doc',
+        reason: String(errMsg || 'scan_fail').slice(0, 80),
+      },
+    })
 
     if (append) {
       emit('append-error', errMsg)
@@ -1921,6 +1952,16 @@ async function scanAll(filePaths: string[], append = false) {
 }
 
 function accept() {
+  trackTelemetryEvent({
+    eventType: 'AI_SCAN',
+    eventName: 'ai_scan_confirmed',
+    funnelKey: 'health_share',
+    dogId: props.dogId || null,
+    properties: {
+      scanType: resolvedDocumentType.value || props.documentType || 'doc',
+      confirmedCount: drafts.value.length,
+    },
+  })
   emit('scanned', {
     drafts: drafts.value,
     documentType: resolvedDocumentType.value || props.documentType,
@@ -1948,6 +1989,16 @@ function finishScan() {
   renderMergedResult()
 
   if (drafts.value.length === 0) {
+    trackTelemetryEvent({
+      eventType: 'AI_SCAN',
+      eventName: 'ai_scan_failed',
+      funnelKey: 'health_share',
+      dogId: props.dogId || null,
+      properties: {
+        scanType: props.entryKind || props.documentType || 'doc',
+        reason: 'empty_result',
+      },
+    })
     showConfirm.value = false
     const blockers = ignoredPagesNote.value
     const fallbackMsg =
@@ -2322,6 +2373,16 @@ function resetScanState() {
 
 /** 「重新上传」：直接再开一次相册（原来文案叫"重新拍"，但走的是相册，2026-10-02 改） */
 function discard() {
+  trackTelemetryEvent({
+    eventType: 'AI_SCAN',
+    eventName: 'ai_scan_abandoned',
+    funnelKey: 'health_share',
+    dogId: props.dogId || null,
+    properties: {
+      scanType: resolvedDocumentType.value || props.documentType || 'doc',
+      reason: 'discard_reupload',
+    },
+  })
   resetScanState()
   pickAndScan()
 }

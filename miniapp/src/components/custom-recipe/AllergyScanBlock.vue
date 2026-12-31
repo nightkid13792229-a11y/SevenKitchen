@@ -76,6 +76,7 @@
 
 <script setup lang="ts">
 import { computed, onUnmounted, ref } from 'vue'
+import { trackTelemetryEvent } from '../../utils/telemetry'
 import { dogApi } from '../../api/dogs'
 import { uploadCustomRecipeDraftAttachment } from '../../api/custom-recipe'
 import type { CustomRecipeReportDraft } from '../../utils/custom-recipe-draft'
@@ -309,6 +310,13 @@ async function pickReport() {
   }
 
   extracting.value = true
+  trackTelemetryEvent({
+    eventType: 'AI_SCAN',
+    eventName: 'ai_scan_started',
+    funnelKey: 'custom_recipe',
+    dogId: props.dogId,
+    properties: { scanType: 'allergy_report', fileCount: filePaths.length },
+  })
   uni.showLoading({ title: '识别中…', mask: true })
 
   /** 上传成功过的 key：中途失败时也要能清理（不能只靠 imageKeys，它要等循环结束才赋值） */
@@ -397,9 +405,26 @@ async function pickReport() {
       return
     }
 
+    trackTelemetryEvent({
+      eventType: 'AI_SCAN',
+      eventName: 'ai_scan_succeeded',
+      funnelKey: 'custom_recipe',
+      dogId: props.dogId,
+      properties: { scanType: 'allergy_report', count: foodCandidates.value.length },
+    })
     uni.showToast({ title: '识别完成，请确认', icon: 'none' })
   } catch (error: any) {
     uni.hideLoading()
+    trackTelemetryEvent({
+      eventType: 'AI_SCAN',
+      eventName: 'ai_scan_failed',
+      funnelKey: 'custom_recipe',
+      dogId: props.dogId,
+      properties: {
+        scanType: 'allergy_report',
+        reason: String(error?.message || 'scan_fail').slice(0, 80),
+      },
+    })
     // 上传到一半失败：已经传上去的文件要清掉，别留在 COS
     await cleanupUploadedFiles(attemptedKeys)
     resetScanState()
@@ -529,9 +554,26 @@ async function pickReportDocument() {
       return
     }
 
+    trackTelemetryEvent({
+      eventType: 'AI_SCAN',
+      eventName: 'ai_scan_succeeded',
+      funnelKey: 'custom_recipe',
+      dogId: props.dogId,
+      properties: { scanType: 'allergy_report_doc', count: foodCandidates.value.length },
+    })
     uni.showToast({ title: '识别完成，请确认', icon: 'none' })
   } catch (error: any) {
     uni.hideLoading()
+    trackTelemetryEvent({
+      eventType: 'AI_SCAN',
+      eventName: 'ai_scan_failed',
+      funnelKey: 'custom_recipe',
+      dogId: props.dogId,
+      properties: {
+        scanType: 'allergy_report_doc',
+        reason: String(error?.message || 'doc_scan_fail').slice(0, 80),
+      },
+    })
     await cleanupUploadedFiles(attemptedKeys)
     resetScanState()
     uni.showToast({
@@ -563,6 +605,13 @@ async function discard() {
 
 function confirm() {
   if (picked.value.length === 0) return
+  trackTelemetryEvent({
+    eventType: 'AI_SCAN',
+    eventName: 'ai_scan_confirmed',
+    funnelKey: 'custom_recipe',
+    dogId: props.dogId,
+    properties: { scanType: 'allergy_report', count: picked.value.length },
+  })
 
   // 选中的这一批（带报告写的结论等级）
   const chosen = foodCandidates.value.filter((item) => isPicked(item.name))

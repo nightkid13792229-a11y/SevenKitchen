@@ -186,9 +186,9 @@
 
 <script setup lang="ts">
 import { ref, reactive } from 'vue'
-import { onLoad } from '@dcloudio/uni-app'
+import { onLoad, onUnload } from '@dcloudio/uni-app'
 import { request } from '../../utils/api'
-import { trackTelemetryEvent } from '../../utils/telemetry'
+import { createFormAbandonTracker, trackTelemetryEvent } from '../../utils/telemetry'
 import {
   formatAddressRegionText,
   isValidMainlandPhone,
@@ -216,6 +216,11 @@ const formData = ref<FormData>({
   district: '',
   detail: '',
   isDefault: false,
+})
+
+const addressAbandonTracker = createFormAbandonTracker('address_edit', 'auth_address')
+onUnload(() => {
+  addressAbandonTracker.onLeave()
 })
 
 const addressId = ref<string | null>(null)
@@ -399,6 +404,15 @@ function importWechatAddress() {
       clearAllFieldStates()
 
       const validAfterImport = validateForm(false)
+      trackTelemetryEvent({
+        eventType: 'WECHAT_NATIVE',
+        eventName: 'wechat_address_import',
+        funnelKey: 'auth_address',
+        properties: {
+          result: 'success',
+          complete: validAfterImport,
+        },
+      })
       if (validAfterImport) {
         uni.showToast({
           title: '已填入微信地址，请核对',
@@ -413,7 +427,14 @@ function importWechatAddress() {
     },
     fail: (err: any) => {
       const msg = String(err?.errMsg || '')
-      if (msg.includes('cancel')) return
+      const isCancel = msg.includes('cancel')
+      trackTelemetryEvent({
+        eventType: 'WECHAT_NATIVE',
+        eventName: 'wechat_address_import',
+        funnelKey: 'auth_address',
+        properties: { result: isCancel ? 'cancel' : 'error' },
+      })
+      if (isCancel) return
       uni.showToast({
         title: '未能获取微信收货地址，请手动填写',
         icon: 'none',
@@ -454,6 +475,12 @@ function runSmartParse(overrideText?: string) {
   if (parsed.recognizedFields.length === 0) {
     smartFeedback.type = 'warn'
     smartFeedback.message = '未识别到有效地址信息，请检查粘贴内容或手动填写'
+    trackTelemetryEvent({
+      eventType: 'FRICTION',
+      eventName: 'address_smart_parse',
+      funnelKey: 'auth_address',
+      properties: { result: 'empty' },
+    })
     return
   }
 
@@ -503,9 +530,21 @@ function runSmartParse(overrideText?: string) {
   if (missingLabels.length === 0) {
     smartFeedback.type = 'ok'
     smartFeedback.message = '已自动拆分并填入全部信息，请核对后保存'
+    trackTelemetryEvent({
+      eventType: 'FUNNEL_STEP',
+      eventName: 'address_smart_parse',
+      funnelKey: 'auth_address',
+      properties: { result: 'ok', fieldCount: parsed.recognizedFields.length },
+    })
   } else {
     smartFeedback.type = 'warn'
     smartFeedback.message = `已填入部分信息，请手动补齐：${missingLabels.join('、')}`
+    trackTelemetryEvent({
+      eventType: 'FRICTION',
+      eventName: 'address_smart_parse',
+      funnelKey: 'auth_address',
+      properties: { result: 'partial', missingCount: missingLabels.length },
+    })
   }
 }
 
@@ -517,6 +556,12 @@ function clearSmartText() {
 
 function undoSmartFill() {
   if (!previousSnapshot.value) return
+  trackTelemetryEvent({
+    eventType: 'FRICTION',
+    eventName: 'address_smart_parse',
+    funnelKey: 'auth_address',
+    properties: { result: 'undo' },
+  })
   formData.value = { ...previousSnapshot.value }
   initRegionValue()
   previousSnapshot.value = null
@@ -649,9 +694,10 @@ function confirmDeleteCurrent() {
 async function save() {
   if (saving.value) return
   if (!validateForm(true)) {
-    const firstErrField = Object.keys(fieldErrors.value).find(
-      (k) => Boolean((fieldErrors.value as any)[k]),
+    const firstErrField = (Object.keys(fieldErrors) as FieldKey[]).find(
+      (k) => Boolean(fieldErrors[k]),
     )
+    addressAbandonTracker.touch(firstErrField || 'validation')
     trackTelemetryEvent({
       eventType: 'FRICTION',
       eventName: 'address_validation_blocked',
@@ -714,6 +760,7 @@ async function save() {
       }
     }
 
+    addressAbandonTracker.markSubmitted()
     trackTelemetryEvent({
       eventType: 'FUNNEL_STEP',
       eventName: 'address_saved',

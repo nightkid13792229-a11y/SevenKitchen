@@ -164,7 +164,9 @@
 
 <script setup lang="ts">
 import { computed, ref, onMounted } from 'vue';
+import { onUnload } from '@dcloudio/uni-app';
 import { getToken, request } from '../../utils/api';
+import { createFormAbandonTracker, trackTelemetryEvent } from '../../utils/telemetry';
 import { getBaseUrl } from '../../utils/config';
 import CustomerServiceInlineButton from '../../components/CustomerServiceInlineButton.vue';
 import {
@@ -181,6 +183,12 @@ const orderInfo = ref<any>(null);
 const selectedOrderItemIds = ref<string[]>([]);
 const submitting = ref(false);
 const loadFailed = ref(false);
+const aftersaleAbandonTracker = createFormAbandonTracker('aftersale_apply', 'me_fulfillment');
+onUnload(() => {
+  if (reason.value.trim()) aftersaleAbandonTracker.touch('reason');
+  else if (photos.value.length > 0) aftersaleAbandonTracker.touch('photos');
+  aftersaleAbandonTracker.onLeave();
+});
 
 const orderItemsList = computed<any[]>(() =>
   Array.isArray(orderInfo.value?.items) ? orderInfo.value.items : [],
@@ -520,6 +528,14 @@ async function submitAftersale() {
     });
 
     if (res.code === 0) {
+      aftersaleAbandonTracker.markSubmitted();
+      trackTelemetryEvent({
+        eventType: 'FUNNEL_STEP',
+        eventName: 'aftersale_submitted',
+        funnelKey: 'me_fulfillment',
+        orderId: orderId.value || null,
+        properties: { type: selectedType.value, photoCount: uploadedPhotos.length },
+      });
       uni.hideLoading();
       showAftersaleSubmittedModal();
     } else {

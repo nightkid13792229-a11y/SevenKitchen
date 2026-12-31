@@ -932,7 +932,7 @@ import { resolveDogAvatarSrc } from '../../utils/dog-avatar'
 import { refreshCurrentTabBar } from '../../utils/tabbar'
 import { setCurrentTabBarHidden } from '../../utils/tabbar'
 import { trackFunnelEvent } from '../../utils/funnel'
-import { trackTelemetryEvent } from '../../utils/telemetry'
+import { trackShareAction, trackTelemetryEvent } from '../../utils/telemetry'
 import { navigateToDogCreate } from '../../utils/dog-profile-entry'
 import { resolveCoverBadgeText } from '../../utils/cover-badge'
 import { dogApi } from '../../api/dogs'
@@ -2667,6 +2667,12 @@ function applySearchInclude(
 
   // 精确包含具体食材：走后端 includeIngredientNames 精确等值匹配
   if (matchedFood) {
+    trackTelemetryEvent({
+      eventType: 'SEARCH_ACTION',
+      eventName: 'home_search_executed',
+      funnelKey: 'fresh_food',
+      properties: { mode: 'exact_food', keyword: next.slice(0, 32) },
+    })
     const res = applyShowcaseSearchIncludeFood(
       readSearchFilterSnapshot(),
       matchedFood,
@@ -2691,6 +2697,12 @@ function applySearchInclude(
 
   // 纯菜名/关键词模糊搜索
   const queryChanged = next !== searchQuery.value
+  trackTelemetryEvent({
+    eventType: 'SEARCH_ACTION',
+    eventName: 'home_search_executed',
+    funnelKey: 'fresh_food',
+    properties: { mode: 'keyword', keyword: next.slice(0, 32) },
+  })
   searchInputText.value = next
   searchQuery.value = next
   searchExpanded.value = false
@@ -2700,6 +2712,12 @@ function applySearchInclude(
 }
 
 function applySearchIncludeTag(tag: SearchIntentTagCandidate): void {
+  trackTelemetryEvent({
+    eventType: 'SEARCH_ACTION',
+    eventName: 'home_search_executed',
+    funnelKey: 'fresh_food',
+    properties: { mode: 'exact_tag', keyword: String(tag.label || '').slice(0, 32) },
+  })
   const res = applyShowcaseSearchIncludeTag(readSearchFilterSnapshot(), tag, {
     avoidGroups: shelfOptions.avoidGroups,
     proteinOptions: shelfOptions.proteinOptions,
@@ -4412,6 +4430,7 @@ const checkLoginAndNavigate = (url: string) => {
 // 配置分享功能
 defineOptions({
   onShareAppMessage() {
+    trackShareAction('app_message', 'pages/home/index')
     console.log('[Home Share] ========== 转发给朋友分享函数被调用 ==========')
     const config = {
       title: 'Setar赛文的食堂 - 鲜食制作&健康管理',
@@ -4423,6 +4442,7 @@ defineOptions({
     return config
   },
   onShareTimeline() {
+    trackShareAction('timeline', 'pages/home/index')
     console.log('[Home Share] ========== 分享到朋友圈函数被调用 ==========')
     const config = {
       title: 'Setar赛文的食堂 - 鲜食制作&健康管理',

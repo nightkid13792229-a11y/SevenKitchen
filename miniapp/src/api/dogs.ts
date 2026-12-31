@@ -1,4 +1,5 @@
 import { request } from '../utils/api'
+import { trackTelemetryEvent } from '../utils/telemetry'
 import { getBaseUrl } from '../utils/config'
 import { getToken } from '../utils/api'
 import {
@@ -326,13 +327,23 @@ export const dogApi = {
         quiet: true,
         suppressErrorToast: true,
       }),
-    create: (dogId: string, data: Record<string, any>) =>
-      request({
+    create: async (dogId: string, data: Record<string, any>) => {
+      const res: any = await request({
         url: `/dogs/${dogId}/allergy-trials`,
         method: 'POST',
         data,
         suppressErrorToast: true,
-      }),
+      })
+      if (res?.code === 0) {
+        trackTelemetryEvent({
+          eventType: 'FUNNEL_STEP',
+          eventName: 'allergy_trial_started',
+          funnelKey: 'health_share',
+          dogId,
+        })
+      }
+      return res
+    },
     update: (dogId: string, trialId: string, data: Record<string, any>) =>
       request({
         url: `/dogs/${dogId}/allergy-trials/${trialId}`,
@@ -340,13 +351,23 @@ export const dogApi = {
         data,
         suppressErrorToast: true,
       }),
-    logDay: (dogId: string, trialId: string, data: Record<string, any>) =>
-      request({
+    logDay: async (dogId: string, trialId: string, data: Record<string, any>) => {
+      const res: any = await request({
         url: `/dogs/${dogId}/allergy-trials/${trialId}/logs`,
         method: 'POST',
         data,
         suppressErrorToast: true,
-      }),
+      })
+      if (res?.code === 0) {
+        trackTelemetryEvent({
+          eventType: 'FUNNEL_STEP',
+          eventName: 'allergy_trial_logged',
+          funnelKey: 'health_share',
+          dogId,
+        })
+      }
+      return res
+    },
     startChallenge: (dogId: string, trialId: string) =>
       request({
         url: `/dogs/${dogId}/allergy-trials/${trialId}/challenges`,
@@ -369,13 +390,23 @@ export const dogApi = {
         data,
         suppressErrorToast: true,
       }),
-    conclude: (dogId: string, trialId: string, data: Record<string, any>) =>
-      request({
+    conclude: async (dogId: string, trialId: string, data: Record<string, any>) => {
+      const res: any = await request({
         url: `/dogs/${dogId}/allergy-trials/${trialId}/conclude`,
         method: 'POST',
         data,
         suppressErrorToast: true,
-      }),
+      })
+      if (res?.code === 0) {
+        trackTelemetryEvent({
+          eventType: 'FUNNEL_STEP',
+          eventName: 'allergy_trial_concluded',
+          funnelKey: 'health_share',
+          dogId,
+        })
+      }
+      return res
+    },
   },
   /**
    * 过敏检测报告（2026-10-04，过敏重构第二期）。

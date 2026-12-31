@@ -8,6 +8,7 @@ import {
 import { PrismaService } from '../../infrastructure/prisma.service';
 import { WechatService } from '../../infrastructure/wechat/wechat.service';
 import { CustomerMessageService } from '../message/customer-message.service';
+import { NotificationObservabilityService } from '../analytics/notification-observability.service';
 import {
   diffDateTextDays,
   isWechatSubscriptionRejected,
@@ -83,6 +84,8 @@ export class FollowUpReminderService {
     private readonly prisma: PrismaService,
     private readonly customerMessageService: CustomerMessageService,
     @Optional() private readonly wechatService?: WechatService,
+    @Optional()
+    private readonly notificationObserver?: NotificationObservabilityService,
   ) {}
 
   async resolveTemplateId(): Promise<string | null> {
@@ -490,6 +493,22 @@ export class FollowUpReminderService {
               });
             }
           }
+        } else if (
+          activeTemplateId &&
+          dog.owner?.wechatOpenid &&
+          remainingQuota <= 0
+        ) {
+          void this.notificationObserver?.recordSubscribeDelivery({
+            openid: dog.owner.wechatOpenid,
+            templateId: activeTemplateId,
+            targetPage: `pages/dog-profile-health/index?dogId=${dog.id}&tab=medical&recordId=${rec.id}`,
+            success: false,
+            error: '43101 - local quota exhausted (unsubscribed)',
+            scene: 'FOLLOWUP',
+            customerId: dog.ownerId,
+            bizType: 'MEDICAL_FOLLOWUP',
+            bizId: rec.id,
+          });
         }
 
         if (claimedLogId) {

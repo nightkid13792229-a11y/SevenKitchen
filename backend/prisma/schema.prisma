@@ -7114,6 +7114,8 @@ model NotificationDeliveryLog {
   @@index([channel, status, createdAt])
   @@index([scene, createdAt])
   @@index([customerId, createdAt])
+  @@index([createdAt])
+  @@index([isInternal, createdAt])
   @@map("notification_delivery_log")
 }
 

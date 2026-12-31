@@ -1,4 +1,4 @@
-import { Body, Controller, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Post, Req, UseGuards } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { DogProfileAnalyticsService } from '../../application/analytics/dog-profile-analytics.service';
 import { AuthGuard, CurrentUser } from '../auth';
@@ -18,10 +18,12 @@ export class DogProfileAnalyticsController {
   async trackEvent(
     @Body() dto: TrackDogProfileEventDto,
     @CurrentUser() user: RequestUser,
+    @Req() request?: { headers?: Record<string, string | string[] | undefined> },
   ) {
     // 逐字段显式取用，而不是 { customerId, ...dto }。
     // 后者在全局 ValidationPipe 关闭 whitelist 的前提下，客户端只要在 body 里
     // 塞一个 customerId 就能覆盖服务端解析出的归属，污染转化分析。
+    const skipTelemetryMirror = request?.headers?.['x-telemetry-v2'] === '1';
     await this.analyticsService.track({
       customerId: user.customerId,
       eventName: dto.eventName,
@@ -34,6 +36,7 @@ export class DogProfileAnalyticsController {
       calcStatus: dto.calcStatus ?? null,
       submitStatus: dto.submitStatus ?? null,
       properties: dto.properties ?? null,
+      skipTelemetryMirror,
     });
 
     return ApiResponseDto.success({ ok: true });

@@ -22,7 +22,7 @@ export class CustomerAnalyticsSchedulerService {
     private readonly queryService: CustomerAnalyticsQueryService,
   ) {}
 
-  @Cron('15 2 * * *')
+  @Cron('15 2 * * *', { timeZone: 'Asia/Shanghai' })
   async handleDailyRollupAndRetention() {
     if (this.running) return;
     this.running = true;
@@ -40,57 +40,67 @@ export class CustomerAnalyticsSchedulerService {
   }
 
   async runDailyMaintenance(referenceDate = new Date()) {
-    // Yesterday in Beijing time (UTC+8)
-    const bjNowMs = referenceDate.getTime() + 8 * 60 * 60 * 1000;
-    const bjYesterday = new Date(bjNowMs - 24 * 60 * 60 * 1000);
-    const dateKey = `${bjYesterday.getUTCFullYear()}-${String(
-      bjYesterday.getUTCMonth() + 1,
-    ).padStart(2, '0')}-${String(bjYesterday.getUTCDate()).padStart(2, '0')}`;
+    // Roll up yesterday (D-1) and refresh D-7 so 7-day attribution matures cleanly
+    const targetDaysBack = [1, 7];
+    let primaryDateKey = '';
 
-    const dayStartIso = `${dateKey}T00:00:00+08:00`;
-    const dayEndIso = `${dateKey}T23:59:59.999+08:00`;
+    for (const daysBack of targetDaysBack) {
+      const bjNowMs = referenceDate.getTime() + 8 * 60 * 60 * 1000;
+      const bjTarget = new Date(bjNowMs - daysBack * 24 * 60 * 60 * 1000);
+      const dateKey = `${bjTarget.getUTCFullYear()}-${String(
+        bjTarget.getUTCMonth() + 1,
+      ).padStart(2, '0')}-${String(bjTarget.getUTCDate()).padStart(2, '0')}`;
+      if (daysBack === 1) primaryDateKey = dateKey;
 
-    for (const envVersion of ['release', 'trial'] as const) {
-      const overview = await this.queryService.getOverview({
-        from: dayStartIso,
-        to: dayEndIso,
-        envVersion,
-      });
+      const dayStartIso = `${dateKey}T00:00:00+08:00`;
+      const dayEndIso = `${dateKey}T23:59:59.999+08:00`;
 
-      const compactSummary = {
-        dateKey,
-        envVersion,
-        kpis: overview.kpis,
-        funnels: overview.funnels.map((f) => ({
-          funnelKey: f.funnelKey,
-          label: f.label,
-          entryUsers: f.entryUsers,
-          convertedImmediateUsers: f.convertedImmediateUsers,
-          conversionRateImmediate: f.conversionRateImmediate,
-          lowSample: f.lowSample,
-        })),
-        notificationStats: overview.notificationStats,
-        wecomCsStats: {
-          totalClicks: overview.wecomCsStats.totalClicks,
-          guestPreSalesClicks: overview.wecomCsStats.guestPreSalesClicks,
-          conversationsCreated: overview.wecomCsStats.conversationsCreated,
-          addWecomFriendClicks: overview.wecomCsStats.addWecomFriendClicks,
-        },
-      };
+      for (const envVersion of ['release', 'trial'] as const) {
+        const overview = await this.queryService.getOverview({
+          from: dayStartIso,
+          to: dayEndIso,
+          envVersion,
+        });
 
-      await this.prisma.customerAnalyticsDailySnapshot.upsert({
-        where: {
-          dateKey_envVersion: { dateKey, envVersion },
-        },
-        create: {
+        const compactSummary = {
           dateKey,
           envVersion,
-          summary: compactSummary as unknown as Prisma.InputJsonValue,
-        },
-        update: {
-          summary: compactSummary as unknown as Prisma.InputJsonValue,
-        },
-      });
+          kpis: overview.kpis,
+          funnels: overview.funnels.map((f) => ({
+            funnelKey: f.funnelKey,
+            label: f.label,
+            entryUsers: f.entryUsers,
+            convertedImmediateUsers: f.convertedImmediateUsers,
+            converted7dUsers: f.converted7dUsers,
+            conversionRateImmediate: f.conversionRateImmediate,
+            conversionRate7d: f.conversionRate7d,
+            lowSample: f.lowSample,
+          })),
+          notificationStats: overview.notificationStats,
+          wecomCsStats: {
+            totalClicks: overview.wecomCsStats.totalClicks,
+            guestPreSalesClicks: overview.wecomCsStats.guestPreSalesClicks,
+            conversationsCreated: overview.wecomCsStats.conversationsCreated,
+            addWecomFriendClicks: overview.wecomCsStats.addWecomFriendClicks,
+            expired48hConversations:
+              overview.wecomCsStats.expired48hConversations,
+          },
+        };
+
+        await this.prisma.customerAnalyticsDailySnapshot.upsert({
+          where: {
+            dateKey_envVersion: { dateKey, envVersion },
+          },
+          create: {
+            dateKey,
+            envVersion,
+            summary: compactSummary as unknown as Prisma.InputJsonValue,
+          },
+          update: {
+            summary: compactSummary as unknown as Prisma.InputJsonValue,
+          },
+        });
+      }
     }
 
     const cutoff = new Date(
@@ -106,11 +116,11 @@ export class CustomerAnalyticsSchedulerService {
     ]);
 
     this.logger.log(
-      `[CustomerAnalyticsScheduler] Rolled up ${dateKey}; purged ${deletedEvents.count} telemetry events and ${deletedNotifs.count} notification logs older than ${RAW_RETENTION_DAYS}d`,
+      `[CustomerAnalyticsScheduler] Rolled up ${primaryDateKey} (+D-7 refresh); purged ${deletedEvents.count} telemetry events and ${deletedNotifs.count} notification logs older than ${RAW_RETENTION_DAYS}d`,
     );
 
     return {
-      dateKey,
+      dateKey: primaryDateKey,
       purgedTelemetryEvents: deletedEvents.count,
       purgedNotificationLogs: deletedNotifs.count,
     };

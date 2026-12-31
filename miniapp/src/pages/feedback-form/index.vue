@@ -60,7 +60,9 @@
 
 <script setup lang="ts">
 import { ref, computed } from 'vue'
+import { onUnload } from '@dcloudio/uni-app'
 import { uploadFeedbackImage, deleteFeedbackImage, createFeedback } from '../../utils/api'
+import { createFormAbandonTracker, trackTelemetryEvent } from '../../utils/telemetry'
 
 const typeOptions = [
   { value: 'BUG', label: '问题反馈', icon: '🐛' },
@@ -80,6 +82,12 @@ interface ImageItem {
 
 const imageList = ref<ImageItem[]>([])
 const submitting = ref(false)
+const feedbackAbandonTracker = createFormAbandonTracker('feedback_form', 'me_fulfillment')
+onUnload(() => {
+  if (form.value.content.trim()) feedbackAbandonTracker.touch('content')
+  else if (imageList.value.length > 0) feedbackAbandonTracker.touch('images')
+  feedbackAbandonTracker.onLeave()
+})
 
 const canSubmit = computed(() => {
   return form.value.type && form.value.content.trim().length > 0
@@ -139,6 +147,14 @@ const handleSubmit = async () => {
       content: form.value.content.trim(),
       imageUrls: imageList.value.map(img => img.url),
       imageKeys: imageList.value.map(img => img.key),
+    })
+
+    feedbackAbandonTracker.markSubmitted()
+    trackTelemetryEvent({
+      eventType: 'FUNNEL_STEP',
+      eventName: 'feedback_submitted',
+      funnelKey: 'me_fulfillment',
+      properties: { type: form.value.type, photoCount: imageList.value.length },
     })
 
     uni.showToast({ title: '提交成功，感谢反馈！', icon: 'success' })

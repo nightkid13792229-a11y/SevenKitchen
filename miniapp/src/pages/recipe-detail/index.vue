@@ -420,6 +420,7 @@
 <!-- 普通script：定义分享函数 -->
 <script lang="ts">
 import { CURRENT_SHARE_CONFIG } from '@/utils/config'
+import { trackShareAction } from '@/utils/telemetry'
 // 2026-11-02：版本条 + 版本面板，详情/订购/DIY 共用
 import LifeStageVersionBar from '@/components/recipe/LifeStageVersionBar.vue'
 import DogContextPanel from '@/components/dog/DogContextPanel.vue'
@@ -449,6 +450,9 @@ export function updateShareInfo(name: string, coverImageUrl: string, id: string,
 
 export default {
   onShareAppMessage() {
+    trackShareAction('app_message', 'pages/recipe-detail/index', {
+      recipeId: currentRecipeId || undefined,
+    })
     // 动态生成标题
     const title = currentRecipeName
       ? `${currentRecipeName} | Setar赛文的食堂`
@@ -474,6 +478,9 @@ export default {
     return config
   },
   onShareTimeline() {
+    trackShareAction('timeline', 'pages/recipe-detail/index', {
+      recipeId: currentRecipeId || undefined,
+    })
     // 动态生成标题
     const title = currentRecipeName
       ? `${currentRecipeName} | Setar赛文的食堂`
@@ -496,6 +503,7 @@ import { onShow } from '@dcloudio/uni-app'
 import { request, addFavorite, removeFavorite, checkFavorite, createRecipeShareToken, reviewApi, trackRecipeView } from '../../utils/api'
 import { normalizeImageUrl, getRecipeShareImageUrl } from '../../utils/config'
 import { trackFunnelEvent } from '../../utils/funnel'
+import { trackTelemetryEvent } from '../../utils/telemetry'
 import { buildDogCreateRoute, navigateToDogCreate } from '../../utils/dog-profile-entry'
 import { resolveCoverBadgeText } from '../../utils/cover-badge'
 import { getNutritionStandardExplain, getNutritionStandardLabel, getLifeStageLabel } from '../../utils/label-mapping'
@@ -1182,6 +1190,12 @@ async function toggleFavorite() {
       await addFavorite(selectedRecipeIdForActions.value)
       uni.setStorageSync(HOME_RECIPE_STATS_DIRTY_KEY, '1')
       isFavorite.value = true
+      trackTelemetryEvent({
+        eventType: 'FUNNEL_STEP',
+        eventName: 'recipe_favorite_added',
+        funnelKey: 'fresh_food',
+        recipeId: selectedRecipeIdForActions.value,
+      })
       uni.showToast({
         title: '已收藏',
         icon: 'success'
@@ -1214,6 +1228,12 @@ function previewImage() {
 }
 
 function openNutritionReportPage() {
+  trackTelemetryEvent({
+    eventType: 'FUNNEL_STEP',
+    eventName: 'nutrition_report_open',
+    funnelKey: 'fresh_food',
+    recipeId: selectedRecipeIdForActions.value,
+  })
   const query = [`recipeId=${encodeURIComponent(selectedRecipeIdForActions.value)}`]
   if (shareToken.value) {
     query.push(`shareToken=${encodeURIComponent(shareToken.value)}`)

@@ -1,6 +1,10 @@
 // utils/api.ts
 import { getBaseUrl } from './config'
-import { sanitizeEndpointPath, trackTelemetryEvent } from './telemetry'
+import {
+  resetTelemetrySessionOnAuthChange,
+  sanitizeEndpointPath,
+  trackTelemetryEvent,
+} from './telemetry'
 
 /**
  * 登录态失效事件（2026-10-25）。
@@ -187,6 +191,7 @@ export function clearToken(): void {
     resetTokenReady()
     // Clear dogs cache to prevent showing user data after logout
     uni.removeStorageSync('dogs_cache')
+    resetTelemetrySessionOnAuthChange()
     console.info('[Auth] Cleared token and dogs cache')
   } catch (err) {
     console.error('Failed to clear token from storage:', err)
@@ -303,6 +308,7 @@ export function request<T = any>(options: RequestOptions): Promise<ApiResponse<T
     // Prepare headers
     const header: Record<string, string> = {
       'Content-Type': 'application/json',
+      'X-Telemetry-V2': '1',
       ...(options.header || {})
     }
     

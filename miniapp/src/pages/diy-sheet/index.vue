@@ -707,7 +707,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, nextTick } from 'vue'
 import { onShareAppMessage, onShareTimeline } from '@dcloudio/uni-app'
-import { trackTelemetryEvent } from '../../utils/telemetry'
+import { trackShareAction, trackTelemetryEvent } from '../../utils/telemetry'
 import { request } from '../../utils/api'
 import { dogApi } from '../../api/dogs'
 import {
@@ -2894,6 +2894,9 @@ function handlePurchaseEquipment(equipment: any) {
 // 微信小程序分享配置
 // 分享给朋友
 onShareAppMessage(() => {
+  trackShareAction('app_message', 'pages/diy-sheet/index', {
+    recipeId: recipeId.value || undefined,
+  })
   return {
     title: shareTitle.value,
     path: sharePath.value,
@@ -2909,6 +2912,9 @@ onShareAppMessage(() => {
 
 // 分享到朋友圈
 onShareTimeline(() => {
+  trackShareAction('timeline', 'pages/diy-sheet/index', {
+    recipeId: recipeId.value || undefined,
+  })
   return {
     title: shareTitle.value,
     query: `recipeId=${recipeId.value}&dogId=${dogId.value}&perMealG=${perMealG.value}&dailyIntakeG=${dailyIntakeG.value}&${packagePlanQueryParam.value}${shareTokenQueryParam.value}`,

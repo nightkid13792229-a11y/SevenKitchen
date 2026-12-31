@@ -1,6 +1,7 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { PrismaService } from '../../infrastructure/prisma.service';
 import { WechatService } from '../../infrastructure/wechat/wechat.service';
+import { NotificationObservabilityService } from '../analytics/notification-observability.service';
 
 export type SupplementNoticeType =
   | 'SCHEDULED'
@@ -74,6 +75,8 @@ export class SupplementNotificationService {
   constructor(
     private readonly prisma: PrismaService,
     @Optional() private readonly wechatService?: WechatService,
+    @Optional()
+    private readonly notificationObserver?: NotificationObservabilityService,
   ) {}
 
   /** 小程序 requestSubscribeMessage 需要的模板 ID（后台配置优先，未配置的项为 null） */
@@ -153,6 +156,7 @@ export class SupplementNotificationService {
     if (!order) return;
 
     const content = this.buildContent(type, order, detail);
+    let inboxOk = false;
     try {
       await this.prisma.customerMessage.create({
         data: {
@@ -164,6 +168,7 @@ export class SupplementNotificationService {
           linkId: order.id,
         },
       });
+      inboxOk = true;
     } catch (error) {
       this.logger.warn(
         `[SupplementNotification] 站内消息写入失败 order=${orderId}: ${
@@ -171,6 +176,13 @@ export class SupplementNotificationService {
         }`,
       );
     }
+    void this.notificationObserver?.recordInboxDelivery({
+      customerId: order.userId,
+      category: content.category,
+      linkType: 'SUPPLEMENT_ORDER',
+      linkId: order.id,
+      success: inboxOk,
+    });
 
     const templates = await this.getTemplateIds();
     await this.sendSubscription(order, content, templates, type);

@@ -77,6 +77,11 @@ export interface CustomerAnalyticsOverview {
   }
   funnels: FunnelMetricSummary[]
   frictions: {
+    searchSummary?: {
+      totalSearches: number
+      zeroResultSearches: number
+      zeroResultRate: number
+    }
     topApiErrors: FrictionRankItem[]
     topUploadErrors: FrictionRankItem[]
     topSlowPages: FrictionRankItem[]
@@ -95,6 +100,7 @@ export interface CustomerAnalyticsOverview {
       total: number
       accept: number
       reject: number
+      ban?: number
       mainSwitchOff: number
       acceptRate: number
     }
@@ -139,6 +145,7 @@ export interface CustomerAnalyticsOverview {
     addWecomFriendClicks: number
     expired48hConversations: number
     topClickPages: Array<{ pagePath: string; count: number }>
+    sourceBreakdown?: Array<{ sourceType: string; count: number }>
     topFaqTopics: Array<{
       title: string
       hitCount: number
@@ -193,6 +200,12 @@ export interface SessionTimelineDetail {
     recentCustomOrders: Array<{
       id: string
       orderId: string
+      status: string
+      createdAt: string
+    }>
+    recentSupplementOrders?: Array<{
+      id: string
+      orderNo: string
       status: string
       createdAt: string
     }>

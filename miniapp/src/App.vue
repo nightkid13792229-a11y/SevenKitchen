@@ -5,10 +5,15 @@
 </template>
 
 <script setup lang="ts">
-import { onLaunch, onShow } from "@dcloudio/uni-app";
+import { onHide, onLaunch, onShow } from "@dcloudio/uni-app";
 import { getToken, markTokenReady, request } from "./utils/api";
 import { setBaseUrl } from "./utils/config";
 import { migrateLegacyDevBaseUrl } from "./utils/runtime-base-url";
+import {
+  flushTelemetryQueue,
+  initTelemetryLaunch,
+  trackTelemetryEvent,
+} from "./utils/telemetry";
 
 const CUSTOMER_SERVICE_PENDING_TARGET_KEY = "customer_service_pending_target";
 const CUSTOMER_SERVICE_PENDING_TARGET_MAX_AGE_MS = 10 * 60 * 1000;
@@ -88,6 +93,12 @@ function navigateCustomerServicePendingTarget() {
     uni.removeStorageSync(CUSTOMER_SERVICE_PENDING_TARGET_KEY);
 
     setTimeout(() => {
+      trackTelemetryEvent({
+        eventType: "CS_ACTION",
+        eventName: "cs_return_redirect",
+        funnelKey: "wecom_cs",
+        properties: { targetPath: targetUrl.split("?")[0].slice(0, 100) },
+      });
       uni.navigateTo({
         url: targetUrl,
         fail: (error) => {
@@ -100,7 +111,8 @@ function navigateCustomerServicePendingTarget() {
   }
 }
 
-onLaunch(() => {
+onLaunch((options) => {
+  initTelemetryLaunch(options);
   try {
     const deviceInfo = uni.getDeviceInfo();
     const platformLower = deviceInfo?.platform?.toLowerCase() || "";
@@ -211,7 +223,10 @@ function silentlySyncWechatUnionid() {
   // #endif
 }
 
-onShow(() => {
+onShow((options) => {
+  if (options?.scene) {
+    initTelemetryLaunch(options);
+  }
   if (!hasShownOnce) {
     hasShownOnce = true;
     // 冷启动先丢弃上一次会话遗留的客服待跳转，避免自动跳空白页
@@ -224,6 +239,10 @@ onShow(() => {
   // 都会强制弹出手机号绑定（且不允许取消）。但手机号在下单与支付中都不是必需的
   // （微信支付靠账号身份取 openid，物流面单用收货地址里的收货人电话），
   // 因此改为「只在真正需要的那一刻」按需强制，见结算页提交订单时。
+});
+
+onHide(() => {
+  flushTelemetryQueue();
 });
 </script>
 

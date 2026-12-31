@@ -707,6 +707,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, nextTick } from 'vue'
 import { onShareAppMessage, onShareTimeline } from '@dcloudio/uni-app'
+import { trackTelemetryEvent } from '../../utils/telemetry'
 import { request } from '../../utils/api'
 import { dogApi } from '../../api/dogs'
 import {
@@ -2737,6 +2738,12 @@ function handlePurchase(purchaseLink: any, productName: string) {
   uni.setClipboardData({
     data: url,
     success: () => {
+      trackTelemetryEvent({
+        eventType: 'FUNNEL_STEP',
+        eventName: 'diy_recommended_product_click',
+        funnelKey: 'supplement_diy',
+        properties: { platform: platform || 'unknown' },
+      })
       const tip = getPurchaseCopyGuideText(platform, url)
       uni.showModal({
         title: productName,

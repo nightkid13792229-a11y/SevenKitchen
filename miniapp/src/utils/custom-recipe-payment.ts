@@ -7,6 +7,7 @@
  */
 
 import { request } from './api';
+import { trackTelemetryEvent } from './telemetry';
 
 export type CustomRecipePayParams = {
   appId: string;
@@ -143,10 +144,31 @@ export async function runCustomRecipePayment(
       package: payParams!.package,
       signType: payParams!.signType as any,
       paySign: payParams!.paySign,
-      success: () => resolve('PAID'),
+      success: () => {
+        trackTelemetryEvent({
+          eventType: 'WECHAT_NATIVE',
+          eventName: 'wechat_pay_succeeded',
+          funnelKey: 'custom_recipe',
+          orderId,
+          properties: { result: 'success', channel: 'custom_recipe' },
+        });
+        resolve('PAID');
+      },
       fail: (err: any) => {
         const message = String(err && err.errMsg ? err.errMsg : '');
-        resolve(message.includes('cancel') ? 'CANCELLED' : 'FAILED');
+        const isCancel = message.includes('cancel');
+        trackTelemetryEvent({
+          eventType: 'WECHAT_NATIVE',
+          eventName: isCancel ? 'wechat_pay_cancel' : 'wechat_pay_error',
+          funnelKey: 'custom_recipe',
+          orderId,
+          properties: {
+            result: isCancel ? 'cancel' : 'error',
+            channel: 'custom_recipe',
+            reason: message.slice(0, 80),
+          },
+        });
+        resolve(isCancel ? 'CANCELLED' : 'FAILED');
       },
     } as any);
   });
@@ -159,6 +181,13 @@ export async function runCustomRecipePayment(
   try {
     await syncCustomRecipePayment(orderId);
   } catch (error) {
+    trackTelemetryEvent({
+      eventType: 'FRICTION',
+      eventName: 'wechat_pay_sync_delayed',
+      funnelKey: 'custom_recipe',
+      orderId,
+      properties: { channel: 'custom_recipe' },
+    });
     console.warn('[CustomRecipePayment] 支付结果同步失败，等待回调:', error);
   }
 

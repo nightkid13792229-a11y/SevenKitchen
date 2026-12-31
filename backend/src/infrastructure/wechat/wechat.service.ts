@@ -1,5 +1,6 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import axios from 'axios';
+import { NotificationObservabilityService } from '../../application/analytics/notification-observability.service';
 
 interface WechatUserInfo {
   openid: string;
@@ -187,7 +188,10 @@ export class WechatService {
   private accessToken: string | null = null;
   accessTokenExpiresAt: number | null = null;
 
-  constructor() {
+  constructor(
+    @Optional()
+    private readonly notificationObserver?: NotificationObservabilityService,
+  ) {
     this.appId = process.env.WECHAT_APP_ID || '';
     this.appSecret = process.env.WECHAT_APP_SECRET || '';
     this.appConfigs = this.loadAppConfigs();
@@ -589,6 +593,14 @@ export class WechatService {
       this.logger.log('Page:', params.page || 'N/A');
       this.logger.log('Data:', JSON.stringify(params.data, null, 2));
 
+      void this.notificationObserver?.recordSubscribeDelivery({
+        openid: params.touser,
+        templateId: params.template_id,
+        targetPage: params.page || null,
+        success: true,
+        isMock: true,
+      });
+
       return {
         success: true,
         msgid: `mock_msgid_${Date.now()}`,
@@ -620,24 +632,46 @@ export class WechatService {
         this.logger.log(
           `Subscription message sent successfully to ${params.touser}, msgid: ${normalizedMsgId ?? data.msgid}`,
         );
+        void this.notificationObserver?.recordSubscribeDelivery({
+          openid: params.touser,
+          templateId: params.template_id,
+          targetPage: params.page || null,
+          success: true,
+        });
         return {
           success: true,
           msgid: normalizedMsgId,
         };
       } else {
+        const errorText = `${data.errcode} - ${data.errmsg}`;
         this.logger.error(
-          `Failed to send subscription message: ${data.errcode} - ${data.errmsg}`,
+          `Failed to send subscription message: ${errorText}`,
         );
+        void this.notificationObserver?.recordSubscribeDelivery({
+          openid: params.touser,
+          templateId: params.template_id,
+          targetPage: params.page || null,
+          success: false,
+          error: errorText,
+        });
         return {
           success: false,
-          error: `${data.errcode} - ${data.errmsg}`,
+          error: errorText,
         };
       }
     } catch (error) {
       this.logger.error('Failed to send subscription message:', error);
+      const errorText = error instanceof Error ? error.message : 'Unknown error';
+      void this.notificationObserver?.recordSubscribeDelivery({
+        openid: params.touser,
+        templateId: params.template_id,
+        targetPage: params.page || null,
+        success: false,
+        error: errorText,
+      });
       return {
         success: false,
-        error: error instanceof Error ? error.message : 'Unknown error',
+        error: errorText,
       };
     }
   }

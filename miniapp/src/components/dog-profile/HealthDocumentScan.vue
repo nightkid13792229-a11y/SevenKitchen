@@ -311,6 +311,7 @@ import {
   findBlurryScanImages,
   prepareScanImages,
 } from '../../utils/scan-image'
+import { trackTelemetryEvent } from '../../utils/telemetry'
 
 /**
  * 拍照 → 上传 → 识别 → **确认一次** → 把内容交给上层填表。
@@ -1554,6 +1555,16 @@ async function processFileBatch(
 
 /** 多张一起识别：逐张上传 + 识别，最后合并成一份待确认结果 */
 async function scanAll(filePaths: string[], append = false) {
+  trackTelemetryEvent({
+    eventType: 'AI_SCAN',
+    eventName: 'ai_scan_started',
+    funnelKey: 'health_share',
+    properties: {
+      scanType: String(props.documentType || 'health'),
+      pageCount: filePaths.length,
+      append,
+    },
+  })
   /**
    * ⚠️ 2026-10-16 修（老板："上传疫苗本两次都识别失败"）：
    *    `isBusy` 原来在函数**第一行**就置真，而复位它的 `finally` 在下面那个大 try 上 ——

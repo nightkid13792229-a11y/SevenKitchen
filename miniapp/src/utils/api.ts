@@ -1,5 +1,6 @@
 // utils/api.ts
 import { getBaseUrl } from './config'
+import { sanitizeEndpointPath, trackTelemetryEvent } from './telemetry'
 
 /**
  * 登录态失效事件（2026-10-25）。
@@ -319,6 +320,9 @@ export function request<T = any>(options: RequestOptions): Promise<ApiResponse<T
       return
     }
 
+    const requestStartAt = Date.now()
+    const isTelemetryUrl = String(options.url || '').includes('/analytics/')
+
     runtimeRequest({
       url,
       method,
@@ -326,6 +330,7 @@ export function request<T = any>(options: RequestOptions): Promise<ApiResponse<T
       header,
       timeout: options.timeout ?? DEFAULT_REQUEST_TIMEOUT_MS,
       success: (res: any) => {
+        const durationMs = Date.now() - requestStartAt
         // Handle 204 No Content (DELETE responses)
         if (res.statusCode === 204) {
           resolve({ code: 0, message: 'Success', data: null } as ApiResponse<T>)
@@ -335,6 +340,19 @@ export function request<T = any>(options: RequestOptions): Promise<ApiResponse<T
         // Check if response data exists
         if (!res.data) {
           const errorMsg = `服务器响应格式错误`
+          if (!isTelemetryUrl) {
+            trackTelemetryEvent({
+              eventType: 'SYSTEM_ERROR',
+              eventName: 'api_error',
+              durationMs,
+              properties: {
+                method,
+                endpoint: sanitizeEndpointPath(options.url),
+                statusCode: res.statusCode || 0,
+                reason: 'empty_response',
+              },
+            })
+          }
           if (!options.quiet) {
             console.error('[API] No response data - res.keys:', Object.keys(res), 'statusCode:', res.statusCode)
           }
@@ -352,6 +370,18 @@ export function request<T = any>(options: RequestOptions): Promise<ApiResponse<T
 
         // Handle 401 Unauthorized - don't auto-login with test account
         if (res.statusCode === 401) {
+          if (!isTelemetryUrl) {
+            trackTelemetryEvent({
+              eventType: 'AUTH_EXPIRED',
+              eventName: 'auth_expired',
+              funnelKey: 'auth_address',
+              durationMs,
+              properties: {
+                method,
+                endpoint: sanitizeEndpointPath(options.url),
+              },
+            })
+          }
           if (!options.quiet) {
             console.warn('401 Unauthorized - User needs to login')
           }
@@ -381,6 +411,20 @@ export function request<T = any>(options: RequestOptions): Promise<ApiResponse<T
         if (response.code !== 0) {
           // Show error toast (non-blocking)
           const errorMsg = normalizeMsg(response.message || '请求失败')
+          if (!isTelemetryUrl) {
+            trackTelemetryEvent({
+              eventType: 'SYSTEM_ERROR',
+              eventName: 'api_error',
+              durationMs,
+              properties: {
+                method,
+                endpoint: sanitizeEndpointPath(options.url),
+                statusCode: res.statusCode || 200,
+                code: response.code,
+                reason: errorMsg.slice(0, 80),
+              },
+            })
+          }
           if (!options.quiet) {
             console.warn('API error:', response.code, errorMsg)
           }
@@ -398,12 +442,39 @@ export function request<T = any>(options: RequestOptions): Promise<ApiResponse<T
           return
         }
 
+        if (!isTelemetryUrl && durationMs >= 3000) {
+          trackTelemetryEvent({
+            eventType: 'FRICTION',
+            eventName: 'api_slow',
+            durationMs,
+            properties: {
+              method,
+              endpoint: sanitizeEndpointPath(options.url),
+            },
+          })
+        }
+
         resolve(response)
       },
       fail: (err: any) => {
+        const durationMs = Date.now() - requestStartAt
         const enrichedErr = err && typeof err === 'object'
           ? { ...err, requestUrl: url }
           : { errMsg: String(err), requestUrl: url }
+
+        if (!isTelemetryUrl) {
+          trackTelemetryEvent({
+            eventType: 'SYSTEM_ERROR',
+            eventName: 'api_error',
+            durationMs,
+            properties: {
+              method,
+              endpoint: sanitizeEndpointPath(options.url),
+              statusCode: 0,
+              reason: String(enrichedErr?.errMsg || 'network_fail').slice(0, 80),
+            },
+          })
+        }
 
         if (!options.quiet) {
           console.error('Request failed:', enrichedErr)

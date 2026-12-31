@@ -1,3 +1,5 @@
+import { trackTelemetryEvent } from './telemetry';
+
 export interface WechatConfirmReceiptOrder {
   id: string;
   paymentMethod?: string | null;
@@ -45,18 +47,46 @@ export async function confirmWechatReceiptBeforeInternalComplete(
         const status = response?.extraData?.status;
 
         if (status === 'success') {
+          trackTelemetryEvent({
+            eventType: 'WECHAT_NATIVE',
+            eventName: 'wechat_confirm_receipt',
+            funnelKey: 'me_fulfillment',
+            orderId: order.id,
+            properties: { result: 'success' },
+          });
           resolve({ skipped: false, status: 'success' });
           return;
         }
 
         if (status === 'cancel') {
+          trackTelemetryEvent({
+            eventType: 'WECHAT_NATIVE',
+            eventName: 'wechat_confirm_receipt',
+            funnelKey: 'me_fulfillment',
+            orderId: order.id,
+            properties: { result: 'cancel' },
+          });
           reject(new Error('已取消确认收货'));
           return;
         }
 
+        trackTelemetryEvent({
+          eventType: 'WECHAT_NATIVE',
+          eventName: 'wechat_confirm_receipt',
+          funnelKey: 'me_fulfillment',
+          orderId: order.id,
+          properties: { result: 'error', reason: String(response?.errMsg || '').slice(0, 80) },
+        });
         reject(createWechatConfirmReceiptError(response?.errMsg));
       },
       fail(error: any) {
+        trackTelemetryEvent({
+          eventType: 'WECHAT_NATIVE',
+          eventName: 'wechat_confirm_receipt',
+          funnelKey: 'me_fulfillment',
+          orderId: order.id,
+          properties: { result: 'error', reason: String(error?.errMsg || '').slice(0, 80) },
+        });
         reject(createWechatConfirmReceiptError(error?.errMsg));
       },
     });

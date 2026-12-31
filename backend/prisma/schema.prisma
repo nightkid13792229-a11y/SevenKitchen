@@ -7058,3 +7058,123 @@ model IngredientProposal {
   @@index([createdBy, status])
   @@map("ingredient_proposal")
 }
+
+/// 统一顾客全触点行为与卡点事件流（90 天原始留存，按日归档至快照表）
+model CustomerTelemetryEvent {
+  id           String    @id @default(uuid()) @map("id")
+  sessionId    String    @map("session_id") @db.VarChar(80)
+  visitorId    String?   @map("visitor_id") @db.VarChar(80)
+  customerId   String?   @map("customer_id") @db.VarChar(64)
+  eventType    String    @map("event_type") @db.VarChar(40)
+  eventName    String    @map("event_name") @db.VarChar(80)
+  funnelKey    String?   @map("funnel_key") @db.VarChar(40)
+  stepKey      String?   @map("step_key") @db.VarChar(60)
+  pagePath     String?   @map("page_path") @db.VarChar(180)
+  prevPagePath String?   @map("prev_page_path") @db.VarChar(180)
+  entryChannel String?   @map("entry_channel") @db.VarChar(40)
+  envVersion   String    @default("release") @map("env_version") @db.VarChar(20)
+  appVersion   String?   @map("app_version") @db.VarChar(40)
+  durationMs   Int?      @map("duration_ms")
+  isInternal   Boolean   @default(false) @map("is_internal")
+  recipeId     String?   @map("recipe_id") @db.VarChar(64)
+  dogId        String?   @map("dog_id") @db.VarChar(64)
+  orderId      String?   @map("order_id") @db.VarChar(64)
+  properties   Json?     @map("properties")
+  clientTime   DateTime? @map("client_time")
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  @@index([envVersion, isInternal, createdAt])
+  @@index([sessionId, createdAt])
+  @@index([visitorId, createdAt])
+  @@index([customerId, createdAt])
+  @@index([eventType, createdAt])
+  @@index([eventName, createdAt])
+  @@index([funnelKey, createdAt])
+  @@index([pagePath, createdAt])
+  @@map("customer_telemetry_event")
+}
+
+/// 通知触达与送达观测日志（订阅消息 × 站内消息，90 天留存）
+model NotificationDeliveryLog {
+  id           String   @id @default(uuid()) @map("id")
+  customerId   String?  @map("customer_id") @db.VarChar(64)
+  openid       String?  @map("openid") @db.VarChar(80)
+  channel      String   @map("channel") @db.VarChar(20)
+  scene        String   @map("scene") @db.VarChar(60)
+  templateId   String?  @map("template_id") @db.VarChar(120)
+  targetPage   String?  @map("target_page") @db.VarChar(200)
+  bizType      String?  @map("biz_type") @db.VarChar(40)
+  bizId        String?  @map("biz_id") @db.VarChar(64)
+  status       String   @map("status") @db.VarChar(30)
+  errorCode    String?  @map("error_code") @db.VarChar(32)
+  errorMessage String?  @map("error_message") @db.VarChar(300)
+  isInternal   Boolean  @default(false) @map("is_internal")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@index([channel, status, createdAt])
+  @@index([scene, createdAt])
+  @@index([customerId, createdAt])
+  @@map("notification_delivery_log")
+}
+
+/// 顾客漏斗与触达每日永久汇总快照（超越 90 天原始流水保留期）
+model CustomerAnalyticsDailySnapshot {
+  id         String   @id @default(uuid()) @map("id")
+  dateKey    String   @map("date_key") @db.VarChar(10)
+  envVersion String   @default("release") @map("env_version") @db.VarChar(20)
+  summary    Json     @map("summary")
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  @@unique([dateKey, envVersion])
+  @@index([envVersion, dateKey])
+  @@map("customer_analytics_daily_snapshot")
+}
+
+/// AI 周度诊断报告（永久留存）
+model AnalyticsDiagnosisReport {
+  id                  String                      @id @default(uuid()) @map("id")
+  periodStart         DateTime                    @map("period_start")
+  periodEnd           DateTime                    @map("period_end")
+  envVersion          String                      @default("release") @map("env_version") @db.VarChar(20)
+  title               String                      @map("title") @db.VarChar(200)
+  executiveSummary    String                      @map("executive_summary")
+  reportMarkdown      String                      @map("report_markdown")
+  metricsSnapshot     Json?                       @map("metrics_snapshot")
+  previousShipReviews Json?                       @map("previous_ship_reviews")
+  source              String                      @default("EXTERNAL_AGENT") @map("source") @db.VarChar(30)
+  createdBy           String?                     @map("created_by") @db.VarChar(64)
+  createdAt           DateTime                    @default(now()) @map("created_at")
+  items               AnalyticsOptimizationItem[]
+
+  @@index([envVersion, createdAt])
+  @@map("analytics_diagnosis_report")
+}
+
+/// 跨周优化复盘台账（记录建议、采纳/否决决定、上线版本与改后效果验证）
+model AnalyticsOptimizationItem {
+  id                String                    @id @default(uuid()) @map("id")
+  reportId          String?                   @map("report_id")
+  report            AnalyticsDiagnosisReport? @relation(fields: [reportId], references: [id], onDelete: SetNull)
+  dedupeKey         String?                   @map("dedupe_key") @db.VarChar(120)
+  funnelKey         String                    @map("funnel_key") @db.VarChar(40)
+  priority          String                    @default("P1") @map("priority") @db.VarChar(10)
+  category          String                    @default("EXPERIENCE") @map("category") @db.VarChar(30)
+  title             String                    @map("title") @db.VarChar(200)
+  problemSummary    String                    @map("problem_summary")
+  evidence          Json?                     @map("evidence")
+  proposedAction    String                    @map("proposed_action")
+  status            String                    @default("OPEN") @map("status") @db.VarChar(30)
+  decisionNote      String?                   @map("decision_note")
+  shippedAt         DateTime?                 @map("shipped_at")
+  shippedAppVersion String?                   @map("shipped_app_version") @db.VarChar(40)
+  baselineMetrics   Json?                     @map("baseline_metrics")
+  verifiedOutcome   Json?                     @map("verified_outcome")
+  createdAt         DateTime                  @default(now()) @map("created_at")
+  updatedAt         DateTime                  @updatedAt @map("updated_at")
+
+  @@index([status, priority, createdAt])
+  @@index([funnelKey, status])
+  @@index([dedupeKey])
+  @@map("analytics_optimization_item")
+}

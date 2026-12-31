@@ -188,6 +188,7 @@
 import { ref, reactive } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import { request } from '../../utils/api'
+import { trackTelemetryEvent } from '../../utils/telemetry'
 import {
   formatAddressRegionText,
   isValidMainlandPhone,
@@ -647,7 +648,18 @@ function confirmDeleteCurrent() {
 
 async function save() {
   if (saving.value) return
-  if (!validateForm(true)) return
+  if (!validateForm(true)) {
+    const firstErrField = Object.keys(fieldErrors.value).find(
+      (k) => Boolean((fieldErrors.value as any)[k]),
+    )
+    trackTelemetryEvent({
+      eventType: 'FRICTION',
+      eventName: 'address_validation_blocked',
+      funnelKey: 'auth_address',
+      properties: { field: firstErrField || 'unknown' },
+    })
+    return
+  }
 
   const { recipientName, phone, province, city, district, detail } = formData.value
 
@@ -701,6 +713,14 @@ async function save() {
         console.warn('Persist created address id failed:', error)
       }
     }
+
+    trackTelemetryEvent({
+      eventType: 'FUNNEL_STEP',
+      eventName: 'address_saved',
+      funnelKey: 'auth_address',
+      stepKey: 'address_saved',
+      properties: { isEdit: Boolean(addressId.value) },
+    })
 
     uni.showToast({
       title: '保存成功',

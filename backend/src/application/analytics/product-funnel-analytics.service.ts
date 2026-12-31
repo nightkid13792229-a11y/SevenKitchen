@@ -1,5 +1,6 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { PrismaService } from '../../infrastructure/prisma.service';
+import { CustomerTelemetryService } from './customer-telemetry.service';
 
 export interface TrackFunnelEventInput {
   /** 允许为空：登录前的浏览与点击同样要能采集 */
@@ -24,7 +25,11 @@ export interface TrackFunnelEventInput {
 export class ProductFunnelAnalyticsService {
   private readonly logger = new Logger(ProductFunnelAnalyticsService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional()
+    private readonly telemetryService?: CustomerTelemetryService,
+  ) {}
 
   async track(input: TrackFunnelEventInput): Promise<void> {
     try {
@@ -40,6 +45,18 @@ export class ProductFunnelAnalyticsService {
           entrySource: input.entrySource || null,
           properties: input.properties ?? undefined,
         },
+      });
+      void this.telemetryService?.mirrorLegacyEvent({
+        sessionId: input.sessionId,
+        customerId: input.customerId,
+        eventName: input.eventName,
+        funnelKey: 'fresh_food',
+        stepKey: input.step,
+        recipeId: input.recipeId,
+        dogId: input.dogId,
+        orderId: input.orderId,
+        entryChannel: input.entrySource,
+        properties: input.properties,
       });
     } catch (error) {
       this.logger.warn(

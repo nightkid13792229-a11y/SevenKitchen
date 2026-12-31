@@ -1,3 +1,5 @@
+import { trackTelemetryEvent } from './telemetry';
+
 export function isWechatOnlinePaymentMethod(
   paymentMethod?: string | null,
 ): boolean {
@@ -30,6 +32,14 @@ export function navigateToWechatLogistics(
   if (trackingNumber) {
     queryParts.push(`trackingNumber=${encodeURIComponent(trackingNumber)}`);
   }
+
+  trackTelemetryEvent({
+    eventType: 'WECHAT_NATIVE',
+    eventName: 'wechat_logistics_open',
+    funnelKey: 'me_fulfillment',
+    orderId,
+    properties: { kind: params.kind, result: 'success' },
+  });
 
   uni.navigateTo({
     url: `/pages/logistics-track/index?${queryParts.join('&')}`,

@@ -256,6 +256,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { onLoad, onShareAppMessage, onShow } from '@dcloudio/uni-app';
+import { trackTelemetryEvent } from '../../utils/telemetry';
 import {
   fetchTastingPackDetail,
   formatEstimatedShippingText,
@@ -514,6 +515,12 @@ async function loadDogAllergenProfiles() {
 }
 
 function goExcludeAllergenRecipes() {
+  trackTelemetryEvent({
+    eventType: 'FRICTION',
+    eventName: 'tasting_allergy_exclude_tap',
+    funnelKey: 'tasting_pack',
+    properties: { conflictDishCount: visibleConflictDishCount.value },
+  });
   const terms = Array.from(
     new Set(
       activeDogsForDisplay.value.flatMap((d) => [

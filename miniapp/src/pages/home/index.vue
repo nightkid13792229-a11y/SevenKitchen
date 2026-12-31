@@ -928,6 +928,7 @@ import { resolveDogAvatarSrc } from '../../utils/dog-avatar'
 import { refreshCurrentTabBar } from '../../utils/tabbar'
 import { setCurrentTabBarHidden } from '../../utils/tabbar'
 import { trackFunnelEvent } from '../../utils/funnel'
+import { trackTelemetryEvent } from '../../utils/telemetry'
 import { navigateToDogCreate } from '../../utils/dog-profile-entry'
 import { resolveCoverBadgeText } from '../../utils/cover-badge'
 import { dogApi } from '../../api/dogs'
@@ -4034,6 +4035,16 @@ function loadRecipes(isRefresh = false) {
 
       if (isRefresh) {
         recipes.value = newRecipes
+        if (newRecipes.length === 0 && (searchQuery.value || hasActiveSearchFilter.value)) {
+          trackTelemetryEvent({
+            eventType: 'SEARCH_ACTION',
+            eventName: 'home_search_zero_result',
+            funnelKey: 'fresh_food',
+            properties: {
+              keyword: String(searchQuery.value || searchInputText.value || '').trim().slice(0, 40) || 'filter_combo',
+            },
+          })
+        }
       } else {
         recipes.value = [...recipes.value, ...newRecipes]
       }

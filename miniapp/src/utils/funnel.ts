@@ -11,9 +11,7 @@
  *   3. 用 sessionId 把「匿名段」和「登录后」串成同一条漏斗。
  */
 
-import { request } from './api';
-
-const FUNNEL_SESSION_KEY = 'funnel_session_id';
+import { trackTelemetryEvent } from './telemetry';
 
 export interface FunnelEventPayload {
   /** 事件名，建议用 动词_对象，如 tap_buy / price_ready */
@@ -27,45 +25,22 @@ export interface FunnelEventPayload {
   properties?: Record<string, any>;
 }
 
-/** 会话内稳定的标识：用于把匿名访问与登录后的行为串起来 */
-function getSessionId(): string {
-  try {
-    const existing = uni.getStorageSync(FUNNEL_SESSION_KEY);
-    if (existing && typeof existing === 'string') return existing;
-
-    const generated = `fs_${Date.now().toString(36)}_${Math.random()
-      .toString(36)
-      .slice(2, 10)}`;
-    uni.setStorageSync(FUNNEL_SESSION_KEY, generated);
-    return generated;
-  } catch (error) {
-    return '';
-  }
-}
-
 /**
- * 上报一个漏斗事件（fire-and-forget）。
- * 调用方不需要 await，也不需要处理失败。
+ * 上报一个漏斗事件（统一收口至内存攒批队列，不抢占并发请求）。
  */
 export function trackFunnelEvent(payload: FunnelEventPayload): void {
   try {
-    void request({
-      url: '/analytics/funnel/events',
-      method: 'POST',
-      data: {
-        eventName: payload.eventName,
-        step: payload.step,
-        sessionId: getSessionId(),
-        recipeId: payload.recipeId || undefined,
-        dogId: payload.dogId || undefined,
-        orderId: payload.orderId || undefined,
-        entrySource: payload.entrySource || undefined,
-        properties: payload.properties,
+    trackTelemetryEvent({
+      eventType: 'FUNNEL_STEP',
+      eventName: payload.eventName,
+      stepKey: payload.step || null,
+      recipeId: payload.recipeId || null,
+      dogId: payload.dogId || null,
+      orderId: payload.orderId || null,
+      properties: {
+        ...(payload.properties || {}),
+        ...(payload.entrySource ? { entrySource: payload.entrySource } : {}),
       },
-      quiet: true,
-      suppressErrorToast: true,
-    }).catch(() => {
-      /* 埋点失败不影响业务 */
     });
   } catch (error) {
     console.warn('[Funnel] track failed:', error);

@@ -25,16 +25,18 @@
         </text>
       </view>
 
-      <button
-        class="primary-login-btn"
-        :class="{ 'btn-disabled': !isAgreed }"
-        @tap="handleWechatLogin"
-        :disabled="loading || !isAgreed"
-        @agreeprivacyauthorization="handlePrivacyAgree"
-      >
-        <text v-if="!loading">微信一键登录</text>
-        <text v-else>登录中...</text>
-      </button>
+      <view @tap="onLoginBtnAreaTap">
+        <button
+          class="primary-login-btn"
+          :class="{ 'btn-disabled': !isAgreed }"
+          @tap="handleWechatLogin"
+          :disabled="loading || !isAgreed"
+          @agreeprivacyauthorization="handlePrivacyAgree"
+        >
+          <text v-if="!loading">微信一键登录</text>
+          <text v-else>登录中...</text>
+        </button>
+      </view>
 
       <!-- 游客模式入口 -->
       <view class="guest-entry" @tap="skipLogin">
@@ -51,6 +53,7 @@ import { request, setToken, markTokenReady } from "../../utils/api";
 import { getCurrentMiniProgramAppId } from "../../utils/account";
 import { setPendingLoginRedirect, consumePendingLoginRedirect } from "../../utils/login-intent";
 import { trackFunnelEvent } from "../../utils/funnel";
+import { trackRageTap, trackTelemetryEvent } from "../../utils/telemetry";
 
 const loading = ref(false);
 const isAgreed = ref(false);
@@ -98,6 +101,18 @@ const toggleAgreement = () => {
   isAgreed.value = !isAgreed.value;
 };
 
+const onLoginBtnAreaTap = () => {
+  if (!isAgreed.value && !loading.value) {
+    trackTelemetryEvent({
+      eventType: "FRICTION",
+      eventName: "login_agreement_blocked",
+      funnelKey: "auth_address",
+      properties: { reason: "agreement_unchecked" },
+    });
+    trackRageTap("login_disabled_btn", "auth_address");
+  }
+};
+
 // 跳转到隐私政策页面
 const navigateToPrivacy = () => {
   uni.navigateTo({ url: "/pages/privacy/index" });
@@ -111,6 +126,12 @@ const navigateToTerms = () => {
 // 跳过登录，以游客模式进入首页
 // 若本次是从「买成品 / 自己做」引导过来的，把意图记下来，下次登录自动续上
 const skipLogin = () => {
+  trackTelemetryEvent({
+    eventType: "FRICTION",
+    eventName: "login_skip_guest",
+    funnelKey: "auth_address",
+    properties: { hadRedirect: Boolean(redirectUrl.value) },
+  });
   if (redirectUrl.value) {
     const normalized = redirectUrl.value.startsWith("/")
       ? redirectUrl.value

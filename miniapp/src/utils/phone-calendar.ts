@@ -9,6 +9,7 @@
  *   4. 复诊 / 复查同步复用 `resolvePhoneCalendarTiming` 写入准确提醒。
  */
 import { resolvePhoneCalendarTiming } from './vaccine-reminder'
+import { trackTelemetryEvent } from './telemetry'
 
 declare const wx: any
 
@@ -355,11 +356,27 @@ export async function addFollowUpPhoneCalendar(options: {
       alarmOffset: timing.alarmOffset,
       description: details,
       success: () => {
+        trackTelemetryEvent({
+          eventType: 'NOTIFICATION_AUTH',
+          eventName: 'phone_calendar_result',
+          funnelKey: 'notification',
+          properties: { kind: isCheckup ? 'checkup' : 'medical', result: 'success' },
+        })
         uni.showToast({ title: timing.toastText, icon: 'none' })
         resolve(true)
       },
       fail: (err: any) => {
-        if (!CANCEL_ERR_REGEX.test(String(err?.errMsg || ''))) {
+        const isCancel = CANCEL_ERR_REGEX.test(String(err?.errMsg || ''))
+        trackTelemetryEvent({
+          eventType: 'NOTIFICATION_AUTH',
+          eventName: 'phone_calendar_result',
+          funnelKey: 'notification',
+          properties: {
+            kind: isCheckup ? 'checkup' : 'medical',
+            result: isCancel ? 'cancel' : 'error',
+          },
+        })
+        if (!isCancel) {
           uni.showToast({ title: '写入日历失败，请检查日历权限', icon: 'none' })
         }
         resolve(false)

@@ -79,6 +79,7 @@ import {
 } from '@/api/messages';
 import { AUTH_EXPIRED_EVENT } from '@/utils/api';
 import { storeUnreadMessageCount } from '@/utils/unread-message-badge';
+import { trackTelemetryEvent } from '@/utils/telemetry';
 
 /**
  * 消息中心（2026-10-18 新建）
@@ -258,6 +259,17 @@ async function loadMore() {
  * 先跳后标会让红点"晚一拍"消失，顾客会以为没点中。
  */
 async function openMessage(item: CustomerMessage) {
+  trackTelemetryEvent({
+    eventType: 'FUNNEL_STEP',
+    eventName: 'inbox_message_open',
+    funnelKey: 'notification',
+    stepKey: 'inbox_or_notice_recalled',
+    properties: {
+      category: item.category,
+      linkType: item.linkType || 'NONE',
+      wasUnread: !item.read,
+    },
+  });
   const wasUnread = !item.read;
   const previousUnread = unreadCount.value;
   if (wasUnread) {

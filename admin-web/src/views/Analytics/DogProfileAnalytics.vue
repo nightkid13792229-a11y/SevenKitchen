@@ -1,5 +1,10 @@
 <template>
   <div class="analytics-page">
+    <el-tabs v-model="topMode" type="border-card">
+      <el-tab-pane label="全站转化与卡点诊断" name="full">
+        <CustomerFunnelBoard />
+      </el-tab-pane>
+      <el-tab-pane label="狗档案专项（体况确认率）" name="dog">
     <el-card class="filters-card" shadow="never">
       <div class="filters-bar">
         <div>
@@ -101,6 +106,8 @@
         </el-card>
       </el-col>
     </el-row>
+      </el-tab-pane>
+    </el-tabs>
   </div>
 </template>
 
@@ -108,6 +115,9 @@
 import { onMounted, ref } from 'vue'
 import { analyticsApi } from '@/api/analytics'
 import type { DogProfileAnalyticsSummary } from '@/types/analytics'
+import CustomerFunnelBoard from './CustomerFunnelBoard.vue'
+
+const topMode = ref('full')
 
 const loading = ref(false)
 const range = ref<[string, string]>(getDefaultRange())

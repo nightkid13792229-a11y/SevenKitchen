@@ -1179,6 +1179,7 @@ import {
 import { getNutritionStandardLabel } from '../../utils/label-mapping';
 import { requestWechatOrderPayment } from '../../utils/wechat-payment';
 import { openCustomerServiceChat } from '../../utils/customer-service';
+import { trackTelemetryEvent } from '../../utils/telemetry';
 import CustomerServiceInlineButton from '../../components/CustomerServiceInlineButton.vue';
 import { buildBuyAgainQueryPairs } from '../../utils/repurchase-config';
 import { confirmWechatReceiptBeforeInternalComplete } from '../../utils/wechat-confirm-receipt';
@@ -1866,6 +1867,13 @@ function bookSingleTastingDish(dish: { recipeId: string; isAvailable?: boolean }
 function bookSelectedTastingDishes() {
   const picked = selectedTastingDishes.value;
   if (picked.length === 0) return;
+  trackTelemetryEvent({
+    eventType: 'FUNNEL_STEP',
+    eventName: 'tasting_upgrade_fresh',
+    funnelKey: 'me_fulfillment',
+    orderId: orderId.value || null,
+    properties: { pickedCount: picked.length },
+  });
   if (picked.length === 1) {
     uni.navigateTo({
       url: `/pages/recipe-order/index?id=${encodeURIComponent(picked[0].recipeId)}`,
@@ -1891,6 +1899,13 @@ function bookSelectedTastingDishes() {
 function goCustomWithSelectedDishes() {
   const picked = selectedTastingDishes.value;
   if (picked.length === 0) return;
+  trackTelemetryEvent({
+    eventType: 'FUNNEL_STEP',
+    eventName: 'tasting_upgrade_custom',
+    funnelKey: 'me_fulfillment',
+    orderId: orderId.value || null,
+    properties: { pickedCount: picked.length },
+  });
   const names = picked.map((d) => d.name).filter(Boolean);
   uni.setStorageSync('tasting_pack_custom_handoff', {
     recipeNames: names,
@@ -3683,6 +3698,13 @@ async function buyAgain() {
     });
     return;
   }
+  trackTelemetryEvent({
+    eventType: 'FUNNEL_STEP',
+    eventName: 'order_buy_again',
+    funnelKey: 'me_fulfillment',
+    orderId: orderId.value || null,
+    properties: { isStockOrder: isStockOrder.value, orderType: order.value.type },
+  });
 
   const firstItem = order.value.items[0];
   if (isStockOrder.value) {

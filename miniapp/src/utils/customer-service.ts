@@ -1,5 +1,6 @@
 import { request } from './api'
 import { buildStaffDiySheetPath } from './customer-service-path'
+import { trackTelemetryEvent } from './telemetry'
 
 declare const wx: any
 
@@ -334,6 +335,19 @@ export function openCustomerServiceChat(
   const targetUrl = buildCustomerServiceTargetUrl(context, cardTargetPath)
   const sendMessagePath = buildCustomerServiceEntryPath(context) || cardTargetPath
 
+  // 补齐未登录游客售前咨询留痕：无论是否登录，点击客服即记入统一行为流
+  trackTelemetryEvent({
+    eventType: 'CS_ACTION',
+    eventName: 'cs_open_click',
+    funnelKey: 'wecom_cs',
+    orderId: context.orderId || null,
+    recipeId: context.productId || null,
+    properties: {
+      sourceType: context.sourceType || 'GENERAL',
+      loggedIn: hasLoginToken(),
+    },
+  })
+
   if (!config.enabled) {
     uni.showModal({
       title: '联系客服',
@@ -364,6 +378,15 @@ export function openCustomerServiceChat(
       success: () => {},
       fail: (error: any) => {
         console.warn('[CustomerService] openCustomerServiceChat failed:', error)
+        trackTelemetryEvent({
+          eventType: 'CS_ACTION',
+          eventName: 'cs_open_failed',
+          funnelKey: 'wecom_cs',
+          properties: {
+            sourceType: context.sourceType || 'GENERAL',
+            reason: String(error?.errMsg || 'open_fail').slice(0, 80),
+          },
+        })
         uni.showModal({
           title: '联系客服失败',
           content: '客服入口暂时无法打开，请稍后再试',

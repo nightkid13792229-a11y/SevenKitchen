@@ -1,6 +1,7 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../infrastructure/prisma.service';
+import { CustomerTelemetryService } from './customer-telemetry.service';
 
 export interface TrackDogProfileEventInput {
   customerId: string;
@@ -73,11 +74,15 @@ export interface DogProfileAnalyticsSummary {
 export class DogProfileAnalyticsService {
   private readonly logger = new Logger(DogProfileAnalyticsService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional()
+    private readonly telemetryService?: CustomerTelemetryService,
+  ) {}
 
   async track(input: TrackDogProfileEventInput) {
     try {
-      return await this.prisma.dogProfileEvent.create({
+      const created = await this.prisma.dogProfileEvent.create({
         data: {
           customerId: input.customerId,
           dogId: input.dogId ?? null,
@@ -92,6 +97,20 @@ export class DogProfileAnalyticsService {
           properties: input.properties ?? Prisma.JsonNull,
         },
       });
+      void this.telemetryService?.mirrorLegacyEvent({
+        customerId: input.customerId,
+        eventName: input.eventName,
+        funnelKey: 'dog_profile',
+        stepKey: input.stepName || input.moduleName || input.mode,
+        dogId: input.dogId,
+        entryChannel: input.entrySource,
+        properties: {
+          mode: input.mode,
+          calcStatus: input.calcStatus ?? null,
+          submitStatus: input.submitStatus ?? null,
+        },
+      });
+      return created;
     } catch (error) {
       if (this.isMissingTableError(error)) {
         this.logger.warn(

@@ -1,5 +1,6 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { PrismaService } from '../../infrastructure/prisma.service';
+import { NotificationObservabilityService } from '../analytics/notification-observability.service';
 
 /**
  * 站内消息（2026-10-18）
@@ -25,7 +26,11 @@ import { PrismaService } from '../../infrastructure/prisma.service';
  */
 @Injectable()
 export class CustomerMessageService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional()
+    private readonly notificationObserver?: NotificationObservabilityService,
+  ) {}
 
   /**
    * 发一条站内消息。
@@ -61,9 +66,23 @@ export class CustomerMessageService {
           linkId: input.linkId ?? null,
         },
       });
+      void this.notificationObserver?.recordInboxDelivery({
+        customerId: input.customerId,
+        category: input.category,
+        linkType: input.linkType ?? null,
+        linkId: input.linkId ?? null,
+        success: true,
+      });
       return true;
     } catch (error) {
       console.warn('[CustomerMessage] 写站内消息失败（不影响主流程）：', error);
+      void this.notificationObserver?.recordInboxDelivery({
+        customerId: input.customerId,
+        category: input.category,
+        linkType: input.linkType ?? null,
+        linkId: input.linkId ?? null,
+        success: false,
+      });
       return false;
     }
   }

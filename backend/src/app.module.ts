@@ -260,9 +260,16 @@ import { ReviewsController } from './interfaces/controllers/reviews.controller';
 import { FeedbackController } from './interfaces/controllers/feedback.controller';
 import { DogProfileAnalyticsService } from './application/analytics/dog-profile-analytics.service';
 import { ProductFunnelAnalyticsService } from './application/analytics/product-funnel-analytics.service';
+import { CustomerTelemetryService } from './application/analytics/customer-telemetry.service';
+import { NotificationObservabilityService } from './application/analytics/notification-observability.service';
+import { CustomerAnalyticsQueryService } from './application/analytics/customer-analytics-query.service';
+import { AnalyticsDiagnosisLedgerService } from './application/analytics/analytics-diagnosis-ledger.service';
+import { CustomerAnalyticsSchedulerService } from './application/analytics/customer-analytics-scheduler.service';
 import { DogProfileAnalyticsController } from './interfaces/controllers/dog-profile-analytics.controller';
 import { ProductFunnelAnalyticsController } from './interfaces/controllers/product-funnel-analytics.controller';
 import { AdminDogProfileAnalyticsController } from './interfaces/controllers/admin-dog-profile-analytics.controller';
+import { CustomerTelemetryController } from './interfaces/controllers/customer-telemetry.controller';
+import { AdminCustomerAnalyticsController } from './interfaces/controllers/admin-customer-analytics.controller';
 import { WeightGoalPlanService } from './application/weight-goal-plan/weight-goal-plan.service';
 import { WeightAchievementShareService } from './application/weight-goal-plan/weight-achievement-share.service';
 import { WeightGoalPlanController } from './interfaces/controllers/weight-goal-plan.controller';
@@ -564,6 +571,8 @@ validatePrismaConfig();
           DogProfileAnalyticsController,
           AdminDogProfileAnalyticsController,
           ProductFunnelAnalyticsController,
+          CustomerTelemetryController,
+          AdminCustomerAnalyticsController,
           WeightGoalPlanController,
           AdminWeightGoalPlanController,
         ]
@@ -1012,6 +1021,11 @@ validatePrismaConfig();
     RecommendedProductService,
     DogProfileAnalyticsService,
     ProductFunnelAnalyticsService,
+    CustomerTelemetryService,
+    NotificationObservabilityService,
+    CustomerAnalyticsQueryService,
+    AnalyticsDiagnosisLedgerService,
+    CustomerAnalyticsSchedulerService,
     WeightGoalPlanService,
     WeightAchievementShareService,
     ProcurementSkuService,

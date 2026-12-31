@@ -6,6 +6,7 @@
  */
 
 import { paySupplementOrder, syncSupplementPayment } from '../api/supplements'
+import { trackTelemetryEvent } from './telemetry'
 
 export type SupplementPayOutcome =
   /** 已支付成功 */
@@ -49,10 +50,31 @@ export async function runSupplementPayment(
       package: payParams.package,
       signType: payParams.signType as any,
       paySign: payParams.paySign,
-      success: () => resolve('PAID'),
+      success: () => {
+        trackTelemetryEvent({
+          eventType: 'WECHAT_NATIVE',
+          eventName: 'wechat_pay_succeeded',
+          funnelKey: 'supplement_diy',
+          orderId,
+          properties: { result: 'success', channel: 'supplement' },
+        })
+        resolve('PAID')
+      },
       fail: (err: any) => {
         const message = String(err && err.errMsg ? err.errMsg : '')
-        resolve(message.includes('cancel') ? 'CANCELLED' : 'FAILED')
+        const isCancel = message.includes('cancel')
+        trackTelemetryEvent({
+          eventType: 'WECHAT_NATIVE',
+          eventName: isCancel ? 'wechat_pay_cancel' : 'wechat_pay_error',
+          funnelKey: 'supplement_diy',
+          orderId,
+          properties: {
+            result: isCancel ? 'cancel' : 'error',
+            channel: 'supplement',
+            reason: message.slice(0, 80),
+          },
+        })
+        resolve(isCancel ? 'CANCELLED' : 'FAILED')
       }
     } as any)
   })
@@ -65,6 +87,13 @@ export async function runSupplementPayment(
   try {
     await syncSupplementPayment(orderId)
   } catch (error) {
+    trackTelemetryEvent({
+      eventType: 'FRICTION',
+      eventName: 'wechat_pay_sync_delayed',
+      funnelKey: 'supplement_diy',
+      orderId,
+      properties: { channel: 'supplement' },
+    })
     console.warn('[SupplementPayment] 支付结果同步失败，等待回调:', error)
   }
 

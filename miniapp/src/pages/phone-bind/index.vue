@@ -84,6 +84,7 @@ import {
   getStoredUser,
 } from "../../utils/account";
 import { maskPhoneNumber } from "../../utils/me-orders";
+import { trackTelemetryEvent } from "../../utils/telemetry";
 
 const loading = ref(false);
 const redirectUrl = ref("/pages/home/index");
@@ -213,6 +214,12 @@ async function handleGetPhoneNumber(event: any) {
   const detail = event?.detail || {};
   const code = detail.code;
   if (!code) {
+    trackTelemetryEvent({
+      eventType: "FRICTION",
+      eventName: "phone_bind_auth_rejected",
+      funnelKey: "auth_address",
+      properties: { fromCheckout: fromCheckout.value, wasBound },
+    });
     uni.showToast({
       title: getPhoneAuthFailMessage(detail, wasBound),
       icon: "none",
@@ -251,12 +258,29 @@ async function handleGetPhoneNumber(event: any) {
 
     if (response.data?.status === "NEEDS_CONFIRMATION") {
       pendingMerge.value = response.data;
+      trackTelemetryEvent({
+        eventType: "FRICTION",
+        eventName: "phone_bind_merge_shown",
+        funnelKey: "auth_address",
+        properties: {
+          fromCheckout: fromCheckout.value,
+          orderCount: response.data?.targetUser?.orderCount || 0,
+          dogCount: response.data?.targetUser?.dogCount || 0,
+        },
+      });
       uni.showToast({ title: "发现历史资料，请确认", icon: "none" });
       return;
     }
 
     const nextPhone = String(response.data?.user?.phone || "").trim();
     saveLoginState(response.data);
+    trackTelemetryEvent({
+      eventType: "FUNNEL_STEP",
+      eventName: "phone_bind_succeeded",
+      funnelKey: "auth_address",
+      stepKey: "phone_bind_done",
+      properties: { fromCheckout: fromCheckout.value, wasBound },
+    });
     if (wasBound && previousPhone && nextPhone === previousPhone) {
       uni.showToast({ title: "当前已绑定该手机号", icon: "none" });
       return;
@@ -291,6 +315,13 @@ async function confirmMerge() {
 
     saveLoginState(response.data);
     pendingMerge.value = null;
+    trackTelemetryEvent({
+      eventType: "FUNNEL_STEP",
+      eventName: "phone_bind_merge_confirmed",
+      funnelKey: "auth_address",
+      stepKey: "phone_bind_done",
+      properties: { fromCheckout: fromCheckout.value },
+    });
     uni.showToast({ title: "历史资料已同步", icon: "success" });
     setTimeout(goAfterBound, 600);
   } catch (error: any) {
@@ -301,6 +332,12 @@ async function confirmMerge() {
 }
 
 function cancelMerge() {
+  trackTelemetryEvent({
+    eventType: "FRICTION",
+    eventName: "phone_bind_merge_cancelled",
+    funnelKey: "auth_address",
+    properties: { fromCheckout: fromCheckout.value },
+  });
   pendingMerge.value = null;
 }
 </script>

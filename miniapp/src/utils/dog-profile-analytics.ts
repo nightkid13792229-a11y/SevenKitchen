@@ -1,4 +1,5 @@
 import { analyticsApi } from '../api/analytics'
+import { trackTelemetryEvent } from './telemetry'
 
 let analyticsEndpointUnavailable = false
 
@@ -27,6 +28,20 @@ export async function trackDogProfileEvent(
   eventName: string,
   payload: Record<string, any>,
 ) {
+  // 同步写入统一攒批事件队列（包含未登录/异常场景）
+  trackTelemetryEvent({
+    eventType: eventName.includes('failed') ? 'FRICTION' : 'FUNNEL_STEP',
+    eventName,
+    funnelKey: 'dog_profile',
+    stepKey: payload?.stepName || payload?.moduleName || payload?.mode || null,
+    dogId: payload?.dogId || null,
+    properties: {
+      mode: payload?.mode || null,
+      calcStatus: payload?.calcStatus || null,
+      submitStatus: payload?.submitStatus || null,
+    },
+  })
+
   if (analyticsEndpointUnavailable) {
     return
   }

@@ -673,21 +673,35 @@
             />
           </template>
 
-          <!-- 内部生产状态（PURCHASING, IN_PRODUCTION）：已进入采购/生产锁死阶段，不可直接取消 -->
+          <!-- 内部生产状态（PURCHASING, IN_PRODUCTION）：普通鲜食已锁死；试吃装为公共 100g 库存，未发货前仍允许管理员取消 -->
           <template
             v-else-if="
               order.status === OrderStatusEnum.PURCHASING ||
               order.status === OrderStatusEnum.IN_PRODUCTION
             "
           >
+            <el-button
+              v-if="isAdmin && order.type === OrderTypeEnum.TASTING_PACK"
+              type="danger"
+              :loading="cancelPreviewLoading"
+              :disabled="hasPendingRefund"
+              @click="handleCancelOrder"
+            >
+              取消订单
+            </el-button>
             <el-alert
-              title="订单已进入采购/生产环节，不可直接取消；如需处理请走协商部分退款（最多退至实付以下）或售后流程。"
+              :title="
+                order.type === OrderTypeEnum.TASTING_PACK
+                  ? '该试吃装处于未发货补库排产阶段，取消后将联动全额退款并释放占用库存（已启动的公共补库单照常入库）。'
+                  : '订单已进入采购/生产环节，不可直接取消；如需处理请走协商部分退款（最多退至实付以下）或售后流程。'
+              "
               type="warning"
               :closable="false"
+              style="margin-top: 10px"
             />
           </template>
 
-          <!-- FREEZING状态：可以发货（退款处理中锁定），已锁死不可直接取消 -->
+          <!-- FREEZING状态：可以发货（退款处理中锁定）；普通鲜食已锁死，未发货试吃装仍允许管理员取消 -->
           <template v-else-if="order.status === OrderStatusEnum.FREEZING">
             <el-button
               type="primary"
@@ -695,6 +709,15 @@
               @click="handleShip"
             >
               发货
+            </el-button>
+            <el-button
+              v-if="isAdmin && order.type === OrderTypeEnum.TASTING_PACK"
+              type="danger"
+              :loading="cancelPreviewLoading"
+              :disabled="hasPendingRefund"
+              @click="handleCancelOrder"
+            >
+              取消订单
             </el-button>
             <el-alert
               v-if="hasPendingRefund"
@@ -704,21 +727,41 @@
               style="margin-top: 10px"
             />
             <el-alert
-              title="订单已急冻待发，不可直接取消；如需处理请走协商部分退款（最多退至实付以下）或售后流程。"
+              :title="
+                order.type === OrderTypeEnum.TASTING_PACK
+                  ? '试吃装尚未发货，管理员可取消并联动全额退款、释放占袋库存。'
+                  : '订单已急冻待发，不可直接取消；如需处理请走协商部分退款（最多退至实付以下）或售后流程。'
+              "
               type="info"
               :closable="false"
               style="margin-top: 10px"
             />
           </template>
 
-          <!-- SHIPPED状态：确认收货 -->
+          <!-- SHIPPED状态：确认收货（试吃装额外支持免费补发） -->
           <template v-else-if="order.status === OrderStatusEnum.SHIPPED">
             <el-button type="success" @click="handleComplete">确认收货</el-button>
+            <el-button
+              v-if="isAdmin && order.type === OrderTypeEnum.TASTING_PACK"
+              type="warning"
+              :loading="reshipping"
+              @click="handleReshipTastingPack"
+            >
+              免费补发
+            </el-button>
           </template>
 
-          <!-- COMPLETED状态 -->
+          <!-- COMPLETED状态（试吃装额外支持免费补发） -->
           <template v-else-if="order.status === OrderStatusEnum.COMPLETED">
             <el-button disabled>订单已完成</el-button>
+            <el-button
+              v-if="isAdmin && order.type === OrderTypeEnum.TASTING_PACK"
+              type="warning"
+              :loading="reshipping"
+              @click="handleReshipTastingPack"
+            >
+              免费补发
+            </el-button>
           </template>
 
           <!-- CANCELLED状态 -->
@@ -726,10 +769,17 @@
             <el-button disabled>订单已取消</el-button>
           </template>
 
-          <!-- AFTERSALE状态：支持多食谱局部重做与按菜品部分退款 -->
+          <!-- AFTERSALE状态：支持多食谱局部重做、试吃装免费补发与按菜品部分退款 -->
           <template v-else-if="order.status === OrderStatusEnum.AFTERSALE">
             <el-button
-              v-if="order.aftersaleType === 'REMAKE'"
+              v-if="order.type === OrderTypeEnum.TASTING_PACK && order.shippedAt"
+              type="warning"
+              @click="openAftersaleDialog('reshipped')"
+            >
+              免费补发（生成 0 元补发单）
+            </el-button>
+            <el-button
+              v-if="order.type !== OrderTypeEnum.TASTING_PACK && order.aftersaleType === 'REMAKE'"
               type="primary"
               :disabled="allItemsUnavailableForRemake"
               @click="openAftersaleDialog('remade')"
@@ -771,7 +821,7 @@
         </el-form-item>
 
         <el-form-item
-          v-if="aftersaleForm.resolutionType !== 'resolved' && order.items.length > 1"
+          v-if="aftersaleForm.resolutionType !== 'resolved' && aftersaleForm.resolutionType !== 'reshipped' && order.items.length > 1"
           label="选择涉及食谱"
         >
           <el-checkbox-group
@@ -1666,8 +1716,9 @@ const handleViewSnapshot = (snapshot: RecipeSnapshot) => {
 // 局部售后处理
 const aftersaleDialogVisible = ref(false)
 const submittingAftersale = ref(false)
+const reshipping = ref(false)
 const aftersaleForm = reactive<{
-  resolutionType: 'remade' | 'refunded' | 'resolved'
+  resolutionType: 'remade' | 'reshipped' | 'refunded' | 'resolved'
   orderItemIds: string[]
   targetProductionDate: string
   refundAmount: number
@@ -1746,6 +1797,7 @@ const aftersaleRemainingRefundable = computed(() => {
 })
 
 const aftersaleDialogTitle = computed(() => {
+  if (aftersaleForm.resolutionType === 'reshipped') return '免费补发试吃装（生成 0 元补发单）'
   if (aftersaleForm.resolutionType === 'remade') return '安排免费重做（支持局部重做）'
   if (aftersaleForm.resolutionType === 'refunded') return '审核通过并微信原路退款'
   return '驳回申请 / 售后结案'
@@ -1786,7 +1838,7 @@ const onAftersaleItemsChange = () => {
   }
 }
 
-const openAftersaleDialog = (resolutionType: 'remade' | 'refunded' | 'resolved') => {
+const openAftersaleDialog = (resolutionType: 'remade' | 'reshipped' | 'refunded' | 'resolved') => {
   if (!order.value) return
   if (resolutionType === 'remade' && allItemsUnavailableForRemake.value) {
     ElMessage.warning('当前订单所有食谱均已重做或退款，请勿重复安排')
@@ -1799,7 +1851,7 @@ const openAftersaleDialog = (resolutionType: 'remade' | 'refunded' | 'resolved')
       ? [...order.value.aftersaleOrderItemIds]
       : order.value.items.map((it) => it.id)
   aftersaleForm.orderItemIds =
-    resolutionType === 'resolved'
+    resolutionType === 'resolved' || resolutionType === 'reshipped'
       ? defaultIds
       : defaultIds.filter((id) => !isItemAlreadyRemade(id) && !isItemAlreadyRefunded(id))
   const tomorrow = new Date()
@@ -1817,6 +1869,33 @@ const openAftersaleDialog = (resolutionType: 'remade' | 'refunded' | 'resolved')
   aftersaleDialogVisible.value = true
 }
 
+const handleReshipTastingPack = async () => {
+  if (!order.value) return
+  try {
+    const promptRes = await ElMessageBox.prompt(
+      '将为该已发货试吃装新建一张 0 元免费补发单，请填写补发原因：',
+      '免费补发试吃装',
+      {
+        confirmButtonText: '确认生成补发单',
+        cancelButtonText: '取消',
+        inputPlaceholder: '例如：快递延误融化，经企微确认免费补发',
+        inputValidator: (val) => (val && val.trim().length > 0 ? true : '请填写补发原因'),
+      }
+    )
+    const reason = String(promptRes.value || '').trim()
+    reshipping.value = true
+    const created = await orderApi.reshipOrder(order.value.id, { reason })
+    ElMessage.success(`已生成 0 元免费补发单：${created?.orderNo || created?.id || ''}`)
+    reloadAll()
+    emit('refresh')
+  } catch (err: any) {
+    if (err === 'cancel' || err === 'close') return
+    if (err?.message) ElMessage.error(err.message)
+  } finally {
+    reshipping.value = false
+  }
+}
+
 const submitAftersaleResolve = async () => {
   if (!order.value) return
   if (aftersaleForm.resolutionType === 'remade' && allItemsUnavailableForRemake.value) {
@@ -1825,6 +1904,7 @@ const submitAftersaleResolve = async () => {
   }
   if (
     aftersaleForm.resolutionType !== 'resolved' &&
+    aftersaleForm.resolutionType !== 'reshipped' &&
     aftersaleForm.orderItemIds.length === 0
   ) {
     ElMessage.warning('请至少勾选 1 道需要处理的食谱')
@@ -1853,14 +1933,18 @@ const submitAftersaleResolve = async () => {
       ...(aftersaleForm.resolutionType === 'remade' && aftersaleForm.targetProductionDate
         ? { targetProductionDate: aftersaleForm.targetProductionDate }
         : {}),
-      ...(aftersaleForm.resolutionType !== 'resolved' && aftersaleForm.orderItemIds.length > 0
+      ...(aftersaleForm.resolutionType !== 'resolved' &&
+      aftersaleForm.resolutionType !== 'reshipped' &&
+      aftersaleForm.orderItemIds.length > 0
         ? { orderItemIds: aftersaleForm.orderItemIds }
         : {}),
       ...(aftersaleForm.resolutionType === 'refunded'
         ? { refundAmount: aftersaleForm.refundAmount }
         : {})
     })
-    if (aftersaleForm.resolutionType === 'remade' && res?.remakeOrderNo) {
+    if (aftersaleForm.resolutionType === 'reshipped' && res?.reshipOrderNo) {
+      ElMessage.success(`已生成 0 元免费补发单：${res.reshipOrderNo}`)
+    } else if (aftersaleForm.resolutionType === 'remade' && res?.remakeOrderNo) {
       ElMessage.success(`已生成 0 元重做单：${res.remakeOrderNo}`)
     } else if (aftersaleForm.resolutionType === 'refunded') {
       ElMessage.success(`退款 ¥${aftersaleForm.refundAmount.toFixed(2)} 已发起`)

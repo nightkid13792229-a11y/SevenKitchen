@@ -108,12 +108,14 @@ export interface TastingPack {
 }
 
 export interface TastingPackListRow extends TastingPack {
-  unitCost: number;
-  unitShippingCost?: number;
-  rawUnitPrice: number;
-  unitPrice: number;
-  unitProfit: number;
-  actualMarginRate: number;
+  pricingAvailable?: boolean;
+  pricingError?: string | null;
+  unitCost: number | null;
+  unitShippingCost?: number | null;
+  rawUnitPrice: number | null;
+  unitPrice: number | null;
+  unitProfit: number | null;
+  actualMarginRate: number | null;
   isManualPrice: boolean;
 }
 
@@ -222,8 +224,15 @@ export const tastingPackApi = {
   listPacks: (): Promise<{ items: TastingPackListRow[] }> =>
     api.get('/admin/tasting-pack/packs'),
 
-  getPack: (id: string): Promise<TastingPack & { quote: TastingPackQuote }> =>
-    api.get(`/admin/tasting-pack/packs/${id}`),
+  getPack: (
+    id: string,
+  ): Promise<
+    TastingPack & {
+      pricingAvailable?: boolean;
+      pricingError?: string | null;
+      quote: TastingPackQuote | null;
+    }
+  > => api.get(`/admin/tasting-pack/packs/${id}`),
 
   createPack: (data: UpsertTastingPackPayload): Promise<TastingPack> =>
     api.post('/admin/tasting-pack/packs', data),

@@ -16,7 +16,7 @@ function stripComments(source: string): string {
 describe('后台 · 鲜食/试吃装取消锁死与 1A 退款上限（2026-12-15）', () => {
   const cleanDetail = stripComments(foodDetail)
 
-  it('PURCHASING / IN_PRODUCTION / FREEZING 模板块内不渲染取消按钮', () => {
+  it('PURCHASING / IN_PRODUCTION / FREEZING 模板块内普通鲜食锁死不可取消，仅未发货试吃装对管理员开放取消', () => {
     const purchasingIdx = cleanDetail.indexOf('order.status === OrderStatusEnum.PURCHASING')
     const freezingIdx = cleanDetail.indexOf('order.status === OrderStatusEnum.FREEZING')
     const shippedIdx = cleanDetail.indexOf('order.status === OrderStatusEnum.SHIPPED')
@@ -25,8 +25,8 @@ describe('后台 · 鲜食/试吃装取消锁死与 1A 退款上限（2026-12-15
     expect(shippedIdx).toBeGreaterThan(freezingIdx)
 
     const lockedBlocks = cleanDetail.slice(purchasingIdx, shippedIdx)
-    expect(lockedBlocks).not.toContain('handleCancelOrder')
-    expect(lockedBlocks).not.toContain('>取消订单<')
+    const cancelMatches = lockedBlocks.match(/v-if="isAdmin && order\.type === OrderTypeEnum\.TASTING_PACK"/g) || []
+    expect(cancelMatches).toHaveLength(2)
     expect(lockedBlocks).toContain('不可直接取消')
   })
 

@@ -5,7 +5,7 @@
         <h2>100g 试吃袋库存</h2>
         <p class="page-desc">
           按<strong>单道公开食谱的 100g 试吃袋</strong>统一记账，多款试吃装自动共享库存。
-          缺货订单付款后系统会自动生成 40 袋「试吃装采购」与「试吃装制作单」，厨房完工后自动入库并把排队订单推至待发货；也可在此手动盘点调整或点击「主动做 40 袋」。
+          缺货订单付款后系统会自动生成 {{ autoProduceBags }} 袋「试吃装采购」与「试吃装制作单」，厨房完工后自动入库并把排队订单推至待发货；也可在此手动盘点调整或点击「主动做 {{ autoProduceBags }} 袋」。
         </p>
       </div>
       <div class="header-actions">
@@ -78,7 +78,7 @@
           </template>
         </el-table-column>
 
-        <el-table-column label="在途 40 袋制作任务" min-width="220">
+        <el-table-column :label="`在途 ${autoProduceBags} 袋制作任务`" min-width="220">
           <template #default="{ row }">
             <template v-if="row.inTransitPlans.length > 0">
               <div

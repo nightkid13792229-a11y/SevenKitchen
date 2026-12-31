@@ -66,19 +66,32 @@
 
         <el-table-column label="成本 / 包邮价 / 毛利" width="230">
           <template #default="{ row }">
-            <div class="price-line">
-              <span class="price">¥{{ row.unitPrice }}</span>
-              <el-tag size="small" type="success">包邮</el-tag>
-              <el-tag v-if="row.isManualPrice" size="small" type="warning">
-                手动定价
-              </el-tag>
-            </div>
-            <div class="muted">
-              成本 ¥{{ row.unitCost }} · 含运费 ¥{{ (row.unitShippingCost ?? 0).toFixed(2) }}
-            </div>
-            <div class="muted">
-              净毛利 ¥{{ row.unitProfit }}（{{ (row.actualMarginRate * 100).toFixed(1) }}%）
-            </div>
+            <template v-if="row.pricingAvailable === false">
+              <div class="price-line">
+                <el-tag size="small" type="warning">关联食谱已下架</el-tag>
+              </div>
+              <div class="muted" style="color: #e6a23c">
+                顾客货架已自动隐藏，请点编辑替换食谱
+              </div>
+              <div v-if="row.pricingError" class="muted">
+                {{ row.pricingError }}
+              </div>
+            </template>
+            <template v-else>
+              <div class="price-line">
+                <span class="price">¥{{ row.unitPrice }}</span>
+                <el-tag size="small" type="success">包邮</el-tag>
+                <el-tag v-if="row.isManualPrice" size="small" type="warning">
+                  手动定价
+                </el-tag>
+              </div>
+              <div class="muted">
+                成本 ¥{{ row.unitCost }} · 含运费 ¥{{ (row.unitShippingCost ?? 0).toFixed(2) }}
+              </div>
+              <div class="muted">
+                净毛利 ¥{{ row.unitProfit }}（{{ ((row.actualMarginRate ?? 0) * 100).toFixed(1) }}%）
+              </div>
+            </template>
           </template>
         </el-table-column>
 
@@ -335,6 +348,7 @@ const selectedRecipeIds = ref<string[]>([]);
 
 const previewLoading = ref(false);
 const liveQuote = ref<TastingPackQuote | null>(null);
+let previewRequestSeq = 0;
 
 const form = ref({
   name: '',
@@ -368,13 +382,15 @@ const selectedRecipeCards = computed(() =>
 watch(
   [selectedRecipeIds, () => form.value.manualPrice],
   async ([ids]) => {
+    const seq = ++previewRequestSeq;
     if (!dialogVisible.value || ids.length === 0) {
       liveQuote.value = null;
+      previewLoading.value = false;
       return;
     }
     previewLoading.value = true;
     try {
-      liveQuote.value = await tastingPackApi.quotePreview({
+      const nextQuote = await tastingPackApi.quotePreview({
         specs: ids.map((recipeId) => ({
           recipeId,
           packageCount: 2,
@@ -383,10 +399,17 @@ watch(
         sets: 1,
         manualUnitPrice: form.value.manualPrice,
       });
+      if (seq === previewRequestSeq) {
+        liveQuote.value = nextQuote;
+      }
     } catch {
-      liveQuote.value = null;
+      if (seq === previewRequestSeq) {
+        liveQuote.value = null;
+      }
     } finally {
-      previewLoading.value = false;
+      if (seq === previewRequestSeq) {
+        previewLoading.value = false;
+      }
     }
   },
   { deep: true },

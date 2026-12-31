@@ -3,7 +3,7 @@
  *
  * 规则：
  * 1. 仅允许选择 status = PUBLIC 的公开食谱最新版本（严禁选入 PRIVATE_CUSTOM 或 DRAFT）。
- * 2. 全系统唯一标准规格：每道食谱固定 1 袋 × 100g（忽略调用方传入的旧规格字段）。
+ * 2. 全系统唯一标准规格：每道食谱固定 2 袋 × 100g（忽略调用方传入的旧规格字段）。
  * 3. 顾客端极简无噪音：不返回 unitListPrice / availableSets / soldOut，仅返回实时算出的
  *    unitPrice、estimatedShippingDate 与 isShipsToday，且 0 库存照常下单（后台自动排产 40 袋）。
  */
@@ -65,7 +65,7 @@ export interface UpsertTastingPackDto {
   subtitle?: string | null;
   coverImageUrl?: string | null;
   detailImages?: unknown;
-  /** 兼容旧入参但应用层强制锁定为 1 */
+  /** 兼容旧入参但应用层强制锁定为 2 */
   bagsPerRecipe?: number;
   /** 兼容旧入参但应用层强制锁定为 100 */
   packSpecG?: number;
@@ -274,12 +274,27 @@ export class TastingPackService {
   }
 
   async remove(id: string): Promise<void> {
-    const batchCount = await this.prisma.tastingPackStockBatch.count({
-      where: { tastingPackId: id },
-    });
+    const [batchCount, orderItemCount, planCount] = await Promise.all([
+      this.prisma.tastingPackStockBatch.count({
+        where: { tastingPackId: id },
+      }),
+      typeof this.prisma.orderItem?.count === 'function'
+        ? this.prisma.orderItem.count({ where: { tastingPackId: id } })
+        : Promise.resolve(0),
+      typeof this.prisma.tastingPackProductionPlan?.count === 'function'
+        ? this.prisma.tastingPackProductionPlan.count({
+            where: { tastingPackId: id },
+          })
+        : Promise.resolve(0),
+    ]);
     if (batchCount > 0) {
       throw new ConflictException(
         '该试吃装已有历史库存批次记录，不能删除。请改为「下架」',
+      );
+    }
+    if (orderItemCount > 0 || planCount > 0) {
+      throw new ConflictException(
+        '该试吃装已有历史订单或排产记录，不能删除。请改为「下架」',
       );
     }
     await this.prisma.tastingPack.delete({ where: { id } });
@@ -305,7 +320,15 @@ export class TastingPackService {
 
     const result: TastingPackShelfView[] = [];
     for (const pack of packs) {
-      result.push(await this.toShelfView(pack));
+      try {
+        result.push(await this.toShelfView(pack));
+      } catch (error) {
+        this.logger.warn(
+          `[TastingPack] 货架跳过无法算价的商品 ${pack.code} (${pack.id}): ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
     }
     return result;
   }
@@ -322,6 +345,53 @@ export class TastingPackService {
       throw new NotFoundException('试吃装不存在或已下架');
     }
     return this.toShelfView(pack);
+  }
+
+  /**
+   * 游客/顾客免快照轻量预览：按套数实时返回单价、总额与预计发货日期，不写 OrderPricingSnapshot。
+   */
+  async previewShelfItem(
+    idOrCode: string,
+    rawSets: number,
+  ): Promise<{
+    sets: number;
+    unitPrice: number;
+    amountProduct: number;
+    amountShipping: number;
+    amountTotal: number;
+    maxSetsPerOrder: number;
+    estimatedShippingDate: string;
+    isShipsToday: boolean;
+  }> {
+    const pack = await this.prisma.tastingPack.findFirst({
+      where: {
+        status: 'ACTIVE',
+        OR: [{ id: idOrCode }, { code: idOrCode }],
+      },
+      include: { items: { orderBy: { sortOrder: 'asc' } } },
+    });
+    if (!pack) {
+      throw new NotFoundException('试吃装不存在或已下架');
+    }
+    const sets = Math.min(
+      TASTING_PACK_MAX_SETS_PER_ORDER,
+      Math.max(1, Math.floor(Number(rawSets) || 1)),
+    );
+    const recipeIds = (pack.items ?? []).map((item: any) => item.recipeId);
+    const [quote, shippingEstimate] = await Promise.all([
+      this.buildQuote(pack, sets),
+      this.estimateShipping(recipeIds, sets),
+    ]);
+    return {
+      sets,
+      unitPrice: quote.unitPrice,
+      amountProduct: quote.amountProduct,
+      amountShipping: quote.amountShipping,
+      amountTotal: quote.amountTotal,
+      maxSetsPerOrder: TASTING_PACK_MAX_SETS_PER_ORDER,
+      estimatedShippingDate: shippingEstimate.estimatedShippingDate,
+      isShipsToday: shippingEstimate.isShipsToday,
+    };
   }
 
   /**

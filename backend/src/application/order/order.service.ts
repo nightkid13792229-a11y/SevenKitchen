@@ -3403,20 +3403,90 @@ export class OrderService {
   }
 
   /**
-   * 付款成功后的统一后置钩子：试吃装若存在缺口，自动触发 40 袋备货排产与试吃装采购清单。
+   * 付款成功后的统一后置钩子：
+   * 1) 试吃装若在待支付期间已有新货入库，先优先吃现货；
+   * 2) 仍存在缺口则自动触发 40 袋备货排产与试吃装采购清单；
+   * 3) 若为全现货单，按实际付款时刻重算 promisedShippingDate（防跨 18:00 截单误报逾期）。
    */
   async onFoodOrderPaid(order: Order): Promise<void> {
     if (order.type !== OrderType.TASTING_PACK) return;
-    if (!this.tastingPackAutoProductionService) return;
-    try {
-      await this.tastingPackAutoProductionService.onTastingOrderPaid(order.id);
-    } catch (error) {
-      this.logger.error(
-        `[TastingPack] 付款后自动排产调度失败 order=${order.id}: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      );
+    if (this.tastingPackAutoProductionService) {
+      try {
+        await this.tastingPackAutoProductionService.onTastingOrderPaid(
+          order.id,
+        );
+      } catch (error) {
+        this.logger.error(
+          `[TastingPack] 付款后自动排产调度失败 order=${order.id}: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+      return;
     }
+    if (
+      this.tastingRecipeBagStockService &&
+      typeof this.tastingRecipeBagStockService
+        .recalculateSpotShippingDateOnPaid === 'function'
+    ) {
+      try {
+        await this.tastingRecipeBagStockService.recalculateSpotShippingDateOnPaid(
+          order.id,
+          order.paidAt ?? new Date(),
+        );
+      } catch (error) {
+        this.logger.warn(
+          `[TastingPack] 付款后重算承诺发货日失败 order=${order.id}: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+    }
+  }
+
+  /**
+   * 定时补偿：扫描已付款超过 2 分钟但仍停在 PAID 且存在未挂靠缺口计划的试吃装订单，幂等重放自动排产。
+   */
+  async retryStuckTastingPackAutoProduction(): Promise<{
+    checked: number;
+    retried: number;
+  }> {
+    if (
+      !this.tastingPackAutoProductionService ||
+      typeof this.prisma?.order?.findMany !== 'function'
+    ) {
+      return { checked: 0, retried: 0 };
+    }
+    const cutoff = new Date(Date.now() - 2 * 60 * 1000);
+    const stuckOrders = await this.prisma.order.findMany({
+      where: {
+        type: 'TASTING_PACK' as any,
+        status: 'PAID' as any,
+        paidAt: { lt: cutoff },
+        tastingBagAllocations: {
+          some: {
+            pendingProductionBags: { gt: 0 },
+            linkedProductionPlanId: null,
+          },
+        },
+      },
+      select: { id: true },
+      take: 20,
+    });
+    let retried = 0;
+    for (const row of stuckOrders) {
+      try {
+        await this.tastingPackAutoProductionService.onTastingOrderPaid(row.id);
+        retried += 1;
+      } catch (error) {
+        this.logger.error(
+          `[TastingPack] 自动排产补偿重试失败 order=${row.id}: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+    }
+    return { checked: stuckOrders.length, retried };
   }
 
   /**
@@ -5110,14 +5180,43 @@ export class OrderService {
       );
     }
 
-    if (order.type !== OrderType.FRESH_FOOD) {
+    if (
+      order.type !== OrderType.FRESH_FOOD &&
+      order.type !== OrderType.TASTING_PACK
+    ) {
       throw new BadRequestException(
         '当前订单类型暂不支持自助取消，请联系客服处理',
       );
     }
 
-    const { enteredPurchasing } =
-      await this.checkFreshFoodEnteredPurchasing(orderId);
+    if (order.type === OrderType.FRESH_FOOD) {
+      const { enteredPurchasing } =
+        await this.checkFreshFoodEnteredPurchasing(orderId);
+      if (enteredPurchasing) {
+        throw new BadRequestException(
+          '订单已开始采购，无法自助取消，请联系客服',
+        );
+      }
+    } else if (
+      typeof this.prisma?.tastingOrderBagAllocation?.findFirst === 'function'
+    ) {
+      const activeShortfall =
+        await this.prisma.tastingOrderBagAllocation.findFirst({
+          where: {
+            orderId,
+            OR: [
+              { pendingProductionBags: { gt: 0 } },
+              { linkedProductionPlanId: { not: null } },
+            ],
+          },
+          select: { id: true },
+        });
+      if (activeShortfall) {
+        throw new BadRequestException(
+          '该试吃装订单已进入补库排产，无法自助取消，请联系客服处理',
+        );
+      }
+    }
     const [refundRecords, offlineRefunds] = await Promise.all([
       this.prisma.orderRefundRecord?.findMany?.({
         where: { orderId },
@@ -5128,11 +5227,6 @@ export class OrderService {
         select: { amount: true },
       }),
     ]);
-    if (enteredPurchasing) {
-      throw new BadRequestException(
-        '订单已开始采购，无法自助取消，请联系客服',
-      );
-    }
 
     const activeOfflineRefund = (offlineRefunds ?? []).reduce(
       (sum, item) => sum + Math.abs(this.toNumber(item?.amount)),
@@ -5303,9 +5397,10 @@ export class OrderService {
       );
     }
     if (
-      order.status === OrderStatus.PURCHASING ||
-      order.status === OrderStatus.IN_PRODUCTION ||
-      order.status === OrderStatus.FREEZING
+      order.type !== OrderType.TASTING_PACK &&
+      (order.status === OrderStatus.PURCHASING ||
+        order.status === OrderStatus.IN_PRODUCTION ||
+        order.status === OrderStatus.FREEZING)
     ) {
       const msg =
         '订单已进入采购/生产流程，不可直接取消；如需退差价请使用退款功能，整单全额退款停单请走售后审批';
@@ -5582,10 +5677,26 @@ export class OrderService {
     }
 
     const refundedAtKey = TimezoneUtil.shanghaiDateKey(new Date());
+    const allowedOfflineCancelStatuses: OrderStatus[] =
+      orderEntity.type === OrderType.TASTING_PACK
+        ? [
+            OrderStatus.PAID,
+            OrderStatus.PURCHASING,
+            OrderStatus.IN_PRODUCTION,
+            OrderStatus.FREEZING,
+          ]
+        : [OrderStatus.PAID];
+    const fromStatusForCancel = orderEntity.status;
     const refundAmount = await this.prisma.$transaction(async (tx) => {
       const now = new Date();
       const claimed = await tx.order.updateMany({
-        where: { id: orderId, status: OrderStatus.PAID },
+        where: {
+          id: orderId,
+          status:
+            orderEntity.type === OrderType.TASTING_PACK
+              ? ({ in: allowedOfflineCancelStatuses } as any)
+              : (OrderStatus.PAID as any),
+        },
         data: {
           status: OrderStatus.CANCELLED,
           cancelledAt: now,
@@ -5671,7 +5782,7 @@ export class OrderService {
       await tx.orderStatusHistory?.create?.({
         data: {
           orderId,
-          fromStatus: OrderStatus.PAID,
+          fromStatus: fromStatusForCancel,
           toStatus: OrderStatus.CANCELLED,
           actor: 'admin',
           actorId: cleanActorId,
@@ -6033,7 +6144,17 @@ export class OrderService {
       options.shippingType === 'NOT_REQUIRED' ? 'NOT_REQUIRED' : 'NORMAL';
 
     if (shippingType === 'NOT_REQUIRED') {
+      // 先校验订单状态合法性（防非法状态提前核销库存），再核销试吃袋并保存
       order.markAsNoShippingRequired();
+      if (
+        order.type === OrderType.TASTING_PACK &&
+        this.tastingRecipeBagStockService
+      ) {
+        await this.tastingRecipeBagStockService.consumeOnShipment({
+          orderId: order.id,
+          operatorId: actorId ?? null,
+        });
+      }
       const savedOrder = await this.orderRepository.save(order);
 
       await this.logStatusTransition(
@@ -6059,7 +6180,8 @@ export class OrderService {
       trackingNumber,
     });
 
-    // 试吃装发货前核销已锁定的 100g 试吃袋；若仍有缺口食谱未完工，在此拦住发货
+    // 先校验订单状态及运单号/承运商合法性，再核销 100g 试吃袋（避免校验抛错时库存已永久扣减）
+    order.markAsShipped(trackingNumber, carrierCode);
     if (
       order.type === OrderType.TASTING_PACK &&
       this.tastingRecipeBagStockService
@@ -6069,8 +6191,6 @@ export class OrderService {
         operatorId: actorId ?? null,
       });
     }
-
-    order.markAsShipped(trackingNumber, carrierCode);
     const savedOrder = await this.orderRepository.save(order);
 
     const actualShippingFee = options.actualShippingFee;
@@ -7040,6 +7160,16 @@ export class OrderService {
     if (original.status === OrderStatus.CANCELLED) {
       throw new BadRequestException('已取消的订单不能补发');
     }
+    if (
+      !original.shippedAt ||
+      ![
+        OrderStatus.SHIPPED,
+        OrderStatus.COMPLETED,
+        OrderStatus.AFTERSALE,
+      ].includes(original.status)
+    ) {
+      throw new BadRequestException('仅已发货的试吃装订单支持创建免费补发单');
+    }
     if (!original.items || original.items.length === 0) {
       throw new BadRequestException('原订单没有可补发的条目');
     }
@@ -7414,6 +7544,14 @@ export class OrderService {
     const fromStatus = order.status;
     order.resolveAftersale(effectiveEntityResolution, targetStatus);
     const savedOrder = await this.orderRepository.save(order);
+
+    // 未发货试吃装通过售后全额退款关单时，释放已锁定的 100g 试吃袋与待产额
+    if (targetStatus === OrderStatus.CANCELLED && !order.shippedAt) {
+      await this.releaseTastingPackStockIfNeeded(
+        savedOrder,
+        adminNote || '售后退款取消',
+      );
+    }
 
     const effectiveItemIds =
       options?.orderItemIds && options.orderItemIds.length > 0

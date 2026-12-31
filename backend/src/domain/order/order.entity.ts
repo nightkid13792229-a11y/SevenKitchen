@@ -313,11 +313,13 @@ export class Order {
       [OrderStatus.CANCELLED]: [],
     };
 
-    // 无需发货的自用单：急冻完成后直接结案，不经过 SHIPPED（2026-10-31）
+    // 无需发货的自用单：普通鲜食急冻完成、试吃装已付款/急冻完成可直接结案，不经过 SHIPPED（2026-10-31 / 2027-01-01）
     if (
       this.noShippingRequired &&
-      this.status === OrderStatus.FREEZING &&
-      newStatus === OrderStatus.COMPLETED
+      newStatus === OrderStatus.COMPLETED &&
+      (this.status === OrderStatus.FREEZING ||
+        (this.type === OrderType.TASTING_PACK &&
+          this.status === OrderStatus.PAID))
     ) {
       return true;
     }
@@ -329,12 +331,19 @@ export class Order {
 
     // 试吃装：
     // 1) 全现货付款即可直接发货（PAID → SHIPPED）；
-    // 2) 缺货自动排产单完工入库齐套后，可从 PURCHASING 直接跃迁到 FREEZING（待发货）。
+    // 2) 缺货自动排产单完工入库齐套后，可从 PURCHASING 直接跃迁到 FREEZING（待发货）；
+    // 3) 公共 100g 试吃袋补库单非专属定制，未发货前全阶段（PURCHASING / IN_PRODUCTION / FREEZING）允许管理员取消。
     if (
       this.type === OrderType.TASTING_PACK &&
       ((this.status === OrderStatus.PAID && newStatus === OrderStatus.SHIPPED) ||
         (this.status === OrderStatus.PURCHASING &&
-          newStatus === OrderStatus.FREEZING))
+          newStatus === OrderStatus.FREEZING) ||
+        (newStatus === OrderStatus.CANCELLED &&
+          [
+            OrderStatus.PURCHASING,
+            OrderStatus.IN_PRODUCTION,
+            OrderStatus.FREEZING,
+          ].includes(this.status)))
     ) {
       return true;
     }
@@ -519,13 +528,22 @@ export class Order {
         );
       }
     } else {
-      // 统一订单状态机（2026-12-15）：进入采购/生产/急冻/已发货/已完成一律锁死禁止直接取消，
-      // 仅允许在 INIT / PENDING_PAYMENT / PAID 或售后审批（AFTERSALE）阶段取消。
+      // 统一订单状态机（2026-12-15 / 2027-01-01）：
+      // - 普通鲜食进入采购/生产/急冻/已发货/已完成一律锁死禁止直接取消；
+      // - 试吃装制作的是 40 袋公共库存，未发货前（含 PURCHASING/IN_PRODUCTION/FREEZING）允许管理员取消并联动退款，SHIPPED 起锁死。
+      const allowTastingPreShipCancel =
+        this.type === OrderType.TASTING_PACK &&
+        [
+          OrderStatus.PURCHASING,
+          OrderStatus.IN_PRODUCTION,
+          OrderStatus.FREEZING,
+        ].includes(this.status);
       if (
         this.status !== OrderStatus.INIT &&
         this.status !== OrderStatus.PENDING_PAYMENT &&
         this.status !== OrderStatus.PAID &&
-        this.status !== OrderStatus.AFTERSALE
+        this.status !== OrderStatus.AFTERSALE &&
+        !allowTastingPreShipCancel
       ) {
         throw new InvalidStateTransitionError(
           `Admin/system cannot cancel order in status: ${this.status}. Orders in PURCHASING, IN_PRODUCTION, FREEZING, SHIPPED, or COMPLETED cannot be cancelled directly.`,

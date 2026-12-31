@@ -155,7 +155,18 @@ describe('OrderCenterService', () => {
 
     expect(listWhere.AND).toHaveLength(2);
     expect(listWhere.AND[0]).toEqual({
-      OR: [{ status: 'FREEZING' }, { status: 'PAID', type: 'TASTING_PACK' }],
+      OR: [
+        { status: 'FREEZING' },
+        {
+          status: 'PAID',
+          type: 'TASTING_PACK',
+          NOT: {
+            tastingBagAllocations: {
+              some: { pendingProductionBags: { gt: 0 } },
+            },
+          },
+        },
+      ],
     });
     // 分页总数必须和列表完全同条件，否则会出现“第 2 页是空的”
     expect(countWhere).toEqual(listWhere);
@@ -181,9 +192,20 @@ describe('OrderCenterService', () => {
     expect(item?.statusGroup).toBe('TO_SHIP');
     expect(item?.stageLabel).toBe('待发货');
     expect(item?.subtypeLabel).toBe('试吃装');
-    // 筛选条件：FREEZING 或 试吃装 PAID
+    // 筛选条件：FREEZING 或 无缺口的试吃装 PAID
     expect(prisma.order.findMany.mock.calls[0][0].where.AND[0]).toEqual({
-      OR: [{ status: 'FREEZING' }, { status: 'PAID', type: 'TASTING_PACK' }],
+      OR: [
+        { status: 'FREEZING' },
+        {
+          status: 'PAID',
+          type: 'TASTING_PACK',
+          NOT: {
+            tastingBagAllocations: {
+              some: { pendingProductionBags: { gt: 0 } },
+            },
+          },
+        },
+      ],
     });
   });
 

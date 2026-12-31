@@ -252,9 +252,25 @@ export class TastingRecipeBagStockService
       });
 
       let releasedBags = 0;
+      const windowStartMs = getCurrentFreezeWindowStart(new Date()).getTime();
       for (const alloc of allocations) {
         const toRelease = Math.max(0, alloc.reservedFromStockBags);
         if (toRelease > 0) {
+          const fulfilledAtMs = alloc.fulfilledAt
+            ? new Date(alloc.fulfilledAt as Date).getTime()
+            : NaN;
+          const createdAtMs = alloc.createdAt
+            ? new Date(alloc.createdAt as Date).getTime()
+            : NaN;
+          const cameFromProductionQueue =
+            Boolean(alloc.linkedProductionPlanId) ||
+            (Number.isFinite(fulfilledAtMs) &&
+              Number.isFinite(createdAtMs) &&
+              fulfilledAtMs > createdAtMs);
+          const isUnfrozenInCurrentWindow =
+            cameFromProductionQueue &&
+            Number.isFinite(fulfilledAtMs) &&
+            fulfilledAtMs >= windowStartMs;
           await tx.tastingRecipeBagStock.update({
             where: { recipeId: alloc.recipeId },
             data: {
@@ -267,6 +283,7 @@ export class TastingRecipeBagStockService
             data: {
               recipeId: alloc.recipeId,
               delta: toRelease,
+              availableDelta: isUnfrozenInCurrentWindow ? toRelease : 0,
               reason: 'ORDER_RELEASE' as any,
               orderId: params.orderId,
               operatorId: params.operatorId ?? null,
@@ -314,7 +331,7 @@ export class TastingRecipeBagStockService
     const rows = await findMany.call(this.prisma.tastingRecipeBagLedger, {
       where: {
         recipeId: { in: uniqueIds },
-        reason: 'PRODUCTION_IN' as any,
+        reason: { in: ['PRODUCTION_IN', 'ORDER_RELEASE'] as any },
         createdAt: { gte: windowStart },
       },
       select: {
@@ -326,7 +343,13 @@ export class TastingRecipeBagStockService
       },
     });
     for (const row of rows as any[]) {
-      if (row?.reason && row.reason !== 'PRODUCTION_IN') continue;
+      if (
+        row?.reason &&
+        row.reason !== 'PRODUCTION_IN' &&
+        row.reason !== 'ORDER_RELEASE'
+      ) {
+        continue;
+      }
       if (row?.createdAt && new Date(row.createdAt).getTime() < windowStart.getTime()) {
         continue;
       }
@@ -531,6 +554,158 @@ export class TastingRecipeBagStockService
   }
 
   /**
+   * 订单从待支付变为已付款时，先尝试用待支付期间新入库的可用现货补齐缺口（避免重复开 40 袋新单）。
+   */
+  async claimAvailableStockForOrder(params: {
+    orderId: string;
+    operatorId?: string | null;
+  }): Promise<{ claimedBags: number }> {
+    const run = async (tx: any): Promise<{ claimedBags: number }> => {
+      if (typeof tx.tastingOrderBagAllocation?.findMany !== 'function') {
+        return { claimedBags: 0 };
+      }
+      const pendingAllocs = await tx.tastingOrderBagAllocation.findMany({
+        where: {
+          orderId: params.orderId,
+          pendingProductionBags: { gt: 0 },
+          linkedProductionPlanId: null,
+        },
+        orderBy: { recipeId: 'asc' },
+      });
+      if (!pendingAllocs || pendingAllocs.length === 0) {
+        return { claimedBags: 0 };
+      }
+
+      const recipeIds = Array.from(
+        new Set<string>(pendingAllocs.map((a: any) => a.recipeId)),
+      ).sort();
+      if (recipeIds.length > 0 && typeof tx.$queryRaw === 'function') {
+        await tx.$queryRaw`
+          SELECT id FROM "tasting_recipe_bag_stock"
+          WHERE "recipe_id" = ANY(${recipeIds})
+          ORDER BY "recipe_id" ASC
+          FOR UPDATE
+        `;
+      }
+
+      let claimedBags = 0;
+      const now = new Date();
+      for (const alloc of pendingAllocs) {
+        const stock = await tx.tastingRecipeBagStock.findUnique({
+          where: { recipeId: alloc.recipeId },
+        });
+        const available = Math.max(0, stock?.availableBags ?? 0);
+        const take = Math.min(available, alloc.pendingProductionBags);
+        if (take <= 0) continue;
+
+        const nextPending = alloc.pendingProductionBags - take;
+        await tx.tastingRecipeBagStock.update({
+          where: { recipeId: alloc.recipeId },
+          data: {
+            availableBags: { decrement: take },
+            reservedBags: { increment: take },
+          },
+        });
+        await tx.tastingOrderBagAllocation.update({
+          where: { id: alloc.id },
+          data: {
+            reservedFromStockBags: alloc.reservedFromStockBags + take,
+            pendingProductionBags: nextPending,
+            fulfilledAt: nextPending === 0 ? now : alloc.fulfilledAt,
+          },
+        });
+        await tx.tastingRecipeBagLedger.create({
+          data: {
+            recipeId: alloc.recipeId,
+            delta: -take,
+            reason: 'ORDER_RESERVE' as any,
+            orderId: params.orderId,
+            operatorId: params.operatorId ?? null,
+            note: `付款时抵扣新入库现货 ${take} 袋`,
+          },
+        });
+        claimedBags += take;
+      }
+
+      return { claimedBags };
+    };
+
+    if (typeof (this.prisma as any).$transaction === 'function') {
+      return (this.prisma as any).$transaction((tx: any) => run(tx));
+    }
+    return run(this.prisma);
+  }
+
+  /**
+   * 现货试吃装付款时刻重算承诺发货日：
+   * 避免顾客 17:50 建单、18:10 付款（跨过截单时间）后仍保留今日发货日期而误报逾期。
+   * 仅顺延、不提前既有更晚日期。
+   */
+  async recalculateSpotShippingDateOnPaid(
+    orderId: string,
+    paidAt: Date = new Date(),
+  ): Promise<{ updated: boolean; promisedShippingDate: string | null }> {
+    if (
+      typeof this.prisma.order?.findUnique !== 'function' ||
+      typeof this.prisma.order?.update !== 'function'
+    ) {
+      return { updated: false, promisedShippingDate: null };
+    }
+    const [order, config, allocs] = await Promise.all([
+      this.prisma.order.findUnique({
+        where: { id: orderId },
+        select: {
+          id: true,
+          type: true,
+          promisedShippingDate: true,
+        },
+      }),
+      this.configService.getConfig(),
+      typeof this.prisma.tastingOrderBagAllocation?.findMany === 'function'
+        ? this.prisma.tastingOrderBagAllocation.findMany({
+            where: { orderId },
+            select: { pendingProductionBags: true, fulfilledAt: true },
+          })
+        : Promise.resolve([]),
+    ]);
+    if (!order || order.type !== 'TASTING_PACK') {
+      return { updated: false, promisedShippingDate: null };
+    }
+    if (allocs.some((a: any) => (a.pendingProductionBags ?? 0) > 0)) {
+      return { updated: false, promisedShippingDate: null };
+    }
+
+    const paidDateOnly = TimezoneUtil.toShanghaiDateOnly(paidAt);
+    const canShipOnPaidDay = TimezoneUtil.isBeforeCutoff(
+      paidAt,
+      config.dailyCutoffTime,
+    );
+    const minShipDate = canShipOnPaidDay
+      ? paidDateOnly
+      : TimezoneUtil.addDays(paidDateOnly, 1);
+
+    const existingShipDate = order.promisedShippingDate
+      ? TimezoneUtil.toShanghaiDateOnly(new Date(order.promisedShippingDate))
+      : null;
+    if (
+      !existingShipDate ||
+      minShipDate.getTime() > existingShipDate.getTime()
+    ) {
+      const nextDateStr = minShipDate.toISOString().slice(0, 10);
+      await this.prisma.order.update({
+        where: { id: orderId },
+        data: { promisedShippingDate: TimezoneUtil.parseDateOnly(nextDateStr) },
+      });
+      return { updated: true, promisedShippingDate: nextDateStr };
+    }
+
+    return {
+      updated: false,
+      promisedShippingDate: existingShipDate.toISOString().slice(0, 10),
+    };
+  }
+
+  /**
    * 后台人工盘点或手工入库调整。
    */
   async adjustStock(params: {
@@ -614,7 +789,10 @@ export class TastingRecipeBagStockService
         orderBy: { plannedDate: 'asc' },
       }),
       this.prisma.tastingOrderBagAllocation.findMany({
-        where: { pendingProductionBags: { gt: 0 } },
+        where: {
+          pendingProductionBags: { gt: 0 },
+          order: { status: { not: 'CANCELLED' as any } },
+        },
         select: { recipeId: true, pendingProductionBags: true },
       }),
     ]);

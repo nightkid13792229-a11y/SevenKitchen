@@ -225,8 +225,8 @@ describe('PricingService.calculateTastingPackPrice (目标利润率)', () => {
   });
 });
 
-describe('TastingPackPricingService.quote (目标利润率取整与毛利验算)', () => {
-  it('totalProductCost=50.4、targetMargin=0.25、CEIL_TO_1 时 unitPrice=68、unitProfit=17.6、actualMarginRate≈0.2588', async () => {
+describe('TastingPackPricingService.quote (目标利润率取整与毛利验算 · 包邮一口价方式A)', () => {
+  it('totalProductCost=50.4、targetMargin=0.25、shipping=18、CEIL_TO_1 时 unitPrice=86、unitProfit=17.6、actualMarginRate≈0.2588、amountShipping=0', async () => {
     const pricingServiceMock = {
       calculateTastingPackPrice: jest.fn().mockResolvedValue({
         costIngredients: 28.4,
@@ -302,16 +302,73 @@ describe('TastingPackPricingService.quote (目标利润率取整与毛利验算)
     });
 
     expect(quote.unitCost).toBe(50.4);
-    expect(quote.rawUnitPrice).toBeCloseTo(67.2, 2);
-    expect(quote.unitPrice).toBe(68);
+    expect(quote.unitShippingCost).toBe(18);
+    expect(quote.rawUnitPrice).toBeCloseTo(85.2, 2);
+    expect(quote.unitPrice).toBe(86);
     expect(quote.unitProfit).toBe(17.6);
     expect(quote.actualMarginRate).toBeCloseTo(0.2588, 4);
     expect(quote.targetMargin).toBe(0.25);
     expect(quote.priceRoundingMode).toBe(PriceRoundingMode.CEIL_TO_1);
-    expect(quote.amountProduct).toBe(68);
-    expect(quote.amountShipping).toBe(18);
+    expect(quote.amountProduct).toBe(86);
+    expect(quote.amountShipping).toBe(0);
     expect(quote.amountTotal).toBe(86);
     expect((quote as any).unitListPrice).toBeUndefined();
     expect((quote as any).costBasis).toBeUndefined();
+  });
+
+  it('运费模板计算失败时必须抛错阻断报价，禁止按 0 元运费裸卖', async () => {
+    const service = new TastingPackPricingService(
+      {
+        calculateTastingPackPrice: jest.fn().mockResolvedValue({
+          costIngredients: 28.4,
+          costPackaging: 12,
+          costLabor: 8,
+          costOverhead: 2,
+          totalProductCost: 50.4,
+          productPrice: 67.2,
+          totalNetFoodWeightG: 500,
+          rawInputWeightKg: 0.6,
+          totalPacks: 5,
+          ingredientDetails: [],
+          weightPackagingG: 400,
+          perRecipe: [],
+        }),
+      } as any,
+      { getGlobalConfig: jest.fn().mockResolvedValue(globalConfig) } as any,
+      {
+        getConfig: jest.fn().mockResolvedValue({
+          enabled: true,
+          targetMargin: 0.25,
+          priceRoundingMode: PriceRoundingMode.CEIL_TO_1,
+          dailyCutoffTime: '18:00',
+          autoProduceBags: 40,
+          shelfLifeMonths: 6,
+          updatedAt: null,
+        }),
+      } as any,
+      {
+        calculateShippingFeePreview: jest
+          .fn()
+          .mockRejectedValue(new Error('运费模板缺失')),
+      } as any,
+      { preparationMethod: { findMany: jest.fn().mockResolvedValue([]) } } as any,
+      {
+        findLatestPublicById: jest.fn().mockResolvedValue({
+          id: 'r-1',
+          name: '食谱A',
+          productionLossRate: 1.1,
+          batchLaborHours: 2,
+          items: [],
+        }),
+      } as any,
+      { findByIds: jest.fn().mockResolvedValue([]) } as any,
+    );
+
+    await expect(
+      service.quote({
+        specs: [{ recipeId: 'r-1', packageCount: 2, packageSpecG: 100 }],
+        sets: 1,
+      }),
+    ).rejects.toThrow('冷链运费模板计算失败');
   });
 });

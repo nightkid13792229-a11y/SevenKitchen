@@ -1015,14 +1015,8 @@ export class CustomerAnalyticsQueryService {
         {
           stepKey: 'tasting_order_created',
           label: '生成试吃装订单（后端真源）',
-          source: 'hybrid',
-          occurrences: [
-            ...feOcc(
-              allEventsWithTail,
-              (e) => e.eventName === 'tasting_pack_tap_buy',
-            ),
-            ...tastingCreatedOcc,
-          ],
+          source: 'backend',
+          occurrences: tastingCreatedOcc,
         },
         {
           stepKey: 'tasting_order_paid',

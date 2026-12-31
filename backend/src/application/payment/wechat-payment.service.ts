@@ -853,11 +853,20 @@ export class WechatPaymentService {
       select: { id: true, status: true, type: true, amountTotal: true },
     });
     if (!order) return false;
-    // 2026-12-15 统一状态机：仅允许在 PAID / AFTERSALE 阶段通过全额退款自动停单
-    if (
-      order.status !== OrderStatus.PAID &&
-      order.status !== OrderStatus.AFTERSALE
-    ) {
+    // 2026-12-15 / 2027-01-01 统一状态机：
+    // - 普通鲜食仅允许在 PAID（未进采购） / AFTERSALE 阶段通过全额退款自动停单；
+    // - 试吃装为公共 100g 库存，未发货前全阶段（PAID / PURCHASING / IN_PRODUCTION / FREEZING / AFTERSALE）均允许全额退款自动停单。
+    const isTastingPack = String(order.type || '') === 'TASTING_PACK';
+    const allowStopStatuses = isTastingPack
+      ? [
+          OrderStatus.PAID,
+          OrderStatus.PURCHASING,
+          OrderStatus.IN_PRODUCTION,
+          OrderStatus.FREEZING,
+          OrderStatus.AFTERSALE,
+        ]
+      : [OrderStatus.PAID, OrderStatus.AFTERSALE];
+    if (!allowStopStatuses.includes(order.status as OrderStatus)) {
       return false;
     }
 

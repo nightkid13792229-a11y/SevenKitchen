@@ -454,6 +454,18 @@ export class OrderSchedulerService {
           `[OrderScheduler] 微信退款主动核查：检查 ${result.checked} 笔，成功 ${result.succeeded} 笔，失败 ${result.failed} 笔`,
         );
       }
+      if (
+        typeof this.orderService.retryStuckTastingPackAutoProduction ===
+        'function'
+      ) {
+        const retryResult =
+          await this.orderService.retryStuckTastingPackAutoProduction();
+        if (retryResult.checked > 0) {
+          this.logger.log(
+            `[OrderScheduler] 试吃装缺货排产补偿：检查 ${retryResult.checked} 单，成功重试 ${retryResult.retried} 单`,
+          );
+        }
+      }
     } catch (error) {
       this.logger.error(
         `[OrderScheduler] 微信退款主动核查出错: ${(error as Error).message}`,

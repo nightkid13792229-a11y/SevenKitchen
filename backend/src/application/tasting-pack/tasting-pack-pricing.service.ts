@@ -14,7 +14,12 @@
  * - 豁免起订量校验，不产出划线价 / 立省金额 / 试吃倍率
  */
 
-import { Inject, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { PrismaService } from '../../infrastructure/prisma.service';
 import {
   PricingService,
@@ -43,7 +48,7 @@ import {
 /** 一道菜在试吃装里的规格 */
 export interface TastingPackRecipeSpec {
   recipeId: string;
-  /** 这道菜装几袋（试吃装固定 1 袋；备货测算时可传 40 袋） */
+  /** 这道菜装几袋（试吃装固定 2 袋；备货测算时可传 40 袋） */
   packageCount: number;
   /** 每袋多少克（试吃装固定 100g） */
   packageSpecG: number;
@@ -103,6 +108,7 @@ export class TastingPackPricingService {
     @Inject(RECIPE_REPOSITORY)
     private readonly recipeRepository: {
       findLatestPublicById(id: string): Promise<any>;
+      findById?(id: string): Promise<any>;
     },
     @Inject(INGREDIENT_REPOSITORY)
     private readonly ingredientRepository: {
@@ -112,6 +118,8 @@ export class TastingPackPricingService {
 
   async loadPackContext(params: {
     specs: TastingPackRecipeSpec[];
+    /** 仅用于已付款备货单在采购完成后建锅兜底（防止付款后食谱被下架导致已买食材无法进厨房） */
+    allowUnpublishedFallback?: boolean;
   }): Promise<
     Array<{
       spec: TastingPackRecipeSpec;
@@ -121,13 +129,32 @@ export class TastingPackPricingService {
       netWeightG: number;
     }>
   > {
-    const { specs } = params;
+    const { specs, allowUnpublishedFallback = false } = params;
     if (!Array.isArray(specs) || specs.length === 0) {
       throw new NotFoundException('试吃装至少要配置一道菜');
     }
 
     const recipes = await Promise.all(
-      specs.map((spec) => this.recipeRepository.findLatestPublicById(spec.recipeId)),
+      specs.map(async (spec) => {
+        const pub = await this.recipeRepository.findLatestPublicById(
+          spec.recipeId,
+        );
+        if (pub || !allowUnpublishedFallback) return pub;
+        if (typeof this.recipeRepository.findById === 'function') {
+          const fallback = await this.recipeRepository.findById(spec.recipeId);
+          if (fallback) return fallback;
+        }
+        if (typeof this.prisma.recipe?.findFirst === 'function') {
+          return this.prisma.recipe.findFirst({
+            where: {
+              OR: [{ recipeId: spec.recipeId }, { id: spec.recipeId }],
+            },
+            include: { items: true },
+            orderBy: { version: 'desc' },
+          });
+        }
+        return null;
+      }),
     );
 
     const missing = specs
@@ -223,7 +250,7 @@ export class TastingPackPricingService {
   }
 
   /**
-   * 试吃装报价（固定 1 袋 × 100g 口径，按目标利润率算价 + 重量运费模板）。
+   * 试吃装报价（固定 2 袋 × 100g 口径，按目标利润率算价 + 包邮一口价含冷链运费）。
    */
   async quote(params: {
     specs: TastingPackRecipeSpec[];
@@ -283,9 +310,16 @@ export class TastingPackPricingService {
           totalWeightG: singleSetWeightWithPackagingG,
           shippingTemplateId: null,
         });
-      singleSetShippingFee = shippingResult.amountShipping;
+      const rawFee = Number(shippingResult?.amountShipping);
+      if (!Number.isFinite(rawFee) || rawFee < 0) {
+        throw new Error(`Invalid shipping fee preview result: ${rawFee}`);
+      }
+      singleSetShippingFee = rawFee;
     } catch (error) {
       console.error('[TastingPackPricing] 运费计算失败:', error);
+      throw new ServiceUnavailableException(
+        '冷链运费模板计算失败，暂无法生成试吃装报价，请检查运费模板配置后重试',
+      );
     }
 
     const unitShippingCost = this.roundMoney(singleSetShippingFee);

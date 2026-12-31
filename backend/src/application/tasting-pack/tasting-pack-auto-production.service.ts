@@ -68,6 +68,16 @@ export class TastingPackAutoProductionService {
       return { mode: 'IN_STOCK', planIds: [] };
     }
 
+    // 若待支付期间已有新锅完工入库，先优先抵扣现货，避免多余再开 40 袋新计划
+    if (
+      typeof this.bagStockService?.claimAvailableStockForOrder === 'function'
+    ) {
+      await this.bagStockService.claimAvailableStockForOrder({
+        orderId,
+        operatorId: order.customerId || 'system',
+      });
+    }
+
     const shortfalls = await this.prisma.tastingOrderBagAllocation.findMany({
       where: {
         orderId,
@@ -76,6 +86,15 @@ export class TastingPackAutoProductionService {
     });
 
     if (shortfalls.length === 0) {
+      if (
+        typeof this.bagStockService?.recalculateSpotShippingDateOnPaid ===
+        'function'
+      ) {
+        await this.bagStockService.recalculateSpotShippingDateOnPaid(
+          orderId,
+          order.paidAt ? new Date(order.paidAt) : new Date(),
+        );
+      }
       return { mode: 'IN_STOCK', planIds: [] };
     }
 
@@ -213,7 +232,10 @@ export class TastingPackAutoProductionService {
         packageSpecG: Number(dish.packageSpecG || TASTING_PACK_SPEC_G),
       }));
 
-      const contexts = await this.pricingService.loadPackContext({ specs });
+      const contexts = await this.pricingService.loadPackContext({
+        specs,
+        allowUnpublishedFallback: true,
+      });
       const dishes = contexts.map((context, index) => ({
         recipeSnapshot: buildProductionRecipeSnapshot({
           recipe: context.recipe,
@@ -240,7 +262,7 @@ export class TastingPackAutoProductionService {
         },
       });
 
-      // 把挂靠该计划且仍在 PURCHASING 的试吃装订单同步推进到 IN_PRODUCTION
+      // 仅当该订单所有仍待生产的缺口计划均已进入厨房排产（SCHEDULED/STOCKED）时，才推进为 IN_PRODUCTION
       const linkedAllocs = await this.prisma.tastingOrderBagAllocation.findMany({
         where: { linkedProductionPlanId: plan.id },
       });
@@ -249,7 +271,38 @@ export class TastingPackAutoProductionService {
         const order = await this.prisma.order.findUnique({
           where: { id: orderId },
         });
-        if (order && order.status === 'PURCHASING') {
+        if (!order || order.status !== 'PURCHASING') continue;
+
+        const orderPendingAllocs =
+          await this.prisma.tastingOrderBagAllocation.findMany({
+            where: { orderId, pendingProductionBags: { gt: 0 } },
+            select: { linkedProductionPlanId: true },
+          });
+        const requiredPlanIds = Array.from(
+          new Set(
+            orderPendingAllocs
+              .map((a) => a.linkedProductionPlanId)
+              .filter((v): v is string => Boolean(v)),
+          ),
+        );
+        const hasUnlinked = orderPendingAllocs.some(
+          (a) => !a.linkedProductionPlanId,
+        );
+        if (hasUnlinked || requiredPlanIds.length === 0) continue;
+
+        const otherPlans =
+          typeof this.prisma.tastingPackProductionPlan?.findMany === 'function'
+            ? await this.prisma.tastingPackProductionPlan.findMany({
+                where: { id: { in: requiredPlanIds } },
+                select: { id: true, status: true },
+              })
+            : [];
+        const allScheduledOrDone =
+          otherPlans.length === requiredPlanIds.length &&
+          otherPlans.every((p) =>
+            ['SCHEDULED', 'STOCKED'].includes(String(p.status)),
+          );
+        if (allScheduledOrDone) {
           await this.prisma.order.update({
             where: { id: orderId },
             data: { status: 'IN_PRODUCTION' as any },
@@ -312,43 +365,80 @@ export class TastingPackAutoProductionService {
     }
 
     if (params.productionPlanId) {
-      const stockedPlan = await this.prisma.tastingPackProductionPlan.update({
-        where: { id: params.productionPlanId },
-        data: {
-          status: 'STOCKED' as any,
-          stockedSets: params.actualBags,
-          stockedAt: now,
-        },
-        select: { id: true, purchaseListId: true },
-      });
-
-      // 试吃装采购单没有 sourceOrderIds，完工后必须按 purchaseListId 释放库存预占，
-      // 否则该笔预占会永远保持 ACTIVE 锁死可用库存。
+      // 大单拆多锅时：只有同一生产批次下全部锅次都已完工，才将计划置为 STOCKED 并核销采购原料预占；
+      // 累计 stockedSets 兼容历史 null 值，绝不在末锅直接覆盖为单锅袋数。
+      let allUnitsCompleted = true;
       if (
-        stockedPlan?.purchaseListId &&
-        typeof (this.prisma as any).inventoryAllocation?.updateMany === 'function'
+        params.productionBatchId &&
+        typeof (this.prisma as any).packagingUnit?.count === 'function'
       ) {
-        const remainingUnstockedCount =
-          typeof this.prisma.tastingPackProductionPlan?.count === 'function'
-            ? await this.prisma.tastingPackProductionPlan.count({
-                where: {
-                  purchaseListId: stockedPlan.purchaseListId,
-                  status: { notIn: ['STOCKED', 'CANCELLED'] as any },
-                },
-              })
-            : 0;
-        if (remainingUnstockedCount === 0) {
-          await (this.prisma as any).inventoryAllocation.updateMany({
-            where: {
-              purchaseListId: stockedPlan.purchaseListId,
-              status: 'ACTIVE',
-            },
-            data: {
-              status: 'CONSUMED',
-              consumedAt: now,
-            },
-          });
+        const incompleteUnits = await (this.prisma as any).packagingUnit.count({
+          where: {
+            productionBatchId: params.productionBatchId,
+            status: { not: 'COMPLETED' },
+            id: { not: params.productionUnitId },
+          },
+        });
+        allUnitsCompleted = incompleteUnits === 0;
+      }
+
+      const currentPlan =
+        typeof this.prisma.tastingPackProductionPlan?.findUnique === 'function'
+          ? await this.prisma.tastingPackProductionPlan.findUnique({
+              where: { id: params.productionPlanId },
+              select: { stockedSets: true, purchaseListId: true },
+            })
+          : null;
+      const nextStockedSets =
+        Number(currentPlan?.stockedSets ?? 0) + params.actualBags;
+
+      if (allUnitsCompleted) {
+        const stockedPlan = await this.prisma.tastingPackProductionPlan.update({
+          where: { id: params.productionPlanId },
+          data: {
+            status: 'STOCKED' as any,
+            stockedSets: nextStockedSets,
+            stockedAt: now,
+          },
+          select: { id: true, purchaseListId: true },
+        });
+
+        // 试吃装采购单没有 sourceOrderIds，完工后必须按 purchaseListId 释放库存预占，
+        // 否则该笔预占会永远保持 ACTIVE 锁死可用库存。
+        if (
+          stockedPlan?.purchaseListId &&
+          typeof (this.prisma as any).inventoryAllocation?.updateMany ===
+            'function'
+        ) {
+          const remainingUnstockedCount =
+            typeof this.prisma.tastingPackProductionPlan?.count === 'function'
+              ? await this.prisma.tastingPackProductionPlan.count({
+                  where: {
+                    purchaseListId: stockedPlan.purchaseListId,
+                    status: { notIn: ['STOCKED', 'CANCELLED'] as any },
+                  },
+                })
+              : 0;
+          if (remainingUnstockedCount === 0) {
+            await (this.prisma as any).inventoryAllocation.updateMany({
+              where: {
+                purchaseListId: stockedPlan.purchaseListId,
+                status: 'ACTIVE',
+              },
+              data: {
+                status: 'CONSUMED',
+                consumedAt: now,
+              },
+            });
+          }
         }
+      } else {
+        await this.prisma.tastingPackProductionPlan.update({
+          where: { id: params.productionPlanId },
+          data: {
+            stockedSets: nextStockedSets,
+          },
+        });
       }
     }
 
@@ -371,8 +461,14 @@ export class TastingPackAutoProductionService {
     targetDateStr: string;
     operatorId: string;
   }): Promise<{ planId: string; planStatus: string }> {
-    const runLocked = async (tx: any): Promise<{ planId: string; planStatus: string }> => {
-      // 按 recipeId 串行化并发缺货付款：防止高并发同时建出多张重复的 40 袋备货单或超卖 freeInTransit
+    const plannedBags = Math.max(
+      params.defaultBatchBags,
+      params.shortfallBags,
+    );
+
+    const tryAttachOnly = async (
+      tx: any,
+    ): Promise<{ planId: string; planStatus: string } | null> => {
       if (typeof tx.$executeRaw === 'function') {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`tasting_auto_prod:${params.recipeId}`}))`;
       }
@@ -382,10 +478,12 @@ export class TastingPackAutoProductionService {
           where: { id: params.allocationId },
         });
         if (freshAlloc?.linkedProductionPlanId) {
-          const existingPlan = await tx.tastingPackProductionPlan?.findUnique?.({
-            where: { id: freshAlloc.linkedProductionPlanId },
-            select: { status: true },
-          });
+          const existingPlan = await tx.tastingPackProductionPlan?.findUnique?.(
+            {
+              where: { id: freshAlloc.linkedProductionPlanId },
+              select: { status: true },
+            },
+          );
           return {
             planId: freshAlloc.linkedProductionPlanId,
             planStatus: String(existingPlan?.status || 'PURCHASING'),
@@ -420,14 +518,55 @@ export class TastingPackAutoProductionService {
             where: { id: params.allocationId },
             data: { linkedProductionPlanId: plan.id },
           });
-          return { planId: plan.id, planStatus: String(plan.status || 'PURCHASING') };
+          return {
+            planId: plan.id,
+            planStatus: String(plan.status || 'PURCHASING'),
+          };
         }
       }
 
-      const plannedBags = Math.max(
-        params.defaultBatchBags,
-        params.shortfallBags,
-      );
+      return null;
+    };
+
+    const runWithTx = async <T>(fn: (tx: any, inTx: boolean) => Promise<T>) => {
+      if (typeof (this.prisma as any).$transaction === 'function') {
+        return (this.prisma as any).$transaction((tx: any) => fn(tx, true));
+      }
+      return fn(this.prisma, false);
+    };
+
+    // 第 1 阶段：仅在锁内尝试挂靠现有富余计划（零根客户端查询，绝不死锁）
+    const attachedFirst = await runWithTx((tx) => tryAttachOnly(tx));
+    if (attachedFirst) {
+      return attachedFirst;
+    }
+
+    // 第 2 阶段：释放锁连接后，在事务外完成用料测算与采购目录预查（零锁持有时间）
+    const requirement = await this.pricingService.buildStockRequirement({
+      specs: [
+        {
+          recipeId: params.recipeId,
+          packageCount: 1,
+          packageSpecG: TASTING_PACK_SPEC_G,
+        },
+      ],
+      sets: plannedBags,
+    });
+    const preparedMerge =
+      typeof this.purchasingService.prepareTastingPurchaseListMerge ===
+      'function'
+        ? await this.purchasingService.prepareTastingPurchaseListMerge(
+            requirement.ingredientDetails,
+          )
+        : undefined;
+
+    // 第 3 阶段：重新拿锁并复核是否已有并发新建的在途计划；仍无则全链路在同一 tx 内原子建单挂靠
+    return runWithTx(async (tx, inTx) => {
+      const attachedRetry = await tryAttachOnly(tx);
+      if (attachedRetry) {
+        return attachedRetry;
+      }
+
       const created = await this.createRecipePlanAndPurchaseList({
         recipeId: params.recipeId,
         plannedBags,
@@ -435,6 +574,9 @@ export class TastingPackAutoProductionService {
         targetDateStr: params.targetDateStr,
         createdById: params.operatorId,
         note: `缺货自动排产 ${plannedBags} 袋 × 100g`,
+        requirement,
+        preparedMerge,
+        tx: inTx ? tx : undefined,
       });
 
       await tx.tastingOrderBagAllocation.update({
@@ -443,12 +585,7 @@ export class TastingPackAutoProductionService {
       });
 
       return { planId: created.id, planStatus: 'PURCHASING' };
-    };
-
-    if (typeof (this.prisma as any).$transaction === 'function') {
-      return (this.prisma as any).$transaction(async (tx: any) => runLocked(tx));
-    }
-    return runLocked(this.prisma);
+    });
   }
 
   private async createRecipePlanAndPurchaseList(params: {
@@ -458,25 +595,38 @@ export class TastingPackAutoProductionService {
     targetDateStr: string;
     createdById: string;
     note: string;
+    requirement?: {
+      ingredientDetails: Array<Record<string, any>>;
+      perRecipe: Array<Record<string, any>>;
+    };
+    preparedMerge?: {
+      ingredientLookup: Map<string, any>;
+      enriched: any[];
+    };
+    tx?: any;
   }): Promise<{ id: string; planNo: string; purchaseListId: string }> {
-    const requirement = await this.pricingService.buildStockRequirement({
-      specs: [
-        {
-          recipeId: params.recipeId,
-          packageCount: 1,
-          packageSpecG: TASTING_PACK_SPEC_G,
-        },
-      ],
-      sets: params.plannedBags,
-    });
+    const db = params.tx ?? this.prisma;
+    const requirement =
+      params.requirement ??
+      (await this.pricingService.buildStockRequirement({
+        specs: [
+          {
+            recipeId: params.recipeId,
+            packageCount: 1,
+            packageSpecG: TASTING_PACK_SPEC_G,
+          },
+        ],
+        sets: params.plannedBags,
+      }));
 
-    const plan = await this.prisma.tastingPackProductionPlan.create({
+    const plan = await db.tastingPackProductionPlan.create({
       data: {
-        planNo: await this.nextPlanNo(),
+        planNo: await this.nextPlanNo(db),
         tastingPackId: null,
         recipeId: params.recipeId,
         plannedBags: params.plannedBags,
         sets: params.plannedBags,
+        stockedSets: 0,
         plannedDate: params.prodDate,
         status: 'PLANNED' as any,
         ingredientRequirementSnapshot: requirement.ingredientDetails as any,
@@ -492,6 +642,8 @@ export class TastingPackAutoProductionService {
           ingredientDetails: requirement.ingredientDetails,
           targetDate: params.targetDateStr,
           createdById: params.createdById,
+          tx: params.tx,
+          preparedMerge: params.preparedMerge,
         })
       : await this.purchasingService.generatePurchaseListFromTastingPackPlan({
           planId: plan.id,
@@ -500,7 +652,7 @@ export class TastingPackAutoProductionService {
           createdById: params.createdById,
         });
 
-    await this.prisma.tastingPackProductionPlan.update({
+    await db.tastingPackProductionPlan.update({
       where: { id: plan.id },
       data: {
         status: 'PURCHASING' as any,
@@ -519,7 +671,7 @@ export class TastingPackAutoProductionService {
     };
   }
 
-  private async nextPlanNo(): Promise<string> {
+  private async nextPlanNo(db: any = this.prisma): Promise<string> {
     const now = new Date();
     const ymd = TimezoneUtil.shanghaiDateKey(now).replace(/-/g, '');
     for (let attempt = 0; attempt < 10; attempt += 1) {
@@ -529,7 +681,7 @@ export class TastingPackAutoProductionService {
         suffix += CODE_ALPHABET[bytes[i] % CODE_ALPHABET.length];
       }
       const planNo = `TP${ymd}-${suffix}`;
-      const exists = await this.prisma.tastingPackProductionPlan.findUnique({
+      const exists = await db.tastingPackProductionPlan.findUnique({
         where: { planNo },
       });
       if (!exists) return planNo;

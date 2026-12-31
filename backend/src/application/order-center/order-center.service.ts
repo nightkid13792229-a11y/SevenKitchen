@@ -1060,7 +1060,14 @@ export class OrderCenterService {
     },
     now: Date = new Date(),
   ): OrderCenterItem {
-    const group = this.foodGroup(row.status, row.shippedAt, row.type);
+    const pendingBags =
+      shippingEnrich?.tastingPendingBagsMap.get(String(row.id)) ?? 0;
+    const group = this.foodGroup(
+      row.status,
+      row.shippedAt,
+      row.type,
+      pendingBags,
+    );
     const refundSummary = refunds.get(String(row.id)) ?? NO_REFUND;
     const resolvedRefund = this.resolveRefundState(
       Number(row.amountTotal ?? 0),
@@ -1560,11 +1567,18 @@ export class OrderCenterService {
     status: string,
     shippedAt: Date | null,
     type: string,
+    pendingProductionBags = 0,
   ): UnifiedStatusGroup {
     if (status === 'INIT') return 'PENDING';
     if (status === 'PENDING_PAYMENT') return 'PENDING_PAYMENT';
-    // 试吃装是现货：付款就能发，归「待发货」；普通鲜食的 PAID 才是「处理中」
-    if (status === 'PAID' && type === 'TASTING_PACK') return 'TO_SHIP';
+    // 试吃装现货无缺口时付款即待发货；仍有未排产/待制作缺口的订单归「处理中」防误发货
+    if (
+      status === 'PAID' &&
+      type === 'TASTING_PACK' &&
+      pendingProductionBags <= 0
+    ) {
+      return 'TO_SHIP';
+    }
     if (['PAID', 'PURCHASING', 'IN_PRODUCTION'].includes(status)) {
       return 'IN_PROGRESS';
     }
@@ -1660,7 +1674,15 @@ export class OrderCenterService {
         return {
           OR: [
             { status: 'FREEZING' },
-            { status: 'PAID', type: 'TASTING_PACK' },
+            {
+              status: 'PAID',
+              type: 'TASTING_PACK',
+              NOT: {
+                tastingBagAllocations: {
+                  some: { pendingProductionBags: { gt: 0 } },
+                },
+              },
+            },
           ],
         };
       default:

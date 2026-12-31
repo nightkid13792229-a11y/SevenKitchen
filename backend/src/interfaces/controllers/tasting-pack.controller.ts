@@ -25,14 +25,6 @@ import {
   TastingPackService,
   type UpsertTastingPackDto,
 } from '../../application/tasting-pack/tasting-pack.service';
-import {
-  TastingPackStockService,
-  type TastingPackStockReasonCode,
-} from '../../application/tasting-pack/tasting-pack-stock.service';
-import {
-  TastingPackProductionService,
-  type TastingPackPlanStatus,
-} from '../../application/tasting-pack/tasting-pack-production.service';
 import { TastingRecipeBagStockService } from '../../application/tasting-pack/tasting-recipe-bag-stock.service';
 import { TastingPackAutoProductionService } from '../../application/tasting-pack/tasting-pack-auto-production.service';
 import type { PriceRoundingMode } from '../../domain/pricing/price-rounding';
@@ -45,14 +37,14 @@ import type { RequestUser } from '../auth/request-user.interface';
 /**
  * 试吃装 · 后台
  *
- * 试吃装是"提前做好、现货发售"的第二条鲜食产品线：
- * 顾客买到的是一整套（默认 5 道菜 × 2 袋 × 80g = 800g），
- * 价格由「成本 × 试吃倍率」自动算出，下单只扣库存、不排产。
+ * 试吃装现行标准（2026-12-31）：
+ * 每道选中食谱固定 2 袋 × 100g，按「目标利润率 + 单套冷链参考运费」包邮一口价算价，
+ * 顾客下单优先扣 100g 单食谱试吃袋现货，缺口自动触发 40 袋备货排产。
  *
  * 后台职责分三块：
- *   1. 设置（倍率 / 限购 / 补货阈值）
- *   2. 组货（挑菜、规格、上架、生成购买链接）
- *   3. 成品库存（入库、报损、流水、过期下账）
+ *   1. 设置（目标利润率 / 取整 / 截单时间 / 默认补库袋数 / 保质期）
+ *   2. 组货（挑菜、封面、上架、生成购买链接）
+ *   3. 100g 单食谱试吃袋库存（盘点、流水、主动备货）
  */
 @ApiTags('Admin Tasting Pack')
 @UseGuards(AuthGuard, StaffGuard)
@@ -62,8 +54,6 @@ export class AdminTastingPackController {
     private readonly configService: TastingPackConfigService,
     private readonly pricingService: TastingPackPricingService,
     private readonly packService: TastingPackService,
-    private readonly stockService: TastingPackStockService,
-    private readonly planService: TastingPackProductionService,
     private readonly bagStockService: TastingRecipeBagStockService,
     private readonly autoProductionService: TastingPackAutoProductionService,
   ) {}
@@ -135,17 +125,35 @@ export class AdminTastingPackController {
 
     const items = await Promise.all(
       packs.map(async (pack) => {
-        const quote = await this.packService.quoteForPack(pack.id, 1);
-        return {
-          ...pack,
-          unitCost: quote.unitCost,
-          unitShippingCost: quote.unitShippingCost,
-          rawUnitPrice: quote.rawUnitPrice,
-          unitPrice: quote.unitPrice,
-          unitProfit: quote.unitProfit,
-          actualMarginRate: quote.actualMarginRate,
-          isManualPrice: quote.isManualPrice,
-        };
+        try {
+          const quote = await this.packService.quoteForPack(pack.id, 1);
+          return {
+            ...pack,
+            pricingAvailable: true,
+            pricingError: null,
+            unitCost: quote.unitCost,
+            unitShippingCost: quote.unitShippingCost,
+            rawUnitPrice: quote.rawUnitPrice,
+            unitPrice: quote.unitPrice,
+            unitProfit: quote.unitProfit,
+            actualMarginRate: quote.actualMarginRate,
+            isManualPrice: quote.isManualPrice,
+          };
+        } catch (error) {
+          return {
+            ...pack,
+            pricingAvailable: false,
+            pricingError:
+              error instanceof Error ? error.message : String(error),
+            unitCost: null,
+            unitShippingCost: null,
+            rawUnitPrice: null,
+            unitPrice: pack.manualPrice ?? null,
+            unitProfit: null,
+            actualMarginRate: null,
+            isManualPrice: pack.manualPrice != null,
+          };
+        }
       }),
     );
 
@@ -155,11 +163,23 @@ export class AdminTastingPackController {
   @Get('packs/:id')
   @ApiOperation({ summary: '试吃装商品详情（含价格试算）' })
   async getPack(@Param('id') id: string) {
-    const [pack, quote] = await Promise.all([
-      this.packService.getForAdmin(id),
-      this.packService.quoteForPack(id, 1),
-    ]);
-    return ApiResponseDto.success({ ...pack, quote });
+    const pack = await this.packService.getForAdmin(id);
+    try {
+      const quote = await this.packService.quoteForPack(id, 1);
+      return ApiResponseDto.success({
+        ...pack,
+        pricingAvailable: true,
+        pricingError: null,
+        quote,
+      });
+    } catch (error) {
+      return ApiResponseDto.success({
+        ...pack,
+        pricingAvailable: false,
+        pricingError: error instanceof Error ? error.message : String(error),
+        quote: null,
+      });
+    }
   }
 
   @Post('packs')
@@ -254,228 +274,6 @@ export class AdminTastingPackController {
       }),
     );
   }
-
-  // ---------- 成品库存（旧接口兼容保留） ----------
-
-  @Get('stock')
-  @ApiOperation({ summary: '全部试吃装的库存总览（含补货提醒）' })
-  async listStock() {
-    const items = await this.stockService.listOverviews();
-    return ApiResponseDto.success({
-      items,
-      needsRestockCount: items.filter((item) => item.needsRestock).length,
-    });
-  }
-
-  @Get('stock/ledger')
-  @ApiOperation({ summary: '库存流水' })
-  async listLedger(
-    @Query('tastingPackId') tastingPackId?: string,
-    @Query('reason') reason?: TastingPackStockReasonCode,
-    @Query('page') page?: string,
-    @Query('pageSize') pageSize?: string,
-  ) {
-    return ApiResponseDto.success(
-      await this.stockService.listLedger({
-        tastingPackId,
-        reason,
-        page: page ? Number(page) : undefined,
-        pageSize: pageSize ? Number(pageSize) : undefined,
-      }),
-    );
-  }
-
-  @Get('stock/:tastingPackId')
-  @ApiOperation({ summary: '单个试吃装的库存批次明细' })
-  async getStock(@Param('tastingPackId') tastingPackId: string) {
-    return ApiResponseDto.success(
-      await this.stockService.getOverview(tastingPackId),
-    );
-  }
-
-  @Post('stock/in')
-  @ApiOperation({ summary: '备货入库（登记一批做好的试吃装）' })
-  async stockIn(
-    @Body()
-    body: {
-      tastingPackId: string;
-      sets: number;
-      producedAt: string;
-      expiresAt?: string | null;
-      unitCost?: number | null;
-      note?: string | null;
-    },
-    @CurrentUser() user: RequestUser,
-  ) {
-    return ApiResponseDto.success(
-      await this.stockService.stockIn({
-        tastingPackId: body.tastingPackId,
-        sets: body.sets,
-        producedAt: body.producedAt,
-        expiresAt: body.expiresAt ?? null,
-        unitCost: body.unitCost ?? null,
-        note: body.note ?? null,
-        operatorId: user?.customerId ?? null,
-      }),
-    );
-  }
-
-  @Post('stock/batches/:batchId/adjust')
-  @ApiOperation({ summary: '人工调整批次库存（报损 / 盘盈盘亏）' })
-  async adjustBatch(
-    @Param('batchId') batchId: string,
-    @Body() body: { delta: number; note: string },
-    @CurrentUser() user: RequestUser,
-  ) {
-    return ApiResponseDto.success(
-      await this.stockService.adjust({
-        batchId,
-        delta: body.delta,
-        note: body.note,
-        operatorId: user?.customerId ?? null,
-      }),
-    );
-  }
-
-  @Post('stock/batches/:batchId/void')
-  @ApiOperation({ summary: '作废整个批次（整批报废）' })
-  async voidBatch(
-    @Param('batchId') batchId: string,
-    @Body() body: { note: string },
-    @CurrentUser() user: RequestUser,
-  ) {
-    return ApiResponseDto.success(
-      await this.stockService.voidBatch({
-        batchId,
-        note: body.note,
-        operatorId: user?.customerId ?? null,
-      }),
-    );
-  }
-
-  @Post('stock/expiry-sweep')
-  @ApiOperation({ summary: '把已过期的批次下账（不影响到期前已排除的可售量）' })
-  async expirySweep(@CurrentUser() user: RequestUser) {
-    return ApiResponseDto.success(
-      await this.stockService.runExpirySweep(user?.customerId ?? null),
-    );
-  }
-
-  // ---------- 备货生产 ----------
-
-  @Get('restock-suggestions')
-  @ApiOperation({
-    summary: '需要补货的试吃装（含建议备货套数，供一键备货）',
-  })
-  async restockSuggestions() {
-    return ApiResponseDto.success(
-      await this.planService.getRestockSuggestions(),
-    );
-  }
-
-  @Get('production-plans')
-  @ApiOperation({ summary: '备货生产单列表' })
-  async listPlans(
-    @Query('status') status?: TastingPackPlanStatus,
-    @Query('tastingPackId') tastingPackId?: string,
-  ) {
-    return ApiResponseDto.success(
-      await this.planService.listPlans({ status, tastingPackId }),
-    );
-  }
-
-  @Get('production-plans/:id')
-  @ApiOperation({ summary: '备货生产单详情（含建议入库套数）' })
-  async getPlan(@Param('id') id: string) {
-    return ApiResponseDto.success(await this.planService.getPlan(id));
-  }
-
-  @Post('production-plans')
-  @ApiOperation({
-    summary: '建备货生产单：把"做几套"换算成每道菜做多少、原料买多少',
-  })
-  async createPlan(
-    @Body()
-    body: {
-      tastingPackId: string;
-      sets: number;
-      plannedDate: string;
-      note?: string | null;
-    },
-    @CurrentUser() user: RequestUser,
-  ) {
-    return ApiResponseDto.success(
-      await this.planService.createPlan({
-        tastingPackId: body.tastingPackId,
-        sets: body.sets,
-        plannedDate: body.plannedDate,
-        note: body.note ?? null,
-        createdById: user?.customerId ?? null,
-      }),
-    );
-  }
-
-  @Post('production-plans/:id/purchase-list')
-  @ApiOperation({ summary: '按备货单的用料生成采购清单（含原料库存抵扣）' })
-  async createPurchaseList(
-    @Param('id') id: string,
-    @CurrentUser() user: RequestUser,
-  ) {
-    return ApiResponseDto.success(
-      await this.planService.generatePurchaseList(id, user?.customerId ?? ''),
-    );
-  }
-
-  @Post('production-plans/:id/schedule')
-  @ApiOperation({ summary: '排产：生成备货生产批次' })
-  async schedulePlan(
-    @Param('id') id: string,
-    @Body() body: { productionDate?: string; force?: boolean },
-    @CurrentUser() user: RequestUser,
-  ) {
-    return ApiResponseDto.success(
-      await this.planService.schedule(id, {
-        productionDate: body?.productionDate,
-        force: body?.force === true,
-        createdById: user?.customerId ?? null,
-      }),
-    );
-  }
-
-  @Post('production-plans/:id/stock-in')
-  @ApiOperation({ summary: '完工确认入库（不填套数则用系统建议值）' })
-  async stockInPlan(
-    @Param('id') id: string,
-    @Body()
-    body: {
-      sets?: number;
-      unitCost?: number | null;
-      producedAt?: string;
-      note?: string | null;
-    },
-    @CurrentUser() user: RequestUser,
-  ) {
-    return ApiResponseDto.success(
-      await this.planService.stockIn(id, {
-        sets: body?.sets,
-        unitCost: body?.unitCost ?? null,
-        producedAt: body?.producedAt,
-        note: body?.note ?? null,
-        operatorId: user?.customerId ?? null,
-      }),
-    );
-  }
-
-  @Post('production-plans/:id/cancel')
-  @ApiOperation({ summary: '取消备货生产单（已排产/已入库的不允许）' })
-  async cancelPlan(
-    @Param('id') id: string,
-    @Body() body: { reason: string },
-  ) {
-    return ApiResponseDto.success(
-      await this.planService.cancelPlan(id, body?.reason ?? ''),
-    );
-  }
 }
 
 /**
@@ -508,6 +306,21 @@ export class PublicTastingPackController {
     }
     const items = await this.packService.listShelf();
     return ApiResponseDto.success({ items, enabled: true });
+  }
+
+  @Get(':idOrCode/preview')
+  @ApiOperation({ summary: '免快照轻量预览：按套数实时返回单价与预计发货日（游客可用，不写数据库快照）' })
+  async preview(
+    @Param('idOrCode') idOrCode: string,
+    @Query('sets') sets?: string,
+  ) {
+    const config = await this.configService.getConfig();
+    if (!config.enabled) {
+      return ApiResponseDto.error(400, '试吃装暂未开放');
+    }
+    return ApiResponseDto.success(
+      await this.packService.previewShelfItem(idOrCode, Number(sets ?? 1)),
+    );
   }
 
   @Get(':idOrCode')

@@ -131,7 +131,7 @@ export class PackagingConsumptionService {
     return byFresh?.id ?? null;
   }
 
-  /** 计算试吃装订单里包含多少个食谱（每个食谱扣 1 个 20×30cm 鲜食自封袋）。 */
+  /** 计算试吃装订单里包含多少个食谱密封袋（每个食谱 × 购买套数，每套 1 个 20×30cm 鲜食自封袋）。 */
   private async countTastingOrderRecipes(
     client: Pick<PrismaService, 'orderItem' | 'tastingPackItem'>,
     orderId: string,
@@ -141,14 +141,17 @@ export class PackagingConsumptionService {
       select: {
         tastingPackId: true,
         recipeSnapshot: true,
+        packageCount: true,
       },
     });
-    const recipeKeys = new Set<string>();
-    let fallbackDishCount = 0;
+    let totalZipBags = 0;
 
     for (const item of items) {
       const snap = (item.recipeSnapshot ?? {}) as Record<string, any>;
       const dishes = Array.isArray(snap.dishes) ? snap.dishes : [];
+      const recipeKeys = new Set<string>();
+      let fallbackDishCount = 0;
+
       if (dishes.length > 0) {
         for (let idx = 0; idx < dishes.length; idx += 1) {
           const dish = dishes[idx];
@@ -157,9 +160,7 @@ export class PackagingConsumptionService {
             : `${item.tastingPackId ?? 'pack'}:${idx}`;
           recipeKeys.add(key);
         }
-        continue;
-      }
-      if (item.tastingPackId) {
+      } else if (item.tastingPackId) {
         const packItems = await client.tastingPackItem.findMany({
           where: { tastingPackId: item.tastingPackId },
           select: { recipeId: true },
@@ -171,10 +172,23 @@ export class PackagingConsumptionService {
           fallbackDishCount += 1;
         }
       }
+
+      const dishCount = recipeKeys.size > 0 ? recipeKeys.size : fallbackDishCount;
+      const bagsPerRecipe = Number(snap.bagsPerRecipe);
+      const rawPackageCount = Number(item.packageCount);
+      const sets =
+        dishCount > 0 &&
+        Number.isFinite(bagsPerRecipe) &&
+        bagsPerRecipe > 0 &&
+        Number.isFinite(rawPackageCount) &&
+        rawPackageCount > 0
+          ? Math.max(1, Math.round(rawPackageCount / (dishCount * bagsPerRecipe)))
+          : 1;
+
+      totalZipBags += dishCount * sets;
     }
 
-    if (recipeKeys.size > 0) return recipeKeys.size;
-    return fallbackDishCount;
+    return totalZipBags;
   }
 
   /**
@@ -466,7 +480,7 @@ export class PackagingConsumptionService {
       }
     }
 
-    const container = await this.resolvePackageContainer(
+    const containers = await this.resolvePackageContainers(
       Math.max(1, totalWeightG),
       opts.boxIngredientId,
     );
@@ -493,11 +507,13 @@ export class PackagingConsumptionService {
       };
 
       const pkgSourceId = `single-ship:${orderId}`;
-      bump(pkgSourceId, container.boxIngredientId, 1);
-      if (container.thermalBagIngredientId) {
-        bump(pkgSourceId, container.thermalBagIngredientId, 1);
+      for (const container of containers) {
+        bump(pkgSourceId, container.boxIngredientId, 1);
+        if (container.thermalBagIngredientId) {
+          bump(pkgSourceId, container.thermalBagIngredientId, 1);
+        }
+        bump(pkgSourceId, state.defaultIcePackId, container.icePacks);
       }
-      bump(pkgSourceId, state.defaultIcePackId, container.icePacks);
 
       if (isTasting) {
         const zipBagId = await this.resolveFreshZipBagIngredientId(
@@ -542,17 +558,19 @@ export class PackagingConsumptionService {
   }
 
   /**
-   * 决定一个包裹用什么箱、配什么保温袋（可为 null，如 6 号箱不套保温袋）及冰袋数。
-   * 没传箱型就按总重推荐；传了必须是泡沫箱。
+   * 决定一个包裹（可能超重拆多箱）用什么箱、配什么保温袋（可为 null，如 6 号箱不套保温袋）及冰袋数。
+   * 没传箱型就按总重推荐全部箱子；传了箱型就按指定单个泡沫箱计算。
    */
-  async resolvePackageContainer(
+  async resolvePackageContainers(
     weightG: number,
     boxIngredientId?: string | null,
-  ): Promise<{
-    boxIngredientId: string;
-    thermalBagIngredientId: string | null;
-    icePacks: number;
-  }> {
+  ): Promise<
+    Array<{
+      boxIngredientId: string;
+      thermalBagIngredientId: string | null;
+      icePacks: number;
+    }>
+  > {
     const state = await this.loadRuleState();
 
     if (boxIngredientId) {
@@ -567,34 +585,52 @@ export class PackagingConsumptionService {
         box as any,
         { boxPairings: state.ruleConfig.boxPairings },
       );
-      return {
-        boxIngredientId: box.id,
-        thermalBagIngredientId: resolved.thermalBagIngredientId,
-        icePacks: resolved.icePacks,
-      };
+      return [
+        {
+          boxIngredientId: box.id,
+          thermalBagIngredientId: resolved.thermalBagIngredientId,
+          icePacks: resolved.icePacks,
+        },
+      ];
     }
 
     const containers =
       await this.packagingService.calculateShippingContainers(weightG);
-    const first = containers[0];
-    if (!first) {
+    if (!containers || containers.length === 0) {
       throw new BadRequestException('算不出合适的箱型');
     }
-    const paired = state.ruleConfig.boxPairings.find(
-      (row) => row.boxIngredientId === first.boxItem.id,
-    );
-    if (paired) {
+    return containers.map((item) => {
+      const paired = state.ruleConfig.boxPairings.find(
+        (row) => row.boxIngredientId === item.boxItem.id,
+      );
+      if (paired) {
+        return {
+          boxIngredientId: item.boxItem.id,
+          thermalBagIngredientId: paired.thermalBagIngredientId,
+          icePacks: paired.icePacks,
+        };
+      }
       return {
-        boxIngredientId: first.boxItem.id,
-        thermalBagIngredientId: paired.thermalBagIngredientId,
-        icePacks: paired.icePacks,
+        boxIngredientId: item.boxItem.id,
+        thermalBagIngredientId: item.thermalItem?.id ?? null,
+        icePacks: item.icePacks,
       };
-    }
-    return {
-      boxIngredientId: first.boxItem.id,
-      thermalBagIngredientId: first.thermalItem?.id ?? null,
-      icePacks: first.icePacks,
-    };
+    });
+  }
+
+  async resolvePackageContainer(
+    weightG: number,
+    boxIngredientId?: string | null,
+  ): Promise<{
+    boxIngredientId: string;
+    thermalBagIngredientId: string | null;
+    icePacks: number;
+  }> {
+    const containers = await this.resolvePackageContainers(
+      weightG,
+      boxIngredientId,
+    );
+    return containers[0];
   }
 
   /**

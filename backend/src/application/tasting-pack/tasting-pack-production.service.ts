@@ -19,7 +19,18 @@ export interface TastingPackPurchasingPort {
     ingredientDetails: Array<Record<string, any>>;
     targetDate: string;
     createdById: string;
+    tx?: any;
+    preparedMerge?: {
+      ingredientLookup: Map<string, any>;
+      enriched: any[];
+    };
   }): Promise<{ id: string; merged: boolean }>;
+  prepareTastingPurchaseListMerge?(
+    ingredientDetails: Array<Record<string, any>>,
+  ): Promise<{
+    ingredientLookup: Map<string, any>;
+    enriched: any[];
+  }>;
 }
 
 /**

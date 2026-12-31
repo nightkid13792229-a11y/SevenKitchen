@@ -2854,22 +2854,13 @@ export class PurchasingService {
    * 关键并发保护：可用库存查询、采购项合并/建单与库存预占写入全部放在同一把按日期串行化的
    * advisory lock 事务内完成，防止同日多食谱并发缺货时重复抵扣同一笔现存库存。
    */
-  async mergeOrCreateTastingPurchaseList(params: {
-    planId: string;
-    ingredientDetails: Array<Record<string, any>>;
-    targetDate: string;
-    createdById: string;
-  }): Promise<{ id: string; merged: boolean }> {
-    const startOfDay = new Date(`${params.targetDate}T00:00:00+08:00`);
-    const endOfDay = new Date(`${params.targetDate}T23:59:59.999+08:00`);
-    const targetDate = new Date(`${params.targetDate}T12:00:00`);
-    if (isNaN(targetDate.getTime())) {
-      throw new BadRequestException(
-        `日期格式无效。期望格式：YYYY-MM-DD，实际值：${params.targetDate}`,
-      );
-    }
-
-    const details = params.ingredientDetails || [];
+  async prepareTastingPurchaseListMerge(
+    ingredientDetails: Array<Record<string, any>>,
+  ): Promise<{
+    ingredientLookup: Map<string, any>;
+    enriched: any[];
+  }> {
+    const details = ingredientDetails || [];
     const ingredientIds = Array.from(
       new Set(details.map((d) => d.ingredientId).filter(Boolean)),
     );
@@ -2886,8 +2877,36 @@ export class PurchasingService {
       requirements,
       ingredientLookup,
     );
+    return { ingredientLookup, enriched };
+  }
 
-    const mergeResult = await this.prisma.$transaction(async (tx) => {
+  async mergeOrCreateTastingPurchaseList(params: {
+    planId: string;
+    ingredientDetails: Array<Record<string, any>>;
+    targetDate: string;
+    createdById: string;
+    tx?: any;
+    preparedMerge?: {
+      ingredientLookup: Map<string, any>;
+      enriched: any[];
+    };
+  }): Promise<{ id: string; merged: boolean }> {
+    const startOfDay = new Date(`${params.targetDate}T00:00:00+08:00`);
+    const endOfDay = new Date(`${params.targetDate}T23:59:59.999+08:00`);
+    const targetDate = new Date(`${params.targetDate}T12:00:00`);
+    if (isNaN(targetDate.getTime())) {
+      throw new BadRequestException(
+        `日期格式无效。期望格式：YYYY-MM-DD，实际值：${params.targetDate}`,
+      );
+    }
+
+    const { ingredientLookup, enriched } =
+      params.preparedMerge ??
+      (await this.prepareTastingPurchaseListMerge(
+        params.ingredientDetails || [],
+      ));
+
+    const runMerge = async (tx: any) => {
       // 同日试吃装采购清单按 targetDate 串行化：防并发多食谱缺货同时建出两张试吃装采购单、丢增量或重复抵扣现存库存
       if (typeof (tx as any).$executeRaw === 'function') {
         await (tx as any).$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`tasting_purchase_list:${params.targetDate}`}))`;
@@ -2983,7 +3002,7 @@ export class PurchasingService {
       }
 
       const existingByIngredient = new Map<string, any>(
-        existing.items.map((item) => [item.ingredientId, item]),
+        existing.items.map((item: any) => [item.ingredientId, item]),
       );
       let addedCost = 0;
       let addedCount = 0;
@@ -3082,7 +3101,11 @@ export class PurchasingService {
       }
 
       return { id: existing.id, merged: true };
-    });
+    };
+
+    const mergeResult = params.tx
+      ? await runMerge(params.tx)
+      : await this.prisma.$transaction((tx) => runMerge(tx));
 
     if (mergeResult.merged) {
       this.logger.log(
@@ -4883,36 +4906,36 @@ export class PurchasingService {
         }
       }
 
+      // 若关联了未完结的试吃装备货计划，在释放库存前拦截直接删单避免产生孤儿排产计划
+      if (
+        typeof client?.tastingPackProductionPlan?.count === 'function'
+      ) {
+        const activePlanCount = await client.tastingPackProductionPlan.count({
+          where: {
+            purchaseListId,
+            status: { in: ['PLANNED', 'PURCHASING', 'SCHEDULED'] as any },
+          },
+        });
+        if (activePlanCount > 0) {
+          throw new BadRequestException(
+            '该试吃装采购清单仍关联进行中的备货排产计划，不能直接删除；请先取消对应备货计划',
+          );
+        }
+      }
+
       // 删除采购清单前先释放库存分配，避免分配记录因外键置空后仍保持占用
       await this.inventoryService.releaseAllocationsForPurchaseList(
         purchaseListId,
         inTx ? client : undefined,
       );
-      // 若关联了试吃装备货计划（可有多条同日合并计划指向同一采购清单），
-      // 同步解绑并把仍处于 PURCHASING 的计划回退为 PLANNED，防止删单后备货计划永久卡死
+      // 兼容解绑历史已取消/已入库关联（如有）
       if (
         typeof client?.tastingPackProductionPlan?.updateMany === 'function'
       ) {
-        const revertedPlans =
-          await client.tastingPackProductionPlan.updateMany({
-            where: {
-              purchaseListId,
-              status: 'PURCHASING' as any,
-            },
-            data: {
-              purchaseListId: null,
-              status: 'PLANNED' as any,
-            },
-          });
         await client.tastingPackProductionPlan.updateMany({
           where: { purchaseListId },
           data: { purchaseListId: null },
         });
-        if (revertedPlans.count > 0) {
-          this.logger.log(
-            `[deletePurchaseList] 已解绑并回退 ${revertedPlans.count} 条试吃装备货计划为 PLANNED`,
-          );
-        }
       }
 
       if (inTx && typeof client?.purchaseList?.delete === 'function') {
@@ -5672,6 +5695,25 @@ export class PurchasingService {
       );
     }
 
+    // 试吃装采购单若已生成未撤销的厨房制作批次，不允许直接撤回采购完成（否则与在制锅次脱节）
+    if (
+      purchaseList.sourceTastingPackPlanId &&
+      typeof this.prisma.tastingPackProductionPlan?.findMany === 'function'
+    ) {
+      const linkedPlans = await this.prisma.tastingPackProductionPlan.findMany({
+        where: { purchaseListId: id },
+        select: { id: true, status: true, productionBatchId: true },
+      });
+      const hasActiveBatch = linkedPlans.some(
+        (p) => p.productionBatchId !== null && p.status !== 'CANCELLED',
+      );
+      if (hasActiveBatch) {
+        throw new BadRequestException(
+          '该试吃采购单已生成厨房制作批次，请先撤销对应制作批次后再撤回采购完成',
+        );
+      }
+    }
+
     await this.prisma.$transaction(async (tx) => {
       const transition = await tx.purchaseList.updateMany({
         where: {
@@ -5687,6 +5729,20 @@ export class PurchasingService {
 
       if (transition.count === 0) {
         throw new BadRequestException('只有已完成的采购清单可以撤回完成');
+      }
+
+      if (
+        purchaseList.sourceTastingPackPlanId &&
+        typeof tx.tastingPackProductionPlan?.updateMany === 'function'
+      ) {
+        await tx.tastingPackProductionPlan.updateMany({
+          where: {
+            purchaseListId: id,
+            productionBatchId: null,
+            status: 'SCHEDULED' as any,
+          },
+          data: { status: 'PURCHASING' as any },
+        });
       }
 
       const records = await tx.purchaseRecord.findMany({

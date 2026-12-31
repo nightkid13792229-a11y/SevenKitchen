@@ -46,6 +46,7 @@
           <view class="price-row">
             <text class="price">¥{{ pack.unitPrice }}</text>
             <text class="price-unit">/ 套</text>
+            <text class="free-ship-tag">顺丰冷链包邮</text>
           </view>
         </view>
       </view>
@@ -225,5 +226,15 @@ onShareAppMessage(() => ({
 .price-unit {
   font-size: 24rpx;
   color: #8a8f86;
+}
+
+.free-ship-tag {
+  margin-left: auto;
+  padding: 6rpx 16rpx;
+  border-radius: 999rpx;
+  background: #f6efe0;
+  color: #7a5c28;
+  font-size: 22rpx;
+  font-weight: 600;
 }
 </style>

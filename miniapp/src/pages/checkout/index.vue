@@ -428,9 +428,9 @@
         </view>
 
         <view class="bill-row">
-          <text class="bill-label">顺丰冷链</text>
+          <text class="bill-label">{{ isStockOrder ? '配送方式' : '顺丰冷链' }}</text>
           <text class="bill-value bill-value--primary">{{
-            activeSelfUse ? '免邮寄' : '包邮 ¥0.00'
+            activeSelfUse ? '免邮寄' : isStockOrder ? '顺丰冷链包邮' : '包邮 ¥0.00'
           }}</text>
         </view>
 

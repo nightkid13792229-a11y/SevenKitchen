@@ -4231,7 +4231,7 @@ async function loadTastingPackEntry() {
     tastingPackEntry.value = {
       visible: true,
       name: items.length === 1 ? first.name : '鲜食试吃装 · 100g/袋',
-      desc: `一次尝 ${first.items.length} 种食谱 · 每道 ${bagsPerRecipe} 袋 × ${packSpecG}g`,
+      desc: `一次尝 ${first.items.length} 种食谱 · 每道 ${bagsPerRecipe} 袋 · 顺丰包邮`,
       priceText: items.length === 1 ? `¥${first.unitPrice}/套` : `¥${first.unitPrice}起`,
       code: items.length === 1 ? first.code : '',
     }

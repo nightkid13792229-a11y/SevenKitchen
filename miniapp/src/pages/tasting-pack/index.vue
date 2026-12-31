@@ -23,6 +23,7 @@
         <view class="price-row">
           <text class="price">¥{{ unitPrice }}</text>
           <text class="price-unit">/ 套（含 {{ singleSetTotalPacks }} 袋 × {{ packSpecG }}g）</text>
+          <text class="free-ship-tag">顺丰冷链包邮</text>
         </view>
 
         <view class="eta-bar">
@@ -32,29 +33,25 @@
 
         <view class="badges">
           <text class="badge">每道食谱 {{ bagsPerRecipe }} 袋 × {{ packSpecG }}g</text>
-          <text class="badge">免凑 1000g 起订量</text>
-          <text class="badge">冷链合箱一次运费</text>
+          <text class="badge badge--gold">顺丰冷链包邮</text>
+          <text class="badge">冷链合箱一次发出</text>
         </view>
       </view>
 
-      <!-- 按狗狗核对过敏提醒（名下有狗狗存在过敏原时展示；多狗家庭展示全部狗狗便于切换给无过敏狗狗选购） -->
+      <!-- 按狗狗核对过敏提醒（复用全站统一 DogContextPanel 狗狗选择器） -->
       <view v-if="dogsWithAllergens.length > 0" class="section allergy-check-section">
-        <view v-if="allUserDogs.length > 1" class="allergy-dog-row">
+        <view class="allergy-dog-panel">
           <text class="allergy-dog-label">按狗狗核对</text>
-          <view class="allergy-dog-pills">
-            <text
-              class="allergy-dog-pill"
-              :class="{ 'is-active': selectedAllergyDogId === 'all' }"
-              @tap="selectedAllergyDogId = 'all'"
-            >全部狗狗</text>
-            <text
-              v-for="dog in allUserDogs"
-              :key="dog.id"
-              class="allergy-dog-pill"
-              :class="{ 'is-active': selectedAllergyDogId === dog.id }"
-              @tap="selectedAllergyDogId = dog.id"
-            >{{ dog.name }}</text>
-          </view>
+          <DogContextPanel
+            :dogs="allUserDogs"
+            :selected-id="selectedAllergyDogId"
+            state="ready"
+            facts="none"
+            :panel="false"
+            :show-all-option="allUserDogs.length > 1"
+            :show-add-chip="false"
+            @select="onSelectAllergyDog"
+          />
         </view>
 
         <view v-if="visibleConflictDishCount > 0" class="soft-allergy-alert">
@@ -164,18 +161,14 @@
 
       <view class="section total-section">
         <view class="spec-row">
-          <text class="spec-label">商品金额</text>
-          <text class="spec-value">¥{{ amountProduct }}</text>
-        </view>
-        <view class="spec-row">
-          <text class="spec-label">冷链运费</text>
-          <text class="spec-value">{{ shippingText }}</text>
+          <text class="spec-label">配送方式</text>
+          <text class="free-ship-value">顺丰冷链包邮</text>
         </view>
         <view class="spec-row total">
-          <text class="spec-label">合计</text>
+          <text class="spec-label">合计（{{ sets }} 套 · 共 {{ singleSetTotalPacks * sets }} 袋）</text>
           <text class="total-value">¥{{ amountTotal }}</text>
         </view>
-        <text class="total-tip">结算页确认收货地址后以实付金额为准</text>
+        <text class="total-tip">价格已含保温箱与顺丰冷链邮费，无需另付运费</text>
       </view>
 
       <view class="footer-space" />
@@ -192,7 +185,7 @@
         />
         <view class="footer-price">
           <text class="footer-amount">¥{{ amountTotal }}</text>
-          <text class="footer-sub">{{ sets }} 套（共 {{ singleSetTotalPacks * sets }} 袋）· {{ quote ? '含运费' : '运费结算时计算' }}</text>
+          <text class="footer-sub">{{ sets }} 套（共 {{ singleSetTotalPacks * sets }} 袋）· 顺丰冷链包邮</text>
         </view>
         <view
           class="buy-btn"
@@ -265,6 +258,7 @@ import {
   type TastingPackDish,
 } from '../../api/tastingPack';
 import CustomerServiceInlineButton from '../../components/CustomerServiceInlineButton.vue';
+import DogContextPanel from '../../components/dog/DogContextPanel.vue';
 import { getRecipeShareImageUrl } from '../../utils/config';
 import { dogApi } from '../../api/dogs';
 import {
@@ -279,6 +273,7 @@ import {
 interface DogWithAllergenProfile {
   id: string;
   name: string;
+  avatarUrl?: string;
   profile: DogAllergenProfile;
 }
 
@@ -328,22 +323,11 @@ const singleSetTotalPacks = computed(() =>
       (pack.value?.items?.length || 0) * bagsPerRecipe.value,
   ),
 );
-const amountProduct = computed(
-  () =>
-    quote.value?.amountProduct ??
-    (pack.value ? round2(pack.value.unitPrice * sets.value) : 0),
-);
 const amountTotal = computed(
   () =>
     quote.value?.amountTotal ??
     (pack.value ? round2(pack.value.unitPrice * sets.value) : 0),
 );
-const shippingText = computed(() => {
-  if (!quote.value) return '结算时计算';
-  return quote.value.amountShipping > 0
-    ? `¥${quote.value.amountShipping}`
-    : '包邮';
-});
 const estimatedShippingDate = computed(
   () => quote.value?.estimatedShippingDate ?? pack.value?.estimatedShippingDate ?? '',
 );
@@ -457,6 +441,10 @@ const primaryAllergenLabel = computed(() => {
   return names.slice(0, 2).join('、') || '过敏食材';
 });
 
+function onSelectAllergyDog(dogId: string) {
+  selectedAllergyDogId.value = dogId;
+}
+
 async function loadDogAllergenProfiles() {
   if (!hasAuthSession()) {
     allUserDogs.value = [];
@@ -485,19 +473,23 @@ async function loadDogAllergenProfiles() {
             return {
               id: String(dog.id),
               name: String(dog.name || '狗狗'),
+              avatarUrl: dog.avatarUrl || undefined,
               profile: normalized ?? emptyProfile,
             };
           } catch {
             return {
               id: String(dog.id),
               name: String(dog.name || '狗狗'),
+              avatarUrl: dog.avatarUrl || undefined,
               profile: emptyProfile,
             };
           }
         }),
       );
       allUserDogs.value = profiles;
-      if (
+      if (allUserDogs.value.length === 1) {
+        selectedAllergyDogId.value = allUserDogs.value[0].id;
+      } else if (
         selectedAllergyDogId.value !== 'all' &&
         !allUserDogs.value.some((d) => d.id === selectedAllergyDogId.value)
       ) {
@@ -832,6 +824,33 @@ onShareAppMessage(() => ({
 .price-unit {
   font-size: 24rpx;
   color: #8a8f86;
+}
+
+.free-ship-tag {
+  margin-left: auto;
+  padding: 6rpx 16rpx;
+  border-radius: 999rpx;
+  background: #f6efe0;
+  color: #7a5c28;
+  font-size: 22rpx;
+  font-weight: 600;
+}
+
+.free-ship-value {
+  font-size: 26rpx;
+  font-weight: 600;
+  color: #2f6f4e;
+}
+
+.badge--gold {
+  background: #f6efe0;
+  color: #7a5c28;
+}
+
+.allergy-dog-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12rpx;
 }
 
 .eta-bar {

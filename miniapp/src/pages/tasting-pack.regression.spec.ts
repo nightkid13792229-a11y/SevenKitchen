@@ -32,6 +32,7 @@ describe('试吃装 · 首页常驻入口（0 库存不隐藏，单款直达详�
     expect(source).toContain('v-if="tastingPackEntry.visible"');
     expect(source).toContain('section-accent--tasting');
     expect(source).toContain('tpe-action');
+    expect(source).toContain('顺丰包邮');
     expect(source).not.toContain('免凑起订量');
     expect(source).not.toContain('不用凑起订量');
     expect(source).toContain('身体调理·过敏挑食，专属配方设计');
@@ -82,14 +83,19 @@ describe('试吃装 · 列表页与详情页（16:9 封面、纯预计发货日�
     expect(detailSource).toContain('refreshQuote()');
   });
 
-  it('2026-12-31：详情页使用 1/2/3 套快速选择器，默认 1 套（每道 2 袋 × 100g）且按接口 bagsPerRecipe 动态展示', () => {
+  it('2026-12-31：详情页使用 1/2/3 套快速选择器、复用 DogContextPanel 狗狗选择器，且全端展示顺丰冷链包邮（不单独列运费）', () => {
     expect(detailSource).toContain('QUICK_SET_OPTIONS = [1, 2, 3]');
     expect(detailSource).toContain('selectSets(opt)');
     expect(detailSource).toContain('quick-sets-grid');
     expect(detailSource).not.toContain('changeSets(-1)');
     expect(detailSource).toContain('每道食谱 {{ bagsPerRecipe }} 袋 × {{ packSpecG }}g');
     expect(detailSource).toContain('quoteReqToken');
+    expect(detailSource).toContain('<DogContextPanel');
+    expect(detailSource).toContain('顺丰冷链包邮');
+    expect(detailSource).not.toContain('运费结算时计算');
+    expect(detailSource).not.toContain('>冷链运费<');
     expect(listSource).toContain('pack.bagsPerRecipe || 2');
+    expect(listSource).toContain('顺丰冷链包邮');
   });
 });
 

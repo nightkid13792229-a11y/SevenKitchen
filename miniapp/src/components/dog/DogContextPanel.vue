@@ -70,6 +70,17 @@
           :scroll-into-view="scrollAnchor"
         >
           <view
+            v-if="showAllOption && dogs.length > 1"
+            id="dog-chip-all"
+            :class="['dog-chip', 'dog-chip--all', { active: selectedId === 'all' }]"
+            @tap="emit('select', 'all')"
+          >
+            <view class="dog-all-badge">全</view>
+            <view class="dog-copy">
+              <text class="dog-name">{{ allOptionLabel }}</text>
+            </view>
+          </view>
+          <view
             v-for="dog in dogs"
             :id="`dog-chip-${dog.id}`"
             :key="dog.id"
@@ -166,6 +177,10 @@ const props = withDefaults(
     unauthenticated?: boolean
     /** 狗狗条末尾显示「+ 添加狗狗」，方便多狗家庭在购买途中新增 */
     showAddChip?: boolean
+    /** 狗狗条开头显示「全部狗狗」胶囊（供试吃装等多狗核对场景复用） */
+    showAllOption?: boolean
+    /** 「全部狗狗」胶囊文案 */
+    allOptionLabel?: string
     /** 饭量计算失败时显示可点击的重试条 */
     calcFailed?: boolean
   }>(),
@@ -181,6 +196,8 @@ const props = withDefaults(
     factsFooter: false,
     unauthenticated: false,
     showAddChip: false,
+    showAllOption: false,
+    allOptionLabel: '全部狗狗',
     calcFailed: false,
   },
 )
@@ -332,6 +349,30 @@ const factItems = computed(() => {
 .dog-chip.active {
   border-color: #1e3a2f;
   background-color: #eef2e4;
+}
+
+.dog-chip--all {
+  width: auto;
+  min-width: 176rpx;
+}
+
+.dog-all-badge {
+  flex: 0 0 auto;
+  width: 58rpx;
+  height: 58rpx;
+  border-radius: 50%;
+  background-color: #eef2e4;
+  color: #1e3a2f;
+  font-size: 24rpx;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dog-chip--all.active .dog-all-badge {
+  background-color: #1e3a2f;
+  color: #f6efe0;
 }
 
 .dog-chip--add {

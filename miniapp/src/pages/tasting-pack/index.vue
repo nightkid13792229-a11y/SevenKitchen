@@ -22,7 +22,7 @@
 
         <view class="price-row">
           <text class="price">¥{{ unitPrice }}</text>
-          <text class="price-unit">/ 套（含 {{ pack.items.length }} 袋 × 100g）</text>
+          <text class="price-unit">/ 套（含 {{ singleSetTotalPacks }} 袋 × {{ packSpecG }}g）</text>
         </view>
 
         <view class="eta-bar">
@@ -31,7 +31,7 @@
         </view>
 
         <view class="badges">
-          <text class="badge">每道食谱 1 袋 × 100g</text>
+          <text class="badge">每道食谱 {{ bagsPerRecipe }} 袋 × {{ packSpecG }}g</text>
           <text class="badge">免凑 1000g 起订量</text>
           <text class="badge">冷链合箱一次运费</text>
         </view>
@@ -124,7 +124,7 @@
               dish.sellingPoint
             }}</text>
           </view>
-          <text class="dish-spec">100g ›</text>
+          <text class="dish-spec">{{ bagsPerRecipe }} 袋 × {{ packSpecG }}g ›</text>
         </view>
       </view>
 
@@ -133,7 +133,7 @@
         <view class="spec-row">
           <text class="spec-label">单套规格</text>
           <text class="spec-value"
-            >{{ pack.items.length }} 袋 × 100g（共 {{ pack.totalNetWeightG }}g）</text
+            >每道 {{ bagsPerRecipe }} 袋 × {{ packSpecG }}g（共 {{ singleSetTotalPacks }} 袋 / {{ pack.totalNetWeightG }}g）</text
           >
         </view>
         <view class="spec-row">
@@ -143,22 +143,22 @@
       </view>
 
       <view class="section">
-        <view class="section-title">购买套数</view>
-        <view class="stepper">
+        <view class="section-head">
+          <text class="section-title">选择套数</text>
+          <text class="section-hint">默认 1 套（每道 {{ bagsPerRecipe }} 袋 × {{ packSpecG }}g）</text>
+        </view>
+        <view class="quick-sets-grid">
           <view
-            class="step-btn"
-            :class="{ disabled: sets <= 1 }"
-            @tap="changeSets(-1)"
-            >−</view
+            v-for="opt in QUICK_SET_OPTIONS"
+            :key="opt"
+            class="quick-set-card"
+            :class="{ 'is-active': sets === opt }"
+            @tap="selectSets(opt)"
           >
-          <text class="step-value">{{ sets }}</text>
-          <view
-            class="step-btn"
-            :class="{ disabled: sets >= maxSets }"
-            @tap="changeSets(1)"
-            >＋</view
-          >
-          <text class="step-hint">单笔最多 {{ maxSets }} 套</text>
+            <text class="quick-set-title">{{ opt }} 套</text>
+            <text class="quick-set-sub">每道 {{ bagsPerRecipe * opt }} 袋</text>
+            <text class="quick-set-meta">共 {{ singleSetTotalPacks * opt }} 袋</text>
+          </view>
         </view>
       </view>
 
@@ -192,7 +192,7 @@
         />
         <view class="footer-price">
           <text class="footer-amount">¥{{ amountTotal }}</text>
-          <text class="footer-sub">{{ sets }} 套 · {{ quote ? '含运费' : '运费结算时计算' }}</text>
+          <text class="footer-sub">{{ sets }} 套（共 {{ singleSetTotalPacks * sets }} 袋）· {{ quote ? '含运费' : '运费结算时计算' }}</text>
         </view>
         <view
           class="buy-btn"
@@ -288,11 +288,14 @@ interface DishDogAllergyHit {
   allergenNames: string[];
 }
 
+const QUICK_SET_OPTIONS = [1, 2, 3] as const;
+
 const loading = ref(true);
 const submitting = ref(false);
 const errorMessage = ref('');
 const pack = ref<TastingPack | null>(null);
-const sets = ref(1);
+const sets = ref<number>(1);
+let quoteReqToken = 0;
 const drawerDish = ref<TastingPackDish | null>(null);
 const allUserDogs = ref<DogWithAllergenProfile[]>([]);
 const dogsWithAllergens = computed(() =>
@@ -311,7 +314,19 @@ const quote = ref<{
 } | null>(null);
 
 const unitPrice = computed(() => quote.value?.unitPrice ?? pack.value?.unitPrice ?? 0);
-const maxSets = computed(() => pack.value?.maxSetsPerOrder || 10);
+const bagsPerRecipe = computed(() =>
+  Math.max(1, Number(pack.value?.bagsPerRecipe) || 2),
+);
+const packSpecG = computed(() =>
+  Math.max(1, Number(pack.value?.packSpecG) || 100),
+);
+const singleSetTotalPacks = computed(() =>
+  Math.max(
+    1,
+    Number(pack.value?.totalPacks) ||
+      (pack.value?.items?.length || 0) * bagsPerRecipe.value,
+  ),
+);
 const amountProduct = computed(
   () =>
     quote.value?.amountProduct ??
@@ -563,10 +578,13 @@ async function load() {
 
 async function refreshQuote() {
   if (!pack.value) return;
+  const token = ++quoteReqToken;
+  const targetSets = sets.value;
   const res = await quoteTastingPack({
     idOrCode: pack.value.code,
-    sets: sets.value,
+    sets: targetSets,
   });
+  if (token !== quoteReqToken || sets.value !== targetSets) return;
   if (res.code !== 0 || !res.data) {
     quote.value = null;
     errorMessage.value = res.message || '暂时无法报价，请稍后再试';
@@ -583,10 +601,12 @@ async function refreshQuote() {
   };
 }
 
-async function changeSets(delta: number) {
-  const next = sets.value + delta;
-  if (next < 1 || next > maxSets.value) return;
-  sets.value = next;
+async function selectSets(nextSets: number) {
+  if (!QUICK_SET_OPTIONS.includes(nextSets as (typeof QUICK_SET_OPTIONS)[number])) {
+    return;
+  }
+  if (sets.value === nextSets) return;
+  sets.value = nextSets;
   if (hasAuthSession()) {
     try {
       await refreshQuote();
@@ -929,39 +949,49 @@ onShareAppMessage(() => ({
   color: #1e3a2f;
 }
 
-.stepper {
+.quick-sets-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16rpx;
+}
+
+.quick-set-card {
+  border: 2rpx solid #e3e8e0;
+  border-radius: 16rpx;
+  background: #ffffff;
+  padding: 20rpx 12rpx;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 20rpx;
+  gap: 6rpx;
+  box-sizing: border-box;
 }
 
-.step-btn {
-  width: 64rpx;
-  height: 64rpx;
-  border-radius: 50%;
-  background: #eef3e8;
-  color: #1e3a2f;
-  font-size: 36rpx;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+.quick-set-card.is-active {
+  border-color: #1e3a2f;
+  background: #f2f6f3;
 }
 
-.step-btn.disabled {
-  opacity: 0.35;
-}
-
-.step-value {
-  font-size: 34rpx;
-  min-width: 48rpx;
-  text-align: center;
+.quick-set-title {
+  font-size: 30rpx;
+  font-weight: 700;
   color: #1e3a2f;
 }
 
-.step-hint {
+.quick-set-sub {
   font-size: 22rpx;
+  color: #4f6359;
+  font-weight: 500;
+}
+
+.quick-set-meta {
+  font-size: 20rpx;
   color: #8a8f86;
-  margin-left: 8rpx;
+}
+
+.quick-set-card.is-active .quick-set-sub,
+.quick-set-card.is-active .quick-set-meta {
+  color: #1e3a2f;
 }
 
 .total-section .total {

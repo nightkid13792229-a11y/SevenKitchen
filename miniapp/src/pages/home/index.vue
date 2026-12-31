@@ -47,20 +47,6 @@
       <text class="vaccine-home-banner__cta">去看看 ›</text>
     </view>
 
-    <!-- 试吃装入口（现货）：只在开放且确实有货时展示，
-         避免顾客点进去发现是空的 -->
-    <view
-      v-if=tastingPackEntry.visible
-      class="tasting-pack-entry"
-      @tap="goTastingPack"
-    >
-      <view class="tpe-body">
-        <text class="tpe-title">{{ tastingPackEntry.name }}</text>
-        <text class="tpe-desc">{{ tastingPackEntry.desc }}</text>
-      </view>
-      <text class="tpe-btn">去看看</text>
-    </view>
-
     <!-- 狗狗档案预览（紧凑单行） -->
     <view class="section dog-section" v-if="dogs.length > 0">
       <view class="section-header">
@@ -124,6 +110,19 @@
         </view>
         <text class="custom-recipe-arrow">›</text>
       </view>
+    </view>
+
+    <!-- 试吃装入口：放在食谱橱窗上方，后台开启且有上架商品时展示 -->
+    <view
+      v-if="tastingPackEntry.visible"
+      class="tasting-pack-entry"
+      @tap="goTastingPack"
+    >
+      <view class="tpe-body">
+        <text class="tpe-title">{{ tastingPackEntry.name }}</text>
+        <text class="tpe-desc">{{ tastingPackEntry.desc }}</text>
+      </view>
+      <text class="tpe-btn">去看看</text>
     </view>
 
     <!-- 食谱橱窗标题 -->
@@ -4192,15 +4191,22 @@ const tastingPackEntry = ref({
 async function loadTastingPackEntry() {
   try {
     const res = await fetchTastingPacks()
-    if (res.code !== 0 || !res.data?.enabled) return
+    if (res.code !== 0 || !res.data?.enabled) {
+      tastingPackEntry.value.visible = false
+      return
+    }
     const items = res.data.items || []
-    if (items.length === 0) return
+    if (items.length === 0) {
+      tastingPackEntry.value.visible = false
+      return
+    }
 
     const first = items[0]
+    const bagsPerRecipe = Math.max(1, Number(first.bagsPerRecipe) || 2)
     tastingPackEntry.value = {
       visible: true,
       name: items.length === 1 ? first.name : '鲜食试吃装 · 100g/袋',
-      desc: `一次尝 ${first.items.length} 种食谱 · 免凑起订量 · ¥${first.unitPrice} 起`,
+      desc: `一次尝 ${first.items.length} 种食谱（每道 ${bagsPerRecipe} 袋）· 免凑起订量 · ¥${first.unitPrice} 起`,
       code: items.length === 1 ? first.code : '',
     }
   } catch (error) {
@@ -4278,6 +4284,7 @@ function formatStatNum(num: number | undefined): string {
 onPullDownRefresh(() => {
   resetRecipeListForRefresh()
   loadRecipes(true)
+  loadTastingPackEntry()
 })
 
 // 上拉加载更多

@@ -22,6 +22,16 @@ describe('试吃装 · 首页常驻入口（0 库存不隐藏，单款直达详�
     expect(source).toContain('/pages/tasting-pack/list');
   });
 
+  it('入口位于食谱橱窗上方（定制食谱下方），且下拉刷新可同步更新', () => {
+    const customIdx = source.indexOf('class="custom-recipe-section"');
+    const tastingIdx = source.indexOf('class="tasting-pack-entry"');
+    const showcaseIdx = source.indexOf('class="recipe-showcase-header"');
+    expect(customIdx).toBeGreaterThan(-1);
+    expect(tastingIdx).toBeGreaterThan(customIdx);
+    expect(showcaseIdx).toBeGreaterThan(tastingIdx);
+    expect(source).toContain('v-if="tastingPackEntry.visible"');
+  });
+
   it('入口失败不能影响首页其它内容', () => {
     expect(source).toContain('fetchTastingPacks');
     expect(source).toContain('入口失败不影响首页其它内容');
@@ -65,6 +75,16 @@ describe('试吃装 · 列表页与详情页（16:9 封面、纯预计发货日�
     expect(detailSource).toContain('onShow');
     expect(detailSource).toContain('hasAuthSession() && !quote.value');
     expect(detailSource).toContain('refreshQuote()');
+  });
+
+  it('2026-12-31：详情页使用 1/2/3 套快速选择器，默认 1 套（每道 2 袋 × 100g）且按接口 bagsPerRecipe 动态展示', () => {
+    expect(detailSource).toContain('QUICK_SET_OPTIONS = [1, 2, 3]');
+    expect(detailSource).toContain('selectSets(opt)');
+    expect(detailSource).toContain('quick-sets-grid');
+    expect(detailSource).not.toContain('changeSets(-1)');
+    expect(detailSource).toContain('每道食谱 {{ bagsPerRecipe }} 袋 × {{ packSpecG }}g');
+    expect(detailSource).toContain('quoteReqToken');
+    expect(listSource).toContain('pack.bagsPerRecipe || 2');
   });
 });
 

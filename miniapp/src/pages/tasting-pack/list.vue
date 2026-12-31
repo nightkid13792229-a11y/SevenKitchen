@@ -36,7 +36,7 @@
 
           <view class="meta">
             <text class="meta-text"
-              >{{ pack.items.length }} 道 × 100g · 共 {{ pack.totalNetWeightG }}g</text
+              >{{ pack.items.length }} 道 · 每道 {{ pack.bagsPerRecipe || 2 }} 袋 × {{ pack.packSpecG || 100 }}g · 共 {{ pack.totalNetWeightG }}g</text
             >
             <text class="eta-text">
               {{ formatEstimatedShippingText(pack.estimatedShippingDate, pack.isShipsToday) }}

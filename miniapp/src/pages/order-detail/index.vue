@@ -150,7 +150,9 @@
                     该食谱已下架
                   </text>
                   <text v-else class="tasting-dish-spec">{{
-                    tastingOrderSets > 1 ? '每套 1 袋 × 100g' : '1 袋 × 100g'
+                    tastingOrderSets > 1
+                      ? `每套 ${tastingBagsPerRecipe} 袋 × ${tastingPackSpecG}g`
+                      : `${tastingBagsPerRecipe} 袋 × ${tastingPackSpecG}g`
                   }}</text>
                 </view>
                 <view
@@ -453,7 +455,7 @@
         </view>
         <view v-if="isStockOrder" class="info-row">
           <text class="label">订单规格:</text>
-          <text class="value">试吃装（每道 1 袋 × 100g）</text>
+          <text class="value">试吃装（每道 {{ tastingBagsPerRecipe }} 袋 × {{ tastingPackSpecG }}g）</text>
         </view>
         <view v-if="isReshipOrder" class="info-row">
           <text class="label">订单性质:</text>
@@ -1785,12 +1787,22 @@ const canPickTastingDishes = computed(() => {
   ].includes(status);
 });
 
+const tastingBagsPerRecipe = computed(() => {
+  const snap = (order.value?.items?.[0]?.recipeSnapshot ?? {}) as Record<string, any>;
+  return Math.max(1, Number(snap.bagsPerRecipe) || 1);
+});
+
+const tastingPackSpecG = computed(() => {
+  const snap = (order.value?.items?.[0]?.recipeSnapshot ?? {}) as Record<string, any>;
+  return Math.max(1, Number(snap.packSpecG) || Number(order.value?.items?.[0]?.packageSpecG) || 100);
+});
+
 const tastingOrderSets = computed(() => {
   const item = order.value?.items?.[0];
   if (!item) return 1;
   const snap = (item.recipeSnapshot ?? {}) as Record<string, any>;
   const dishesCount = stockDishes.value.length || (Array.isArray(snap.dishes) ? snap.dishes.length : 0);
-  const perSet = Math.max(1, dishesCount * Math.max(1, Number(snap.bagsPerRecipe) || 1));
+  const perSet = Math.max(1, dishesCount * tastingBagsPerRecipe.value);
   return dishesCount > 0 ? Math.max(1, Math.round((Number(item.packageCount) || 0) / perSet)) : 1;
 });
 

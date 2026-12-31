@@ -47,7 +47,8 @@ describe('Task 10 · 试吃装订单详情页快速定位与转化闭环', () =>
     expect(detailSrc).toContain('!isStockOrder && canApplyRemake');
     expect(detailSrc).toContain('请申请全额退款或联系客服免费补发');
     expect(detailSrc).toContain('tastingPackShelfLifeMonths');
-    expect(detailSrc).toContain('每套 1 袋 × 100g');
+    expect(detailSrc).toContain('tastingBagsPerRecipe');
+    expect(detailSrc).toContain('每套 ${tastingBagsPerRecipe} 袋 × ${tastingPackSpecG}g');
     expect(detailSrc).toContain('canPickTastingDishes');
     expect(detailSrc).toContain('/pages/tasting-pack/index?packId=');
     expect(detailSrc).toContain('/pages/fresh-cart/index');

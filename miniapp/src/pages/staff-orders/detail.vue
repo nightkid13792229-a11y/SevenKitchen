@@ -143,7 +143,23 @@
         </view>
         <view class="aftersale-resolve-actions">
           <button
-            v-if="order.aftersaleType === 'REMAKE'"
+            v-if="
+              canShowStaffAftersaleReship({
+                isAdmin: isAdminUser,
+                orderType: order.type,
+                orderStatus: order.status,
+                aftersaleType: order.aftersaleType,
+                shippedAt: order.shippedAt,
+              })
+            "
+            class="aftersale-action-btn aftersale-action-btn--primary"
+            :disabled="reshippingTastingPack"
+            @tap="handleAftersaleReshipTastingPack"
+          >
+            {{ reshippingTastingPack ? '创建补发单中...' : '免费补发（0 元补发单）' }}
+          </button>
+          <button
+            v-if="order.type !== 'TASTING_PACK' && order.aftersaleType === 'REMAKE'"
             class="aftersale-action-btn aftersale-action-btn--primary"
             @tap="openStaffAftersaleModal('remade')"
           >
@@ -1127,6 +1143,10 @@ import { resolveLatestRecipeId } from '../../utils/order-recipe-link'
 import { onShareAppMessage } from '@dcloudio/uni-app'
 import { request } from '../../utils/api'
 import {
+  canShowStaffAftersaleReship,
+  canStaffRefundStopOrder,
+} from '../../utils/tasting-pack-helpers'
+import {
   adminCancelOrder,
   bindOrderCustomerAddress as bindExistingOrderAddress,
   confirmOfflinePayment,
@@ -1763,6 +1783,46 @@ async function handleReshipTastingPack() {
   })
 }
 
+async function handleAftersaleReshipTastingPack() {
+  if (!order.value || reshippingTastingPack.value) return
+  uni.showModal({
+    title: '免费补发试吃装',
+    editable: true,
+    placeholderText: '请填写补发原因（如：快递延误融化）',
+    confirmText: '确认补发',
+    cancelText: '取消',
+    success: async (modalRes) => {
+      if (!modalRes.confirm) return
+      const reason = String(modalRes.content || '').trim()
+      if (!reason) {
+        uni.showToast({ title: '请填写补发原因', icon: 'none' })
+        return
+      }
+      reshippingTastingPack.value = true
+      try {
+        const res = await request<any>({
+          url: `/orders/${encodeURIComponent(order.value!.id)}/aftersale/resolve`,
+          method: 'POST',
+          data: { resolutionType: 'reshipped', adminNote: reason },
+        })
+        if (res.code === 0) {
+          uni.showToast({
+            title: `已建补发单 ${res.data?.reshipOrderNo || ''}`,
+            icon: 'success',
+          })
+          await loadOrderDetail()
+        } else {
+          uni.showToast({ title: res.message || '补发失败', icon: 'none' })
+        }
+      } catch (err: any) {
+        uni.showToast({ title: err?.message || '补发失败', icon: 'none' })
+      } finally {
+        reshippingTastingPack.value = false
+      }
+    },
+  })
+}
+
 const canAdminCancelOrder = computed(() => {
   if (!isAdminUser.value || !order.value) return false
   if (isOrderRefundProcessing.value) return false
@@ -1821,15 +1881,15 @@ const cancelOrderMeta = computed(() => ({
 const refundStopsOrderAvailable = computed(() => {
   const o = order.value
   if (!o) return false
-  if (isLockedFreshFoodStage.value) return false
-  if (o.status === 'PAID') {
-    if (cancelPreview.value && !cancelPreview.value.cancellable) return false
-  } else if (o.status !== 'AFTERSALE') {
-    return false
-  }
-  const amount = Math.round(toNumber(refundAmountDraft.value) * 100) / 100
-  const total = toNumber(o.amountTotal ?? o.totalAmount)
-  return amount > 0 && totalRefundedAmount.value + amount + 0.005 >= total
+  return canStaffRefundStopOrder({
+    orderType: o.type,
+    orderStatus: o.status,
+    isLockedFreshFoodStage: isLockedFreshFoodStage.value,
+    cancelPreviewCancellable: cancelPreview.value?.cancellable ?? null,
+    totalRefundedAmount: totalRefundedAmount.value,
+    refundDraftAmount: toNumber(refundAmountDraft.value),
+    orderTotal: toNumber(o.amountTotal ?? o.totalAmount),
+  })
 })
 
 /**

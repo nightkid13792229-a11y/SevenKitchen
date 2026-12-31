@@ -258,6 +258,7 @@ import {
   type TastingPack,
   type TastingPackDish,
 } from '../../api/tastingPack';
+import { resolveTastingPackShippingDisplay } from '../../utils/tasting-pack-helpers';
 import CustomerServiceInlineButton from '../../components/CustomerServiceInlineButton.vue';
 import DogContextPanel from '../../components/dog/DogContextPanel.vue';
 import { getRecipeShareImageUrl } from '../../utils/config';
@@ -336,7 +337,15 @@ const isShipsToday = computed(
   () => quote.value?.isShipsToday ?? pack.value?.isShipsToday ?? false,
 );
 const estimatedShippingText = computed(() =>
-  formatEstimatedShippingText(estimatedShippingDate.value, isShipsToday.value),
+  resolveTastingPackShippingDisplay({
+    sets: sets.value,
+    hasQuote: Boolean(quote.value),
+    quoteShippingDate: quote.value?.estimatedShippingDate,
+    quoteIsShipsToday: quote.value?.isShipsToday,
+    packShippingDate: pack.value?.estimatedShippingDate,
+    packIsShipsToday: pack.value?.isShipsToday,
+    formatText: formatEstimatedShippingText,
+  }),
 );
 const tastingPackServicePath = computed(() =>
   pack.value?.code
@@ -743,7 +752,6 @@ async function buyNow() {
       amountProduct: res.data.amountProduct,
       amountShipping: res.data.amountShipping,
       amountTotal: res.data.amountTotal,
-      allergyWarning,
     });
 
     uni.navigateTo({

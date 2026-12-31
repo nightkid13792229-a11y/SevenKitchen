@@ -103,12 +103,12 @@ describe('试吃装 · 员工端标签打印（40 份试吃装 · 100g 标签，
 describe('试吃装 · 员工端订单中心（归属鲜食大类、醒目金色试吃装标签、常规鲜食/试吃装子筛选）', () => {
   const orderCenterSource = read('src/pages/staff-order-center/index.vue');
 
-  it('保留鲜食大类归属，增加「全部 / 常规鲜食 / 试吃装」子筛选并传 foodSubtype', () => {
+  it('保留鲜食大类归属，增加「全部 / 鲜食 / 试吃装」子筛选并传 foodSubtype', () => {
     expect(orderCenterSource).toContain('foodSubtype');
-    expect(orderCenterSource).toContain('常规鲜食');
+    expect(orderCenterSource).toContain("label: '鲜食'");
     expect(orderCenterSource).toContain('试吃装');
-    expect(orderCenterSource).toContain("value: 'REGULAR'");
-    expect(orderCenterSource).toContain("value: 'TASTING_PACK'");
+    expect(orderCenterSource).toContain("foodSubtype: 'REGULAR'");
+    expect(orderCenterSource).toContain("foodSubtype: 'TASTING_PACK'");
   });
 
   it('试吃装卡片挂载金色高亮徽标（#f6efe0 / #7a5c28）', () => {

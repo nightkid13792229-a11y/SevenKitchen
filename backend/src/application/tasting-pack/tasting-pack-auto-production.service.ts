@@ -69,13 +69,15 @@ export class TastingPackAutoProductionService {
     }
 
     // 若待支付期间已有新锅完工入库，先优先抵扣现货，避免多余再开 40 袋新计划
+    let claimedBags = 0;
     if (
       typeof this.bagStockService?.claimAvailableStockForOrder === 'function'
     ) {
-      await this.bagStockService.claimAvailableStockForOrder({
+      const claimRes = await this.bagStockService.claimAvailableStockForOrder({
         orderId,
         operatorId: order.customerId || 'system',
       });
+      claimedBags = Number(claimRes?.claimedBags ?? 0);
     }
 
     const shortfalls = await this.prisma.tastingOrderBagAllocation.findMany({
@@ -90,9 +92,12 @@ export class TastingPackAutoProductionService {
         typeof this.bagStockService?.recalculateSpotShippingDateOnPaid ===
         'function'
       ) {
+        const shouldClearShortfallDate =
+          claimedBags > 0 || Boolean(order.targetProductionDate);
         await this.bagStockService.recalculateSpotShippingDateOnPaid(
           orderId,
           order.paidAt ? new Date(order.paidAt) : new Date(),
+          shouldClearShortfallDate ? { clearShortfallDate: true } : undefined,
         );
       }
       return { mode: 'IN_STOCK', planIds: [] };
@@ -135,15 +140,37 @@ export class TastingPackAutoProductionService {
 
     // 若所挂靠的备货计划均已采购完成进入厨房排产（SCHEDULED），订单直接推进到 IN_PRODUCTION，
     // 否则推进到 PURCHASING 等待采购完成。
+    // 使用条件更新防止并发取消（CANCELLED）或已完工齐套（FREEZING）被误覆盖。
     const allScheduled =
       planStatuses.length > 0 &&
       planStatuses.every((st) => st === 'SCHEDULED');
     const targetStatus = allScheduled ? 'IN_PRODUCTION' : 'PURCHASING';
-    if (order.status === 'PAID' || (order.status === 'PURCHASING' && allScheduled)) {
-      await this.prisma.order.update({
-        where: { id: orderId },
-        data: { status: targetStatus as any },
+    const remainingPending =
+      await this.prisma.tastingOrderBagAllocation.findMany({
+        where: { orderId, pendingProductionBags: { gt: 0 } },
+        select: { id: true },
       });
+    if (
+      remainingPending.length > 0 &&
+      (order.status === 'PAID' ||
+        (order.status === 'PURCHASING' && allScheduled))
+    ) {
+      const allowedFrom = allScheduled ? ['PAID', 'PURCHASING'] : ['PAID'];
+      if (typeof this.prisma.order.updateMany === 'function') {
+        await this.prisma.order.updateMany({
+          where: {
+            id: orderId,
+            type: 'TASTING_PACK' as any,
+            status: { in: allowedFrom as any },
+          },
+          data: { status: targetStatus as any },
+        });
+      } else {
+        await this.prisma.order.update({
+          where: { id: orderId },
+          data: { status: targetStatus as any },
+        });
+      }
     }
 
     return {
@@ -349,24 +376,78 @@ export class TastingPackAutoProductionService {
       if (
         order &&
         order.type === 'TASTING_PACK' &&
-        (order.status === 'PURCHASING' || order.status === 'IN_PRODUCTION')
+        (order.status === 'PAID' ||
+          order.status === 'PURCHASING' ||
+          order.status === 'IN_PRODUCTION')
       ) {
-        await this.prisma.order.update({
-          where: { id: orderId },
-          data: {
-            status: 'FREEZING' as any,
-            freezingSince: now,
-          },
-        });
+        if (typeof this.prisma.order.updateMany === 'function') {
+          await this.prisma.order.updateMany({
+            where: {
+              id: orderId,
+              type: 'TASTING_PACK' as any,
+              status: { in: ['PAID', 'PURCHASING', 'IN_PRODUCTION'] as any },
+            },
+            data: {
+              status: 'FREEZING' as any,
+              freezingSince: now,
+            },
+          });
+        } else {
+          await this.prisma.order.update({
+            where: { id: orderId },
+            data: {
+              status: 'FREEZING' as any,
+              freezingSince: now,
+            },
+          });
+        }
         this.logger.log(
           `[TastingPackAutoProd] 试吃订单 ${orderId} 全部食谱已齐套，自动推进至 FREEZING 待发货`,
         );
       }
     }
 
+    // 幂等重放时仍兜底检查挂靠在该计划下已齐套但停留在 PAID/PURCHASING/IN_PRODUCTION 的订单
+    if (
+      (result as any).alreadyStocked &&
+      params.productionPlanId &&
+      typeof this.prisma.tastingOrderBagAllocation?.findMany === 'function'
+    ) {
+      const planAllocs = await this.prisma.tastingOrderBagAllocation.findMany({
+        where: {
+          linkedProductionPlanId: params.productionPlanId,
+          pendingProductionBags: 0,
+        },
+        select: { orderId: true },
+      });
+      const candidateOrderIds = Array.from(
+        new Set(planAllocs.map((a) => a.orderId).filter(Boolean)),
+      );
+      for (const orderId of candidateOrderIds) {
+        const orderAllocs = await this.prisma.tastingOrderBagAllocation.findMany({
+          where: { orderId },
+          select: { pendingProductionBags: true },
+        });
+        if (
+          orderAllocs.length > 0 &&
+          orderAllocs.every((a) => a.pendingProductionBags === 0) &&
+          typeof this.prisma.order.updateMany === 'function'
+        ) {
+          await this.prisma.order.updateMany({
+            where: {
+              id: orderId,
+              type: 'TASTING_PACK' as any,
+              status: { in: ['PAID', 'PURCHASING', 'IN_PRODUCTION'] as any },
+            },
+            data: { status: 'FREEZING' as any, freezingSince: now },
+          });
+        }
+      }
+    }
+
     if (params.productionPlanId) {
       // 大单拆多锅时：只有同一生产批次下全部锅次都已完工，才将计划置为 STOCKED 并核销采购原料预占；
-      // 累计 stockedSets 兼容历史 null 值，绝不在末锅直接覆盖为单锅袋数。
+      // 累计 stockedSets 兼容历史 null 值，绝不在末锅直接覆盖为单锅袋数；幂等重放时不再重复累加。
       let allUnitsCompleted = true;
       if (
         params.productionBatchId &&
@@ -386,13 +467,15 @@ export class TastingPackAutoProductionService {
         typeof this.prisma.tastingPackProductionPlan?.findUnique === 'function'
           ? await this.prisma.tastingPackProductionPlan.findUnique({
               where: { id: params.productionPlanId },
-              select: { stockedSets: true, purchaseListId: true },
+              select: { stockedSets: true, purchaseListId: true, status: true },
             })
           : null;
-      const nextStockedSets =
-        Number(currentPlan?.stockedSets ?? 0) + params.actualBags;
+      const alreadyStocked = Boolean((result as any).alreadyStocked);
+      const nextStockedSets = alreadyStocked
+        ? Number(currentPlan?.stockedSets ?? 0)
+        : Number(currentPlan?.stockedSets ?? 0) + params.actualBags;
 
-      if (allUnitsCompleted) {
+      if (allUnitsCompleted && currentPlan?.status !== 'STOCKED') {
         const stockedPlan = await this.prisma.tastingPackProductionPlan.update({
           where: { id: params.productionPlanId },
           data: {
@@ -432,7 +515,7 @@ export class TastingPackAutoProductionService {
             });
           }
         }
-      } else {
+      } else if (!alreadyStocked && currentPlan?.status !== 'STOCKED') {
         await this.prisma.tastingPackProductionPlan.update({
           where: { id: params.productionPlanId },
           data: {
@@ -446,6 +529,205 @@ export class TastingPackAutoProductionService {
       stockedBags: result.stockedBags,
       readyOrderIds: result.readyOrderIds,
     };
+  }
+
+  /**
+   * 定时补偿（Hooks 2 & 3）：
+   * 1) 已点击「完成采购」但仍留有 PLANNED / PURCHASING 备货计划的试吃装采购清单 → 幂等补建厨房制作批次；
+   * 2) 已点击「完成制作」但漏写 PRODUCTION_IN 入库流水或未推进计划为 STOCKED 的 STOCK 锅次 → 幂等补入库。
+   */
+  async retryStuckTastingPackFulfillment(): Promise<{
+    retriedPurchaseLists: number;
+    retriedStockUnits: number;
+  }> {
+    const cutoff = new Date(Date.now() - 2 * 60 * 1000);
+    let retriedPurchaseLists = 0;
+    let retriedStockUnits = 0;
+
+    // Hook 2 补偿：仅重试处于 PURCHASING 的已完采计划（deleteProductionBatch 会把人为撤销批次的计划置为 PLANNED，避免 2 分钟后被静默复活）
+    if (
+      typeof this.prisma.tastingPackProductionPlan?.findMany === 'function' &&
+      typeof (this.prisma as any).purchaseList?.findMany === 'function'
+    ) {
+      const pendingPlans = await this.prisma.tastingPackProductionPlan.findMany({
+        where: {
+          status: 'PURCHASING' as any,
+          purchaseListId: { not: null },
+        },
+        select: { purchaseListId: true },
+        take: 50,
+      });
+      const candidateListIds = Array.from(
+        new Set(
+          pendingPlans
+            .map((p) => p.purchaseListId)
+            .filter((v): v is string => Boolean(v)),
+        ),
+      );
+      if (candidateListIds.length > 0) {
+        const completedLists = await (this.prisma as any).purchaseList.findMany({
+          where: {
+            id: { in: candidateListIds },
+            status: 'COMPLETED',
+            updatedAt: { lt: cutoff },
+          },
+          select: { id: true },
+          take: 20,
+        });
+        for (const pl of completedLists as Array<{ id: string }>) {
+          try {
+            await this.onTastingPurchaseListCompleted(pl.id, 'scheduler');
+            retriedPurchaseLists += 1;
+          } catch (error) {
+            this.logger.error(
+              `[TastingPackAutoProd] 采购完成自动建锅补偿失败 pl=${pl.id}: ${
+                error instanceof Error ? error.message : String(error)
+              }`,
+            );
+          }
+        }
+      }
+    }
+
+    // Hook 3 补偿：
+    // 1) 优先扫描仍处于 SCHEDULED 的备货计划所关联的已完成 STOCK 锅次（绝不会因历史已完工锅次超过 20 个而饿死，
+    //    且不跳过已写 PRODUCTION_IN 的锅次，可完整修复「流水已入库但计划/预占/订单状态未推进」的半截崩溃）；
+    // 2) 额外扫描近 24h 内完工的 STOCK 锅次（防无 planId 关联的手工锅次漏写流水）。
+    if (
+      typeof (this.prisma as any).packagingUnit?.findMany === 'function' &&
+      typeof (this.prisma as any).tastingRecipeBagLedger?.findMany === 'function'
+    ) {
+      const unitsToCheck: any[] = [];
+      const seenUnitIds = new Set<string>();
+
+      const scheduledBatchIds =
+        typeof this.prisma.tastingPackProductionPlan?.findMany === 'function'
+          ? (
+              await this.prisma.tastingPackProductionPlan.findMany({
+                where: {
+                  status: 'SCHEDULED' as any,
+                  productionBatchId: { not: null },
+                },
+                select: { productionBatchId: true },
+                take: 30,
+              })
+            )
+              .map((p) => p.productionBatchId)
+              .filter((v): v is string => Boolean(v))
+          : [];
+
+      const scheduledPlanUnits =
+        scheduledBatchIds.length > 0
+          ? await (this.prisma as any).packagingUnit.findMany({
+              where: {
+                status: 'COMPLETED',
+                completedAt: { lt: cutoff },
+                productionBatchId: { in: scheduledBatchIds },
+              },
+              include: {
+                productionBatch: {
+                  select: { id: true, tastingPackProductionPlanId: true },
+                },
+              },
+              orderBy: { completedAt: 'asc' },
+              take: 30,
+            })
+          : [];
+
+      const scheduledUnitIdSet = new Set<string>();
+      for (const u of scheduledPlanUnits as any[]) {
+        if (!seenUnitIds.has(u.id)) {
+          seenUnitIds.add(u.id);
+          scheduledUnitIdSet.add(u.id);
+          unitsToCheck.push(u);
+        }
+      }
+
+      const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
+      const recentCompletedUnits = await (
+        this.prisma as any
+      ).packagingUnit.findMany({
+        where: {
+          status: 'COMPLETED',
+          completedAt: { gte: dayAgo, lt: cutoff },
+          productionBatch: { source: 'STOCK' },
+        },
+        include: {
+          productionBatch: {
+            select: { id: true, tastingPackProductionPlanId: true },
+          },
+        },
+        take: 20,
+        orderBy: { completedAt: 'desc' },
+      });
+      for (const u of recentCompletedUnits as any[]) {
+        if (!seenUnitIds.has(u.id)) {
+          seenUnitIds.add(u.id);
+          unitsToCheck.push(u);
+        }
+      }
+
+      const unitIds = unitsToCheck.map((u) => u.id);
+      if (unitIds.length > 0) {
+        const stockedLedgers = await (
+          this.prisma as any
+        ).tastingRecipeBagLedger.findMany({
+          where: {
+            productionUnitId: { in: unitIds },
+            reason: 'PRODUCTION_IN',
+          },
+          select: { productionUnitId: true },
+        });
+        const stockedSet = new Set(
+          (stockedLedgers as any[])
+            .map((l) => l.productionUnitId)
+            .filter(Boolean),
+        );
+        for (const unit of unitsToCheck) {
+          // 仍属于 SCHEDULED 计划的锅次即使已写过流水也必须重放以修复未完结的 plan/allocation/order 状态
+          if (stockedSet.has(unit.id) && !scheduledUnitIdSet.has(unit.id)) {
+            continue;
+          }
+          const recipeSnap = (unit.recipeSnapshot ?? {}) as Record<string, any>;
+          const recipeId = String(recipeSnap.recipeId || recipeSnap.id || '');
+          if (!recipeId) continue;
+          const planPortion = Array.isArray(unit.stockPortionPlan)
+            ? unit.stockPortionPlan[0]
+            : unit.stockPortionPlan;
+          const plannedBags = Number(planPortion?.packageCount ?? 0);
+          const actualBags =
+            plannedBags > 0
+              ? Math.floor(plannedBags)
+              : Math.max(
+                  1,
+                  Math.floor(
+                    Number(unit.actualOutputG || unit.totalProductionG || 0) /
+                      TASTING_PACK_SPEC_G,
+                  ),
+                );
+          try {
+            await this.onStockUnitCompleted({
+              productionBatchId: unit.productionBatchId,
+              productionUnitId: unit.id,
+              recipeId,
+              actualBags,
+              productionPlanId:
+                unit.productionBatch?.tastingPackProductionPlanId ?? null,
+              operatorId: 'scheduler',
+            });
+            retriedStockUnits += 1;
+          } catch (error) {
+            this.logger.error(
+              `[TastingPackAutoProd] 厨房完工入库补偿失败 unit=${unit.id}: ${
+                error instanceof Error ? error.message : String(error)
+              }`,
+            );
+          }
+        }
+      }
+    }
+
+    return { retriedPurchaseLists, retriedStockUnits };
   }
 
   // ==========================================================

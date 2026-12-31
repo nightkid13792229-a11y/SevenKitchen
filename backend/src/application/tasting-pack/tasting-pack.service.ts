@@ -504,7 +504,7 @@ export class TastingPackService {
     return { pack, maxSetsPerOrder };
   }
 
-  /** 把商品转成定价服务的输入规格（固定 1 袋 × 100g） */
+  /** 把商品转成定价服务的输入规格（固定 2 袋 × 100g） */
   buildSpecs(pack: {
     items: Array<{ recipeId: string }>;
   }): Array<{ recipeId: string; packageCount: number; packageSpecG: number }> {

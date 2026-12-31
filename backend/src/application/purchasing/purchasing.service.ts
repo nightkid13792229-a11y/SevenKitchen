@@ -5695,7 +5695,9 @@ export class PurchasingService {
       );
     }
 
-    // 试吃装采购单若已生成未撤销的厨房制作批次，不允许直接撤回采购完成（否则与在制锅次脱节）
+    // 试吃装采购单若已生成仍存在的厨房制作批次，不允许直接撤回采购完成（否则与在制锅次脱节）；
+    // 若历史记录存在已删除批次的悬空 productionBatchId，则在下方事务内自动清空并退回 PURCHASING。
+    let danglingBatchPlanIds: string[] = [];
     if (
       purchaseList.sourceTastingPackPlanId &&
       typeof this.prisma.tastingPackProductionPlan?.findMany === 'function'
@@ -5704,13 +5706,29 @@ export class PurchasingService {
         where: { purchaseListId: id },
         select: { id: true, status: true, productionBatchId: true },
       });
-      const hasActiveBatch = linkedPlans.some(
+      const plansWithBatch = linkedPlans.filter(
         (p) => p.productionBatchId !== null && p.status !== 'CANCELLED',
       );
-      if (hasActiveBatch) {
-        throw new BadRequestException(
-          '该试吃采购单已生成厨房制作批次，请先撤销对应制作批次后再撤回采购完成',
+      if (plansWithBatch.length > 0) {
+        const batchIds = Array.from(
+          new Set(
+            plansWithBatch
+              .map((p) => p.productionBatchId)
+              .filter((v): v is string => Boolean(v)),
+          ),
         );
+        const existingBatchCount =
+          typeof this.prisma.productionBatch?.count === 'function'
+            ? await this.prisma.productionBatch.count({
+                where: { id: { in: batchIds } },
+              })
+            : batchIds.length;
+        if (existingBatchCount > 0) {
+          throw new BadRequestException(
+            '该试吃采购单已生成厨房制作批次，请先撤销对应制作批次后再撤回采购完成',
+          );
+        }
+        danglingBatchPlanIds = plansWithBatch.map((p) => p.id);
       }
     }
 
@@ -5735,11 +5753,45 @@ export class PurchasingService {
         purchaseList.sourceTastingPackPlanId &&
         typeof tx.tastingPackProductionPlan?.updateMany === 'function'
       ) {
+        if (danglingBatchPlanIds.length > 0) {
+          await tx.tastingPackProductionPlan.updateMany({
+            where: {
+              id: { in: danglingBatchPlanIds },
+              status: { not: 'CANCELLED' as any },
+            },
+            data: { productionBatchId: null, status: 'PURCHASING' as any },
+          });
+          if (
+            typeof tx.tastingOrderBagAllocation?.findMany === 'function' &&
+            typeof tx.order?.updateMany === 'function'
+          ) {
+            const linkedAllocs = await tx.tastingOrderBagAllocation.findMany({
+              where: {
+                linkedProductionPlanId: { in: danglingBatchPlanIds },
+                pendingProductionBags: { gt: 0 },
+              },
+              select: { orderId: true },
+            });
+            const tastingOrderIds = Array.from(
+              new Set(linkedAllocs.map((a: any) => a.orderId).filter(Boolean)),
+            );
+            if (tastingOrderIds.length > 0) {
+              await tx.order.updateMany({
+                where: {
+                  id: { in: tastingOrderIds },
+                  type: 'TASTING_PACK' as any,
+                  status: 'IN_PRODUCTION' as any,
+                },
+                data: { status: 'PURCHASING' as any },
+              });
+            }
+          }
+        }
         await tx.tastingPackProductionPlan.updateMany({
           where: {
             purchaseListId: id,
             productionBatchId: null,
-            status: 'SCHEDULED' as any,
+            status: { in: ['PLANNED', 'SCHEDULED'] as any },
           },
           data: { status: 'PURCHASING' as any },
         });

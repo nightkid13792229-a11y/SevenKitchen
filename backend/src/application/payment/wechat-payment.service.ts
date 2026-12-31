@@ -527,7 +527,16 @@ export class WechatPaymentService {
     }
 
     if (input.source === 'ADMIN_CANCEL') {
-      if (order.status !== OrderStatus.PAID) {
+      const isTastingPackOrder = String(order.type || '') === 'TASTING_PACK';
+      const allowedAdminCancelStatuses = isTastingPackOrder
+        ? [
+            OrderStatus.PAID,
+            OrderStatus.PURCHASING,
+            OrderStatus.IN_PRODUCTION,
+            OrderStatus.FREEZING,
+          ]
+        : [OrderStatus.PAID];
+      if (!allowedAdminCancelStatuses.includes(order.status as OrderStatus)) {
         throw new BadRequestException(
           '当前订单状态已锁死或不可通过微信退款取消',
         );

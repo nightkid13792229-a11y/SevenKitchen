@@ -5397,9 +5397,9 @@ model TastingPackConfig {
   defaultRestockSets   Int               @default(20) @map("default_restock_sets")
   /// 成品保质期（月）。入库时据此推算到期日；急冻 -18℃ 口径默认 6 个月
   shelfLifeMonths      Int               @default(6) @map("shelf_life_months")
-  /// 新建试吃装时的默认袋数（每道菜几袋）
+  /// [已废弃兼容列] 新建试吃装时的默认袋数（现行固定 2 袋/道）
   defaultBagsPerRecipe Int               @default(2) @map("default_bags_per_recipe")
-  /// 新建试吃装时的默认每袋克重
+  /// [已废弃兼容列] 新建试吃装时的默认每袋克重（现行固定 100g/袋）
   defaultPackSpecG     Int               @default(80) @map("default_pack_spec_g")
   /// 是否允许强制排产（原料已备齐时跳过"采购清单已完成"检查）。强制排产会记操作日志
   allowForceSchedule   Boolean           @default(true) @map("allow_force_schedule")
@@ -5422,11 +5422,9 @@ enum PriceRoundingMode {
   CEIL_TO_1
 }
 
-/// 试吃装商品
+/// 试吃装商品（现行标准：每道食谱固定 2 袋 × 100g，按目标利润率 + 冷链运费包邮一口价售卖）
 ///
-/// 一套试吃装 = 若干道菜 × 每道若干袋 × 每袋若干克（默认 5 道 × 2 袋 × 80g = 800g）。
-/// 它是**现货**：不做"按单生产"，而是提前做好一批放库存里卖，
-/// 顾客下单只扣库存，不排产。
+/// 顾客下单优先扣单食谱 100g 试吃袋现货，缺口自动触发 40 袋备货排产。
 model TastingPack {
   id              String            @id @default(uuid()) @map("id")
   /// 面客编号：分享链接与后台复制链接都用它，比 uuid 好念好认
@@ -5439,13 +5437,13 @@ model TastingPack {
   status          TastingPackStatus @default(DRAFT) @map("status")
 
   // ---- 规格 ----
-  /// 每道菜几袋（全系统固定 1 袋）
+  /// 每道菜几袋（全系统现行固定 2 袋，历史列默认值为 1）
   bagsPerRecipe   Int               @default(1) @map("bags_per_recipe")
   /// 每袋多少克（全系统固定 100g）
   packSpecG       Int               @default(100) @map("pack_spec_g")
 
   // ---- 定价 ----
-  /// 手动定价覆盖（元/套）。为空 = 按「成本 × 试吃倍率」自动算
+  /// 手动定价覆盖（元/套）。为空 = 按「成本 ÷ (1 − targetMargin) + 单套冷链参考运费」包邮价自动算
   manualPrice     Decimal?          @map("manual_price") @db.Decimal(10, 2)
   /// 单次限购覆盖。为空 = 用「试吃装设置」里的全局值
   maxSetsOverride Int?              @map("max_sets_override")
@@ -5614,7 +5612,7 @@ model TastingRecipeBagLedger {
   recipeId         String                       @map("recipe_id")
   /// 正数=入库/释放回可用，负数=锁定/扣减
   delta            Int                          @map("delta")
-  /// 实际进入可用现货池的袋数（仅 PRODUCTION_IN 记录；直补排队缺口单不计入；老记录为 null 按已冻满处理）
+  /// 实际进入可用现货池且属于本轮早 06:00 未冻满窗口的袋数（PRODUCTION_IN 及当日完工直补后退单的 ORDER_RELEASE 记录；老记录为 null 按已冻满处理）
   availableDelta   Int?                         @map("available_delta")
   reason           TastingRecipeBagLedgerReason @map("reason")
   orderId          String?                      @map("order_id")
@@ -5650,7 +5648,7 @@ model TastingOrderBagAllocation {
   id                     String    @id @default(uuid()) @map("id")
   orderId                String    @map("order_id")
   recipeId               String    @map("recipe_id")
-  /// 本单该道食谱总需求袋数（= sets × 1）
+  /// 本单该道食谱总需求袋数（= sets × 2）
   requiredBags           Int       @map("required_bags")
   /// 已从冷库现货锁定的袋数
   reservedFromStockBags  Int       @default(0) @map("reserved_from_stock_bags")

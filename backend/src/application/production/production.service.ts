@@ -1600,8 +1600,93 @@ export class ProductionService {
       await this.productionRepository.deallocateOrderItems(orderItemIds);
     }
 
+    // 8.5. Capture linked tasting-pack plans before deleting STOCK batch
+    const linkedTastingPlans =
+      typeof this.prisma?.tastingPackProductionPlan?.findMany === 'function'
+        ? await this.prisma.tastingPackProductionPlan.findMany({
+            where: {
+              productionBatchId: batchId,
+              status: { notIn: ['CANCELLED', 'STOCKED'] as any },
+            },
+            select: { id: true },
+          })
+        : [];
+    const linkedPlanIds = linkedTastingPlans.map((p) => p.id);
+
     // 9. Delete batch and packaging units
     await this.productionRepository.delete(batchId);
+
+    // 9.5. Reset linked tasting-pack plans to PLANNED (prevents Hook 2 scheduler from silently
+    // resurrecting a manually deleted batch while purchase list is still COMPLETED) & revert
+    // attached IN_PRODUCTION orders back to PURCHASING.
+    if (linkedPlanIds.length > 0) {
+      await this.prisma.tastingPackProductionPlan.updateMany({
+        where: { id: { in: linkedPlanIds } },
+        data: {
+          productionBatchId: null,
+          status: 'PLANNED' as any,
+        },
+      });
+      if (
+        typeof this.prisma.tastingOrderBagAllocation?.findMany === 'function'
+      ) {
+        const linkedAllocs =
+          await this.prisma.tastingOrderBagAllocation.findMany({
+            where: {
+              linkedProductionPlanId: { in: linkedPlanIds },
+              pendingProductionBags: { gt: 0 },
+            },
+            select: { orderId: true },
+          });
+        const tastingOrderIds = Array.from(
+          new Set(linkedAllocs.map((a) => a.orderId).filter(Boolean)),
+        );
+        if (tastingOrderIds.length > 0) {
+          let ordersToRevert = tastingOrderIds;
+          if (typeof this.prisma.order?.findMany === 'function') {
+            const matchedOrders = await this.prisma.order.findMany({
+              where: {
+                id: { in: tastingOrderIds },
+                type: 'TASTING_PACK' as any,
+                status: 'IN_PRODUCTION' as any,
+              },
+              select: { id: true },
+            });
+            ordersToRevert = matchedOrders.map((o) => o.id);
+          }
+          if (
+            ordersToRevert.length > 0 &&
+            typeof this.prisma.order?.updateMany === 'function'
+          ) {
+            const updated = await this.prisma.order.updateMany({
+              where: {
+                id: { in: ordersToRevert },
+                type: 'TASTING_PACK' as any,
+                status: 'IN_PRODUCTION' as any,
+              },
+              data: { status: 'PURCHASING' as any },
+            });
+            revertedCount += Number(updated?.count ?? 0);
+            for (const oid of ordersToRevert) {
+              await this.statusHistoryRepository
+                .append(
+                  oid,
+                  OrderStatus.IN_PRODUCTION,
+                  OrderStatus.PURCHASING,
+                  'staff',
+                  null,
+                  { batchId, triggeredBy: 'stock_batch_deletion' },
+                )
+                .catch((err) =>
+                  this.logger.warn(
+                    `[History] Failed to log tasting order revert ${oid}: ${err?.message ?? err}`,
+                  ),
+                );
+            }
+          }
+        }
+      }
+    }
 
     this.logger.log(
       `Deleted production batch ${batchId}, reverted ${revertedCount} of ${orderIdsArray.length} orders to PURCHASING`,

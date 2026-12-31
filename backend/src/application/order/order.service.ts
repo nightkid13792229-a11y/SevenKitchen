@@ -3490,6 +3490,23 @@ export class OrderService {
   }
 
   /**
+   * 定时补偿：补齐试吃装「已完采未建锅」与「已完工未入库」两类瞬时失败任务。
+   */
+  async retryStuckTastingPackFulfillment(): Promise<{
+    retriedPurchaseLists: number;
+    retriedStockUnits: number;
+  }> {
+    if (
+      !this.tastingPackAutoProductionService ||
+      typeof this.tastingPackAutoProductionService
+        .retryStuckTastingPackFulfillment !== 'function'
+    ) {
+      return { retriedPurchaseLists: 0, retriedStockUnits: 0 };
+    }
+    return this.tastingPackAutoProductionService.retryStuckTastingPackFulfillment();
+  }
+
+  /**
    * Get order by ID
    */
   async getOrderById(orderId: string): Promise<Order | null> {
@@ -5647,10 +5664,14 @@ export class OrderService {
           message: '微信原路退款成功，订单已取消',
         };
       }
+      const currentOrderRow = await this.prisma?.order?.findUnique?.({
+        where: { id: orderId },
+        select: { status: true },
+      });
       return {
         orderId,
         outcome: 'REFUND_PROCESSING',
-        status: OrderStatus.PAID,
+        status: (currentOrderRow?.status as OrderStatus) ?? OrderStatus.PAID,
         refundedAmount: 0,
         message: '已提交微信退款，到账后订单将自动取消',
       };

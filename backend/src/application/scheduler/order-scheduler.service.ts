@@ -466,6 +466,20 @@ export class OrderSchedulerService {
           );
         }
       }
+      if (
+        typeof this.orderService.retryStuckTastingPackFulfillment === 'function'
+      ) {
+        const fulfillRetry =
+          await this.orderService.retryStuckTastingPackFulfillment();
+        if (
+          fulfillRetry.retriedPurchaseLists > 0 ||
+          fulfillRetry.retriedStockUnits > 0
+        ) {
+          this.logger.log(
+            `[OrderScheduler] 试吃装完采/完工补偿：补建锅次 ${fulfillRetry.retriedPurchaseLists} 张采购单，补入库 ${fulfillRetry.retriedStockUnits} 锅`,
+          );
+        }
+      }
     } catch (error) {
       this.logger.error(
         `[OrderScheduler] 微信退款主动核查出错: ${(error as Error).message}`,

@@ -3048,7 +3048,7 @@ const LIFE_STAGE_TO_SCENARIO: Record<string, FediafDogScenario> = {
   REPRODUCTION: 'REPRODUCTION'
 }
 
-/** 从右侧 5 阶段面板或系列发布抽屉直接切换目标阶段（已有草稿直接打开，空白则新建空草稿） */
+/** 从右侧 5 阶段面板或系列发布抽屉直接切换目标阶段（已有草稿或已就绪设计单直接打开，空白才新建草稿） */
 async function handleSwitchStageByLifeStage(lifeStage: string) {
   const scenario = LIFE_STAGE_TO_SCENARIO[lifeStage]
   if (!scenario || !seriesId.value || switchingStage.value) return
@@ -3060,16 +3060,22 @@ async function handleSwitchStageByLifeStage(lifeStage: string) {
       ElMessage.warning('当前修改尚未保存成功，已取消切换阶段，请先处理保存异常')
       return
     }
-    const next = await recipeDesignerApi.createSeriesStageDraft(seriesId.value, {
-      scenario
-    })
-    currentDraftId.value = next.id
+    const existingStageDraftId =
+      catalogInsightRef.value?.getStageDraftId?.(lifeStage) ?? null
+    const nextDraftId =
+      existingStageDraftId ||
+      (
+        await recipeDesignerApi.createSeriesStageDraft(seriesId.value, {
+          scenario
+        })
+      ).id
+    currentDraftId.value = nextDraftId
     seriesReleaseDrawerVisible.value = false
     router.replace({
-      path: `/recipe-designer/series/${seriesId.value}/drafts/${next.id}`,
+      path: `/recipe-designer/series/${seriesId.value}/drafts/${nextDraftId}`,
       query: route.query
     })
-    await loadDraft(next.id)
+    await loadDraft(nextDraftId)
     void catalogInsightRef.value?.refresh()
     ElMessage.success(`已切换到「${SERIES_LIFE_STAGE_LABELS[lifeStage] ?? lifeStage}」`)
   } catch {

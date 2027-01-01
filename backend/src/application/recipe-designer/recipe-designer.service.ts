@@ -733,6 +733,7 @@ type DesignRecipeWithItems = {
   targetHealthTags: string[];
   applicableLifeStages: string[];
   notes: string | null;
+  clinicalPlanJson?: unknown;
   /** 产品展示：封面图（发布 / 加入待提交前必填） */
   coverImageUrl?: string | null;
   /** 产品展示：封面标题（最多 20 个字符） */
@@ -3533,8 +3534,8 @@ export class RecipeDesignerService {
               orderBy: { updatedAt: 'desc' },
             });
             if (existingDraft) {
-              // 已有草稿但没有任何原料，且该阶段存在正式发布的食谱（如历史导入数据）：
-              // 自动把已发布配方的原料补进草稿，保证进入编辑器即有内容
+              // 已有草稿但没有任何原料，且该阶段存在正式发布或已就绪待上架的配方：
+              // 自动把最新正式配方（先 PUBLIC 食谱，再兜底已 PUBLISHED 设计单）的原料补进草稿，保证进入编辑器即有内容
               if (existingDraft.items.length === 0 && !dto.sourceDraftId) {
                 const publishedRecipe =
                   await this.findLatestPublishedRecipeForStage(
@@ -3542,25 +3543,38 @@ export class RecipeDesignerService {
                     seriesId,
                     lifeStage,
                   );
-                if (publishedRecipe) {
-                  const copiedItems = await this.copyRecipeItemsToDesignSafely(
-                    tx,
-                    publishedRecipe,
-                  );
-                  if (copiedItems.length > 0) {
-                    await tx.designRecipeItem.createMany({
-                      data: copiedItems.map((item) => ({
-                        ...item,
-                        designRecipeId: existingDraft.id,
-                      })),
-                    });
-                    const updated = await tx.designRecipe.findUnique({
-                      where: { id: existingDraft.id },
-                      include: DESIGN_RECIPE_INCLUDE,
-                    });
-                    if (updated) {
-                      return updated;
-                    }
+                let copiedItems = publishedRecipe
+                  ? await this.copyRecipeItemsToDesignSafely(
+                      tx,
+                      publishedRecipe,
+                    )
+                  : [];
+                if (copiedItems.length === 0) {
+                  const publishedDesign =
+                    await this.findLatestPublishedDesignForStage(
+                      tx,
+                      seriesId,
+                      lifeStage,
+                    );
+                  if (publishedDesign && publishedDesign.items.length > 0) {
+                    copiedItems = publishedDesign.items.map((item) =>
+                      this.toCopiedDesignRecipeItemData(item),
+                    );
+                  }
+                }
+                if (copiedItems.length > 0) {
+                  await tx.designRecipeItem.createMany({
+                    data: copiedItems.map((item) => ({
+                      ...item,
+                      designRecipeId: existingDraft.id,
+                    })),
+                  });
+                  const updated = await tx.designRecipe.findUnique({
+                    where: { id: existingDraft.id },
+                    include: DESIGN_RECIPE_INCLUDE,
+                  });
+                  if (updated) {
+                    return updated;
                   }
                 }
               }
@@ -3575,8 +3589,8 @@ export class RecipeDesignerService {
                 )
               : null;
 
-            // 未指定模板时：若该阶段已有正式发布的食谱（如历史导入数据），
-            // 自动把已发布配方的原料带入新草稿，保证进入编辑器即有内容
+            // 未指定模板时：若该阶段已有正式发布的食谱（PUBLIC）或已就绪待上架的设计单（PUBLISHED），
+            // 自动把最新正式配方的原料带入新草稿，保证进入编辑器即有内容
             const publishedRecipe = !sourceTemplate
               ? await this.findLatestPublishedRecipeForStage(
                   tx,
@@ -3584,6 +3598,15 @@ export class RecipeDesignerService {
                   lifeStage,
                 )
               : null;
+
+            const publishedDesign =
+              !sourceTemplate && !publishedRecipe
+                ? await this.findLatestPublishedDesignForStage(
+                    tx,
+                    seriesId,
+                    lifeStage,
+                  )
+                : null;
 
             const version = await this.allocateNextDesignRecipeVersion(
               tx,
@@ -3596,7 +3619,11 @@ export class RecipeDesignerService {
                 )
               : publishedRecipe
                 ? await this.copyRecipeItemsToDesignSafely(tx, publishedRecipe)
-                : [];
+                : publishedDesign
+                  ? publishedDesign.items.map((item) =>
+                      this.toCopiedDesignRecipeItemData(item),
+                    )
+                  : [];
 
             return tx.designRecipe.create({
               data: {
@@ -3610,6 +3637,18 @@ export class RecipeDesignerService {
                 createdBy: context.userId,
                 seriesId,
                 seriesLifeStage: lifeStage,
+                ...(publishedDesign?.productionStepsJson
+                  ? {
+                      productionStepsJson:
+                        publishedDesign.productionStepsJson as Prisma.InputJsonValue,
+                    }
+                  : {}),
+                ...(publishedDesign?.clinicalPlanJson
+                  ? {
+                      clinicalPlanJson:
+                        publishedDesign.clinicalPlanJson as Prisma.InputJsonValue,
+                    }
+                  : {}),
                 ...(copiedItems.length > 0
                   ? { items: { create: copiedItems } }
                   : {}),
@@ -4474,6 +4513,32 @@ export class RecipeDesignerService {
     });
     if (!recipe) return null;
     return recipe as unknown as RecipeSeriesCopyableRecipe;
+  }
+
+  /**
+   * 查找某系列某生命阶段最近一次已发布/已就绪待上架的设计单（status = PUBLISHED）。
+   * 覆盖「系列尚未对外上架（Recipe 仍为 DRAFT），但该阶段已通过发布进入 READY」的场景，
+   * 避免新建或补全阶段草稿时丢失已配好的配方原料。
+   */
+  private async findLatestPublishedDesignForStage(
+    tx: Pick<PrismaService, 'designRecipe'>,
+    seriesId: string,
+    lifeStage: string,
+  ): Promise<DesignRecipeWithItems | null> {
+    const design = await tx.designRecipe.findFirst({
+      where: {
+        seriesId,
+        seriesLifeStage: lifeStage,
+        status: DesignRecipeStatus.PUBLISHED,
+      },
+      include: DESIGN_RECIPE_INCLUDE,
+      orderBy: [
+        { publishedAt: 'desc' },
+        { updatedAt: 'desc' },
+        { version: 'desc' },
+      ],
+    });
+    return design ?? null;
   }
 
   /**

@@ -1202,9 +1202,15 @@ watch(
   { immediate: true }
 )
 
+function getStageDraftId(lifeStage: string): string | null {
+  const matched = insight.value?.stages?.find((stage) => stage.lifeStage === lifeStage)
+  return matched?.draftId ?? null
+}
+
 defineExpose({
   refresh: loadInsight,
-  openTaxonomyDialog
+  openTaxonomyDialog,
+  getStageDraftId
 })
 </script>
 

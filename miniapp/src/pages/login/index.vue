@@ -33,7 +33,7 @@
           :disabled="loading || !isAgreed"
           @agreeprivacyauthorization="handlePrivacyAgree"
         >
-          <text v-if="!loading">微信一键登录</text>
+          <text v-if="!loading">快捷登录</text>
           <text v-else>登录中...</text>
         </button>
       </view>

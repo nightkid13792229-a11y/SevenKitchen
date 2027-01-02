@@ -49,4 +49,8 @@
 - 识别结果 `unknown` / `mismatch`：核对是否确实收件人/尾号/地址有误；若图片不清则重截无损图再由 Gemini 复看，禁止绕过。
 - 地址判定看地址记录 id 或地址快照是否完全一致，文字一样也可能被拒。
 - 袋数必须与分装方案完全一致（每单每种规格全部分配）。
-- 运费统一填**新速运通卡实扣本金金额**（最多两位小数，如 `74.52`，不填存根原价、也不把赠送金算作支出），并在 `note` 写明「原价 / 券后 / 实扣本金 + 赠金」；`inventory_ledger_entry`（注意表名不是 `inventory_ledger`）可核验 `PACKAGING_CONSUMPTION` 与 `SUPPLEMENT_PACK_CONSUMPTION` 流水。
+- 运费统一填**新速运通卡实扣本金金额**（最多两位小数，如 `74.52`，不填存根原价、也不把赠送金算作支出），并在 `note` 写明「原价 / 券后 / 实扣本金 + 赠金」。
+- **只读核查防猜坑（2027-01-02 实测沉淀）**：
+  - `today-plan` 中若某单 `city` 返回 `null`，直接调 `GET /admin/orders/:id` 读 `address.region` 获取精准省市区（无需连生产 SSH 查库）。
+  - 查微信商户物流同步状态，优先直接调只读接口 `GET /staff/shipping/orders/:orderId/wechat-shipping-status`（线下收款单会直接返回 `skipped: true`，比翻日志更准更快）。
+  - 生产只读查包材扣减流水时：流水表是 `inventory_ledger_entry`，关联原料表是 `ingredient`（**不是** `standard_ingredient`），字段为 `source_type`（如 `PACKAGING_CONSUMPTION` / `SUPPLEMENT_PACK_CONSUMPTION`）、`delta_g`、`source_id`；且 `created_at` 为 UTC 时间，建议按 `ORDER BY created_at DESC LIMIT 10` 或按 `source_id` 精确查，避免用本地时间窗口过滤漏查。

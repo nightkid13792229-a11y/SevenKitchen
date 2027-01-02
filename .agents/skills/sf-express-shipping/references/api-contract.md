@@ -10,8 +10,9 @@
 | :-- | :-- | :-- |
 | 登录 | `POST /auth/admin-login` | body `{username, password}`，返回 `data.token`，后续带 `Authorization: Bearer` |
 | 箱型 | `GET /admin/order-shipments/box-options` | 返回泡沫箱 id；名字含「3号箱」「4号箱」 |
-| 传存根 | `POST /staff/shipping/upload-receipt` | `multipart/form-data`，字段 `file`，返回 `data.url` |
-| 识别核对 | `POST /staff/shipping/receipt-recognize` | `{imageUrl, orderIds}`；`data.match.status` 必须是 `match` |
+| 传存根留证 | `POST /staff/shipping/upload-receipt` | `multipart/form-data`，字段 `file`，返回 `data.url` |
+| Gemini 直接核验落库 | `POST /admin/shipping-assistant/verify-receipt` | **发货助手唯一核验口**：由 Gemini 亲自读无损存根图后提交 `{orderIds, imageUrl, carrierCode, trackingNumber, shippingFee, recipientName, recipientPhoneMasked, recipientAddress}`；不调 DeepSeek/第三方模型/OCR，后端做确定性三表查重与收件人比对，`data.match.status` 必须是 `match` |
+| 第三方识图（仅打包间备用） | `POST /staff/shipping/receipt-recognize` | 打包间人工网页/小程序端备用；**发货助手严禁调用** |
 | 一票发货 | `POST /admin/order-shipments` | 见下方 body；成功后后端自动扣包材、发通知并同步微信，不要再手动补传 |
 | 补剂发货 | `POST /admin/supplement-shop/orders/:id/ship` | 补剂单先确认已分装并停下问用户 |
 
@@ -44,7 +45,8 @@
 - 单笔发货接口 `POST /admin/orders/:id/ship` **不扣包材、不绑箱型**，鲜食不要用。
 - 一票发货接口**不核销试吃袋库存**，试吃装订单先停下问用户。
 - 识别结果 `duplicate` = 这个单号已用在别的订单上，先查是否已发过，别重复发。
-- 识别结果 `unknown`：通常是普通截图字太小或读到了寄件人/形近字误识。优先在顺丰电子存根页点 **「保存到手机」** 拉取官方高清原图重传（用完删掉平板 `/sdcard/Pictures/` 里的临时图）。
+- **发货助手严禁调用 `/staff/shipping/receipt-recognize`**（该接口走后台 DeepSeek 视觉模型，易将形近字误识）；发货助手必须由 Gemini 亲自读图后调 `POST /admin/shipping-assistant/verify-receipt`。
+- 识别结果 `unknown` / `mismatch`：核对是否确实收件人/尾号/地址有误；若图片不清则重截无损图再由 Gemini 复看，禁止绕过。
 - 地址判定看地址记录 id 或地址快照是否完全一致，文字一样也可能被拒。
 - 袋数必须与分装方案完全一致（每单每种规格全部分配）。
 - 运费统一填**新速运通卡实扣本金金额**（最多两位小数，如 `74.52`，不填存根原价、也不把赠送金算作支出），并在 `note` 写明「原价 / 券后 / 实扣本金 + 赠金」；`inventory_ledger_entry`（注意表名不是 `inventory_ledger`）可核验 `PACKAGING_CONSUMPTION` 与 `SUPPLEMENT_PACK_CONSUMPTION` 流水。

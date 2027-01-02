@@ -14,6 +14,7 @@ import {
 import { ApiOperation, ApiSecurity, ApiTags } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import { ShippingAssistantService } from '../../application/shipping/shipping-assistant.service';
+import { WaybillReceiptService } from '../../application/shipping/waybill-receipt.service';
 import { ApiResponseDto } from '../dto/common/response.dto';
 import { AuthGuard } from '../auth';
 import { AdminGuard } from '../guards/role.guard';
@@ -73,7 +74,10 @@ export class ShippingAssistantWecomController {
 @Controller('api/v1/admin/shipping-assistant')
 @UseGuards(AuthGuard, AdminGuard)
 export class AdminShippingAssistantController {
-  constructor(private readonly service: ShippingAssistantService) {}
+  constructor(
+    private readonly service: ShippingAssistantService,
+    private readonly waybillReceiptService: WaybillReceiptService,
+  ) {}
 
   @Get('today-plan')
   @ApiSecurity('X-Admin-Token')
@@ -149,6 +153,44 @@ export class AdminShippingAssistantController {
   ) {
     return ApiResponseDto.success(
       await this.service.workerCompleteMessage(id, body),
+    );
+  }
+
+  @Post('verify-receipt')
+  @ApiSecurity('X-Admin-Token')
+  @ApiOperation({
+    summary: '发货助手（Gemini 直接识图）存根核验落库（不调用第三方模型/OCR）',
+  })
+  async verifyDirectReceipt(
+    @Body()
+    body: {
+      orderIds?: string[];
+      imageUrl?: string;
+      carrierCode?: string;
+      carrierName?: string;
+      trackingNumber?: string;
+      shippingFee?: number | null;
+      recipientName?: string | null;
+      recipientPhoneMasked?: string | null;
+      recipientAddress?: string | null;
+      verifiedBy?: string;
+    },
+    @Req() request: { user?: { userId?: string } },
+  ) {
+    return ApiResponseDto.success(
+      await this.waybillReceiptService.verifyDirectReceipt({
+        orderIds: Array.isArray(body?.orderIds) ? body.orderIds : [],
+        imageUrl: body?.imageUrl,
+        carrierCode: body?.carrierCode,
+        carrierName: body?.carrierName,
+        trackingNumber: String(body?.trackingNumber ?? ''),
+        shippingFee: body?.shippingFee ?? null,
+        recipientName: body?.recipientName ?? null,
+        recipientPhoneMasked: body?.recipientPhoneMasked ?? null,
+        recipientAddress: body?.recipientAddress ?? null,
+        verifiedBy: body?.verifiedBy,
+        userId: request?.user?.userId ?? '',
+      }),
     );
   }
 

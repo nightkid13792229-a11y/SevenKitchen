@@ -198,23 +198,118 @@ export class WaybillReceiptService {
       return this.degrade(orderIds, input.userId, 'no_tracking_number', parsed);
     }
 
-    // 5) 查重（三张表：鲜食单 / 补剂单 / 发货包裹）
-    const duplicate = await this.findTrackingOwner(
-      parsed.trackingNumber,
+    // 5) 查重 + 6) 比对收件人 + 落库
+    return this.verifyAndSaveParsedReceipt({
       orderIds,
+      userId: input.userId,
+      snapshots,
+      parsed,
+    });
+  }
+
+  /**
+   * 发货助手（Gemini 直接识图）存根核验落库：
+   *   - 不调用 DeepSeek 或任何第三方视觉模型 / OCR；
+   *   - 依然走完整的后端确定性查重（三张表）+ 收件人比对（尾号 / 区县地址 / 姓名）+ 地址指纹落库；
+   *   - 只有真正通过比对（MATCH）才会放行 `WaybillReceiptGuardService`。
+   */
+  async verifyDirectReceipt(input: {
+    orderIds: string[];
+    userId: string;
+    imageUrl?: string | null;
+    carrierCode?: string | null;
+    carrierName?: string | null;
+    trackingNumber: string;
+    shippingFee?: number | null;
+    recipientName?: string | null;
+    recipientPhoneMasked?: string | null;
+    recipientAddress?: string | null;
+    verifiedBy?: string | null;
+  }): Promise<RecognizeResult> {
+    const orderIds = Array.from(
+      new Set((input.orderIds ?? []).filter(Boolean)),
     );
+    if (orderIds.length === 0) {
+      throw new BadRequestException('缺少订单');
+    }
+
+    const trackingNumber = normalizeTrackingNumber(input.trackingNumber);
+    if (trackingNumber.length < 5) {
+      throw new BadRequestException('运单号太短，请检查');
+    }
+
+    const snapshots = await loadOrderAddresses(this.prisma, orderIds);
+    if (snapshots.length !== orderIds.length) {
+      throw new BadRequestException('订单不存在，刷新一下再试');
+    }
+
+    const carrierCode =
+      String(input.carrierCode ?? 'SF')
+        .trim()
+        .toUpperCase() || 'SF';
+    const carrierName = String(input.carrierName ?? '顺丰速运').trim() || '顺丰速运';
+    const shippingFee =
+      typeof input.shippingFee === 'number' && Number.isFinite(input.shippingFee)
+        ? input.shippingFee
+        : null;
+
+    const parsed: ParsedReceipt = {
+      documentType: 'waybill_receipt',
+      carrierCode,
+      carrierName,
+      trackingNumber,
+      shippingFee,
+      recipientName: input.recipientName?.trim() || null,
+      recipientPhoneMasked: input.recipientPhoneMasked?.trim() || null,
+      recipientAddress: input.recipientAddress?.trim() || null,
+    };
+
+    const imageUrl = String(input.imageUrl ?? '').trim() || undefined;
+    const verifiedBy =
+      String(input.verifiedBy ?? 'GEMINI_DIRECT_VISION').trim() ||
+      'GEMINI_DIRECT_VISION';
+
+    return this.verifyAndSaveParsedReceipt({
+      orderIds,
+      userId: input.userId,
+      snapshots,
+      parsed,
+      extraReceiptMeta: {
+        verifiedBy,
+        ...(imageUrl ? { imageUrl } : {}),
+      },
+    });
+  }
+
+  private async verifyAndSaveParsedReceipt(input: {
+    orderIds: string[];
+    userId: string;
+    snapshots: Array<{ orderId: string; view: AddressView }>;
+    parsed: ParsedReceipt;
+    extraReceiptMeta?: Record<string, unknown>;
+  }): Promise<RecognizeResult> {
+    const { orderIds, userId, snapshots, parsed, extraReceiptMeta } = input;
+    const trackingNumber = normalizeTrackingNumber(parsed.trackingNumber);
+    const receiptPayload: Record<string, unknown> = {
+      ...(parsed as unknown as Record<string, unknown>),
+      trackingNumber,
+      ...(extraReceiptMeta ?? {}),
+    };
+
+    // 查重（三张表：鲜食单 / 补剂单 / 发货包裹）
+    const duplicate = await this.findTrackingOwner(trackingNumber, orderIds);
     if (duplicate) {
       const record = await this.saveRecord({
         orderIds,
-        userId: input.userId,
+        userId,
         status: 'DUPLICATE',
-        trackingNumber: parsed.trackingNumber,
+        trackingNumber,
         carrierCode: parsed.carrierCode,
-        receipt: parsed as unknown as Record<string, unknown>,
+        receipt: receiptPayload,
       });
       return {
         checkId: record.id,
-        receipt: parsed,
+        receipt: { ...parsed, trackingNumber },
         match: {
           status: 'duplicate',
           conflicts: [],
@@ -224,7 +319,7 @@ export class WaybillReceiptService {
       };
     }
 
-    // 6) 比对收件人（一票里的订单必然同地址，逐张都过一遍）
+    // 比对收件人（一票里的订单必然同地址，逐张都过一遍）
     let status: 'match' | 'unknown' | 'mismatch' = 'match';
     let conflicts: MatchConflict[] = [];
     let expectedView: AddressView = snapshots[0].view;
@@ -252,23 +347,23 @@ export class WaybillReceiptService {
 
     const record = await this.saveRecord({
       orderIds,
-      userId: input.userId,
+      userId,
       status:
         status === 'match'
           ? 'MATCH'
           : status === 'mismatch'
             ? 'MISMATCH'
             : 'UNKNOWN',
-      trackingNumber: parsed.trackingNumber,
+      trackingNumber,
       carrierCode: parsed.carrierCode,
-      receipt: parsed as unknown as Record<string, unknown>,
+      receipt: receiptPayload,
       conflicts,
       addressFingerprints: this.buildFingerprints(snapshots),
     });
 
     return {
       checkId: record.id,
-      receipt: parsed,
+      receipt: { ...parsed, trackingNumber },
       match: {
         status,
         conflicts,
